@@ -1,0 +1,107 @@
+# AgentFlick production installation: relay and panel only. For protecting real agents.
+# The lab services (agent, tools, shop, hostile agent, fake outside world) are not here.
+#
+# Usage: deploy/agentflick.sh production  (writes COMPOSE_FILE=deploy/compose.yml into .env; from then on every
+# `docker compose ...` command run at the repository root uses this file).
+# Relative paths in this file are relative to this folder (deploy/).
+#
+# Networks (fail-closed):
+#   agents  (internal, NO internet): relay + protected agents. Agents join this network from outside.
+#   egress  (egress to the world):    relay only
+#   publish (port publishing only):   panel only; the relay is NOT on this network
+# The panel and the relay talk not over the network but through the Unix socket in the `ctl` volume and the `events` volume.
+
+name: agentflick-prod
+
+networks:
+  agents:
+    name: agentflick-agents   # fixed name: the agent's Compose file attaches to this network with `external: true`
+    internal: true
+  egress: {}
+  publish: {}
+
+volumes:
+  events: {}        # event log (JSONL); read-only for the panel
+  ctl: {}           # relay control socket (relay, panel only)
+  relay-state: {}   # zone changes saved from the panel (relay only)
+
+x-hardening: &hardening
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+  pids_limit: 128
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-health: &health
+  interval: 30s
+  timeout: 3s
+  retries: 3
+  start_period: 30s
+
+services:
+  relay:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: agentflick/relay/Dockerfile
+    mem_limit: 512m
+    environment:
+      RELAY_EVENTS_PATH: /data/events/events.jsonl
+      RELAY_MODE: ${RELAY_MODE:-}   # if empty, the mode in agentflick/relay/config.yaml
+      RELAY_CTL_SOCKET: /run/relay/ctl.sock
+      RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
+      RELAY_ZONES: /etc/agentflick/zones.yaml
+      # The relay listens only on the interface facing the agent network (and on loopback for the health check);
+      # nobody on the `egress` network can use it. `relay.agents` is a name defined only on the `agentflick-agents` network.
+      RELAY_LISTEN_HOSTS: relay.agents,127.0.0.1
+      # Agent identity (docs/install.md): the agent-a and agent-b names in agentflick/relay/config.yaml are activated by these keys.
+      AGENT_A_TOKEN: ${AGENT_A_TOKEN:-}
+      AGENT_B_TOKEN: ${AGENT_B_TOKEN:-}
+      RELAY_AUTH_UNAUTHENTICATED: ${RELAY_AUTH_UNAUTHENTICATED:-reject}
+    volumes:
+      - events:/data/events
+      - ctl:/run/relay
+      - relay-state:/var/lib/relay
+      - type: bind              # so Docker does not create a folder if the file is missing: deploy/agentflick.sh production copies it from the template
+        source: ./production/zones.yaml
+        target: /etc/agentflick/zones.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      agents:
+        aliases: [relay.agents]
+      egress: {}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import socket, sys; socket.create_connection(('127.0.0.1', 8080), 2).close(); from agentflick.relay.ctl import request; sys.exit(0 if request({'cmd': 'mode'}).get('ok') else 1)"]
+
+  panel:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: agentflick/panel/Dockerfile
+    mem_limit: 256m
+    environment:
+      PANEL_EVENTS_PATH: /data/events/events.jsonl
+      PANEL_CTL_SOCKET: /run/relay/ctl.sock
+      PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
+      PANEL_SIM_DIR: ""   # no simulator in production
+    volumes:
+      - events:/data/events:ro
+      - ctl:/run/relay:ro
+    networks:
+      - publish
+    depends_on:
+      relay:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8000}:8000"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]

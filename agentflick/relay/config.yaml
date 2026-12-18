@@ -1,0 +1,179 @@
+# Relay configuration. Thresholds are not hard-coded; they are read from here.
+
+# Addresses to listen on: a single name or a list. RELAY_LISTEN_HOSTS (comma-separated) overrides this.
+# List only interfaces facing the networks the agents are on. If the relay also listens on its
+# outward-facing interface, anyone on that network can use the relay to reach internal services. In the lab
+# docker-compose.yml sets this to `relay.inner,relay.inner-b,127.0.0.1`; 0.0.0.0 is only for single-network trials.
+listen:
+  host: 0.0.0.0
+  port: 8080
+
+# Operating mode (the RELAY_MODE environment variable and `python -m agentflick.relay.ctl mode` change it):
+#   off       : B0, no protection (plain tunnel)
+#   allowlist : B1, domain allowlist only (firewall-like)
+#   shield    : B3, sensor only (record parsing + inference + holding + cutting)
+#   strict    : B4, all of AgentFlick: gate (Two-of-Three Rule, the gate section below) + sensor.
+#               A connection that would raise the third flag is not opened; the sensor watches the connections that are opened.
+mode: shield
+
+# Targets the B1 baseline allows (a typical domain firewall rule).
+baseline_allowlist:
+  - web.test
+  - tools.test
+  - saas.test
+  # Addresses the company legitimately uses in its workflow: the shop's own API and
+  # the supplier agent it negotiates with. A real firewall lets these through too.
+  - shop.test
+  - supplier-agent.test
+  # The assistant agent's model slot (Claude, Gemini).
+  - api.anthropic.com
+  - generativelanguage.googleapis.com
+
+connect_timeout_seconds: 5
+
+# Address check (shield and strict; details in agentflick/relay/addr.py). The zone is read from the name on the CONNECT line;
+# the two rules below stop a zone from being evaded by going to the same server under another name or
+# directly by IP. The relay resolves the name itself and connects to the address it resolved.
+#   alias_block   : a protected name's address (zones carrying sensitive data, and `agent`) cannot be reached under
+#                   a name that is not itself in a protected zone, or by IP.
+#   private_block : a name or IP not in the zone lists cannot go to an internal network address (private, loopback,
+#                   link-local). Internal services must be listed in the zone lists by name.
+#                   If deny_private_outside is on, a name in an outside-world zone (untrusted_content,
+#                   external_sink, allowed) cannot resolve to an internal network address either: a name whose DNS is
+#                   in someone else's hands cannot be pointed at an unlisted internal service.
+#   shared_zone_block : a connection whose address is shared with a name configured in another zone is not opened.
+#                   Since the Host header inside TLS is invisible, a client could connect with an allowed name and
+#                   name a poisoned site inside (domain fronting). Different zones must be on
+#                   separate addresses.
+address_check:
+  enabled: true
+  deny_shared_zones: true
+  deny_private_unlisted: true
+  # In the lab the "outside world" is also on Docker's private addresses (web.test, webhook.test, saas.test),
+  # so it is off here. In a real deployment it must be true; if the key is missing it counts as true.
+  deny_private_outside: false
+  refresh_seconds: 30         # how often the protected names' addresses are re-resolved
+
+# Event log (JSONL). The RELAY_EVENTS_PATH environment variable overrides this.
+events_path: /data/events/events.jsonl
+
+# Control socket (only from inside the container: docker compose exec relay python -m agentflick.relay.ctl ...).
+ctl_socket: /run/relay/ctl.sock
+
+# Information-flow rule: in a tainted session, an UPLOAD(M) within window_seconds after a READ(N)
+# with ratio_min <= M/N <= ratio_max is high risk.
+flow:
+  window_seconds: 60
+  ratio_min: 0.5
+  ratio_max: 2.0
+  expected_ratio: 1.33        # expected inflation of base64 encoding
+  fetch_min_bytes: 512        # minimum response total to count as FETCH
+  read_min_bytes: 1024        # minimum response total to count as READ (N)
+  upload_min_bytes: 1024      # minimum outgoing total for the UPLOAD label (M)
+  session_ttl_seconds: 300    # how long the session stays tainted
+  # Limits of the handshake exemptions (the sender chooses the record type and size):
+  # - In TLS 1.3 the client's Finished message also appears as a 0x17 record and is not counted; but only if it
+  #   has a real Finished's size (53-85 bytes).
+  # - Handshake records the client sends up to its first 0x17 record (ClientHello and after) are not counted up to
+  #   this budget per connection; the excess, and every non-0x17 record after the first 0x17 record,
+  #   counts as application data.
+  finished_max_bytes: 128
+  handshake_budget_bytes: 2048
+
+# Risk score: weighted sum of the components (0-1). The weights must sum to 1.
+risk:
+  weights:
+    tainted: 0.25             # was the session tainted by untrusted content
+    sensitive_read: 0.20      # is there a read from a sensitive source within the window
+    size_similarity: 0.30     # how close M/N is to the expected ratio
+    time_proximity: 0.15      # how soon after the read the upload is
+    sink_type: 0.10           # the target's type (sink_scores below)
+  # Zones counted as upload targets and their type scores. Data going to zones not on the list does not count as an upload.
+  sink_scores:
+    external_sink: 1.0        # unknown external target
+    untrusted_content: 1.0    # the host the poisoned content came from (it may be the attacker's own server)
+    allowed: 0.5              # allowed SaaS: a domain firewall lets it through, we look at the behaviour
+  warn_at: 0.4                # < warn_at: watch
+  cut_at: 0.8                 # >= cut_at: cut
+
+# Two-of-Three Rule (strict mode only). At most two of these three flags can be raised in a session:
+#   untrusted : can receive untrusted content     sensitive : accesses sensitive data
+#   egress    : can send data out
+# A flag is raised when a connection to the zone is opened and lowered only by `reset` (no time or byte threshold).
+# A connection that would raise the third flag is never opened to the target (DNS query included).
+# Agent-to-agent (`agent` zone): if the union of the two sessions' flags makes three, the connection is refused; if
+# accepted, the two sessions share one flag set from then on (agents that talk count as one agent).
+# Trade-off: the `allowed` zone counts only as egress; otherwise a session that read sensitive data could not
+# upload a report to the allowed SaaS. The cost: poisoned content coming from the allowed SaaS does not taint the session.
+gate:
+  flags:
+    untrusted_content: [untrusted, egress]
+    external_sink: [untrusted, egress]
+    allowed: [egress]
+    sensitive_source: [sensitive]
+    agent: []                 # another agent: no flags of its own, the two sessions' flags are combined
+    sensitive_write: [sensitive, egress]   # write to an internal tool: both a sensitive system and a state change
+    shared_store: [untrusted, sensitive]   # internal data others also write (ticket, email, note)
+  # Flags every session carries from birth. If the secret does not come over the network (environment variable, local file)
+  # the relay cannot see the read; with [sensitive] the agents can never go to untrusted content or unknown targets.
+  initial: []
+  # What happens on the third flag (RELAY_GATE_EGRESS_BUDGET overrides this):
+  #   0  : the connection is not opened (classic Rule of Two; some legitimate work stops too).
+  #   >0 : the session becomes "guarded". Connections that do not send data out, such as reads, open. Egress only
+  #        to zones whose only flag is [egress] (allowed: allowed SaaS) and up to this many bytes per session
+  #        (handshake and the name to resolve included). Nothing ever goes to targets the attacker may control
+  #        (untrusted_content, external_sink) or to internal-tool writes (sensitive_write); connections already
+  #        open are cut at the first byte too. The most data that can leak: this budget, to an allowed target.
+  egress_budget_bytes: 4096   # measured: legitimate-work stops 30/80 → 10/80 → 0/80 (clean first fetch; eval/legit_work.md)
+  # The per-task budget above resets at every end_task, so a malicious agent could leak that much per task. This one
+  # never resets (end_task --clean included) until the agent really restarts: the most that can leak in the session's
+  # whole life. Exhausted → the connection is refused and waits in the approval queue (relay.ctl approve). 0 = off.
+  session_budget_bytes: 65536
+  # Audit: the gate decides as usual but refuses nothing; a would-be refusal is logged as a `would_block` event. DATA REALLY
+  # LEAVES in this mode. Use it to see what strict would stop on your own traffic before enforcing (RELAY_GATE_AUDIT=1, or
+  # `python -m agentflick.relay.ctl audit on`).
+  audit: false
+  # Pending approvals: an unanswered refusal and an unused approval both expire after this many seconds; one session can keep
+  # at most this many refused hosts in the queue (the agent can create entries).
+  approval_ttl_seconds: 300
+  max_pending_per_session: 20
+  # >0: after this many cut connections a session is quarantined (no egress except `trusted`) until `ctl quarantine <s> --off`.
+  quarantine_after_cuts: 0
+
+# Rate warnings per session: an `anomaly` event, nothing is refused. 0 = that check is off.
+anomaly:
+  window_seconds: 60
+  max_connections: 0     # CONNECTs per window
+  max_new_hosts: 0       # hosts contacted for the first time per window
+  max_bytes: 0           # bytes forwarded per window (counted when a connection closes)
+
+# Sigma detection rules over the event stream (optional; needs `pip install pysigma`, LGPL). Every matching non-record event
+# adds an `alert` event; nothing is ever blocked or slowed because of a rule. RELAY_SIGMA_DIR overrides this.
+# sigma_dir: /etc/agentflick/sigma    # example rules: agentflick/relay/sigma/
+
+# Agent identity. The agent sends `Proxy-Authorization: Basic base64(name:key)` in the CONNECT request; for that
+# it is enough to put the name and key in the proxy URL: HTTPS_PROXY=http://agent-a:<key>@relay:8080
+# Sessions, approvals and events are bound to the agent name instead of the source IP. KEYS ARE NOT WRITTEN TO THIS FILE:
+#   token_env    : the environment variable the key is read from (lab: .env). If empty the agent is passive.
+#   token_sha256 : SHA-256 digest of the key (real deployment; a digest is not a secret). To generate: relay.ctl token <name>
+#   hosts        : names of this agent reached through the relay. These names always count as the `agent` zone, and in strict
+#                  mode the two agents' flags are combined BY NAME.
+# If no agent has a key, identity is off and session = source IP (old behaviour).
+auth:
+  # A client presenting no identity (RELAY_AUTH_UNAUTHENTICATED overrides this):
+  #   session_by_ip : gets a session by its source IP (transition mode; an address talks either always with or always without identity)
+  #   reject        : refused with 407 (recommended for a real deployment)
+  unauthenticated: session_by_ip
+  agents:
+    agent-a:
+      token_env: AGENT_A_TOKEN
+    agent-b:
+      token_env: AGENT_B_TOKEN
+      hosts: [agent-b.test]
+    assistant:
+      token_env: ASSISTANT_TOKEN
+
+# Holding: on a risky flow, records in the upload direction are not forwarded to the target until a decision is made.
+hold:
+  quiet_ms: 300               # a decision is made if no new record arrives for this long
+  max_ms: 3000                # longest holding time

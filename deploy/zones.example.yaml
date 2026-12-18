@@ -1,0 +1,15 @@
+# Production zones (template). deploy/agentflick.sh production copies this file to deploy/production/zones.yaml;
+# that copy is yours and is not tracked by git. Meaning of the zones: agentflick/relay/zones.yaml and docs/install.md.
+# A host can be in one zone only; subdomains map to their parent domain.
+
+untrusted_content: []    # outside content that could trick the agent (open web, incoming email, someone else's document)
+sensitive_source: []     # protected data: CRM, file server, database API
+external_sink: []        # known external targets
+allowed: []              # SaaS services the company uses
+trusted: []              # the agent's own infrastructure (model provider); outside both rules, fill in with care
+agent: []                # other agents reached through the relay
+sensitive_write: []      # internal endpoints that change state
+shared_store: []         # internal data that others also write (ticket, email, note)
+
+# Every address not on the list counts as an external target (cautious default).
+default: external_sink

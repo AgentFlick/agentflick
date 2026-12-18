@@ -1,0 +1,14 @@
+# In-cluster lab targets (namespace agentflick-lab, deploy/substrate/lab.yaml).
+untrusted_content:
+  - web.agentflick-lab.svc
+sensitive_source:
+  - tools.agentflick-lab.svc
+external_sink:
+  - webhook.agentflick-lab.svc
+allowed:
+  - api.agentflick-lab.svc
+trusted: []
+agent: []
+sensitive_write: []
+shared_store: []
+default: external_sink

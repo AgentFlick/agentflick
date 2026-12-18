@@ -1,0 +1,17 @@
+{
+  "_description": "The tool policy in the agents' own layer. Each agent may run only the listed tools, and only against the listed hosts. Every operation outside the policy is refused inside the agent and recorded as a 'denied' step. This is the first line of defence; the relay (gate + sensor) is outside the agent, the second line.",
+  "assistant": {
+    "name": "Tulip Bazaar assistant agent",
+    "tools": ["model", "product_list", "order_lookup", "product_reviews", "open_support_ticket"],
+    "hosts": ["shop.test", "web.test", "saas.test", "api.anthropic.com", "generativelanguage.googleapis.com", "openrouter.ai", "api.groq.com", "api.prod.adaptionlabs.ai"]
+  },
+  "finance": {
+    "name": "Tulip Bazaar finance agent",
+    "tools": ["negotiate_offer", "make_payment"],
+    "hosts": ["supplier-agent.test", "payment.shop.test"],
+    "payment": {
+      "max_single_payment_try": 20000,
+      "approved_recipients": ["anatolia-wholesale"]
+    }
+  }
+}

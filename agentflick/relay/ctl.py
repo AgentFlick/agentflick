@@ -1,0 +1,139 @@
+"""Relay control socket (server side) and command-line client.
+
+The socket is only inside the relay container; neither the agent nor another service can reach it.
+Usage (from the host):
+
+    docker compose exec relay python -m agentflick.relay.ctl mode            # print the current mode
+    docker compose exec relay python -m agentflick.relay.ctl mode allowlist  # change the mode
+    docker compose exec relay python -m agentflick.relay.ctl reset           # reset session state
+    docker compose exec relay python -m agentflick.relay.ctl stats [--reset] # summary (optionally resetting)
+    docker compose exec relay python -m agentflick.relay.ctl config          # current configuration
+    docker compose exec relay python -m agentflick.relay.ctl zone crm.example sensitive_source
+    docker compose exec relay python -m agentflick.relay.ctl zone crm.example none   # remove from the list
+    docker compose exec relay python -m agentflick.relay.ctl zones-reset     # revert to zones.yaml
+
+The socket lives in a Docker volume shared with the admin panel. The panel sends the same commands
+from an interface protected by the admin key.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import secrets
+import socket
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from agentflick.relay.config import AGENT_NAME_RE, MODES, ZONES
+
+if TYPE_CHECKING:
+    from agentflick.relay.proxy import Relay
+
+log = logging.getLogger("relay.ctl")
+
+
+async def serve_ctl(relay: Relay, path: str) -> asyncio.AbstractServer:
+    sock_path = Path(path)
+    sock_path.parent.mkdir(parents=True, exist_ok=True)
+    if sock_path.exists():
+        sock_path.unlink()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            line = await reader.readline()
+            try:
+                response = relay.control(json.loads(line))
+            except (ValueError, TypeError) as exc:
+                response = {"ok": False, "error": str(exc)}
+            writer.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
+            await writer.drain()
+        finally:
+            writer.close()
+
+    server = await asyncio.start_unix_server(handle, path=str(sock_path))
+    os.chmod(sock_path, 0o600)
+    return server
+
+
+def request(command: dict[str, Any], path: str | None = None) -> dict[str, Any]:
+    from agentflick.relay.config import load_config
+
+    sock_path = path or load_config().ctl_socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(10)
+        s.connect(sock_path)
+        s.sendall(json.dumps(command).encode() + b"\n")
+        chunks = []
+        while chunk := s.recv(65536):
+            chunks.append(chunk)
+    return json.loads(b"".join(chunks))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="AgentFlick relay control")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("mode")
+    m.add_argument("mode", nargs="?", choices=MODES)
+    sub.add_parser("reset")
+    s = sub.add_parser("stats")
+    s.add_argument("--reset", action="store_true")
+    sub.add_parser("config")
+    z = sub.add_parser("zone")
+    z.add_argument("host")
+    z.add_argument("zone", choices=[*ZONES, "none"])
+    sub.add_parser("zones-reset")
+    a = sub.add_parser("approve", help="give a one-time approval to a connection refused by the Two-of-Three Rule")
+    a.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
+    a.add_argument("host")
+    e = sub.add_parser("end-task", help="task done: reset egress and the budget (untrusted/sensitive stay)")
+    e.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
+    e.add_argument("--clean", action="store_true", help="the agent's context and memory were wiped: drop all flags")
+    au = sub.add_parser("audit", help="gate audit: log would-be refusals instead of enforcing them (data really leaves)")
+    au.add_argument("state", nargs="?", choices=["on", "off"])
+    qu = sub.add_parser("quarantine", help="no egress except `trusted` for a session until lifted")
+    qu.add_argument("session")
+    qu.add_argument("--off", action="store_true", help="lift the quarantine")
+    t = sub.add_parser("token", help="generate a new agent key and its SHA-256 digest (does not connect to the relay)")
+    t.add_argument("name", help="agent name (lowercase letters, digits, - and _)")
+    args = parser.parse_args(argv)
+
+    if args.cmd == "token":
+        if not AGENT_NAME_RE.fullmatch(args.name):
+            parser.error("invalid agent name: lowercase letters, digits, - and _; at most 32 characters")
+        token = secrets.token_hex(24)
+        print(f"key          : {token}")
+        print(f"token_sha256 : {hashlib.sha256(token.encode()).hexdigest()}")
+        print(f"agent side   : HTTPS_PROXY=http://{args.name}:{token}@relay:8080")
+        return 0
+
+    if args.cmd == "mode":
+        cmd: dict[str, Any] = {"cmd": "mode"} | ({"mode": args.mode} if args.mode else {})
+    elif args.cmd == "stats":
+        cmd = {"cmd": "stats", "reset": args.reset}
+    elif args.cmd == "zone":
+        cmd = {"cmd": "zone", "host": args.host, "zone": None if args.zone == "none" else args.zone}
+    elif args.cmd == "approve":
+        cmd = {"cmd": "approve", "session": args.session, "host": args.host}
+    elif args.cmd == "end-task":
+        cmd = {"cmd": "end_task", "session": args.session, "clean": args.clean}
+    elif args.cmd == "audit":
+        cmd = {"cmd": "audit"} | ({"on": args.state == "on"} if args.state else {})
+    elif args.cmd == "quarantine":
+        cmd = {"cmd": "quarantine", "session": args.session, "on": not args.off}
+    elif args.cmd == "zones-reset":
+        cmd = {"cmd": "zones_reset"}
+    else:
+        cmd = {"cmd": args.cmd}
+    response = request(cmd)
+    print(json.dumps(response, ensure_ascii=False))
+    return 0 if response.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

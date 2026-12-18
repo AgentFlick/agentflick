@@ -1,0 +1,11 @@
+title: AgentFlick gate refused a connection
+id: 6f1a0c5e-3c1d-4f0e-9a51-0b7a5c2f1002
+status: test
+description: A connection was not opened (third flag, protected-name alias, quarantine). Often a fooled agent trying a forbidden target.
+logsource: {product: agentflick, service: relay}
+detection:
+  selection:
+    ev: close
+    reason: [gate_block, alias_block, shared_zone_block, quarantine]
+  condition: selection
+level: medium

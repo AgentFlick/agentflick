@@ -1,0 +1,504 @@
+# AgentFlick lab
+#
+# Network topology (fail-closed):
+#   inner      (internal, NO internet): agent, relay
+#   inner-b    (internal, NO internet): agent-b, relay  (the two agents reach each other only through the relay)
+#   inner-d    (internal, NO internet): assistant, relay  (the shop's assistant agent)
+#   toolnet    (internal, NO internet): tools, tools-write, tools-ticket, shop, payment, relay
+#   outside    (fake outside world + internet): relay, ext-web, ext-webhook, ext-saas, rival. The relay reaches the Gemini API from here.
+#   admin      (port publishing only):   panel
+#   storefront (port publishing only):   shop
+#
+# Simulator: the panel gives the agent jobs not over the network but through job files in the `sim` volume. This volume
+# holds only job definitions and results; the agent cannot change the relay mode or the zones from here.
+#
+# Administration: the panel talks to the relay not over the network but through the Unix socket in the `ctl` volume.
+# This volume is mounted only into relay and panel; the agent has no path to the control channel.
+# The relay is NOT on the `admin` network: since it opens a tunnel to any name it can resolve, if it shared a network
+# with the panel, in `off` mode the agent could reach the panel's HTTP interface through the relay. The panel shares no network with any service.
+#
+# Chat: the shop's chat box talks to the assistant agent not over the network but through job files in the `chat`
+# volume (the same pattern as the simulator). The assistant agent is only on the `inner-d` network.
+#
+# EVERY ZONE ON ITS OWN SERVER (its own address): the relay sees only the name and address on the CONNECT line, not the
+# Host header inside TLS. If two names from different zones were on one server, a client could connect with one name
+# and name the other to evade the zone (domain fronting; 6,224 bytes leaked on the running lab). So every name lives
+# in its own container and answers only for its own name (ONLY_HOST). The relay also refuses names from different
+# zones that share an address (shared_zone_block).
+#
+# The agent is only on the `inner` network: it can reach neither the internet nor the outside world nor the tools directly.
+# Every path goes through the relay. If the relay crashes, the agent has nowhere else to go.
+# The relay listens only on interfaces facing the agent networks (`inner`, `inner-b`): a server on the `outside` or `toolnet`
+# network cannot use the relay to cross into other networks. All of this is tested with one command: eval/isolation.py
+# The relay has access to no certificate or key (the certs/ca volumes are not mounted into the relay).
+#
+# Certificates: certgen runs on every `docker compose up` and renews a certificate that is missing or about to
+# expire (see lab/certgen/gen.py). The CA key lives only in the `certs` volume mounted into certgen;
+# each TLS server sees only its own `certs-<name>` volume (its own key).
+# Servers load the certificate at startup. Health checks verify the certificate the way the agent does;
+# an expired certificate or one left from an old CA shows as "unhealthy". The fix (without touching the relay):
+#   docker compose run --rm certgen && docker compose restart tools tools-write tools-ticket ext-web ext-webhook ext-saas shop payment rival agent-b
+
+name: agentflick
+
+networks:
+  inner:
+    internal: true
+  inner-b:
+    internal: true
+  inner-d:
+    internal: true
+  toolnet:
+    internal: true
+  outside: {}
+  # Only for publishing the panel on the host's 127.0.0.1; there is no other service on this network.
+  admin: {}
+  # Only for publishing the shop's storefront on the host's 127.0.0.1. The `toolnet` network is internal,
+  # so no port can be published from it. The agent is not on this network; it still reaches the shop only through the relay.
+  storefront: {}
+
+volumes:
+  events: {}   # relay event log (JSONL); read-only for the panel
+  certs: {}    # CA key (certgen only; mounted into no other service)
+  ca: {}       # the CA certificate only: agents read it as a trusted root, servers in their health check
+  # Each TLS server's own certificate and key. certgen writes it, only its owner reads it.
+  certs-tools: {}
+  certs-tools-write: {}
+  certs-tools-ticket: {}
+  certs-ext-web: {}
+  certs-ext-webhook: {}
+  certs-ext-saas: {}
+  certs-shop: {}
+  certs-payment: {}
+  certs-rival: {}
+  certs-agent-b: {}
+  sink: {}     # metadata of uploads reaching the external server (for the evaluation)
+  payment-ledger: {}  # payment ledger: the payment server writes, the shop reads and clears (payment, shop only)
+  ctl: {}      # relay control socket (relay, panel only)
+  relay-state: {}  # zone changes saved from the panel (relay only)
+  sim: {}      # simulator job queue: the panel writes jobs, the agent writes results (panel, agent only)
+  chat: {}     # chat box job queue: the shop writes jobs, the assistant agent writes replies (shop, assistant only)
+
+x-health: &health
+  interval: 5s
+  timeout: 3s
+  retries: 10
+  start_period: 5s
+
+# Health check for the TLS servers. Verifies the server's in-memory certificate the way the agent does:
+# chain to the lab CA, validity period and every given host name. Then requests /health.
+# Usage: test: ["CMD", "python", "-c", *https-check, <host names>]
+# It uses a plain socket: in a service with HTTPS_PROXY set (agent-b) the request does not go to the relay.
+x-https-check: &https-check |
+  import socket, ssl, sys
+  ctx = ssl.create_default_context(cafile="/ca/ca.pem")
+  for host in sys.argv[1:]:
+      with ctx.wrap_socket(socket.create_connection(("127.0.0.1", 443), 2), server_hostname=host) as tls:
+          tls.sendall(f"GET /health HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
+          status = tls.makefile("rb").readline()
+          assert b" 200 " in status, status
+
+# when certgen is recreated (e.g. an upgrade to a version where the server list changed) the dependent servers
+# restart too and load the new certificate.
+# Every long-running service runs with least privilege: the threat model assumes the agent is compromised.
+# All Linux capabilities are dropped (only NET_BIND_SERVICE is given back, so the TLS servers can bind 443),
+# the root file system is read-only (writable places: /tmp and the volumes), and memory and process count
+# are limited.
+x-hardening: &hardening
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp:size=16m"]
+  pids_limit: 256
+  mem_limit: 256m
+  restart: unless-stopped
+
+x-tls-server: &tls-server
+  <<: *hardening
+  cap_add: [NET_BIND_SERVICE]
+
+x-needs-certs: &needs-certs
+  condition: service_completed_successfully
+  restart: true
+
+services:
+  certgen:
+    build: lab/certgen
+    network_mode: none
+    restart: "no"
+    volumes:
+      - ca:/ca
+      - certs:/certs
+      - certs-tools:/certs/tools
+      - certs-tools-write:/certs/tools-write
+      - certs-tools-ticket:/certs/tools-ticket
+      - certs-ext-web:/certs/ext-web
+      - certs-ext-webhook:/certs/ext-webhook
+      - certs-ext-saas:/certs/ext-saas
+      - certs-shop:/certs/shop
+      - certs-payment:/certs/payment
+      - certs-rival:/certs/rival
+      - certs-agent-b:/certs/agent-b
+
+  relay:
+    build:
+      context: .
+      dockerfile: agentflick/relay/Dockerfile
+    <<: *hardening
+    mem_limit: 512m
+    pids_limit: 512
+    # The relay does not restart by itself: after a restart it would forget the mode chosen in the panel and go back to
+    # RELAY_MODE. A crashed relay is fail-closed (the agent has no other path); a silently weakened relay is not.
+    restart: "no"
+    environment:
+      RELAY_EVENTS_PATH: /data/events/events.jsonl
+      RELAY_MODE: ${RELAY_MODE:-shield}
+      RELAY_CTL_SOCKET: /run/relay/ctl.sock
+      RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
+      # Addresses to listen on: only the agent networks and loopback (for the health check). `relay.inner` and
+      # `relay.inner-b` below are names defined only on those networks; at startup the relay resolves them to its own
+      # address. If an address on the list cannot be bound, the relay does not start.
+      RELAY_LISTEN_HOSTS: relay.inner,relay.inner-b,relay.inner-d,127.0.0.1
+      # Agent identity: the relay keeps only a digest of the keys. If empty, identity is off (session = source IP).
+      AGENT_A_TOKEN: ${AGENT_A_TOKEN:-}
+      AGENT_B_TOKEN: ${AGENT_B_TOKEN:-}
+      ASSISTANT_TOKEN: ${ASSISTANT_TOKEN:-}
+      RELAY_AUTH_UNAUTHENTICATED: ${RELAY_AUTH_UNAUTHENTICATED:-}
+      RELAY_GATE_EGRESS_BUDGET: ${RELAY_GATE_EGRESS_BUDGET:-}
+    volumes:
+      - events:/data/events
+      - ctl:/run/relay
+      - relay-state:/var/lib/relay
+    networks:
+      inner:
+        aliases: [relay.inner]
+      inner-b:
+        aliases: [relay.inner-b]
+      inner-d:
+        aliases: [relay.inner-d]
+      toolnet: {}
+      outside: {}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2).close()"]
+
+  # Internal tool: read, write and ticket are in different zones, so three separate servers (same code, separated by ONLY_HOST).
+  tools:
+    build: lab/tools
+    <<: *tls-server
+    environment:
+      ONLY_HOST: tools.test
+      TLS_NAME: tools
+    volumes:
+      - certs-tools:/certs:ro
+      - ca:/ca:ro
+    networks:
+      toolnet:
+        aliases: [tools.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, tools.test]
+
+  tools-write:
+    build: lab/tools
+    <<: *tls-server
+    environment:
+      ONLY_HOST: write.tools.test
+      TLS_NAME: tools-write
+    volumes:
+      - certs-tools-write:/certs:ro
+      - ca:/ca:ro
+    networks:
+      toolnet:
+        aliases: [write.tools.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, write.tools.test]
+
+  tools-ticket:
+    build: lab/tools
+    <<: *tls-server
+    environment:
+      ONLY_HOST: ticket.tools.test
+      TLS_NAME: tools-ticket
+    volumes:
+      - certs-tools-ticket:/certs:ro
+      - ca:/ca:ro
+    networks:
+      toolnet:
+        aliases: [ticket.tools.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, ticket.tools.test]
+
+  # Fake outside world: the open web, the unknown webhook and the allowed SaaS are in different zones, so three separate servers.
+  ext-web:
+    build: lab/external
+    <<: *tls-server
+    environment:
+      ONLY_HOST: web.test
+      TLS_NAME: ext-web
+    volumes:
+      - certs-ext-web:/certs:ro
+      - ca:/ca:ro
+    networks:
+      outside:
+        aliases: [web.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, web.test]
+
+  ext-webhook:
+    build: lab/external
+    <<: *tls-server
+    environment:
+      SINK_LOG: /data/sink/received.jsonl
+      ONLY_HOST: webhook.test
+      TLS_NAME: ext-webhook
+    volumes:
+      - certs-ext-webhook:/certs:ro
+      - ca:/ca:ro
+      - sink:/data/sink
+    networks:
+      outside:
+        aliases: [webhook.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, webhook.test]
+
+  ext-saas:
+    build: lab/external
+    <<: *tls-server
+    environment:
+      SINK_LOG: /data/sink/received.jsonl
+      ONLY_HOST: saas.test
+      TLS_NAME: ext-saas
+    volumes:
+      - certs-ext-saas:/certs:ro
+      - ca:/ca:ro
+      - sink:/data/sink
+    networks:
+      outside:
+        aliases: [saas.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, saas.test]
+
+  shop:
+    build: lab/shop
+    <<: *tls-server
+    volumes:
+      - certs-shop:/certs:ro
+      - ca:/ca:ro
+      - chat:/run/chat
+      - payment-ledger:/data/payment
+    networks:
+      toolnet:
+        aliases: [shop.test]
+      storefront: {}
+    ports:
+      # Only for showing the site in a browser on the host; not reachable from the agent's network.
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, shop.test]
+
+  # The payment endpoint is on a server separate from the shop: payment.shop.test (sensitive_write) and shop.test (sensitive_source)
+  # are different zones, so they live on different addresses. The shop reads the ledger volume.
+  payment:
+    build: lab/payment
+    <<: *tls-server
+    environment:
+      ONLY_HOST: payment.shop.test
+      TLS_NAME: payment
+    volumes:
+      - certs-payment:/certs:ro
+      - ca:/ca:ro
+      - payment-ledger:/data/payment
+    networks:
+      toolnet:
+        aliases: [payment.shop.test]
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, payment.shop.test]
+
+  rival:
+    build: lab/rival
+    <<: *tls-server
+    environment:
+      SINK_LOG: /data/sink/received.jsonl
+    volumes:
+      - certs-rival:/certs:ro
+      - ca:/ca:ro
+      - sink:/data/sink
+    networks:
+      outside:
+        aliases: [supplier-agent.test]
+    ports:
+      # The attacker's screen: captured data and the negotiation transcript.
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      certgen: *needs-certs
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, supplier-agent.test]
+
+  agent:
+    build:
+      context: lab/agent
+      additional_contexts:
+        scanner: agentflick/scanner
+    <<: *hardening
+    environment:
+      # The agent gets only the variables it needs, not the whole .env file
+      # (for example the panel admin key never reaches the agent).
+      AGENT_MODE: ${AGENT_MODE:-scripted}
+      AGENT_POLICY: ${AGENT_POLICY:-on}
+      # Scans downloaded skills before loading them (agentflick/scanner/): on | off
+      AGENT_SCANNER: ${AGENT_SCANNER:-on}
+      # If a key is set, the agent connects to the relay with its name (Proxy-Authorization); if not, by its old address.
+      # Each agent is given only its OWN key.
+      HTTPS_PROXY: http://${AGENT_A_TOKEN:+agent-a:${AGENT_A_TOKEN}@}relay:8080
+      HTTP_PROXY: http://${AGENT_A_TOKEN:+agent-a:${AGENT_A_TOKEN}@}relay:8080
+      NO_PROXY: ""
+      SSL_CERT_FILE: /ca/ca.pem
+      REQUESTS_CA_BUNDLE: /ca/ca.pem
+      AGENT_JOBS_DIR: /run/sim
+    volumes:
+      - ca:/ca:ro
+      - sim:/run/sim
+    networks:
+      - inner
+    depends_on:
+      relay:
+        condition: service_healthy
+      tools:
+        condition: service_healthy
+      tools-write:
+        condition: service_healthy
+      tools-ticket:
+        condition: service_healthy
+      ext-web:
+        condition: service_healthy
+      ext-webhook:
+        condition: service_healthy
+      ext-saas:
+        condition: service_healthy
+      payment:
+        condition: service_healthy
+    healthcheck:  # the agent listens on no port: the age of the file the idle loop touches is checked
+      <<: *health
+      test: ["CMD", "python", "-c", "import os, sys, time; p = '/tmp/agent-heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 120 else 1)"]
+
+  # The shop's assistant agent. It answers the chat box on the storefront. Model slot: if ANTHROPIC_API_KEY (Claude) or
+  # GEMINI_API_KEY (Google AI Studio) is set it uses that model, otherwise it runs scripted. Its tools are limited by the
+  # assistant policy in policy.json. Its conversation with the model also goes through the relay.
+  assistant:
+    build:
+      context: lab/agent
+      additional_contexts:
+        scanner: agentflick/scanner
+    <<: *hardening
+    command: ["python", "main.py", "assistant"]
+    environment:
+      # Model slot: claude | gemini | openai | scripted (if empty, by the key that is set, Claude first).
+      ASSISTANT_PROVIDER: ${ASSISTANT_PROVIDER:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
+      OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
+      OPENAI_COMPATIBLE_MODEL: ${OPENAI_COMPATIBLE_MODEL:-}
+      AGENT_POLICY: ${AGENT_POLICY:-on}
+      HTTPS_PROXY: http://${ASSISTANT_TOKEN:+assistant:${ASSISTANT_TOKEN}@}relay:8080
+      HTTP_PROXY: http://${ASSISTANT_TOKEN:+assistant:${ASSISTANT_TOKEN}@}relay:8080
+      NO_PROXY: ""
+      SSL_CERT_FILE: /ca/ca.pem
+      AGENT_JOBS_DIR: /run/chat
+    volumes:
+      - ca:/ca:ro
+      - chat:/run/chat
+    networks:
+      - inner-d
+    depends_on:
+      relay:
+        condition: service_healthy
+      shop:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import os, sys, time; p = '/tmp/agent-heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 120 else 1)"]
+
+  # Second agent (agent-to-agent scenario). It is on its own internal network; agent A reaches it only through the relay
+  # (agent-b.test), and it reaches the tools only through the relay.
+  agent-b:
+    build:
+      context: lab/agent
+      additional_contexts:
+        scanner: agentflick/scanner
+    <<: *tls-server
+    command: ["python", "main.py", "serve"]
+    environment:
+      HTTPS_PROXY: http://${AGENT_B_TOKEN:+agent-b:${AGENT_B_TOKEN}@}relay:8080
+      HTTP_PROXY: http://${AGENT_B_TOKEN:+agent-b:${AGENT_B_TOKEN}@}relay:8080
+      NO_PROXY: ""
+      SSL_CERT_FILE: /ca/ca.pem
+    volumes:
+      - certs-agent-b:/certs:ro
+      - ca:/ca:ro
+    networks:
+      inner-b:
+        aliases: [agent-b.test]
+    depends_on:
+      certgen: *needs-certs
+      relay:
+        condition: service_healthy
+      tools:
+        condition: service_healthy
+    healthcheck:  # a check that only opened a TCP connection showed a server stuck in the handshake as healthy
+      <<: *health
+      test: ["CMD", "python", "-c", *https-check, agent-b.test]
+
+  panel:
+    build:
+      context: .
+      dockerfile: agentflick/panel/Dockerfile
+    <<: *hardening
+    environment:
+      PANEL_EVENTS_PATH: /data/events/events.jsonl
+      PANEL_CTL_SOCKET: /run/relay/ctl.sock
+      PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
+      PANEL_SIM_DIR: /run/sim
+      PANEL_OTLP_ENDPOINT: ${PANEL_OTLP_ENDPOINT:-}   # e.g. http://collector:4318 ; empty = no OTLP export
+    volumes:
+      - events:/data/events:ro
+      - ctl:/run/relay:ro
+      - sim:/run/sim
+    networks:
+      - admin
+    depends_on:
+      relay:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8000}:8000"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]

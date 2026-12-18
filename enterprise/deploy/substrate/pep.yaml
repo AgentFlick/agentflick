@@ -1,0 +1,122 @@
+# AgentFlick egress PEP, installed the documented way:
+#   ate-setup deploy ate-system --no-atenet-egress \
+#     --default-egress-gateway-address=agentflick-egress.ate-system.svc:443 \
+#     --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-egress \
+#     --credential-provider='{"enabled":false}' \
+#     --ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client
+# (the last flag lets `kubectl ate proxy` reach actors; run-kind-demo.sh needs it)
+# The extra SPIFFE ID gives this service account ateapi's egress_gateway role (read actors and their egress
+# policies). Workers still only reach `app: atenet-egress` by default: worker-egress.yaml adds this pod
+# in each atespace namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: agentflick-egress, namespace: ate-system}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentflick-egress
+  namespace: ate-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: agentflick-egress}
+  template:
+    metadata:
+      labels: {app: agentflick-egress}
+    spec:
+      serviceAccountName: agentflick-egress
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: pep
+        image: localhost:5001/agentflick-egress:dev
+        imagePullPolicy: Always
+        env:
+        - {name: PEP_PORT, value: "8443"}
+        - {name: SERVING_BUNDLE, value: /run/servicedns.podcert.ate.dev/credential-bundle.pem}
+        - {name: ACTOR_CA_FILE, value: /run/actor-id-ca-certs/ca.crt}
+        - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}
+        - {name: ATEAPI_CA_FILE, value: /run/servicedns.podcert.ate.dev/trust-bundle.pem}
+        - {name: ATEAPI_CLIENT_BUNDLE, value: /run/podidentity.podcert.ate.dev/credential-bundle.pem}
+        # MITM for `https` rules: leaf certs from the egress MITM CA pool (actors trust it through the
+        # egress-mitm.ate.dev ClusterTrustBundle); credentials from the k8s credential provider.
+        - {name: MITM_CA_POOL, value: /run/ca-state/mitm-pool.json}
+        - {name: CREDPROVIDER_ADDRESS, value: "k8s-credential-provider.ate-system.svc:50051"}
+        - {name: CREDPROVIDER_SERVER_NAME, value: k8s-credential-provider.ate-system.svc}
+        - {name: UPSTREAM_CA_FILE, value: /run/upstream-ca/ca.crt}
+        ports:
+        - {name: https, containerPort: 8443}
+        readinessProbe:
+          tcpSocket: {port: https}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: servicedns, mountPath: /run/servicedns.podcert.ate.dev, readOnly: true}
+        - {name: podidentity, mountPath: /run/podidentity.podcert.ate.dev, readOnly: true}
+        - {name: actor-id-ca-certs, mountPath: /run/actor-id-ca-certs, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+        - {name: ca-state, mountPath: /run/ca-state, readOnly: true}
+        - {name: upstream-ca, mountPath: /run/upstream-ca, readOnly: true}
+      volumes:
+      - name: tmp
+        emptyDir: {medium: Memory}   # MITM leaf keys pass through here; keep them off the node disk
+      - name: servicedns
+        projected:
+          sources:
+          - podCertificate: {signerName: servicedns.podcert.ate.dev/identity, keyType: ECDSAP256, credentialBundlePath: credential-bundle.pem}
+          - clusterTrustBundle:
+              signerName: servicedns.podcert.ate.dev/identity
+              labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+              path: trust-bundle.pem
+      - name: podidentity
+        projected:
+          sources:
+          - podCertificate: {signerName: podidentity.podcert.ate.dev/identity, keyType: ECDSAP256, credentialBundlePath: credential-bundle.pem}
+      - name: actor-id-ca-certs
+        secret: {secretName: actor-id-ca-certs}
+      - name: ca-state  # optional: without the pool, https rules are forwarded as passthrough
+        secret:
+          secretName: egress-mitm-ca-pool
+          optional: true
+          items: [{key: pool, path: mitm-pool.json}]
+      - name: upstream-ca  # optional: extra CA for private origins (the lab)
+        configMap: {name: agentflick-upstream-ca, optional: true}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: agentflick-egress, namespace: ate-system}
+spec:
+  selector: {app: agentflick-egress}
+  ports:
+  - {name: https, port: 443, targetPort: https, protocol: TCP}
+---
+# ate-system denies ingress by default: let workers (any namespace) reach the PEP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agentflick-egress, namespace: ate-system}
+spec:
+  podSelector: {matchLabels: {app: agentflick-egress}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector: {}
+      podSelector:
+        matchExpressions: [{key: ate.dev/worker-pool, operator: Exists}]
+    ports: [{protocol: TCP, port: https}]
+---
+# ate-api-server only admits its own components: add the PEP (additive to the stock policy).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ate-api-server-from-agentflick-egress, namespace: ate-system}
+spec:
+  podSelector: {matchLabels: {app: ate-api-server}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: agentflick-egress}}
+    ports: [{protocol: TCP, port: 443}]
