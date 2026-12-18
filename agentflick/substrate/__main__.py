@@ -1,4 +1,4 @@
-"""Run the AgentFlick egress PEP: python -m enterprise.substrate (settings from env, see deploy/substrate/)."""
+"""Run the AgentFlick egress PEP: python -m agentflick.substrate (settings from env, see deploy/substrate/)."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from agentflick.relay.ctl import serve_ctl
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.relay.proxy import Relay
 
-from enterprise.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
-from enterprise.substrate.mitm import Mitm, MitmCA
-from enterprise.substrate.pep import SubstratePEP, pep_resolver, reload_on_change, server_context
+from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
+from agentflick.substrate.mitm import Mitm, MitmCA
+from agentflick.substrate.pep import SubstratePEP, pep_resolver, reload_on_change, server_context
 
 
 async def main() -> None:

@@ -33,8 +33,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from enterprise.substrate.pep import LIVE_STATES, never_dialled
-from enterprise.substrate.policy import decide_request, normalize_hostname
+from agentflick.substrate.pep import LIVE_STATES, never_dialled
+from agentflick.substrate.policy import decide_request, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.mitm")
 

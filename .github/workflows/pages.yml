@@ -11,6 +11,8 @@ permissions:
 concurrency: { group: pages, cancel-in-progress: true }
 jobs:
   deploy:
+    # Runs only after Pages is enabled: set the repository variable PAGES=true (Settings > Secrets and variables > Actions)
+    if: vars.PAGES == 'true'
     runs-on: ubuntu-latest
     environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
     steps:

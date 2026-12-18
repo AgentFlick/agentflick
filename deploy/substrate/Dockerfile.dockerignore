@@ -1,6 +1,5 @@
 # BuildKit reads <Dockerfile>.dockerignore: send only what the PEP image needs
 *
 !agentflick
-!enterprise
 **/tests
 **/__pycache__

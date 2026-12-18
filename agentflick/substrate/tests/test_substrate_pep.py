@@ -10,14 +10,14 @@ import ssl
 import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
-from enterprise.substrate.identity import IdentityError, decode_worker_for_actor
-from enterprise.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, reload_on_change, server_context
-from enterprise.substrate.policy import allows_tls, host_matches
+from agentflick.substrate.identity import IdentityError, decode_worker_for_actor
+from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, reload_on_change, server_context
+from agentflick.substrate.policy import allows_tls, host_matches
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, Upstream, rec
-from enterprise.tests.simulator import CA, Pki, atunnel, client_hello, worker_for_actor
+from agentflick.substrate.tests.simulator import CA, Pki, atunnel, client_hello, worker_for_actor
 
 NS, NAME, UID = "team-a", "buyer", "3f2a-uid"
 POLICY = [{"http": {"hostnames": ["*"], "ports": {"all": {}}}},  # must not authorize TLS
@@ -210,7 +210,7 @@ def test_policy_matching():
 
 
 def test_normalize_hostname():
-    from enterprise.substrate.policy import normalize_hostname
+    from agentflick.substrate.policy import normalize_hostname
     assert normalize_hostname("API.Example.com.") == "api.example.com"
     for bad in ("", "a..b", "-a.b", "a_b.c", "1.2.3.4", "x.123", "a.b.."):
         assert normalize_hostname(bad) is None, bad
@@ -230,7 +230,7 @@ def test_extension_decoder_rejects_garbage():
                                      {"san": "spiffe://cluster.local/ns/a/sa/b"}])
 def test_identity_checks_without_tls_layer(tmp_path, variant):
     """Same checks in our own code, in case the TLS stack is configured more leniently."""
-    from enterprise.substrate.identity import actor_identity
+    from agentflick.substrate.identity import actor_identity
     pem, _ = Pki(tmp_path).atunnel_cert(NS, NAME, UID, **variant)
     with pytest.raises(IdentityError):
         actor_identity(_der_from_pem(pem))
@@ -243,13 +243,13 @@ def _der_from_pem(pem: str) -> bytes:
 
 
 def test_identity_ok(tmp_path):
-    from enterprise.substrate.identity import actor_identity
+    from agentflick.substrate.identity import actor_identity
     who = actor_identity(_der_from_pem(Pki(tmp_path).atunnel_cert(NS, NAME, UID)[0]))
     assert (who.atespace, who.name, who.uid, who.agent) == (NS, NAME, UID, f"{NS}/{NAME}")
 
 
 def test_slow_drip_client_hello_hits_one_deadline(tmp_path, monkeypatch):
-    import enterprise.substrate.pep as pep_mod
+    import agentflick.substrate.pep as pep_mod
     monkeypatch.setattr(pep_mod, "HELLO_TIMEOUT", 0.3)
 
     async def go():
@@ -293,7 +293,7 @@ def test_serving_cert_reloaded_without_restart(tmp_path):
     from cryptography.hazmat.primitives import serialization
     from cryptography.x509.oid import ExtendedKeyUsageOID as EKU
 
-    from enterprise.tests.simulator import PEP_HOST
+    from agentflick.substrate.tests.simulator import PEP_HOST
 
     env = Env(tmp_path)
 
@@ -325,7 +325,7 @@ def test_serving_cert_reloaded_without_restart(tmp_path):
 
 
 def test_pep_resolver_never_returns_loopback_or_link_local():
-    from enterprise.substrate.pep import pep_resolver
+    from agentflick.substrate.pep import pep_resolver
 
     async def fake(host, port):
         return {"ok.test": ["203.0.113.5"], "meta.test": ["169.254.169.254"], "lo.test": ["203.0.113.5", "::1"],
@@ -403,7 +403,7 @@ def test_stale_status_does_not_reset_again(tmp_path):
 def test_activation_fails_closed_on_zero_values():
     from types import SimpleNamespace as NS_
 
-    from enterprise.substrate.ateapi_client import activation
+    from agentflick.substrate.ateapi_client import activation
 
     def st(uid, snapshots=(), volumes=(), generation=0):
         return NS_(worker_assignment=NS_(actor_activation_uid=uid), snapshots=snapshots, external_volumes=volumes,
@@ -419,7 +419,7 @@ def test_template_snapshot_is_fresh_own_snapshot_is_not():
     from types import SimpleNamespace as NS_
 
     from ateapi.v1 import ateapi_pb2 as pb
-    from enterprise.substrate.ateapi_client import activation
+    from agentflick.substrate.ateapi_client import activation
 
     def snap(owner, generation):
         return NS_(owner=owner, generation=generation)

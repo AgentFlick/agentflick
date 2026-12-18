@@ -22,8 +22,8 @@ from agentflick.relay.proxy import Relay
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
-from enterprise.substrate.identity import ActorIdentity, IdentityError, actor_identity
-from enterprise.substrate.policy import decide_tls, normalize_hostname
+from agentflick.substrate.identity import ActorIdentity, IdentityError, actor_identity
+from agentflick.substrate.policy import decide_tls, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate")
 
@@ -130,7 +130,7 @@ class SubstratePEP:
             raise ValueError("SubstratePEP needs relay mode shield|strict with address_check enabled")
         self.relay = relay
         self.directory = directory
-        self.mitm = mitm  # enterprise.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
+        self.mitm = mitm  # agentflick.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
         self._ids = itertools.count(1)
         self._instances: dict[str, dict[str, None]] = {}  # agent -> activations seen, oldest first; the last is current
 
