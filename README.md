@@ -11,7 +11,7 @@ Two ways to run it:
 - **Agent Substrate:** AgentFlick is the egress gateway for every agent in a Kubernetes runtime
   ([details](#agent-substrate)).
 - **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or the Python library; see
-  [docs/install.md](docs/install.md). It has not been tested on routers.
+  [docs/install.md](docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
 
 ## How it works
 
