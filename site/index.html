@@ -139,6 +139,8 @@
     <nav aria-label="Main">
       <a class="brand" href="#top"><img src="img/mark.svg" alt=""><b>Agent<span>Flick</span></b></a>
       <a href="#substrate">Agent Substrate</a>
+      <a href="#substrate">Agent Substrate</a>
+      <a href="#local">Run locally</a>
       <a href="#how">How it works</a>
       <a href="#adopt">Adopt</a>
       <a href="#results">Results</a>
@@ -150,12 +152,12 @@
 <main id="top">
   <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="wrap hero">
-    <a class="pill" href="#substrate">New: runs as Agent Substrate's egress gateway →</a>
+    <a class="pill" href="#substrate">Built for Agent Substrate: the egress gateway for every agent →</a>
     <h1><span class="l">Catch the leak</span> <span class="l">by its shape.</span></h1>
     <p class="sub">AgentFlick is a relay between your AI agent and the internet. The relay never decrypts anything. It reads the size and timing of each TLS record, sees a sensitive read followed by a matching upload, and cuts the connection to limit what leaves.</p>
     <div class="row">
       <a class="btn" href="#substrate">See it on Agent Substrate</a>
-      <a class="btn ghost" href="#lab">Run the Docker lab</a>
+      <a class="btn ghost" href="#local">Run it on one machine</a>
     </div>
 
     <div class="wire" aria-label="Live simulation of the relay">
@@ -206,8 +208,19 @@
           </tbody>
         </table>
         </div>
-        <p class="note" style="color:#9cc3b1">The Substrate gateway is part of the commercial <code>enterprise/</code> layer under its own proprietary license; the detection core is Apache-2.0. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
+        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
       </div>
+    </div>
+  </section>
+
+  <section id="local">
+    <div class="wrap">
+      <h2>Or start small: one machine, Docker only.</h2>
+      <p class="lead">The local version needs no cluster. The same relay, gate and sensor run in Docker Compose on your laptop or one server: the agent's container has no route out except through the relay, and a live panel shows every decision. Use it to try the idea, to test your own agent, or to protect a single host.</p>
+<pre>pip install agentflick                 # the decision engine as a library
+deploy/agentflick.sh                  # macOS / Linux: lab with panel on 127.0.0.1:8000
+python -m agentflick.relay.main       # just the relay, in front of your own agent</pre>
+      <p class="note">Same code as the Substrate gateway, one host instead of a cluster. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">docs/install.md</a>.</p>
     </div>
   </section>
 
@@ -292,7 +305,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
 </main>
 
 <footer>
-  <div class="wrap">AgentFlick · open core: relay and detection Apache-2.0, Substrate gateway in <code>enterprise/</code> (proprietary)</div>
+  <div class="wrap">AgentFlick · open source, Apache-2.0 · <a href="https://github.com/AgentFlick/agentflick" style="color:inherit">GitHub</a></div>
 </footer>
 
 <script>

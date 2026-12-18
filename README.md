@@ -4,8 +4,14 @@ AgentFlick is a network shield that limits data exfiltration by AI agents **with
 traffic**. It sits on the agent's only way out to the network and decides from metadata alone (the target host
 name, the 5-byte TLS record headers, byte counts and timing) whether a connection may open and whether it must be cut.
 
-Website: <https://agentflick.dev> · Status: early (0.0.2). It targets personal computers and single hosts running
-Docker first; it has not been tested on routers.
+Website: <https://agentflick.dev> · Status: early (0.0.2).
+
+Two ways to run it:
+
+- **Agent Substrate:** AgentFlick is the egress gateway for every agent in a Kubernetes runtime
+  ([details](#agent-substrate)).
+- **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or the Python library; see
+  [docs/install.md](docs/install.md). It has not been tested on routers.
 
 ## How it works
 
@@ -119,25 +125,25 @@ Details: [docs/invisible-channels.md](docs/invisible-channels.md) and [docs/arch
 
 ## Agent Substrate
 
-`enterprise/substrate/` (under a separate proprietary license, see below) runs AgentFlick as the egress gateway (the
+`agentflick/substrate/` runs AgentFlick as the egress gateway (the
 policy enforcement point) of Agent Substrate, a Kubernetes runtime for agents in which each actor's outbound traffic
 is tunnelled by `atunnel` to one egress gateway over mTLS. What hooks in where, according to the code:
 
 1. Substrate is set up with its own egress gateway disabled and the AgentFlick service as the default egress gateway
    address (`ate-setup --no-atenet-egress --default-egress-gateway-address=...`; manifests in
-   `enterprise/deploy/substrate/`).
-2. `SubstratePEP` (`enterprise/substrate/pep.py`) accepts the mTLS connection from `atunnel`, derives the actor's
+   `deploy/substrate/`).
+2. `SubstratePEP` (`agentflick/substrate/pep.py`) accepts the mTLS connection from `atunnel`, derives the actor's
    identity from its client certificate, checks with Substrate's API server (`ate-api`) that the actor exists and is
    running, and fetches its `EgressPolicy`.
 3. It reads the SNI from the TLS ClientHello and enforces the actor's EgressPolicy on that name.
 4. The connection is then handed to the core relay's `Relay.admit` hook, so the same gate and sensor decide as in the
    Docker setup. A new activation of the actor resets its session.
-5. For `https` EgressPolicy rules, and only when a MITM CA pool is configured, `enterprise/substrate/mitm.py`
+5. For `https` EgressPolicy rules, and only when a MITM CA pool is configured, `agentflick/substrate/mitm.py`
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`enterprise/tests`). A kind-cluster demo
-script (`enterprise/deploy/substrate/run-kind-demo.sh`) is included but was not run as part of this release. Known
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`). A kind-cluster demo
+script (`deploy/substrate/run-kind-demo.sh`) is included but was not run as part of this release. Known
 limits: one replica only (session state is in memory), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
@@ -156,10 +162,10 @@ agentflick/relay/      relay: proxy, TLS record parser, SNI reader, gate wiring,
 agentflick/inference/  action inference, gate and risk score (pure Python)
 agentflick/panel/      web panel: monitoring, scanner, admin, simulator
 agentflick/scanner/    skill and Markdown scanner, MCP tool pinning
+agentflick/substrate/  Agent Substrate egress gateway (PEP), optional: pip install "agentflick[substrate]"
 lab/                   simulated world: agents, tools, shop, payment, hostile agent, certificates
 eval/                  measurement scripts and results
 deploy/                installer (lab and production profiles), compose files, firewall check
-enterprise/            Agent Substrate egress gateway (proprietary)
 docs/                  architecture, event schema, install, blind spots, privacy note
 site/                  website
 ```
@@ -169,5 +175,4 @@ More: [DEVELOPMENT.md](DEVELOPMENT.md) · [docs/architecture.md](docs/architectu
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE). Exception: everything under `enterprise/` is proprietary and not covered by the
-Apache-2.0 license, see [enterprise/LICENSE](enterprise/LICENSE).
+Apache-2.0, see [LICENSE](LICENSE). It covers the whole repository.

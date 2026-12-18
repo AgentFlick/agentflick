@@ -1,0 +1,12 @@
+# agentflick/substrate
+
+Runs AgentFlick as the egress gateway (policy enforcement point) of Agent Substrate. Apache-2.0, like the rest of the repository.
+
+- `pep.py`, `identity.py`, `policy.py`, `ateapi_client.py`: atunnel mTLS identity, ate-api, EgressPolicy; traffic goes through the core's `Relay.admit` hook.
+- `mitm.py`: TLS termination and credential injection for `https` rules.
+- `gen/`: generated Substrate API stubs (`deploy/substrate/hack/gen-ateapi.sh`).
+- `tests/`: unit tests with an atunnel simulator (`python -m pytest agentflick/substrate/tests`).
+- `deploy/substrate/` (repository root): image, manifests, kind demo (`SUBSTRATE=<substrate checkout> deploy/substrate/run-kind-demo.sh`).
+
+Image: `docker build -f deploy/substrate/Dockerfile -t agentflick-egress .` (from the repository root).
+Install the extra dependencies with `pip install "agentflick[substrate]"`.

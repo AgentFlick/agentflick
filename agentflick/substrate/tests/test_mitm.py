@@ -14,16 +14,16 @@ import urllib.parse
 import pytest
 from cryptography.hazmat.primitives import serialization
 
-from enterprise.substrate.mitm import Mitm, MitmCA, redact
-from enterprise.substrate.pep import never_dialled
-from enterprise.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
-from enterprise.substrate.policy import decide_tls
+from agentflick.substrate.mitm import Mitm, MitmCA, redact
+from agentflick.substrate.pep import never_dialled
+from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
+from agentflick.substrate.policy import decide_tls
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, rec
-from enterprise.tests.simulator import CA, Pki, _pem, atunnel, client_hello
-from enterprise.tests.test_substrate_pep import NAME, NS, UID
+from agentflick.substrate.tests.simulator import CA, Pki, _pem, atunnel, client_hello
+from agentflick.substrate.tests.test_substrate_pep import NAME, NS, UID
 
 SECRET = b"s3cret-token"
 RULES = [
@@ -50,7 +50,7 @@ class Origin:
         self.ca = CA("origin-ca")
         cert, key = self.ca.issue("origin", server_name="webhook.test", eku=__import__(
             "cryptography.x509.oid", fromlist=["x"]).ExtendedKeyUsageOID.SERVER_AUTH)
-        from enterprise.tests.simulator import _pem
+        from agentflick.substrate.tests.simulator import _pem
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.ctx.load_cert_chain(_pem(pki.root / "origin.pem", cert), _pem(pki.root / "origin.key", key))
         self.ca_file = _pem(pki.root / "origin-ca.pem", self.ca.cert)
@@ -313,7 +313,7 @@ def test_credential_not_injected_for_a_recreated_actor(tmp_path):
 
 
 def test_leaf_cache_is_bounded_and_long_names_mint(tmp_path, monkeypatch):
-    import enterprise.substrate.mitm as mitm
+    import agentflick.substrate.mitm as mitm
 
     pki = Pki(tmp_path)
     ca = MitmCA(pool_json(pki, CA("mitm-ca")), str(tmp_path / "w"))

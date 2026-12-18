@@ -19,7 +19,7 @@ from google.protobuf.json_format import MessageToDict
 sys.path.insert(0, str(Path(__file__).with_name("gen")))  # generated stubs import `ateapi.v1`
 from ateapi.v1 import ateapi_pb2, ateapi_pb2_grpc  # noqa: E402
 
-from enterprise.substrate.pep import ActorStatus  # noqa: E402
+from agentflick.substrate.pep import ActorStatus  # noqa: E402
 
 RPC_TIMEOUT = 5.0
 POLICY_TTL = 10.0  # like atenet-egress --egress-policy-cache-ttl

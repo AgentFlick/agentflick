@@ -3,8 +3,7 @@
 This document is for a developer joining the project. It gathers in one place what the project does, how to
 run it, where the code lives, which stages are finished and what comes next. Status date: 28 November 2026.
 
-Repository: <https://github.com/AgentFlick/agentflick> (branch: `main`). License: Apache-2.0 for the core (root `LICENSE`);
-`enterprise/` has its own proprietary license (`enterprise/LICENSE`).
+Repository: <https://github.com/AgentFlick/agentflick> (branch: `main`). License: Apache-2.0 (root `LICENSE`).
 
 ## 1. The project in one sentence
 

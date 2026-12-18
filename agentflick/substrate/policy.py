@@ -4,7 +4,7 @@ Mirrors match_tls_sni (cmd/dataplane/envoy/dynamic-modules/egress-policy) over t
 internal/egresspolicy: a TLS connection is allowed when an https or tls_passthrough rule has a hostname
 pattern matching the SNI and a port matching the dialed port. http rules never authorize TLS.
 Rules are the EgressPolicy proto as a dict (field names as in the proto: http, https, tls_passthrough).
-Precedence picks MITM (https) or passthrough; an https connection is terminated by enterprise.substrate.mitm.
+Precedence picks MITM (https) or passthrough; an https connection is terminated by agentflick.substrate.mitm.
 """
 
 from __future__ import annotations

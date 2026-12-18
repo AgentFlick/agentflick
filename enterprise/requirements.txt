@@ -1,4 +1,0 @@
-# enterprise/ (Agent Substrate PEP); the core's own deps are in agentflick/relay/ and agentflick/panel/
-cryptography==51.0.1
-grpcio==1.86.0
-protobuf==7.37.0

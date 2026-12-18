@@ -26,7 +26,7 @@ never clearing stops the work.
 ### B. A real clean signal: reset flags on instance/restart change
 
 - Add the **actor instance/UID** to the session key (today `atespace/name`,
-  `enterprise/substrate/identity.py`): if the agent process really restarted, the memory is wiped →
+  `agentflick/substrate/identity.py`): if the agent process really restarted, the memory is wiped →
   reset flags, budget and approvals (behaviour of `end_task(clean=True)`, `agentflick/relay/proxy.py:221`).
 - On Kubernetes/Substrate the signal is free: the instance returned by `ate-api-server GetActor`
   changes; `pep.py` already reads `ActorStatus.uid` — add the instance too.
@@ -70,6 +70,6 @@ never clearing stops the work.
 
 - `agentflick/relay/proxy.py` — `end_task` (221), `approve` (210), `pending` approvals
 - `agentflick/inference/engine.py`, `agentflick/inference/params.py` — flags, budgets
-- `enterprise/substrate/pep.py`, `ateapi_client.py`, `identity.py` — actor identity and instance
+- `agentflick/substrate/pep.py`, `ateapi_client.py`, `identity.py` — actor identity and instance
 - `agentflick/inference/tests/test_end_task.py` — the current behaviour contract
 - README "Results" footnote: "A day without a reset still costs. Flags never clear..."
