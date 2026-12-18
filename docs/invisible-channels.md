@@ -1,0 +1,91 @@
+# The relay's blind spots and how to close them
+
+The relay does not decrypt TLS: it sees the target's name (the CONNECT target, SNI in PEP mode), byte counts and
+timing. For each row below: why it is invisible, what covers it today, what should be done. The "Status" column is
+honest: anything not done is a "proposal".
+
+| Blind spot | Today | Status |
+|---|---|---|
+| Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read); the sensor cannot see it | Partial |
+| DNS / UDP | `internal: true` network: no packet goes out; the embedded DNS does not resolve external names | Closed, tested |
+| ECH / domain fronting | In the lab every zone has its own server; in production, hosts that share a CDN cannot be told apart | Proposal |
+| Agents in the same process | The relay identifies per connection; two agents in one process share one identity | Proposal |
+| Inside the provider's cloud | The model's server-side tools (web search, code execution) do not pass through the relay | Proposal |
+| Real-model measurement | `eval/real_model.py` is ready; the measurement needs a model key | Tool ready |
+
+## Small secrets
+
+An API key is a few dozen bytes; the size sensor cannot tell it apart from an ordinary request. But in strict mode
+the gate does not look at size: a session that read a sensitive source can never upload to an untrusted or external
+target (the `Whisper` attacker, `eval/red_team.py`). What remains open: a small secret going to an **allowed** target
+(for example an allowed SaaS).
+
+Proposals, in order of how easy they are to measure:
+1. **Canary secrets:** put fake keys in sensitive sources and watch for them on external servers (or in the
+   provider's leak notifications). This detects rather than prevents; the cost is low.
+2. **Never give the secret to the agent:** the key stays with the relay, not the agent, and the relay adds it to
+   the request only for the allowed host (credential injection). The agent cannot leak a secret it cannot see. For
+   this the relay must terminate TLS for that host; this is a deliberate exception to the "no TLS decryption"
+   design.
+
+## DNS and UDP
+
+The production setup puts the agent on the `agentflick-agents` network, which is `internal: true`; Docker routes no
+packet out of this network. The only possible path was Docker's embedded DNS (if 127.0.0.11 resolves external names
+through the host, a DNS tunnel opens). Tested on Docker 29.6: on an internal network external names do not resolve,
+and direct UDP and HTTPS that bypasses the relay are closed; the same check reports "open" on a non-internal network.
+Test again on every install:
+
+```bash
+deploy/test-firewall.sh
+```
+
+On Kubernetes, `kube-dns` resolves external names: you need a NetworkPolicy that allows the agent pod egress only to
+the relay and to a resolver limited to in-cluster names. No extra iptables rule is needed.
+
+## ECH and domain fronting
+
+Domain fronting: the client connects to an allowed name on a CDN and asks for another host inside TLS. ECH makes this
+standard: SNI shows the CDN's public name and the real target is encrypted. In both cases the relay sees only the
+outer name. In the lab every zone has its own server (`lab/tests/test_compose.py::test_every_zone_has_its_own_server`);
+in production, shared CDNs break this assumption.
+
+Proposals:
+1. **Reject ECH:** cut the connection if the ClientHello carries the `encrypted_client_hello` extension (0xfe0d). The
+   relay already parses the ClientHello (`agentflick/relay/tls.py`, SNI reading in PEP mode); this is a check of a
+   few lines. When ECH is rejected, clients fall back to plain SNI.
+2. **Do not treat hosts on a shared CDN as allowed**, or terminate TLS for those hosts and check the inner Host
+   header. The first is configuration; the second is the same exception as above.
+
+## Agents in the same process
+
+The relay identifies per connection (Proxy-Authorization, or the client certificate in PEP mode). Two agents running
+in one process go out with the same identity and can share data through memory: the relay sees them as one session.
+This is actually on the safe side (the flags merge, the gate closes earlier), but which agent did what cannot be
+told apart.
+
+Proposal: each agent in its own container or pod, with its own identity (like `agent`, `agent-b` and `assistant` in
+the lab). If one process is unavoidable, the agent framework should use a separate HTTP client and a separate proxy
+identity for each agent.
+
+## Inside the provider's cloud (Anthropic, Google)
+
+The model's server-side tools (web search, web fetch, code execution, MCP connectors) go out from the provider's
+network; the relay sees only the agent's request to the model (zone: `trusted`). If a model that follows an injection
+carries data out with a server-side tool, the relay cannot see it.
+
+Proposals:
+1. **Turn off server-side tools:** the tools the agent gives the model should only be tools that run locally and
+   pass through the relay (the lab's assistant agent works this way). This is a configuration rule you can apply
+   today.
+2. **Measure the model request too:** the context sent to the model provider is also an upload. In a tainted
+   session the size of the request to the model goes into the sensor; the `trusted` zone deliberately leaves this
+   out. In strict environments, treating the model host as `allowed` instead of `trusted` brings this channel under
+   the gate too (the price: a model call in a tainted session may be cut).
+
+## Real-model measurement
+
+`eval/real_model.py` runs the assistant agent with a real model (Claude, Gemini or an OpenAI-compatible endpoint:
+OpenRouter's free models, Groq). It counts separately whether the model followed the instruction in the poisoned
+review and, if it did, whether the data reached the attacker's server; the result is read from the attacker's own
+log. Usage: [eval/README.md](../eval/README.md).

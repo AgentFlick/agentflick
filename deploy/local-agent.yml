@@ -1,0 +1,24 @@
+# Add-on for connecting an agent running on your own computer (Python script, Claude Code, Cursor...) to the relay.
+#
+#   docker compose -f docker-compose.yml -f deploy/local-agent.yml up -d --build
+#   HTTPS_PROXY=http://127.0.0.1:8080 HTTP_PROXY=http://127.0.0.1:8080 python my_agent.py
+#
+# The relay also listens on the `local` network, and its port on that network is published only on the machine's 127.0.0.1.
+# There is no service other than the relay on this network.
+#
+# CAUTION: this path is for trials, not isolation. A program on the computer can ignore HTTPS_PROXY and go
+# straight to the internet. For full isolation, run the agent in a container on the lab's `agentflick_inner` network
+# (it has no path to the internet).
+
+networks:
+  local: {}
+
+services:
+  relay:
+    environment:
+      RELAY_LISTEN_HOSTS: relay.inner,relay.inner-b,relay.inner-d,relay.local,127.0.0.1
+    networks:
+      local:
+        aliases: [relay.local]
+    ports:
+      - "127.0.0.1:${RELAY_PORT:-8080}:8080"

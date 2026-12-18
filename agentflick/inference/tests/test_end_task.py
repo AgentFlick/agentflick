@@ -1,0 +1,76 @@
+"""End of task (end_task): egress and the budget reset per task; untrusted and sensitive are sticky (except with clean)."""
+
+from __future__ import annotations
+
+import dataclasses
+
+from agentflick.inference.tests.test_gate import GATE, S
+from agentflick.inference.tests.test_gate_budget import engine, guarded
+
+from agentflick.inference.engine import Engine
+from agentflick.inference.tests.test_engine import FLOW, RISK
+
+
+def test_clean_task_end_frees_the_next_task():
+    e = Engine(FLOW, RISK, GATE)
+    assert e.admit(S, "sensitive_source") and e.admit(S, "allowed")      # M2: report -> SaaS
+    assert not e.admit(S, "untrusted_content")                          # all-day session: M1 no longer opens
+    e.end_task(S, clean=True)
+    assert e.admit(S, "untrusted_content")
+
+
+def test_task_end_keeps_sensitive_without_clean():
+    """A secret that was read may remain in the agent's memory: a poisoned page is the third flag in the next task too."""
+    e = Engine(FLOW, RISK, GATE)
+    e.admit(S, "sensitive_source") and e.admit(S, "allowed")
+    e.end_task(S)
+    assert e.session(S).flags == {"sensitive"}
+    assert e.admit(S, "allowed")                                        # egress was reset
+    assert not e.admit(S, "untrusted_content")
+
+
+def test_tainted_task_end_keeps_untrusted():
+    """An injection may remain in the agent's memory: the next task starts with `untrusted`."""
+    e = Engine(FLOW, RISK, GATE)
+    e.admit(S, "untrusted_content")
+    e.end_task(S)
+    assert e.session(S).flags == {"untrusted"}
+    assert e.admit(S, "sensitive_source")
+    assert not e.admit(S, "allowed")                                    # exfiltration across tasks is still stopped
+
+
+def test_clean_flag_drops_taint_when_orchestrator_wipes_context():
+    e = Engine(FLOW, RISK, GATE)
+    e.admit(S, "untrusted_content")
+    e.end_task(S, clean=True)
+    assert not e.session(S).flags
+
+
+def test_end_task_restores_budget():
+    e = guarded()
+    e.admit(S, "allowed", cost=500)
+    e.end_task(S, clean=True)
+    assert e.session(S).guard_out == 0
+
+
+def test_end_task_unlinks_peers():
+    e = Engine(FLOW, RISK, GATE)
+    e.admit(S, "sensitive_source")
+    e.admit("peer", "allowed")
+    assert e.admit_peer(S, "peer")
+    e.end_task(S, clean=True)
+    assert e.session("peer").flags == {"sensitive", "egress"}           # the other side's set stays in place
+    e.admit(S, "untrusted_content")
+    assert "untrusted" not in e.session("peer").flags                   # no longer shared
+
+
+def test_initial_flags_survive_end_task():
+    e = Engine(FLOW, RISK, dataclasses.replace(GATE, initial=frozenset({"sensitive"})))
+    e.end_task(S, clean=True)
+    assert e.session(S).flags == {"sensitive"}
+
+
+def test_unknown_session_end_is_harmless():
+    e = engine()
+    e.end_task("nobody")
+    assert "nobody" not in e.sessions

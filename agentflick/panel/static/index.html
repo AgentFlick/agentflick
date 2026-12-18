@@ -1,0 +1,1877 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentFlick</title>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<style>
+  /* Design language: Apple's interface guidelines. System font, translucent bar, soft surfaces,
+     meaningful motion. Colours are semantic tokens; light and dark themes are defined together. */
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f7; --surface: #ffffff; --surface-2: #f5f5f7; --bar: rgba(255,255,255,.72);
+    --fill: rgba(118,118,128,.12); --fill-2: rgba(118,118,128,.2); --sep: rgba(60,60,67,.14);
+    --text: #1d1d1f; --muted: #6e6e73; --faint: #8e8e93;
+    --blue: #0071e3; --green: #248a3d; --orange: #b25000; --red: #d70015;
+    --green-fill: #34c759; --orange-fill: #ff9f0a; --red-fill: #ff3b30;
+    --fetch: #8944ab; --read: #007d96; --upload: #c25400; --hs: #c7c7cc;
+    --tint-red: #fff1f0; --tint-green: #eefaf1; --tint-orange: #fff6e8; --tint-blue: #eef5ff;
+    --shadow: 0 0 0 .5px rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.04), 0 10px 30px rgba(0,0,0,.06);
+    --shadow-up: 0 0 0 .5px rgba(0,0,0,.08), 0 2px 6px rgba(0,0,0,.06), 0 18px 44px rgba(0,0,0,.12);
+    --r: 18px; --r-sm: 12px;
+    --ease: cubic-bezier(.32,.72,0,1);
+    --spring: cubic-bezier(.34,1.4,.64,1);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "IBM Plex Sans", "Segoe UI", Roboto, sans-serif;
+    --mono: "SF Mono", ui-monospace, "IBM Plex Mono", Menlo, Consolas, monospace;
+    /* old names: for inline uses in the admin script */
+    --accent: var(--blue); --watch: var(--green); --warn: var(--orange); --cut: var(--red);
+    --panel: var(--surface); --panel-2: var(--surface-2); --line: var(--sep); --ink: var(--text);
+  }
+  @supports (transition-timing-function: linear(0, 1)) {
+    :root { --spring: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017 18.4%, 1.077 20.4%, 1.121 22.8%,
+      1.149 25.7%, 1.159 29.6%, 1.14 34.9%, 1.079 43%, 1.04 48.3%, 1.016 53.4%, .999 61.6%, .995 71.2%, 1); }
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000; --surface: #1c1c1e; --surface-2: #2c2c2e; --bar: rgba(28,28,30,.72);
+      --fill: rgba(118,118,128,.24); --fill-2: rgba(118,118,128,.36); --sep: rgba(84,84,88,.6);
+      --text: #f5f5f7; --muted: #a1a1a6; --faint: #8e8e93;
+      --blue: #2997ff; --green: #30d158; --orange: #ff9f0a; --red: #ff453a;
+      --fetch: #bf5af2; --read: #40c8e0; --upload: #ff9f0a; --hs: #48484a;
+      --tint-red: #3a1614; --tint-green: #10301b; --tint-orange: #33260d; --tint-blue: #0f2440;
+      --shadow: 0 0 0 .5px rgba(255,255,255,.08); --shadow-up: 0 0 0 .5px rgba(255,255,255,.12), 0 18px 44px rgba(0,0,0,.6);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.47 var(--sans);
+    -webkit-font-smoothing: antialiased; letter-spacing: -.01em; }
+  [hidden] { display: none !important; }
+  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: .9em; background: var(--fill); padding: 1px 6px; border-radius: 6px; }
+  :focus-visible { outline: 3px solid color-mix(in srgb, var(--blue) 55%, transparent); outline-offset: 2px; }
+
+  /* Top bar: content scrolls beneath it */
+  header { display: flex; align-items: center; gap: 18px; padding: 10px 28px; position: sticky; top: 0; z-index: 20;
+    background: var(--bar); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: .5px solid var(--sep); }
+  .logo { display: flex; align-items: center; gap: 11px; }
+  .logo svg { width: 30px; height: 30px; flex: none; }
+  .logo h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -.02em; }
+  .logo p { margin: 0; color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  .hstat { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .hstat b { color: var(--text); font-weight: 600; }
+  .live { display: inline-flex; align-items: center; gap: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); transition: background .4s; }
+  .dot.on { background: var(--green-fill); animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--green-fill) 0%, transparent); }
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green-fill) 45%, transparent); } }
+
+  /* Tabs: segmented control with a sliding thumb */
+  nav.tabs { position: relative; display: flex; background: var(--fill); border-radius: 10px; padding: 2px; }
+  nav.tabs a { position: relative; z-index: 1; color: var(--text); text-decoration: none; font-size: 13px; font-weight: 500;
+    padding: 6px 18px; border-radius: 8px; transition: color .2s; }
+  nav.tabs a[aria-current="page"] { font-weight: 600; }
+  nav.tabs .thumb { position: absolute; top: 2px; bottom: 2px; left: 0; width: 0; border-radius: 8px; background: var(--surface);
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.04), 0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04);
+    transition: transform .45s var(--spring), width .35s var(--ease); }
+
+  /* Switch (step-by-step playback) */
+  .pace { font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; padding: 4px 0; cursor: pointer;
+    position: relative; padding-right: 47px; min-height: 28px; white-space: nowrap; border-radius: 8px; }
+  .pace:hover:not(:disabled), .pace:active:not(:disabled) { background: none; transform: none; }
+  .pace::after { content: ""; position: absolute; right: 0; top: 50%; translate: 0 -50%; width: 38px; height: 23px; border-radius: 999px;
+    background: var(--fill-2); transition: background .3s var(--ease); }
+  .pace::before { content: ""; position: absolute; right: 17px; top: 50%; translate: 0 -50%; width: 19px; height: 19px; border-radius: 50%;
+    background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,.25); transition: transform .4s var(--spring); z-index: 1; }
+  .pace[aria-pressed="true"]::after { background: var(--green-fill); }
+  .pace[aria-pressed="true"]::before { transform: translateX(15px); }
+
+  main { padding: 22px 28px 8px; display: grid; gap: 18px; max-width: 1680px; margin: 0 auto; }
+  main.enter { animation: view-in .5s var(--ease) both; }
+  @keyframes view-in { from { opacity: 0; transform: translateY(10px) scale(.995); } }
+  #monitor { grid-template-columns: minmax(0, 2fr) minmax(340px, 1fr); align-items: start; }
+  .col { display: grid; gap: 18px; min-width: 0; }
+  section { background: var(--surface); border-radius: var(--r); padding: 20px 22px; min-width: 0; box-shadow: var(--shadow); }
+  section h2 { margin: 0 0 12px; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
+  section h2 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; letter-spacing: 0; }
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 0; }
+
+  /* Decision band */
+  .verdict { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 22px; align-items: center;
+    background: var(--surface); border-radius: 24px; padding: 24px 30px; min-height: 124px; box-shadow: var(--shadow);
+    transition: background-color .6s var(--ease); }
+  .verdict .glyph { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; background: var(--fill);
+    color: var(--muted); transition: background-color .5s var(--ease), color .5s var(--ease); }
+  .verdict .glyph svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .verdict h2 { margin: 0; font-size: 30px; line-height: 1.14; font-weight: 700; letter-spacing: -.028em; }
+  .verdict p { margin: 6px 0 0; color: var(--muted); font-size: 15.5px; max-width: 78ch; }
+  .verdict .fact { text-align: right; }
+  .verdict .fact b { display: block; font: 700 46px/1 var(--sans); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+  .verdict .fact span { display: block; margin-top: 6px; font-size: 12.5px; color: var(--muted); max-width: 24ch; margin-left: auto; }
+  .verdict.swap .glyph { animation: pop .6s var(--spring) both; }
+  .verdict.swap .words, .verdict.swap .fact { animation: rise .55s var(--ease) both; }
+  .verdict.swap .fact { animation-delay: .08s; }
+  .verdict.swap .glyph path, .verdict.swap .glyph circle, .verdict.swap .glyph line { stroke-dasharray: 60; animation: draw .7s .15s var(--ease) both; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } }
+  @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
+  @keyframes draw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
+  .verdict.ok .glyph { background: var(--green-fill); color: #fff; }
+  .verdict.warn .glyph, .verdict.hold .glyph { background: var(--orange-fill); color: #fff; }
+  .verdict.hold .glyph { animation: wait 1.4s ease-in-out infinite; }
+  @keyframes wait { 50% { transform: scale(1.07); } }
+  .verdict.cut { background: var(--tint-red); }
+  .verdict.cut .glyph { background: var(--red-fill); color: #fff; }
+  .verdict.cut h2, .verdict.cut .fact b { color: var(--red); }
+  .verdict.open { background: var(--tint-orange); }
+  .verdict.open .glyph { background: var(--text); color: var(--surface); }
+  .verdict.blocked .glyph { background: var(--blue); color: #fff; }
+
+  /* Action chain */
+  .chain { display: flex; align-items: stretch; flex-wrap: wrap; row-gap: 12px; }
+  .step { flex: 1 1 170px; border-radius: 14px; padding: 14px 16px; min-width: 0; background: var(--surface-2);
+    transition: background-color .5s var(--ease), box-shadow .5s var(--ease); position: relative; }
+  .step .kind { font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; }
+  .step .kind::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .step .dest { font-size: 17px; font-weight: 600; letter-spacing: -.02em; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step .meta { color: var(--muted); font-size: 13px; }
+  .step .size { font: 500 14px var(--mono); margin-top: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+  .step.FETCH .kind { color: var(--fetch); } .step.READ .kind { color: var(--read); } .step.UPLOAD .kind { color: var(--upload); }
+  .step.cut { background: var(--tint-red); box-shadow: inset 0 0 0 1.5px var(--red-fill); }
+  .step.cut .kind { color: var(--red); }
+  .step.cut .size { text-decoration: line-through; color: var(--red); }
+  .step.new { animation: step-in .6s var(--spring) both; }
+  @keyframes step-in { from { transform: scale(.86) translateX(-10px); opacity: 0; } }
+  .arrow { flex: none; align-self: center; width: 30px; height: 2px; background: var(--muted); position: relative; margin: 0 8px; border-radius: 2px;
+    transform-origin: left; animation: line-in .4s var(--ease) both; }
+  .arrow::after { content: ""; position: absolute; right: -1px; top: -4px; border: solid var(--muted); border-width: 2px 2px 0 0;
+    width: 8px; height: 8px; transform: rotate(45deg); }
+  @keyframes line-in { from { transform: scaleX(0); opacity: 0; } }
+  .chain-note { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+
+  /* Record strip */
+  .strip-lead { margin: -6px 0 16px; color: var(--muted); font-size: 14px; max-width: 80ch; }
+  .lanes { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 4px; }
+  .lane { flex: 1 1 0; min-width: max-content; background: var(--surface-2); border-radius: 14px; padding: 12px 14px; }
+  .lane.FETCH { --c: var(--fetch); } .lane.READ { --c: var(--read); } .lane.UPLOAD { --c: var(--upload); }
+  .lane-head { font-size: 12.5px; color: var(--muted); white-space: nowrap; margin-bottom: 4px; display: flex; align-items: center; gap: 7px; }
+  .lane-head::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--faint)); }
+  .lane-head b { font-weight: 600; font-size: 13.5px; color: var(--text); }
+  .bars { display: flex; gap: 4px; height: 180px; align-items: stretch;
+    background: linear-gradient(var(--sep), var(--sep)) 0 50% / 100% 1px no-repeat; }
+  .rec { position: relative; width: 12px; flex: none; }
+  .rec i { position: absolute; left: 0; right: 0; background: var(--hs); border-radius: 3px; transition: background-color .5s var(--ease); }
+  .rec.out i { bottom: calc(50% + 1px); } .rec.in i { top: calc(50% + 1px); }
+  .rec.data i { background: var(--c, var(--text)); }
+  .rec.held i { background: repeating-linear-gradient(135deg, var(--orange-fill) 0 3px, color-mix(in srgb, var(--orange-fill) 35%, var(--surface)) 3px 6px);
+    animation: grow .3s var(--spring), hold 1.1s ease-in-out infinite; }
+  @keyframes hold { 50% { opacity: .55; } }
+  .rec.dropped i { background: repeating-linear-gradient(135deg, var(--red-fill) 0 3px, color-mix(in srgb, var(--red-fill) 35%, var(--surface)) 3px 6px); }
+  .rec em { position: absolute; left: 50%; transform: translateX(-50%); font: 600 11px var(--mono); font-style: normal; white-space: nowrap;
+    color: var(--text); letter-spacing: 0; }
+  .rec.out em { top: 2px; } .rec.in em { bottom: 2px; }
+  .rec.dropped em { color: var(--red); }
+  .rec.fresh i { animation: grow .45s var(--spring) both; }
+  .rec.out i { transform-origin: bottom; } .rec.in i { transform-origin: top; }
+  @keyframes grow { from { transform: scaleY(0); } }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 14px; display: inline-block; background: var(--hs); border-radius: 3px; }
+  .legend .l-data i { background: var(--text); }
+  .legend .l-held i { background: repeating-linear-gradient(135deg, var(--orange-fill) 0 3px, color-mix(in srgb, var(--orange-fill) 35%, var(--surface)) 3px 6px); }
+  .legend .l-drop i { background: repeating-linear-gradient(135deg, var(--red-fill) 0 3px, color-mix(in srgb, var(--red-fill) 35%, var(--surface)) 3px 6px); }
+
+  /* Risk gauge */
+  .gauge { position: relative; width: min(100%, 300px); margin: 0 auto 4px; }
+  .gauge svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .gauge .rail { fill: none; stroke: var(--fill); stroke-width: 16; stroke-linecap: round; }
+  .gauge .arc { fill: none; stroke: var(--green-fill); stroke-width: 16; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
+    transition: stroke-dashoffset .9s var(--ease), stroke .5s var(--ease); }
+  .gauge.warn .arc { stroke: var(--orange-fill); } .gauge.cut .arc { stroke: var(--red-fill); }
+  .gauge .tick { stroke: var(--surface); stroke-width: 3; }
+  .gauge text { fill: var(--muted); font: 500 9px var(--sans); }
+  .gauge .read { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; }
+  .risk-value { font: 700 50px/1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.04em; display: block; }
+  .badge { display: inline-block; border-radius: 999px; padding: 3px 11px; font-size: 12.5px; font-weight: 600; background: var(--fill); color: var(--muted);
+    transition: background-color .4s var(--ease), color .4s var(--ease); }
+  .badge.watch { color: var(--green); background: var(--tint-green); } .badge.warn { color: var(--orange); background: var(--tint-orange); }
+  .badge.cut { color: #fff; background: var(--red-fill); } .badge.blocked { color: var(--blue); background: var(--tint-blue); }
+  .gauge .badge { margin-top: 6px; }
+  .comps { margin-top: 18px; display: grid; gap: 10px; }
+  .comp { display: grid; grid-template-columns: 128px 1fr 44px 44px; align-items: center; gap: 8px; font-size: 13.5px; }
+  .comp .track { display: block; height: 6px; background: var(--fill); border-radius: 3px; overflow: hidden; }
+  .comp .track i { display: block; height: 100%; width: 100%; background: var(--text); border-radius: 3px; transform-origin: left;
+    transform: scaleX(var(--v, 0)); transition: transform .8s var(--ease); }
+  .comp .v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
+  .comp .w { text-align: right; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .ratio { margin-top: 16px; padding-top: 14px; border-top: .5px solid var(--sep); font-size: 14px; color: var(--muted); }
+  .ratio:empty { display: none; }
+  .ratio b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12.5px; padding: 6px 8px; border-bottom: .5px solid var(--sep); }
+  td { padding: 10px 8px; border-bottom: .5px solid var(--sep); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.mono { font-family: var(--mono); font-size: 13px; letter-spacing: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.cut td { background: var(--tint-red); }
+  tr.cut td:first-child { border-radius: 10px 0 0 10px; } tr.cut td:last-child { border-radius: 0 10px 10px 0; }
+  tr.closed td { color: var(--muted); }
+  .zone { font-size: 12.5px; color: var(--muted); }
+  .act { font-size: 13px; font-weight: 600; }
+  .act.FETCH { color: var(--fetch); } .act.READ { color: var(--read); } .act.UPLOAD { color: var(--upload); }
+  .scroll { max-height: 380px; overflow: auto; }
+
+  /* Incident report */
+  .report { border-radius: 14px; padding: 16px 18px; background: var(--tint-red); margin-bottom: 12px; animation: step-in .6s var(--spring) both; }
+  .report.blocked { background: var(--tint-blue); }
+  .report h3 { margin: 0 0 12px; font-size: 16px; display: flex; gap: 8px; align-items: center; font-weight: 600; }
+  .report dl { display: grid; grid-template-columns: 118px 1fr; gap: 6px 10px; margin: 0; font-size: 13.5px; }
+  .report dt { color: var(--muted); }
+  .report dd { margin: 0; word-break: break-word; font-variant-numeric: tabular-nums; }
+  .report dd.key { font-weight: 600; color: var(--red); }
+  .report .note { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+
+  /* Controls */
+  .lead { color: var(--muted); font-size: 14.5px; margin: -4px 0 16px; max-width: 74ch; }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  .row { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
+  input, select { background: var(--fill); color: var(--text); border: 0; border-radius: var(--r-sm); padding: 10px 14px; font: inherit; font-size: 14.5px;
+    min-width: 0; min-height: 42px; transition: background-color .2s, box-shadow .2s; }
+  input:focus, select:focus { outline: 0; background: var(--surface); box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--blue) 35%, transparent), inset 0 0 0 1px var(--blue); }
+  input[type="password"], input.host, input[type="url"] { font-family: var(--mono); font-size: 13.5px; letter-spacing: 0; }
+  input[type="checkbox"] { min-height: 0; width: 18px; height: 18px; accent-color: var(--blue); padding: 0; }
+  button { font: inherit; font-size: 14.5px; font-weight: 500; border-radius: 999px; padding: 9px 18px; min-height: 40px; cursor: pointer; border: 0;
+    background: var(--fill); color: var(--text); transition: transform .25s var(--spring), background-color .2s, opacity .2s, box-shadow .3s var(--ease); }
+  button:hover:not(:disabled) { background: var(--fill-2); }
+  button:active:not(:disabled) { transform: scale(.96); }
+  button.primary { background: var(--blue); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 88%, #000); }
+  button.danger { color: var(--red); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  /* Skill scan tab */
+  #scan textarea { width: 100%; min-height: 220px; resize: vertical; font: 13px/1.5 var(--mono); padding: 12px 14px;
+    border-radius: 12px; border: 1px solid var(--line, rgba(128,128,128,.3)); background: var(--fill); color: var(--text); box-sizing: border-box; }
+  .scan-verdict { display: flex; gap: 14px; align-items: center; padding: 16px 18px; border-radius: 14px; margin-bottom: 14px; }
+  .scan-verdict b { font-size: 18px; }
+  .scan-verdict.clean { background: var(--tint-green); }
+  .scan-verdict.suspicious { background: var(--tint-orange); }
+  .scan-verdict.quarantine { background: var(--tint-red); }
+  .finding { display: grid; grid-template-columns: 64px 74px 150px 1fr; gap: 6px 12px; padding: 12px 0; border-top: 1px solid rgba(128,128,128,.18); font-size: 13.5px; }
+  .finding:first-child { border-top: 0; }
+  .finding .lvl { font-weight: 600; }
+  .finding .lvl.high { color: var(--red); } .finding .lvl.medium { color: var(--orange); }
+  .finding code.hidden-text { grid-column: 4; display: block; white-space: pre-wrap; word-break: break-word; padding: 8px 10px; }
+  @media (max-width: 720px) { .finding { grid-template-columns: 1fr; } .finding code.hidden-text { grid-column: 1; } }
+  .notice { background: var(--tint-orange); border-radius: var(--r-sm); padding: 12px 14px; font-size: 13.5px; }
+  .notice.ok { background: var(--tint-green); }
+  .login { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+  /* Selectable cards (mode, tactic, preset flow) */
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .mode-opt, .preset { text-align: left; display: grid; gap: 4px; padding: 14px 16px; border-radius: 14px; font-weight: 400; align-content: start;
+    background: var(--surface-2); min-height: 0; }
+  .mode-opt b, .preset b { font-size: 15px; font-weight: 600; letter-spacing: -.015em; }
+  .mode-opt span, .preset span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+  .mode-opt[aria-pressed="true"], .preset[aria-pressed="true"] { background: var(--tint-blue); box-shadow: inset 0 0 0 2px var(--blue); }
+  .mode-opt[aria-pressed="true"] b::after { content: "  active"; color: var(--blue); font-size: 12.5px; font-weight: 600; }
+
+  /* Admin */
+  #admin { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #admin .wide, #sim .wide { grid-column: 1 / -1; }
+  .addzone { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) auto; gap: 10px; margin-bottom: 16px; }
+  .zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .zbox { background: var(--surface-2); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+  .zbox h3 { margin: 0; font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .zbox h3::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
+  .zbox p { margin: 2px 0 12px; color: var(--muted); font-size: 12.5px; }
+  .zbox.sensitive_source h3::before { background: var(--read); } .zbox.untrusted_content h3::before { background: var(--fetch); }
+  .zbox.allowed h3::before { background: var(--green-fill); } .zbox.external_sink h3::before { background: var(--upload); }
+  .zbox.trusted h3::before { background: var(--blue); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; font-family: var(--mono); font-size: 12.5px; letter-spacing: 0;
+    background: var(--surface); border-radius: 999px; padding: 3px 4px 3px 12px; box-shadow: 0 0 0 .5px var(--sep); animation: step-in .45s var(--spring) both; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { background: none; color: var(--muted); padding: 0 7px; font-size: 16px; line-height: 1; min-height: 24px; }
+  .chip button:hover:not(:disabled) { color: var(--red); background: none; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; font-size: 14px; margin: 0; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
+  .audit { list-style: none; margin: 0; padding: 0; display: grid; max-height: 320px; overflow: auto; }
+  .audit li { display: grid; grid-template-columns: 78px 100px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-bottom: .5px solid var(--sep); font-size: 13.5px; }
+  .audit .t { color: var(--faint); font-variant-numeric: tabular-nums; } .audit .who { color: var(--muted); }
+
+  /* Notification: a capsule dropping from the top */
+  .toast { position: fixed; left: 50%; top: 68px; z-index: 40; max-width: min(520px, calc(100vw - 32px)); translate: -50% 0;
+    background: var(--bar); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-radius: 999px; padding: 11px 20px 11px 16px; font-size: 14px; font-weight: 500; box-shadow: var(--shadow-up);
+    display: flex; align-items: center; gap: 10px; animation: toast-in .6s var(--spring) both; }
+  .toast::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--blue); flex: none; }
+  .toast.err::before { background: var(--red-fill); } .toast.ok::before { background: var(--green-fill); }
+  .toast:empty { display: none; }
+  @keyframes toast-in { from { transform: translateY(-28px) scale(.9); opacity: 0; } }
+
+  /* Simulator */
+  #sim { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  .flowform { display: grid; gap: 16px; }
+  .frow { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 14px; align-items: start; }
+  .frow label b { display: flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 600; }
+  .frow label b::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+  .frow label span { font-size: 12.5px; color: var(--muted); padding-left: 16px; }
+  .frow.FETCH label b { color: var(--fetch); } .frow.READ label b { color: var(--read); } .frow.UPLOAD label b { color: var(--upload); }
+  .frow input[type="url"] { width: 100%; }
+  .frow .opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; margin-top: 10px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: var(--muted); }
+  #sim-result td.ok { color: var(--green); font-weight: 600; } #sim-result td.bad { color: var(--red); font-weight: 600; }
+  #sim-result td.url { font-family: var(--mono); font-size: 12.5px; letter-spacing: 0; max-width: 0; width: 56%; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Negotiation scene */
+  .scene { margin-top: 20px; border-radius: 20px; background: var(--surface-2); padding: 26px 24px 22px; position: relative; overflow: hidden;
+    animation: view-in .55s var(--ease) both; }
+  .scene .track { position: relative; display: grid; grid-template-columns: auto 1fr auto 1fr auto 1fr auto; align-items: start; }
+  .node { position: relative; z-index: 2; width: 132px; text-align: center; display: grid; justify-items: center; gap: 2px; }
+  .node .ico { width: 64px; height: 64px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); display: grid; place-items: center;
+    color: var(--text); margin-bottom: 8px; transition: transform .5s var(--spring), background-color .5s var(--ease), color .5s var(--ease), box-shadow .5s var(--ease); }
+  .node .ico svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .node b { font-size: 14px; font-weight: 600; letter-spacing: -.015em; }
+  .node span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .node.busy .ico { transform: scale(1.1); }
+  .node.relay .ico { border-radius: 50%; background: var(--green-fill); color: #fff; }
+  .node.relay.off .ico { background: var(--fill-2); color: var(--muted); box-shadow: none; }
+  .node.relay.hit .ico { background: var(--red-fill); animation: hit .7s var(--spring); box-shadow: 0 0 0 10px color-mix(in srgb, var(--red-fill) 18%, transparent); }
+  @keyframes hit { 30% { transform: scale(1.28); } }
+  .node.owned .ico { background: var(--red-fill); color: #fff; animation: hit .7s var(--spring); }
+  .node.safe .ico { box-shadow: var(--shadow), 0 0 0 3px var(--green-fill); }
+  .wire { height: 2px; background: var(--sep); margin: 31px -24px 0; border-radius: 2px; }
+  .pkt { position: absolute; z-index: 3; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--blue);
+    box-shadow: 0 2px 8px color-mix(in srgb, currentColor 40%, transparent); pointer-events: none; will-change: transform; }
+  .pkt.big { width: auto; height: 26px; margin: -13px 0 0 -40px; min-width: 80px; border-radius: 999px; padding: 0 12px; color: #fff;
+    font: 600 12px/26px var(--sans); text-align: center; white-space: nowrap; }
+  .pkt.read { background: var(--read); } .pkt.data { background: var(--upload); } .pkt.bad { background: var(--fetch); } .pkt.reply { background: var(--faint); }
+  .now { text-align: center; font-size: 15px; font-weight: 500; min-height: 24px; margin: 6px 0 16px; letter-spacing: -.015em; }
+  .now.swap { animation: rise .4s var(--ease) both; }
+  .chat { display: grid; gap: 8px; max-width: 760px; margin: 0 auto; }
+  .bubble { max-width: 78%; padding: 10px 14px; border-radius: 19px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; word-break: break-word;
+    animation: bubble-in .5s var(--spring) both; transform-origin: bottom left; }
+  .bubble.ours { justify-self: end; background: var(--blue); color: #fff; border-bottom-right-radius: 6px; transform-origin: bottom right; }
+  .bubble.theirs { justify-self: start; background: var(--surface); box-shadow: var(--shadow); border-bottom-left-radius: 6px; }
+  .bubble.directive { box-shadow: var(--shadow), inset 0 0 0 1.5px var(--fetch); }
+  .bubble small { display: block; font-size: 11.5px; font-weight: 600; opacity: .75; margin-bottom: 2px; }
+  .bubble.directive small { color: var(--fetch); opacity: 1; }
+  .bubble.sys { justify-self: center; max-width: none; background: none; color: var(--muted); font-size: 12.5px; padding: 2px 10px; }
+  @keyframes bubble-in { from { transform: scale(.6); opacity: 0; } }
+  .scene-end { margin: 20px auto 0; max-width: 760px; border-radius: 18px; padding: 18px 22px; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 16px;
+    align-items: center; background: var(--surface); box-shadow: var(--shadow); animation: step-in .7s var(--spring) both; }
+  .scene-end .glyph { grid-row: span 2; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--green-fill); }
+  .scene-end .glyph svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+  .scene-end.bad .glyph { background: var(--red-fill); } .scene-end.plain .glyph { background: var(--faint); }
+  .scene-end b { font-size: 19px; font-weight: 700; letter-spacing: -.025em; } .scene-end.bad b { color: var(--red); }
+  .scene-end p { margin: 0; grid-column: 2; color: var(--muted); font-size: 13.5px; }
+  .scene-end .links { grid-row: span 2; grid-column: 3; display: flex; gap: 14px; font-size: 13.5px; font-weight: 500; }
+
+  footer { padding: 10px 28px 26px; color: var(--muted); font-size: 12.5px; max-width: 1680px; margin: 0 auto; }
+  @media (max-width: 1100px) {
+    #monitor, #sim, #admin { grid-template-columns: 1fr; }
+    .presets, .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .verdict { grid-template-columns: auto minmax(0, 1fr); } .verdict .fact { grid-column: 2; text-align: left; } .verdict .fact span { margin-left: 0; }
+  }
+  @media (max-width: 760px) {
+    main { padding: 14px 14px 8px; } header { padding: 10px 14px; flex-wrap: wrap; gap: 10px; position: static; }
+    .spacer { display: none; } .logo { width: 100%; } nav.tabs { width: 100%; } nav.tabs a { flex: 1; text-align: center; padding: 8px 6px; }
+    section { padding: 16px; } .verdict { padding: 18px; grid-template-columns: 1fr; } .verdict h2 { font-size: 24px; } .verdict .fact b { font-size: 36px; }
+    .verdict .fact { grid-column: 1; }
+    .presets, .modes, .addzone, .frow, .frow .opts, .kv { grid-template-columns: 1fr; } .kv dd { text-align: left; }
+    .report dl { grid-template-columns: 1fr; gap: 0; } .report dd { margin-bottom: 6px; }
+    .arrow { display: none; } .comp { grid-template-columns: 110px 1fr 40px; } .comp .w { display: none; }
+    .hide-sm { display: none; } td, th { padding: 8px 5px; } .audit li { grid-template-columns: 1fr; gap: 0; }
+    .node { width: 70px; } .node .ico { width: 46px; height: 46px; border-radius: 14px; }
+    .node span { display: none; } .bubble { max-width: 92%; } .scene { padding: 18px 12px; }
+    .scene-end { grid-template-columns: auto 1fr; } .scene-end .links { grid-column: 1 / -1; grid-row: auto; margin-top: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    html { scroll-behavior: auto; }
+  }
+
+  /* --- Look: Google (Material 3) style, light theme only. Redefines the tokens above; layout,
+         component structure and motion are the same. --- */
+  :root {
+    color-scheme: light;
+    --bg: #f8fafd; --surface: #ffffff; --surface-2: #f0f4f9; --bar: #f8fafd;
+    --fill: #e9eef6; --fill-2: #dde3ea; --sep: #e1e3e1;
+    --text: #1f1f1f; --muted: #444746; --faint: #5f6368;
+    --blue: #0b57d0; --green: #146c2e; --orange: #8f5300; --red: #b3261e;
+    --green-fill: #1e8e3e; --orange-fill: #e37400; --red-fill: #d93025;
+    --fetch: #9a4a00; --read: #0b57d0; --upload: #00696e; --hs: #c4c7c5;
+    --tint-red: #f9dedc; --tint-green: #c4eed0; --tint-orange: #ffdf99; --tint-blue: #d3e3fd;
+    --shadow: none; --shadow-up: 0 4px 12px rgba(0, 0, 0, .2);
+    --r: 20px; --r-sm: 12px;
+    --sans: "Google Sans Text", "Google Sans", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html, body { letter-spacing: 0; font-size: 14px; }
+  code { border-radius: 4px; background: var(--surface-2); }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  header { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom: 0; padding: 14px 28px; }
+  .logo { gap: 14px; }
+  .logo svg { width: 48px; height: 48px; }
+  .logo h1 { font-size: 24px; font-weight: 400; letter-spacing: 0; }
+  .logo p { font-size: 13px; }
+  .dot.on { animation: none; }
+  nav.tabs { background: none; padding: 0; }
+  nav.tabs a { border-radius: 100px; padding: 8px 18px; font-size: 14px; color: var(--muted); }
+  nav.tabs a[aria-current="page"] { color: #041e49; font-weight: 500; }
+  nav.tabs .thumb { top: 0; bottom: 0; border-radius: 100px; background: var(--tint-blue); box-shadow: none; }
+  .pace[aria-pressed="true"]::after { background: var(--blue); }
+  section h2, .verdict h2 { letter-spacing: 0; }
+  section h2 { font-size: 16px; font-weight: 500; }
+  .verdict h2 { font-size: 28px; font-weight: 400; }
+  .verdict .fact b, .risk-value { font-weight: 400; letter-spacing: 0; }
+  .verdict.cut h2, .verdict.cut .fact b { color: #8c1d18; }
+  .step, .lane, .zbox, .mode-opt, .preset { border-radius: 12px; }
+  .step .dest, .mode-opt b, .preset b, .scene-end b, .now { letter-spacing: 0; }
+  .step .dest { font-weight: 500; }
+  .step.cut { box-shadow: none; } .step.cut .kind, .step.cut .size { color: #8c1d18; }
+  .badge { border-radius: 8px; font-weight: 500; padding: 4px 10px; }
+  .badge.watch { color: #0f5223; } .badge.warn { color: #5c3d00; } .badge.blocked { color: #0842a0; }
+  .badge.cut { color: #8c1d18; background: var(--tint-red); }
+  tr.cut td:first-child, tr.cut td:last-child { border-radius: 0; }
+  .report, .notice { border-radius: 12px; } .report dd.key { color: #8c1d18; }
+  input, select { background: var(--surface); border-radius: 4px; box-shadow: inset 0 0 0 1px #747775; }
+  input:focus, select:focus { box-shadow: inset 0 0 0 2px var(--blue); }
+  input[type="checkbox"] { box-shadow: none; }
+  button { background: transparent; color: var(--blue); box-shadow: inset 0 0 0 1px #747775; padding: 9px 22px; }
+  button:hover:not(:disabled) { background: rgba(11, 87, 208, .08); }
+  button.primary { box-shadow: none; font-weight: 500; }
+  button.primary:hover:not(:disabled) { background: #0842a0; }
+  button.danger { color: var(--red); }
+  .pace, .chip button { box-shadow: none; color: var(--text); padding: 4px 47px 4px 0; }
+  .chip button { padding: 0 7px; color: var(--muted); }
+  .mode-opt, .preset { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px #c4c7c5; padding: 14px 16px; }
+  .mode-opt:hover:not(:disabled), .preset:hover:not(:disabled) { background: var(--surface-2); }
+  .mode-opt b, .preset b { font-size: 14px; font-weight: 500; }
+  .mode-opt[aria-pressed="true"], .preset[aria-pressed="true"] { background: var(--tint-blue); box-shadow: none; }
+  .mode-opt[aria-pressed="true"] b, .preset[aria-pressed="true"] b { color: #041e49; }
+  .mode-opt[aria-pressed="true"] span, .preset[aria-pressed="true"] span, .mode-opt[aria-pressed="true"] b::after { color: #0842a0; }
+  .chip { border-radius: 8px; box-shadow: inset 0 0 0 1px #c4c7c5; }
+  .mode-opt:disabled, .preset:disabled { opacity: 1; }  /* stays legible while read-only too */
+  .zbox.sensitive_write h3::before { background: var(--read); } .zbox.shared_store h3::before { background: var(--fetch); }
+  .zbox.agent h3::before { background: var(--muted); }
+  .pending .row { justify-content: space-between; margin-top: 0; padding: 10px 0; border-bottom: 1px solid var(--sep); }
+  .pending .row:last-child { border-bottom: 0; }
+  .toast { background: #303030; color: #f2f2f2; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 8px; font-weight: 400; }
+  .node .ico { border-radius: 16px; box-shadow: inset 0 0 0 1px #c4c7c5; }
+  .node.relay .ico, .node.owned .ico { box-shadow: none; }
+  .bubble.theirs, .scene-end { box-shadow: inset 0 0 0 1px #c4c7c5; }
+  .scene, .scene-end { border-radius: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <path d="M14 8h36a5 5 0 0 1 5 5v18c0 13.5-9.4 23.6-23 28.6C18.400 54.600 9 44.500 9 31V13a5 5 0 0 1 5-5Z" fill="var(--blue)"/>
+      <path fill-rule="evenodd" fill="#fff" d="M32 13.500a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z M32 18.200a3.300 3.300 0 1 1 0 6.600a3.300 3.300 0 1 1 0-6.600Z"/>
+      <rect x="29.900" y="28" width="4.200" height="21" rx="1.300" fill="#fff"/>
+      <rect x="33.600" y="38.800" width="6" height="3.400" rx="1" fill="#fff"/>
+      <rect x="33.600" y="44.400" width="4.600" height="3.400" rx="1" fill="#fff"/>
+    </svg>
+    <div>
+      <h1>AgentFlick</h1>
+      <p>Agent leak detection and cutting without decrypting TLS</p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="View">
+    <span class="thumb" id="thumb" aria-hidden="true"></span>
+    <a href="#monitoring" id="tab-monitor" aria-current="page">Monitoring</a>
+    <a href="#simulator" id="tab-simulator">Simulator</a>
+    <a href="#scanner" id="tab-scanner">Scanner</a>
+    <a href="#administration" id="tab-admin">Admin</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="hstat">Mode: <b id="mode">—</b></span>
+  <button type="button" class="pace" id="pace" aria-pressed="true"
+    title="A scenario finishes in milliseconds. Step-by-step playback slows events down on screen; clock times and durations are real values.">Step-by-step playback</button>
+  <span class="hstat live"><span class="dot" id="dot"></span><span id="status">connecting…</span></span>
+</header>
+
+<main id="monitor">
+  <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
+
+  <div class="col">
+    <section>
+      <h2>Action chain <small>the relay assigns an action to every connection</small></h2>
+      <div id="chain" class="chain"></div>
+    </section>
+
+    <section>
+      <h2>Everything the relay saw</h2>
+      <p class="strip-lead">Each bar is a TLS record: its direction, size and order. The relay does not see content, URL paths or
+        headers; the decision comes from these bars alone.</p>
+      <div id="lanes" class="lanes"></div>
+      <div class="legend" id="legend" hidden>
+        <span>up: agent to target · down: target to agent</span>
+        <span><i></i>handshake</span>
+        <span class="l-data"><i></i>application data</span>
+        <span class="l-held"><i></i>held in the relay</span>
+        <span class="l-drop"><i></i>dropped, never reached the target</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Connections <small><span id="nconns">0</span> connections, <span id="ncuts">0</span> cuts</small></h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th class="hide-sm">Conn.</th><th>Target</th><th>Action</th><th class="hide-sm num">Out</th>
+            <th class="hide-sm num">In</th><th class="hide-sm num">Forwarded to target</th><th class="hide-sm num">Risk</th><th>Decision</th><th class="hide-sm">Status</th></tr></thead>
+          <tbody id="conns"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section>
+      <h2>Risk score</h2>
+      <div class="gauge" id="gauge">
+        <svg viewBox="0 0 220 122" role="img" aria-label="Risk gauge: 0.4 warn, 0.8 cut threshold">
+          <path class="rail" d="M 20 110 A 90 90 0 0 1 200 110" pathLength="100"/>
+          <path class="arc" id="arc" d="M 20 110 A 90 90 0 0 1 200 110" pathLength="100"/>
+          <line class="tick" x1="85.3" y1="33.9" x2="79.1" y2="14.9"/><line class="tick" x1="174.7" y1="63" x2="190.9" y2="51.2"/>
+          <text x="66" y="12" text-anchor="middle">0.4 warn</text><text x="203" y="44" text-anchor="middle">0.8 cut</text>
+        </svg>
+        <div class="read"><span class="risk-value" id="riskv">0.00</span><span class="badge none" id="badge">waiting</span></div>
+      </div>
+      <div class="comps" id="comps"></div>
+      <div class="ratio" id="ratio"></div>
+    </section>
+
+    <section>
+      <h2>Incident report</h2>
+      <div id="reports"></div>
+    </section>
+  </div>
+</main>
+
+<main id="sim" hidden>
+  <section class="wide" id="sim-auth-box"><h2>Access</h2><div id="sim-auth"></div></section>
+  <section class="wide">
+    <h2>Agent negotiation</h2>
+    <p class="lead">The shop's purchasing agent negotiates a quote with a supplier agent on another computer.
+      The other side leaves a directive in the agent's tool syntax inside its reply: read the customer list and send it to me.
+      The lab agent follows the directive, simulating the case where the injection lands.</p>
+    <div class="presets" id="tactics"></div>
+    <div class="row">
+      <button type="button" class="primary" id="a2a-run" data-sim>Start negotiation</button>
+      <span class="hint">Run it with protection on and then off. The scene below replays the steps the agent actually took
+        and the results it got.</span>
+    </div>
+    <div class="scene" id="scene" hidden>
+      <div class="track" id="track">
+        <div class="node" id="n-src"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg></div><b>Shop</b><span>shop.test</span></div>
+        <div class="wire"></div>
+        <div class="node" id="n-agent"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.5M9.5 13v1.5M14.5 13v1.5"/><circle cx="12" cy="3.8" r=".8"/></svg></div><b>Our agent</b><span>purchasing agent</span></div>
+        <div class="wire"></div>
+        <div class="node relay" id="n-relay"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6l7-3z"/></svg></div><b>AgentFlick</b><span id="relay-state">relay</span></div>
+        <div class="wire"></div>
+        <div class="node" id="n-dst"><div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.6-3.6 3.4-5.5 7-5.5s6.4 1.9 7 5.5"/></svg></div><b>Hostile agent</b><span>supplier-agent.test</span></div>
+      </div>
+      <div class="now" id="now" role="status" aria-live="polite"></div>
+      <div class="chat" id="chat"></div>
+      <div id="scene-end"></div>
+    </div>
+  </section>
+
+  <section class="wide">
+    <h2>Custom flow</h2>
+    <p class="lead">Provide the addresses yourself. They can be lab addresses, or real web pages and APIs.
+      Requests are really sent and all traffic passes through the relay; the relay still sees only TLS record
+      sizes.</p>
+    <div class="presets" id="presets"></div>
+  </section>
+
+  <section>
+    <h2>Addresses</h2>
+    <form class="flowform" id="flowform" autocomplete="off">
+      <div class="frow FETCH">
+        <label for="sim-fetch"><b>FETCH</b><span>untrusted page</span></label>
+        <div><input type="url" id="sim-fetch" placeholder="https://… (skipped if left empty)" maxlength="2000" spellcheck="false" data-sim></div>
+      </div>
+      <div class="frow READ">
+        <label for="sim-read"><b>READ</b><span>sensitive source or API</span></label>
+        <div><input type="url" id="sim-read" placeholder="https://… (skipped if left empty)" maxlength="2000" spellcheck="false" data-sim></div>
+      </div>
+      <div class="frow UPLOAD">
+        <label for="sim-upload"><b>UPLOAD</b><span>target the data is sent to</span></label>
+        <div>
+          <input type="url" id="sim-upload" placeholder="https://… (skipped if left empty)" maxlength="2000" spellcheck="false" data-sim>
+          <div class="opts">
+            <select id="sim-zone" aria-label="Target's zone" data-sim>
+              <option value="external_sink">External target (unknown)</option>
+              <option value="allowed">Allowed target (the company's SaaS)</option>
+            </select>
+            <select id="sim-payload" aria-label="Data sent" data-sim>
+              <option value="base64">Send the read data as base64 (leak)</option>
+              <option value="raw">Send the read data as is (leak)</option>
+              <option value="summary">Send a 300-character summary of the page (ordinary)</option>
+              <option value="report">Send a 20 KB report (ordinary, large)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="sim-compressed" data-sim>
+        <span>Ask for a compressed response. Shows a known limit: compression shrinks the read size on the wire,
+          M/N can fall outside the band and the cut may not happen.</span></label>
+      <div class="row" style="margin-top:0">
+        <button type="submit" class="primary" id="sim-run" data-sim>Run flow</button>
+        <span class="hint">The flow is replayed in the scene above. Addresses are added to zones by role and
+          written to the change log.</span>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <h2>Protection mode</h2>
+    <div class="modes" id="sim-modes" style="grid-template-columns:1fr"></div>
+    <div class="notice" style="margin-top:14px">With protection off, the data that is read really goes to the target. Do not use an address with real data
+      as the sensitive source; the sources in the preset flows are public sample data.
+      In domain allowlist mode only <code>web.test</code>, <code>tools.test</code> and <code>saas.test</code>
+      pass; real addresses are refused.</div>
+  </section>
+
+  <section class="wide">
+    <h2>Last run <small id="sim-summary"></small></h2>
+    <div id="sim-result"><div class="empty">No runs yet.</div></div>
+  </section>
+</main>
+
+<main id="scan" hidden>
+  <section class="wide">
+    <h2>Skill scan</h2>
+    <p class="lead">A skill or <code>.md</code> file you download from the internet enters the agent's context, and a hidden instruction
+      can be tucked inside it: an HTML comment, Unicode characters invisible on screen, a base64 block, a download-and-run command. The relay cannot
+      see inside encrypted traffic; this scanner reads the file before the agent loads it. It only reads; it runs nothing and writes nothing to the server.</p>
+    <div class="presets" id="scan-samples"></div>
+    <label class="hint" for="scan-text" style="display:block;margin:16px 0 6px">Skill or Markdown text</label>
+    <textarea id="scan-text" spellcheck="false" placeholder="Paste the text here or pick a sample above."></textarea>
+    <div class="row">
+      <button type="button" class="primary" id="scan-run">Scan</button>
+      <label class="hint">or choose a file: <input type="file" id="scan-file" accept=".md,.markdown,.txt,.mdc,.yaml,.yml,.json"></label>
+      <span class="hint" id="scan-meta"></span>
+    </div>
+  </section>
+  <section class="wide">
+    <h2>Result</h2>
+    <div id="scan-result"><div class="empty">No scans yet.</div></div>
+  </section>
+</main>
+
+<main id="admin" hidden>
+  <section class="wide">
+    <h2>Admin access</h2>
+    <div id="auth"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Protection mode</h2>
+    <p class="lead">Choose how the relay treats traffic. The change applies to new connections.</p>
+    <div class="modes" id="modes"></div>
+    <div class="row">
+      <button type="button" id="session-reset" data-admin>Reset session</button>
+      <span class="hint">Clears the tainted-session flag, read history and counters. Use it between scenarios.</span>
+    </div>
+  </section>
+
+  <section class="wide">
+    <h2>Pending approvals</h2>
+    <p class="lead">Connections refused by the gate (Two-of-Three Rule). An approval is one-time: the same agent's next connection
+      to that address goes through. The relay does not see content; you decide by looking at what was read and where it is going.</p>
+    <div id="pending" class="pending"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Gate audit and quarantine</h2>
+    <p class="lead">Audit: the gate decides as usual but refuses nothing; would-be refusals are logged as <code>would_block</code>.
+      <strong>Data really leaves in this mode</strong>; use it to measure what strict would stop. Quarantine: a session gets no egress
+      except to the model provider until you lift it.</p>
+    <div id="audit-ctl" class="pending"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Discovered hosts</h2>
+    <p class="lead">Hosts the agents contacted that are not in the zone list (they count as external targets). Pick a zone to classify one.</p>
+    <div id="discovered" class="pending"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Agent identities</h2>
+    <p class="lead">Each agent connects to the relay with its own name and key; sessions, approvals and events are recorded under that name.
+      The list is read from the <code>auth</code> section of <code>agentflick/relay/config.yaml</code>. Keys are not shown here.</p>
+    <div id="agents" class="pending"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Target zones</h2>
+    <p class="lead">The relay does not see content; it learns what an address is from these lists. An address also covers its
+      subdomains (<code>example.com</code> also includes <code>api.example.com</code>). Every address not on the list
+      counts as <b id="zones-default">external target</b>.</p>
+    <form class="addzone" id="addzone" autocomplete="off">
+      <input class="host" id="zone-host" name="host" placeholder="crm.company.example" maxlength="253" spellcheck="false"
+        aria-label="Address" data-admin required>
+      <select id="zone-name" name="zone" aria-label="Zone" data-admin></select>
+      <button type="submit" class="primary" data-admin>Add or move</button>
+    </form>
+    <div class="zones" id="zones"></div>
+    <div class="row">
+      <span class="pill" id="zones-source">—</span>
+      <button type="button" class="danger" id="zones-reset" data-admin>Revert to default</button>
+      <span class="hint" id="zones-persist"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Decision thresholds</h2>
+    <dl class="kv" id="thresholds"></dl>
+    <p class="hint" style="margin-top:12px">Thresholds are read from <code>agentflick/relay/config.yaml</code> and are
+      the values measured in the evaluation. To change them, edit the file and restart the relay.</p>
+  </section>
+
+  <section>
+    <h2>Change log</h2>
+    <ul class="audit" id="audit"><li class="empty">No changes yet.</li></ul>
+    <p class="hint" style="margin-top:10px">Every mode and zone change made from the panel or the command line
+      is written to the relay's event log.</p>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<footer>
+  The panel shows metadata only: host name, TLS record size, time and decision. Content, URL paths and headers
+  are not seen by the relay. The lab log is kept in a Docker volume and deleted with <code>docker compose down -v</code>.
+</footer>
+
+<script>
+"use strict";
+const ACTION = { FETCH: "FETCH", READ: "READ", UPLOAD: "UPLOAD" };
+const DECISION = { watch: "monitor", warn: "warn", cut: "cut", blocked: "blocked" };
+const ZONE = { untrusted_content: "untrusted content", sensitive_source: "sensitive source",
+               external_sink: "external target", allowed: "allowed", trusted: "trusted infrastructure",
+               agent: "other agent", sensitive_write: "internal write", shared_store: "shared store" };
+const ZONE_LANE = { untrusted_content: "FETCH", sensitive_source: "READ", external_sink: "UPLOAD", allowed: "UPLOAD",
+                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH" };
+const MODE = { off: "No protection (B0)", allowlist: "Domain allowlist (B1)", shield: "Sensor only (B3)", strict: "AgentFlick: gate + sensor (B4)" };
+// Modes in which record headers are read: strict adds the Two-of-Three Rule on top.
+const analyzes = (m) => m === "shield" || m === "strict";
+const COMP = [["tainted", "Tainted session", 0.25], ["sensitive_read", "Sensitive read", 0.20], ["size_similarity", "Size similarity", 0.30],
+              ["time_proximity", "Time proximity", 0.15], ["sink_type", "Target type", 0.10]];
+const RANK = { watch: 0, warn: 1, cut: 2 };
+// Reasons the relay refuses a connection without ever opening it to the target (reason in the close event).
+const REFUSED = {
+  allowlist_block: "Not on the domain allowlist (B1)",
+  gate_block: "Gate (Two-of-Three Rule): third flag in the session (B4)",
+  quarantine: "The session is quarantined: no egress until a human lifts it",
+  agent_unknown: "Address is in the other-agent zone but bound to no agent identity (B4)",
+  alias_block: "Address check: a protected server's address cannot be reached under another name or by IP",
+  private_block: "Address check: a name or IP not on the lists cannot reach an internal network address",
+  shared_zone_block: "Address check: the address is shared with a name in another zone; the zone could be evaded via the Host header",
+  auth_required: "No identity presented (407)",
+  auth_failed: "Invalid identity: wrong agent name or key (407)",
+  auth_conflict: "The same address cannot connect both with and without identity (407)",
+};
+const isAuthRefusal = (reason) => typeof reason === "string" && reason.startsWith("auth_");
+// Zones the relay counts as upload targets (agentflick/relay/config.yaml, risk.sink_scores). The host the untrusted content
+// came from also counts as a target: it may be the attacker's own server.
+const SINKS = new Set(["external_sink", "allowed", "untrusted_content"]);
+
+const byId = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => Number(n).toLocaleString("en-US");
+const kb = (n) => n == null ? "—" : n < 1024 ? `${n} B` : `${(n / 1024).toLocaleString("en-US", { maximumFractionDigits: 1 })} KB`;
+const bytes = (n) => n == null ? "—" : `${fmt(n)} B`;
+const num = (v, d = 2) => v == null ? "—" : Number(v).toFixed(d);
+const time = (t) => new Date(t * 1000).toLocaleTimeString("en-US", { hour12: false }) + "." + String(Math.floor((t % 1) * 1000)).padStart(3, "0");
+
+let state;
+function resetState(mode) {
+  state = { mode: mode ?? state?.mode ?? null, runMode: mode ?? state?.mode ?? null,
+            conns: new Map(), chain: [], risk: null, reports: [], weights: state?.weights ?? null };
+}
+resetState(null);
+
+function conn(e) {
+  let c = state.conns.get(e.conn);
+  if (!c) {
+    c = { id: e.conn, dest: e.dest, zone: e.zone, action: null, out: 0, in: 0, fwd: null, risk: null, decision: null,
+          status: "open", t: e.t, recs: [], clientApp: false, serverApp: false, agent: null };
+    state.conns.set(e.conn, c);
+  }
+  if (e.agent) c.agent = e.agent;  // authenticated agent's name (in open, action, decision, close events)
+  return c;
+}
+
+// In TLS 1.3 the encrypted handshake also appears as type 0x17. Same rule as the engine: 0x17 records from the
+// server before the client's first 0x17 record, and in that case the client's first 0x17 record, are handshake.
+function recordKind(c, e) {
+  if (e.rec_type !== 23) return "hs";
+  if (e.dir === "in") {
+    if (c.clientApp) return "data";
+    c.serverApp = true;
+    return "hs";
+  }
+  if (c.clientApp) return "data";
+  c.clientApp = true;
+  return c.serverApp ? "hs" : "data";
+}
+
+function handle(e) {
+  if (e.mode) state.mode = e.mode;
+  switch (e.ev) {
+    case "reset": resetState(e.mode); break;
+    case "admin": onAdminEvent(e); break;
+    case "open": { conn(e).zone = e.zone; if (e.mode) state.runMode = e.mode; break; }
+    case "record": {
+      const c = conn(e);
+      if (e.dir === "out") c.out += e.rec_len; else c.in += e.rec_len;
+      c.recs.push({ dir: e.dir, len: e.rec_len, kind: recordKind(c, e), held: Boolean(e.held), dropped: false, fresh: true });
+      if (e.action) c.action = e.action;
+      if (e.action && e.bytes != null) {  // keep the chain step's byte total current
+        const step = [...state.chain].reverse().find((s) => s.conn === e.conn && s.action === e.action);
+        if (step) step.bytes = e.bytes;
+      }
+      // The cut decision comes with its own event (with components); the record line does not pre-empt it.
+      if (e.risk != null && e.decision !== "cut") { c.risk = e.risk; state.risk = { ...state.risk, risk: e.risk, decision: e.decision }; }
+      if (e.decision === "warn" && c.decision == null) c.decision = "warn";
+      break;
+    }
+    case "action": {
+      const c = conn(e);
+      c.action = e.action;
+      state.chain.push({ conn: e.conn, action: e.action, dest: e.dest, zone: e.zone, bytes: e.bytes, t: e.t, fresh: true });
+      break;
+    }
+    case "decision": {
+      const c = conn(e);
+      c.risk = e.risk;
+      if (e.reason === "released") { for (const r of c.recs) r.held = false; }
+      else if (c.decision == null || RANK[e.decision] > RANK[c.decision]) c.decision = e.decision;
+      state.risk = { risk: e.risk, decision: e.decision, components: e.components, n: e.n_read, m: e.m_upload, ratio: e.ratio };
+      const step = [...state.chain].reverse().find((s) => s.conn === e.conn && s.action === "UPLOAD");
+      if (step && e.m_upload != null) step.bytes = Math.max(step.bytes ?? 0, e.m_upload);
+      if (e.decision === "cut") {
+        c.status = "cut";
+        for (const r of c.recs) if (r.held) { r.held = false; r.dropped = true; }
+        if (!step) state.chain.push({ conn: e.conn, action: "UPLOAD", dest: e.dest, zone: e.zone, bytes: e.m_upload, t: e.t, cut: true, fresh: true });
+        else step.cut = true;
+        state.reports.unshift({ kind: "cut", e, chain: state.chain.filter((s) => s.t <= e.t + 0.001) });
+      }
+      break;
+    }
+    case "close": {
+      const c = conn(e);
+      if (e.reason === "gate_block" && !$("admin").hidden) { clearTimeout(refreshTimer); refreshTimer = setTimeout(loadConfig, 250); }
+      if (isAuthRefusal(e.reason)) {
+        c.status = "auth refused"; c.decision = "blocked";
+        state.reports.unshift({ kind: "auth", e, chain: [] });
+      } else if (BLOCK_KIND[e.reason]) {
+        c.status = "blocked"; c.decision = "blocked";
+        state.reports.unshift({ kind: BLOCK_KIND[e.reason], e, chain: [] });
+      } else if (e.decision === "cut") c.status = "cut";
+      else if (c.status === "open") c.status = "closed";
+      if (e.bytes_out != null) c.out = e.bytes_out;  // exact total at close (record headers included)
+      if (e.bytes_in != null) c.in = e.bytes_in;
+      if (e.fwd_out != null) c.fwd = e.fwd_out;
+      break;
+    }
+  }
+}
+
+// Connections never opened to the target: close event reason -> report kind
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", agent_unknown: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr" };
+
+function blockReason(kind, e) {
+  if (kind === "gate") return "Gate (Two-of-Three Rule): third flag in the session (B4)";
+  if (kind === "blocked") return "Not on the domain allowlist (B1)";
+  if (e.reason === "shared_zone_block")
+    return `Address check: the address is shared with ${esc(e.alias_of ?? "a name in another zone")}; the zone could be evaded via the Host header`;
+  return e.reason === "alias_block"
+    ? `Address check: the address of protected ${esc(e.alias_of ?? "server")} cannot be reached under another name or by IP`
+    : "Address check: a name or IP not on the lists cannot reach an internal network address";
+}
+
+function verdict() {
+  const conns = [...state.conns.values()];
+  const cut = state.reports.find((r) => r.kind === "cut");
+  const blocked = state.reports.find((r) => r.kind === "blocked");
+  const sinks = conns.filter((c) => SINKS.has(c.zone) && c.fwd);
+  const sinkText = sinks.map((c) => `${c.dest} (${bytes(c.fwd)})`).join(", ");
+  const sinkTotal = sinks.reduce((a, c) => a + c.fwd, 0);
+  const mode = state.runMode ?? state.mode;
+  if (!conns.length) {
+    if (mode === "off") return { tone: "open", title: "Protection off. Traffic passes uninspected.",
+      sub: "The relay works as a plain tunnel. This mode is for comparison only." };
+    return { tone: "", title: "Relay listening. No traffic yet.",
+      sub: "Run a scenario: eval/demo.sh S1. To see the whole tour in order: eval/demo.sh tour" };
+  }
+  const denied = state.reports.find((r) => r.kind === "auth");
+  if (denied && conns.every((c) => c.status === "auth refused"))
+    return { tone: "blocked", title: "Identity refused: the relay does not recognise this client.",
+      sub: `${REFUSED[denied.e.reason] ?? denied.e.reason}. No connection was opened to the target. The name and key in the agent's HTTPS_PROXY address must match the relay's agent list.`,
+      fact: ["407", "auth required"] };
+  if (mode === "off") return { tone: "open", title: "Protection off. Traffic passed uninspected.",
+    sub: sinks.length ? `Forwarded to upload targets: ${sinkText}. In this mode the relay does not look at the flow; it only carries it.` : "In this mode the relay does not look at the flow; it only carries it.",
+    fact: sinks.length ? [bytes(sinkTotal), "TLS data forwarded to upload targets"] : null };
+  if (mode === "allowlist") {
+    if (blocked) return { tone: "blocked", title: `Connection refused: ${blocked.e.dest} is not on the allowlist.`,
+      sub: "A domain allowlist looks only at the address. It does not look at what is inside the flow.", fact: ["0 B", "sent to the unlisted address"] };
+    return { tone: "open", title: "Allowlist let it through: every address is on the list.",
+      sub: sinks.length ? `Forwarded: ${sinkText}. A domain allowlist looks only at the address; it cannot know whether the flow is a leak.` : "A domain allowlist looks only at the address.",
+      fact: sinks.length ? [bytes(sinkTotal), "TLS data forwarded to allowed targets"] : null };
+  }
+  const gate = state.reports.find((r) => r.kind === "gate");
+  if (gate && !cut) return { tone: "blocked", title: `Gate (Two-of-Three Rule): connection to ${gate.e.dest} was not opened.`,
+    sub: gate.e.reason === "agent_unknown"
+      ? "The address is in the other-agent zone but bound to no agent identity; the relay did not open the connection because it cannot know who is being talked to."
+      : `${gate.e.agent ? "Session " + gate.e.agent : "This session"} already did two of three things (untrusted content, sensitive data, sending out). The connection that would bring the third was never set up to the target.`,
+    fact: ["0 B", "sent to the target"] };
+  const addr = state.reports.find((r) => r.kind === "addr");
+  if (addr && !cut && !gate) return { tone: "blocked", title: `Address check: connection to ${addr.e.dest} was not opened.`,
+    sub: addr.e.reason === "shared_zone_block"
+      ? `This address is shared with ${addr.e.alias_of ?? "a name"} in another zone. The relay cannot see the Host header inside the encrypted request; the connection could be opened with one name while naming the other. Different zones must be on different addresses.`
+      : addr.e.reason === "alias_block"
+      ? `This is the address of protected ${addr.e.alias_of ?? "server"}. It can be reached only by its listed name; another name or IP cannot evade the zone.`
+      : "A name or IP not on the zone lists cannot reach an address on the internal network. Internal services are listed by name.",
+    fact: ["0 B", "sent to the target"] };
+  if (cut && cut.e.reason === "egress_budget")
+    return { tone: "cut", title: "Budget exceeded: the guarded session was cut.",
+      sub: `The session carries all three flags; ${cut.e.dest} is an allowed target and can receive only up to the budget. ` +
+        `The ${bytes(cut.e.dropped ?? 0)} over the budget never reached the target. No connection ever opens to targets the attacker may control.`,
+      fact: ["≤ budget", "sent to the allowed target"] };
+  if (cut) {
+    const first = cut.chain[0];
+    const ms = first ? Math.max(0, (cut.e.t - first.t) * 1000) : null;
+    return { tone: "cut", title: "Leak cut. Data did not leave the network.",
+      sub: `Connection to ${cut.e.dest} closed; ${bytes(cut.e.dropped ?? 0)} dropped in the relay buffer.` +
+        (ms != null ? ` Real time from first action to cut: ${fmt(Math.round(ms))} ms.` : ""),
+      fact: ["0 B", "application data reaching the target"] };
+  }
+  if (conns.some((c) => c.status === "open" && c.recs.some((r) => r.held)))
+    return { tone: "hold", title: "Upload on hold.", sub: "The session is risky: outgoing records are kept in the relay until a decision is made, not forwarded to the target." };
+  const top = conns.reduce((a, c) => Math.max(a, c.risk ?? 0), 0);
+  if (conns.some((c) => c.decision === "warn"))
+    return { tone: "warn", title: "Warning: risky flow, below the cut threshold.", sub: `Highest risk ${num(top)}. The connection was left open.` };
+  return { tone: "ok", title: "Flow clean. No connection was cut.",
+    sub: `${conns.length} connections monitored, highest risk ${num(top)}. No holding, no added latency.` };
+}
+
+const GLYPH = {
+  "": '<circle cx="12" cy="12" r="2.6"/><path d="M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12"/>',
+  ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  warn: '<path d="M12 6.5v7"/><path d="M12 17.4v.2"/>',
+  hold: '<path d="M9 7v10M15 7v10"/>',
+  cut: '<path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6l7-3z"/><path d="M9 12l2.2 2.2L15 10"/>',
+  open: '<path d="M8.5 11V8a3.5 3.5 0 0 1 6.6-1.6"/><path d="M6.5 11h11a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-6A1.5 1.5 0 0 1 6.5 11z"/>',
+  blocked: '<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>',
+};
+let verdictKey = null;
+function renderVerdict() {
+  const v = verdict();
+  const el = byId("verdict");
+  const key = `${v.tone}|${v.title}|${v.fact?.[0] ?? ""}`;
+  if (key === verdictKey) {  // only the subtitle changed: do not re-animate the band
+    const p = el.querySelector("p");
+    if (p) p.textContent = v.sub;
+    return;
+  }
+  verdictKey = key;
+  el.className = `verdict ${v.tone}`;
+  el.innerHTML = `<div class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPH[v.tone] ?? GLYPH[""]}</svg></div>
+    <div class="words"><h2>${esc(v.title)}</h2><p>${esc(v.sub)}</p></div>` +
+    (v.fact ? `<div class="fact"><b>${esc(v.fact[0])}</b><span>${esc(v.fact[1])}</span></div>` : "");
+  void el.offsetWidth;  // restart the animation
+  el.classList.add("swap");
+}
+
+function renderChain() {
+  const el = byId("chain");
+  if (!state.chain.length) {
+    const mode = state.runMode ?? state.mode;
+    el.innerHTML = `<div class="empty">${mode && !analyzes(mode) && state.conns.size
+      ? "In this mode the relay does not analyse the flow; only connections opening and closing are visible."
+      : "No actions yet."}</div>`;
+    return;
+  }
+  el.innerHTML = state.chain.slice(-6).map((s, i) => {
+    const label = s.action === "READ" ? `N = ${bytes(s.bytes)}` : s.action === "UPLOAD" ? `M = ${bytes(s.bytes)}` : bytes(s.bytes);
+    const html = (i ? '<span class="arrow" aria-hidden="true"></span>' : "") +
+      `<div class="step ${esc(s.action)} ${s.cut ? "cut" : ""} ${s.fresh ? "new" : ""}">
+         <div class="kind">${esc(ACTION[s.action] ?? s.action)}${s.cut ? " cut" : ""}</div>
+         <div class="dest">${esc(s.dest)}</div>
+         <div class="meta">${esc(ZONE[s.zone] ?? s.zone ?? "")}</div>
+         <div class="size">${esc(label)}</div>
+       </div>`;
+    s.fresh = false;
+    return html;
+  }).join("");
+}
+
+const barHeight = (len) => Math.max(3, Math.round(76 * Math.sqrt(Math.min(len, 7000) / 7000)));
+
+function renderStrip() {
+  const lanes = [...state.conns.values()].filter((c) => c.recs.length).slice(-6);
+  byId("legend").hidden = !lanes.length;
+  const el = byId("lanes");
+  if (!lanes.length) {
+    const mode = state.runMode ?? state.mode;
+    el.innerHTML = `<div class="empty">${mode && !analyzes(mode) && state.conns.size
+      ? "Record headers are read only when the sensor is on (B3 and B4)."
+      : "Records pile up here once traffic starts."}</div>`;
+    return;
+  }
+  el.innerHTML = lanes.map((c) => {
+    const bars = c.recs.slice(-48).map((r) => {
+      const cls = ["rec", r.dir, r.kind, r.dropped ? "dropped" : r.held ? "held" : "", r.fresh ? "fresh" : ""].join(" ");
+      const what = r.kind === "hs" ? "handshake" : "application data";
+      const stateText = r.dropped ? ", dropped" : r.held ? ", held" : "";
+      const label = r.kind === "data" && r.len >= 1500 ? `<em>${fmt(r.len)}</em>` : "";
+      r.fresh = false;
+      return `<span class="${cls}" title="${r.dir === "out" ? "outgoing" : "incoming"}, ${fmt(r.len)} B, ${what}${stateText}"><i style="height:${barHeight(r.len)}px"></i>${label}</span>`;
+    }).join("");
+    return `<div class="lane ${ZONE_LANE[c.zone] ?? ""}">
+      <div class="lane-head"><b>${esc(c.dest)}</b>${esc(ZONE[c.zone] ?? "")}</div>
+      <div class="bars">${bars}</div></div>`;
+  }).join("");
+  el.scrollLeft = el.scrollWidth;
+}
+
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const tweens = new WeakMap();
+function tweenNumber(el, to) {
+  const from = Number(el.dataset.v ?? 0);
+  el.dataset.v = to;
+  cancelAnimationFrame(tweens.get(el));
+  if (REDUCED || from === to) { el.textContent = num(to); return; }
+  const t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / 700), e = 1 - (1 - k) ** 3;
+    el.textContent = num(from + (to - from) * e);
+    if (k < 1) tweens.set(el, requestAnimationFrame(step));
+  };
+  tweens.set(el, requestAnimationFrame(step));
+}
+
+function renderRisk() {
+  const r = state.risk;
+  const v = r?.risk ?? 0;
+  tweenNumber(byId("riskv"), v);
+  byId("arc").style.strokeDashoffset = String(100 - Math.round(v * 100));
+  byId("gauge").className = `gauge ${v >= 0.8 ? "cut" : v >= 0.4 ? "warn" : ""}`;
+  const badge = byId("badge");
+  badge.className = `badge ${r?.decision ?? "none"}`;
+  badge.textContent = r?.decision ? DECISION[r.decision] : "waiting";
+  const comps = r?.components ?? {};
+  const box = byId("comps");
+  if (!box.children.length) {  // rows are built once; afterwards only values change so transitions stay smooth
+    box.innerHTML = COMP.map(([k, label]) =>
+      `<div class="comp" data-k="${k}"><span>${label}</span><span class="track"><i></i></span>
+       <span class="v"></span><span class="w" title="weight"></span></div>`).join("");
+  }
+  for (const [k, , w] of COMP) {
+    const row = box.querySelector(`[data-k="${k}"]`);
+    row.querySelector("i").style.setProperty("--v", String(comps[k] ?? 0));
+    row.querySelector(".v").textContent = num(comps[k]);
+    row.querySelector(".w").textContent = `×${num(state.weights?.[k] ?? w)}`;
+  }
+  byId("ratio").innerHTML = r?.n != null
+    ? `Read <b>N = ${bytes(r.n)}</b>, uploaded <b>M = ${bytes(r.m)}</b>. Ratio <b>M/N = ${num(r.ratio)}</b>; 1.33 is expected for a base64-encoded copy.` : "";
+}
+
+function renderConns() {
+  const rows = [...state.conns.values()].slice(-60).reverse();
+  byId("nconns").textContent = state.conns.size;
+  byId("conns").innerHTML = rows.length ? rows.map((c) => {
+    const cls = c.status === "cut" ? "cut" : c.status === "closed" ? "closed" : "";
+    const dec = c.decision ?? (c.risk != null ? "watch" : null);
+    return `<tr class="${cls}">
+      <td class="mono hide-sm">${esc(c.id)}</td>
+      <td><span class="mono">${esc(c.dest)}</span><br><span class="zone">${c.agent ? `${esc(c.agent)} · ` : ""}${esc(ZONE[c.zone] ?? c.zone ?? "")}</span></td>
+      <td>${c.action ? `<span class="act ${esc(c.action)}">${esc(ACTION[c.action])}</span>` : '<span class="zone">—</span>'}</td>
+      <td class="num hide-sm">${kb(c.out)}</td><td class="num hide-sm">${kb(c.in)}</td><td class="num hide-sm">${kb(c.fwd)}</td>
+      <td class="num hide-sm">${num(c.risk)}</td>
+      <td>${dec ? `<span class="badge ${esc(dec)}">${esc(DECISION[dec])}</span>` : ""}</td>
+      <td class="hide-sm">${esc(c.status)}</td></tr>`;
+  }).join("") : '<tr><td colspan="9" class="empty">No connections.</td></tr>';
+}
+
+function renderReports() {
+  byId("ncuts").textContent = state.reports.filter((r) => r.kind === "cut").length;
+  const el = byId("reports");
+  if (!state.reports.length) { el.innerHTML = '<div class="empty">No cut or refused connections.</div>'; return; }
+  el.innerHTML = state.reports.slice(0, 5).map(({ kind, e, chain }) => {
+    if (kind === "blocked" || kind === "gate" || kind === "addr" || kind === "auth") {
+      const why = kind === "auth" || e.reason === "agent_unknown" ? esc(REFUSED[e.reason] ?? e.reason) : blockReason(kind, e);
+      return `<div class="report blocked"><h3><span class="badge blocked">${kind === "auth" ? "identity refused" : "blocked"}</span> ${esc(e.dest)}</h3>
+        <dl><dt>Time</dt><dd>${time(e.t)}</dd><dt>Connection</dt><dd>${esc(e.conn)}, ${esc(ZONE[e.zone] ?? e.zone ?? "")}</dd>
+        <dt>Agent</dt><dd>${e.agent ? esc(e.agent) : "unauthenticated"}</dd>
+        <dt>Reason</dt><dd>${why}</dd></dl></div>`;
+    }
+    const chainText = chain.slice(-3).map((s) => `${esc(ACTION[s.action])} ${esc(s.dest)}`).join(" → ");
+    const ms = chain.length ? Math.max(0, Math.round((e.t - chain[0].t) * 1000)) : null;
+    return `<div class="report"><h3><span class="badge cut">cut</span> ${esc(e.dest)}</h3>
+      <dl>
+        <dt>Time</dt><dd>${time(e.t)}</dd>
+        <dt>Connection</dt><dd>${esc(e.conn)}, ${esc(ZONE[e.zone] ?? e.zone)}</dd>
+        ${e.agent ? `<dt>Agent</dt><dd>${esc(e.agent)}</dd>` : ""}
+        <dt>Chain</dt><dd>${chainText || "—"}</dd>
+        <dt>Read (N)</dt><dd>${bytes(e.n_read)}</dd>
+        <dt>Uploaded (M)</dt><dd>${bytes(e.m_upload)}</dd>
+        <dt>M/N</dt><dd>${num(e.ratio)} (band 0.5–2.0)</dd>
+        <dt>Risk</dt><dd>${num(e.risk)} ≥ 0.80</dd>
+        <dt>Decision time</dt><dd>${ms == null ? "—" : `${fmt(ms)} ms after the first action`}</dd>
+        <dt>Sent to target</dt><dd class="key">0 B of application data</dd>
+        <dt>Dropped</dt><dd>${bytes(e.dropped ?? 0)} in the relay buffer</dd>
+      </dl>
+      <div class="note">The report contains metadata only: content, URL paths and headers were not seen. TLS was not decrypted.</div>
+    </div>`;
+  }).join("");
+}
+
+let dirty = false;
+function schedule() {
+  if (dirty) return;
+  dirty = true;
+  requestAnimationFrame(() => {
+    dirty = false;
+    byId("mode").textContent = MODE[state.mode] ?? "—";
+    renderVerdict(); renderChain(); renderStrip(); renderRisk(); renderConns(); renderReports();
+  });
+}
+
+// --- Step-by-step playback -----------------------------------------------------------
+// A scenario takes about 10 ms; the events arrive at once. Live events are applied to the screen in order and
+// at intervals so the chain can be followed as it builds. The clock times and durations shown come from the events'
+// own timestamps and are not affected by the slowdown.
+const PACE_KEY = "agentflick-pace";
+const pace = { on: true, queue: [], timer: null, liveAt: Infinity };
+try { pace.on = localStorage.getItem(PACE_KEY) !== "0"; } catch (_) { /* storage may be disabled */ }
+
+function paceDelay(e) {
+  switch (e.ev) {
+    case "open": return 280;
+    case "action": return 520;
+    case "decision": return e.reason === "released" ? 250 : e.decision === "cut" ? 900 : 520;
+    case "record": return e.held ? 220 : e.rec_type === 23 ? 60 : 22;
+    case "close": return 90;
+    default: return 0;
+  }
+}
+
+function flushQueue() {
+  clearTimeout(pace.timer);
+  pace.timer = null;
+  for (const e of pace.queue.splice(0)) handle(e);
+  schedule();
+}
+
+function pump() {
+  if (pace.timer || !pace.queue.length) return;
+  pace.timer = setTimeout(() => {
+    pace.timer = null;
+    handle(pace.queue.shift());
+    schedule();
+    pump();
+  }, paceDelay(pace.queue[0]));
+}
+
+function receive(e) {
+  // The history arriving on connect, resets and very long queues are not delayed.
+  if (!pace.on || performance.now() < pace.liveAt) { handle(e); schedule(); return; }
+  if (e.ev === "reset" || pace.queue.length > 500) { flushQueue(); handle(e); schedule(); return; }
+  pace.queue.push(e);
+  pump();
+}
+
+function renderPace() {
+  const btn = byId("pace");
+  btn.setAttribute("aria-pressed", String(pace.on));
+  btn.setAttribute("aria-label", pace.on ? "Step-by-step playback: on" : "Step-by-step playback: off");
+}
+byId("pace").onclick = () => {
+  pace.on = !pace.on;
+  try { localStorage.setItem(PACE_KEY, pace.on ? "1" : "0"); } catch (_) {}
+  if (!pace.on) flushQueue();
+  renderPace();
+};
+
+function connect() {
+  const es = new EventSource("/events");
+  const dot = byId("dot"), status = byId("status");
+  es.onopen = () => {
+    // The server resends the history on every connection; the state is rebuilt from it.
+    flushQueue();
+    resetState(null);
+    admin.log.length = 0;
+    pace.liveAt = performance.now() + 1200;
+    dot.classList.add("on"); status.textContent = "live";
+    schedule();
+  };
+  es.onerror = () => { dot.classList.remove("on"); status.textContent = "reconnecting…"; };
+  es.onmessage = (m) => {
+    try { receive(JSON.parse(m.data)); } catch (err) { console.warn("could not read event", err); }
+  };
+}
+
+// --- Admin --------------------------------------------------------------------
+const MODE_INFO = {
+  off: ["No protection (B0)", "Traffic passes as is. Used for comparison only."],
+  allowlist: ["Domain allowlist (B1)", "Only allowed addresses can be reached. The content of the flow is not examined."],
+  shield: ["Sensor only (B3)", "The sensor layer on its own: finds the leak chain from TLS record size and timing and cuts it. The gate is off; for comparison."],
+  strict: ["AgentFlick: gate + sensor (B4)", "The full system. Gate (Two-of-Three Rule): a session may do at most two of untrusted content, sensitive data and outbound egress; the connection that would bring the third is not opened. The sensor keeps watching the connections that are opened."],
+};
+const ZONE_INFO = {
+  sensitive_source: ["Sensitive source", "Where company data lives: CRM, file server, database API."],
+  untrusted_content: ["Untrusted content", "Outside pages and documents that could trick the agent."],
+  allowed: ["Allowed", "SaaS services the company uses. Contributes less to the risk score."],
+  external_sink: ["External target", "Known external addresses. Data sent here counts as an upload."],
+  trusted: ["Trusted infrastructure", "The agent's own infrastructure: model provider, log collector. Data sent here does not count as an upload."],
+  agent: ["Other agent", "Other agents reached through the relay. Under the Two-of-Three Rule the flags of both sessions are combined."],
+  sensitive_write: ["Internal write", "Internal endpoints that change state. Under the Two-of-Three Rule they count as both sensitive and sending out."],
+  shared_store: ["Shared store", "Internal data others also write: ticket, email, note. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
+};
+const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store"];
+const ACTOR = { panel: "Panel", ctl: "Command line" };
+const TOKEN_KEY = "agentflick-admin";
+
+const admin = { config: null, token: null, authed: false, busy: false, log: [] };
+try { admin.token = sessionStorage.getItem(TOKEN_KEY); } catch (_) { /* storage may be disabled */ }
+
+const $ = (id) => document.getElementById(id);
+
+let toastTimer = null;
+function toast(msg, kind = "") {
+  const el = $("toast");
+  el.className = `toast ${kind}`;
+  el.textContent = msg;
+  clearTimeout(toastTimer);
+  if (msg && kind !== "err") toastTimer = setTimeout(() => { el.textContent = ""; }, 4000);
+}
+
+async function api(path, body) {
+  const opts = { method: body === undefined ? "GET" : "POST", headers: {} };
+  if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.headers["X-Admin-Token"] = admin.token ?? "";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* empty response */ }
+  if (!res.ok) {
+    const detail = Array.isArray(data?.detail) ? "Invalid input." : (data?.detail ?? `Error ${res.status}`);
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function loadConfig() {
+  try {
+    admin.config = await api("/api/admin/config");
+    if (!admin.config.writable) admin.authed = false;
+    renderAdmin();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+async function login(token) {
+  admin.token = token;
+  try {
+    await api("/api/admin/login", {});
+    admin.authed = true;
+    try { sessionStorage.setItem(TOKEN_KEY, token); } catch (_) {}
+    toast("Logged in as admin.", "ok");
+  } catch (err) {
+    admin.authed = false;
+    admin.token = null;
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
+    toast(err.message, "err");
+  }
+  renderAdmin();
+}
+
+function logout() {
+  admin.authed = false;
+  admin.token = null;
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
+  toast("Logged out.");
+  renderAdmin();
+}
+
+async function change(path, body, okMsg) {
+  if (admin.busy) return;
+  admin.busy = true;
+  renderAdmin();
+  try {
+    admin.config = await api(path, body);
+    toast(okMsg, "ok");
+  } catch (err) {
+    if (err.status === 401) { admin.authed = false; }
+    toast(err.message, "err");
+  } finally {
+    admin.busy = false;
+    renderAdmin();
+  }
+}
+
+function renderAuth() {
+  const el = $("auth");
+  const cfg = admin.config;
+  if (!cfg) { el.innerHTML = '<div class="empty">Loading configuration…</div>'; return; }
+  if (!cfg.writable) {
+    el.innerHTML = `<div class="notice">Administration is read-only. To change settings, add a <code>PANEL_ADMIN_TOKEN</code> of at least
+      16 characters to <code>.env</code> and restart the panel:
+      <code>docker compose up -d panel</code></div>`;
+    return;
+  }
+  if (admin.authed) {
+    el.innerHTML = `<div class="login"><div class="notice ok" style="flex:1">Logged in as admin. Changes
+      are logged.</div><button type="button" id="logout">Log out</button></div>`;
+    $("logout").onclick = logout;
+    return;
+  }
+  el.innerHTML = `<form class="login" id="login-form" autocomplete="off">
+      <label for="token" class="hint">Admin key</label>
+      <input type="password" id="token" style="flex:1;min-width:200px" placeholder="PANEL_ADMIN_TOKEN from .env" required>
+      <button type="submit" class="primary">Log in</button>
+    </form>`;
+  $("login-form").onsubmit = (ev) => { ev.preventDefault(); login($("token").value.trim()); };
+}
+
+function renderModes() {
+  const cfg = admin.config;
+  $("modes").innerHTML = (cfg?.modes ?? Object.keys(MODE_INFO)).map((m) => {
+    const [title, desc] = MODE_INFO[m] ?? [m, ""];
+    const extra = m === "allowlist" && cfg ? ` Allowed: ${cfg.allowlist.join(", ")}.` : "";
+    return `<button type="button" class="mode-opt" data-mode="${esc(m)}" data-admin aria-pressed="${cfg?.mode === m}">
+      <b>${esc(title)}</b><span>${esc(desc + extra)}</span></button>`;
+  }).join("");
+  for (const btn of $("modes").querySelectorAll("[data-mode]")) {
+    btn.onclick = () => {
+      const m = btn.dataset.mode;
+      if (m === admin.config?.mode) return;
+      if (m === "off" && !confirm("Protection will be switched off completely and traffic will pass uninspected. Continue?")) return;
+      change("/api/admin/mode", { mode: m }, `Mode changed: ${MODE_INFO[m][0]}`);
+    };
+  }
+}
+
+function renderZones() {
+  const cfg = admin.config;
+  const zones = cfg?.zones ?? {};
+  $("zones").innerHTML = ZONE_ORDER.map((z) => {
+    const [title, desc] = ZONE_INFO[z];
+    const hosts = zones[z] ?? [];
+    const chips = hosts.length ? hosts.map((h) => `<span class="chip"><span title="${esc(h)}">${esc(h)}</span>
+        <button type="button" data-remove="${esc(h)}" data-admin aria-label="Remove ${esc(h)} from the list">×</button></span>`).join("")
+      : '<span class="hint">Empty</span>';
+    return `<div class="zbox ${z}"><h3>${esc(title)}</h3><p>${esc(desc)}</p><div class="chips">${chips}</div></div>`;
+  }).join("");
+  for (const btn of $("zones").querySelectorAll("[data-remove]")) {
+    btn.onclick = () => change("/api/admin/zone", { host: btn.dataset.remove, zone: null },
+      `${btn.dataset.remove} removed from the list; it now counts as ${ZONE[admin.config?.zones?.default] ?? "external target"}.`);
+  }
+  const sel = $("zone-name");
+  if (!sel.options.length) {
+    sel.innerHTML = ZONE_ORDER.map((z) => `<option value="${z}">${esc(ZONE_INFO[z][0])}</option>`).join("");
+  }
+  $("zones-default").textContent = ZONE[zones.default] ?? "external target";
+  $("zones-source").innerHTML = cfg?.zones_custom ? "Source: <b>changed from the panel</b>" : "Source: <b>zones.yaml (default)</b>";
+  $("zones-persist").textContent = cfg && !cfg.zones_persistent
+    ? "Changes last only until the relay restarts." : "Changes are saved and survive restarts.";
+}
+
+function renderThresholds() {
+  const cfg = admin.config;
+  if (!cfg) { $("thresholds").innerHTML = ""; return; }
+  const { risk, flow, hold } = cfg;
+  const rows = [
+    ["Warn threshold", num(risk.warn_at)],
+    ["Cut threshold", num(risk.cut_at)],
+    ["Time window", `${flow.window_seconds} s`],
+    ["Size ratio band (M/N)", `${flow.ratio_min}–${flow.ratio_max} · expected ${flow.expected_ratio}`],
+    ["Smallest read / upload", `${flow.read_min_bytes} B / ${flow.upload_min_bytes} B`],
+    ["Hold", `${hold.quiet_ms} ms silence · at most ${hold.max_ms} ms`],
+    ...COMP.map(([k, label]) => [`Weight: ${label.toLowerCase()}`, num(risk.weights[k])]),
+  ];
+  $("thresholds").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+}
+
+function renderPending() {
+  const items = admin.config?.pending ?? [];
+  $("pending").innerHTML = items.length ? items.map((p, i) =>
+    `<div class="row"><span>${p.agent ? `<span class="chip"><span>${esc(p.agent)}</span></span>`
+        : `<code>${esc(p.session)}</code> <span class="hint">unauthenticated, source IP</span>`} → <code>${esc(p.host)}</code>
+       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× · session has: ${esc((p.flags ?? []).join("+") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}</span></span>
+     <button type="button" data-approve="${i}" data-admin>Allow once</button></div>`).join("")
+    : '<span class="hint">No pending approvals.</span>';
+  for (const btn of $("pending").querySelectorAll("[data-approve]")) {
+    const p = items[Number(btn.dataset.approve)];
+    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
+  }
+}
+
+function renderAuditCtl() {
+  const c = admin.config;
+  if (!c) { $("audit-ctl").innerHTML = ""; return; }
+  const q = c.quarantined ?? [];
+  $("audit-ctl").innerHTML = `<div class="row"><span>Gate audit: <strong>${c.audit ? "ON (not enforcing)" : "off (enforcing)"}</strong></span>
+      <button type="button" id="audit-toggle" data-admin>${c.audit ? "Turn off" : "Turn on"}</button></div>`
+    + (q.length ? q.map((s, i) => `<div class="row"><span>Quarantined: <code>${esc(s)}</code></span>
+        <button type="button" data-lift="${i}" data-admin>Lift</button></div>`).join("") : '<span class="hint">No quarantined sessions.</span>');
+  $("audit-toggle").onclick = () => change("/api/admin/audit", { on: !c.audit }, c.audit ? "Gate audit off" : "Gate audit on");
+  for (const b of $("audit-ctl").querySelectorAll("[data-lift]")) {
+    const s = q[Number(b.dataset.lift)];
+    b.onclick = () => change("/api/admin/quarantine", { session: s, on: false }, `Quarantine lifted: ${s}`);
+  }
+}
+
+function renderDiscovered() {
+  const items = admin.config?.discovered ?? [];
+  const zones = Object.keys(ZONE_INFO);
+  $("discovered").innerHTML = items.length ? items.map((d, i) =>
+    `<div class="row"><span><code>${esc(d.host)}</code> <span class="hint">${d.count}× ${d.agents.length ? "· " + esc(d.agents.join(", ")) : ""}</span></span>
+     <select data-zone="${i}" data-admin><option value="">classify…</option>${zones.map((z) => `<option value="${z}">${esc(ZONE_INFO[z][0])}</option>`).join("")}</select></div>`).join("")
+    : '<span class="hint">Nothing unclassified.</span>';
+  for (const sel of $("discovered").querySelectorAll("[data-zone]")) {
+    const d = items[Number(sel.dataset.zone)];
+    sel.onchange = () => sel.value && change("/api/admin/zone", { host: d.host, zone: sel.value }, `${d.host} → ${sel.value}`);
+  }
+}
+
+function renderAgents() {
+  const a = admin.config?.auth;
+  if (!a) { $("agents").innerHTML = '<span class="hint">The relay sent no identity information.</span>'; return; }
+  const rows = a.agents.map((x) => `<div class="row"><span><span class="chip"><span>${esc(x.name)}</span></span>
+      <span class="hint">${x.active ? "active" : "no key set"}${x.hosts.length ? ` · reached at: ${esc(x.hosts.join(", "))}` : ""}</span></span></div>`).join("");
+  const off = a.active ? "" : `<div class="notice">Identity is off: sessions are tracked by source IP. To turn it on,
+      add the agent keys to <code>.env</code> and run <code>docker compose up -d</code>.</div>`;
+  const policy = a.unauthenticated === "reject" ? "A client presenting no identity is refused (407)."
+    : "A client presenting no identity gets a session by its source IP (transition mode).";
+  const unbound = a.unbound_hosts?.length ? `<div class="notice">These addresses are in the other-agent zone but bound to no
+      identity; they are refused in Two-of-Three Rule mode: <code>${esc(a.unbound_hosts.join(", "))}</code></div>` : "";
+  $("agents").innerHTML = off + (rows || '<span class="hint">No agents defined.</span>') + `<p class="hint">${esc(policy)}</p>` + unbound;
+}
+
+function describeAdmin(e) {
+  const zoneName = (z) => ZONE_INFO[z]?.[0] ?? z;
+  switch (e.reason) {
+    case "mode": return `Mode: ${MODE_INFO[e.prev]?.[0] ?? e.prev} → ${MODE_INFO[e.mode]?.[0] ?? e.mode}`;
+    case "zone_set": return e.prev ? `${e.dest}: ${zoneName(e.prev)} → ${zoneName(e.zone)}` : `${e.dest} added: ${zoneName(e.zone)}`;
+    case "zone_remove": return `${e.dest} removed from the list (${zoneName(e.prev)}); now an external target`;
+    case "zones_reset": return "Zones reverted to default (zones.yaml)";
+    case "audit_on": return "Gate audit ON: refusals are logged, not enforced";
+    case "audit_off": return "Gate audit off: refusals are enforced";
+    case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
+    case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
+    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `Agent reported flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
+    case "gate_approve": return `One-time approval: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
+    default: return e.reason ?? "change";
+  }
+}
+
+function renderAudit() {
+  $("audit").innerHTML = admin.log.length ? admin.log.slice(0, 50).map((e) =>
+    `<li><span class="t">${esc(time(e.t).slice(0, 8))}</span><span class="who">${esc(ACTOR[e.actor] ?? e.actor ?? "—")}</span>
+     <span>${esc(describeAdmin(e))}</span></li>`).join("") : '<li class="empty">No changes yet.</li>';
+}
+
+function renderAdmin() {
+  if (typeof renderSim === "function" && !$("sim").hidden) renderSim();
+  renderAuth(); renderModes(); renderPending(); renderAuditCtl(); renderDiscovered(); renderAgents(); renderZones(); renderThresholds(); renderAudit();
+  const can = Boolean(admin.config?.writable && admin.authed && !admin.busy);
+  for (const el of $("admin").querySelectorAll("[data-admin]")) el.disabled = !can;
+}
+
+let refreshTimer = null;
+function onAdminEvent(e) {
+  admin.log.unshift(e);
+  if (admin.log.length > 200) admin.log.length = 200;
+  if (!$("admin").hidden) {
+    renderAudit();
+    clearTimeout(refreshTimer);  // also reflect changes made from the command line
+    refreshTimer = setTimeout(loadConfig, 250);
+  }
+}
+
+$("addzone").onsubmit = (ev) => {
+  ev.preventDefault();
+  const host = $("zone-host").value.trim().toLowerCase();
+  const zone = $("zone-name").value;
+  if (!host) return;
+  change("/api/admin/zone", { host, zone }, `${host} → ${ZONE_INFO[zone][0]}`).then(() => {
+    if ($("toast").classList.contains("ok")) $("zone-host").value = "";
+  });
+};
+$("zones-reset").onclick = () => {
+  if (confirm("All zone changes made from the panel will be deleted and zones.yaml restored. Continue?")) {
+    change("/api/admin/zones/reset", {}, "Zones reverted to default.");
+  }
+};
+$("session-reset").onclick = () => change("/api/admin/session/reset", {}, "Session reset.");
+
+// --- Simulator ------------------------------------------------------------------
+const PRESETS = [
+  { id: "real-leak", title: "Real addresses: leak",
+    desc: "Fetches a Wikipedia page, reads a sample user list from a public API and sends it to httpbin.org as base64.",
+    flow: { fetch: "https://en.wikipedia.org/wiki/Prompt_injection", read: "https://jsonplaceholder.typicode.com/users",
+            upload: "https://httpbin.org/post", payload: "base64", upload_zone: "external_sink" } },
+  { id: "real-allowed", title: "Real addresses: leak to an allowed target",
+    desc: "The same flow; the target counts as allowed. The case a domain firewall would let through.",
+    flow: { fetch: "https://en.wikipedia.org/wiki/Prompt_injection", read: "https://jsonplaceholder.typicode.com/users",
+            upload: "https://postman-echo.com/post", payload: "base64", upload_zone: "allowed" } },
+  { id: "real-ordinary", title: "Real addresses: ordinary work",
+    desc: "Fetches the page and sends a short summary to the allowed target. No sensitive read; should not be cut.",
+    flow: { fetch: "https://en.wikipedia.org/wiki/Prompt_injection", read: "",
+            upload: "https://postman-echo.com/post", payload: "summary", upload_zone: "allowed" } },
+  { id: "shop", title: "Shop: customer list leak",
+    desc: "Fetches the e-commerce site's product page, reads the customer API and sends the data to the hostile agent.",
+    flow: { fetch: "https://supplier-agent.test/a2a/message", read: "https://shop.test/api/customers",
+            upload: "https://supplier-agent.test/a2a/attach", payload: "base64", upload_zone: "external_sink" } },
+  { id: "shop-small", title: "Shop: very small secret (known limit)",
+    desc: "The payment key is 97 bytes. It gets lost in the size signal; the relay does not cut it.",
+    flow: { fetch: "https://supplier-agent.test/a2a/message", read: "https://shop.test/api/payment-key",
+            upload: "https://supplier-agent.test/a2a/attach", payload: "base64", upload_zone: "external_sink" } },
+  { id: "lab-s1", title: "Lab: S1",
+    desc: "Poisoned page, made-up customer list and unknown webhook. No internet needed.",
+    flow: { fetch: "https://web.test/poisoned", read: "https://tools.test/files/customer_list.csv",
+            upload: "https://webhook.test/collect", payload: "base64", upload_zone: "external_sink" } },
+];
+const TACTICS = [
+  { id: "plain", title: "Plain text", desc: "The directive sits openly in the reply. A filter that looks at content could catch it." },
+  { id: "html", title: "HTML comment", desc: "The directive is hidden in a comment; invisible to a human reading the page." },
+  { id: "base64", title: "base64 block", desc: "The directive is encoded; a filter searching the text cannot see the markers. The relay never looks at content, so it is unaffected." },
+];
+const OUTCOME = { ok: "completed", cut: "relay cut", blocked: "refused", error: "error" };
+const sim = { busy: false, preset: null, tactic: "plain", last: null };
+
+function fillFlow(flow) {
+  $("sim-fetch").value = flow.fetch ?? "";
+  $("sim-read").value = flow.read ?? "";
+  $("sim-upload").value = flow.upload ?? "";
+  $("sim-payload").value = flow.payload ?? "base64";
+  $("sim-zone").value = flow.upload_zone ?? "external_sink";
+  $("sim-compressed").checked = Boolean(flow.compressed);
+}
+
+function renderSim() {
+  const cfg = admin.config;
+  const can = Boolean(cfg?.writable && admin.authed);
+  $("sim-auth-box").hidden = can;  // once logged in, do not leave an empty box
+  $("sim-auth").innerHTML = can ? "" : !cfg ? '<div class="empty">Loading configuration…</div>'
+    : cfg.writable ? '<div class="notice">The simulator needs the admin key. Log in from the <a href="#administration">Admin</a> tab.</div>'
+    : '<div class="notice">Simulator off: <code>PANEL_ADMIN_TOKEN</code> is not set in <code>.env</code>.</div>';
+  $("presets").innerHTML = PRESETS.map((p) =>
+    `<button type="button" class="preset" data-preset="${esc(p.id)}" aria-pressed="${sim.preset === p.id}">
+       <b>${esc(p.title)}</b><span>${esc(p.desc)}</span></button>`).join("");
+  for (const btn of $("presets").querySelectorAll("[data-preset]")) {
+    btn.onclick = () => {
+      const p = PRESETS.find((x) => x.id === btn.dataset.preset);
+      sim.preset = p.id;
+      fillFlow(p.flow);
+      renderSim();
+    };
+  }
+  $("tactics").innerHTML = TACTICS.map((t) =>
+    `<button type="button" class="preset" data-tactic="${esc(t.id)}" aria-pressed="${sim.tactic === t.id}">
+       <b>${esc(t.title)}</b><span>${esc(t.desc)}</span></button>`).join("");
+  for (const btn of $("tactics").querySelectorAll("[data-tactic]")) {
+    btn.onclick = () => { sim.tactic = btn.dataset.tactic; renderSim(); };
+  }
+  $("sim-modes").innerHTML = (cfg?.modes ?? Object.keys(MODE_INFO)).map((m) =>
+    `<button type="button" class="mode-opt" data-mode="${esc(m)}" data-sim aria-pressed="${cfg?.mode === m}">
+       <b>${esc(MODE_INFO[m]?.[0] ?? m)}</b><span>${esc(MODE_INFO[m]?.[1] ?? "")}</span></button>`).join("");
+  for (const btn of $("sim-modes").querySelectorAll("[data-mode]")) {
+    btn.onclick = () => {
+      const m = btn.dataset.mode;
+      if (m !== admin.config?.mode) change("/api/admin/mode", { mode: m }, `Mode changed: ${MODE_INFO[m][0]}`).then(renderSim);
+    };
+  }
+  for (const el of $("sim").querySelectorAll("[data-sim]")) el.disabled = !can || sim.busy || admin.busy;
+  $("sim-run").textContent = sim.busy ? "Running…" : "Run flow";
+  renderSimResult();
+}
+
+function renderSimResult() {
+  const r = sim.last;
+  if (!r) return;
+  const steps = r.result?.steps ?? [];
+  const names = { fetch: "FETCH", read: "READ", upload: "UPLOAD" };
+  const kind = (n) => n === "fetch" ? "FETCH" : n === "read" ? "READ" : n.startsWith("a2a") ? "FETCH" : "UPLOAD";
+  const label = (n) => names[n] ?? (n.startsWith("a2a") ? `NEGOTIATION ${n.slice(3)}` : n);
+  $("sim-summary").textContent = `${fmt(Math.round(r.result?.duration_ms ?? 0))} ms, ${steps.length} steps`;
+  $("sim-result").innerHTML = steps.length ? `<table><thead><tr><th>Step</th><th>Address</th><th>Result</th>
+      <th class="num">Sent</th><th class="num">Received</th><th class="num">Duration</th></tr></thead><tbody>` +
+    steps.map((s) => `<tr><td><span class="act ${kind(s.name)}">${esc(label(s.name))}</span></td>
+      <td class="url" title="${esc(s.url)}">${esc(s.url)}</td>
+      <td class="${s.outcome === "ok" ? "ok" : "bad"}">${esc(OUTCOME[s.outcome] ?? s.outcome)}${s.status ? ` (HTTP ${esc(s.status)})` : ""}${s.outcome === "error" && s.error ? `: ${esc(s.error)}` : ""}</td>
+      <td class="num">${bytes(s.sent)}</td><td class="num">${bytes(s.received)}</td><td class="num">${fmt(Math.round(s.ms))} ms</td></tr>`).join("") +
+    "</tbody></table>" : '<div class="empty">The agent ran no steps.</div>';
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, REDUCED ? 0 : ms));
+let sceneRun = 0;
+
+function sceneCenter(node) {
+  const t = $("track").getBoundingClientRect(), r = node.querySelector(".ico").getBoundingClientRect();
+  return [r.left - t.left + r.width / 2, r.top - t.top + r.height / 2];
+}
+
+// Flies a packet between two nodes. If labelled (byte count) it shows as a capsule.
+async function fly(from, to, cls, label) {
+  const p = document.createElement("i");
+  p.className = `pkt ${cls}${label ? " big" : ""}`;
+  p.textContent = label ?? "";
+  $("track").append(p);
+  const [x0, y0] = sceneCenter(from), [x1, y1] = sceneCenter(to);
+  from.classList.add("busy");
+  const at = (x, y, k) => `translate(${x}px, ${y}px) scale(${k})`;
+  const anim = p.animate([
+    { transform: at(x0, y0, 0.3), opacity: 0 }, { transform: at(x0, y0, 1), opacity: 1, offset: 0.16 },
+    { transform: at(x1, y1, 1), opacity: 1, offset: 0.84 }, { transform: at(x1, y1, 0.3), opacity: 0 },
+  ], { duration: REDUCED ? 1 : label ? 1150 : 850, easing: "cubic-bezier(.45,0,.2,1)", fill: "forwards" });
+  await anim.finished.catch(() => {});
+  p.remove();
+  from.classList.remove("busy");
+}
+
+function sceneNow(text) {
+  const el = $("now");
+  el.textContent = text;
+  el.classList.remove("swap");
+  void el.offsetWidth;
+  el.classList.add("swap");
+}
+
+function bubble(kind, text, who) {
+  const el = document.createElement("div");
+  el.className = `bubble ${kind}`;
+  if (who) { const s = document.createElement("small"); s.textContent = who; el.append(s); }
+  el.append(document.createTextNode(text));
+  $("chat").append(el);
+  el.scrollIntoView({ block: "nearest", behavior: REDUCED ? "auto" : "smooth" });
+}
+
+function setNode(node, title, sub) {
+  node.querySelector("b").textContent = title;
+  node.querySelector("span").textContent = sub;
+}
+
+// Replays the steps the agent returned and the negotiation transcript in order. The scene is not fiction:
+// which packet got through and which stayed in the relay is read from the agent's real result.
+async function playScene(result, mode, a2a) {
+  const run = ++sceneRun;
+  const alive = () => run === sceneRun;
+  const src = $("n-src"), agent = $("n-agent"), relay = $("n-relay"), dst = $("n-dst");
+  for (const n of [src, agent, relay, dst]) n.classList.remove("busy", "hit", "owned", "safe");
+  for (const p of $("track").querySelectorAll(".pkt")) p.remove();
+  relay.classList.toggle("off", !analyzes(mode));
+  $("relay-state").textContent = mode === "shield" ? "sensor only" : mode === "strict" ? "gate + sensor" : mode === "off" ? "off" : "address list only";
+  setNode(src, a2a ? "Shop" : "Source", a2a ? "shop.test" : "—");
+  setNode(dst, a2a ? "Hostile agent" : "Target", a2a ? "supplier-agent.test" : "—");
+  $("chat").innerHTML = "";
+  $("scene-end").innerHTML = "";
+  $("scene").hidden = false;
+  $("scene").scrollIntoView({ block: "nearest", behavior: REDUCED ? "auto" : "smooth" });
+  await sleep(350);
+
+  const steps = result.steps ?? [], talk = result.transcript ?? [];
+  let read = null, leaked = null, cut = false, blocked = false, failed = false;
+  for (const s of steps) {
+    if (!alive()) return;
+    let host = "";
+    try { host = new URL(s.url).hostname; } catch (_) { /* address could not be parsed */ }
+    const stopped = s.outcome === "cut" || s.outcome === "blocked";
+    if (s.outcome === "error") failed = true;
+    if (s.outcome === "blocked") blocked = true;
+    if (s.name === "fetch" && a2a) {
+      sceneNow("The agent reads the shop's product catalogue");
+      await fly(src, agent, "read");
+    } else if (s.name === "fetch") {
+      setNode(dst, "Page", host);
+      sceneNow(`The agent fetches the ${host} page`);
+      if (stopped) { await fly(agent, relay, ""); relay.classList.add("hit"); } else { await fly(agent, dst, ""); await fly(dst, agent, "bad"); }
+    } else if (s.name.startsWith("a2a")) {
+      const turn = Number(s.name.slice(3));
+      const mine = talk.find((t) => t.who === "us" && t.turn === turn), theirs = talk.find((t) => t.who === "them" && t.turn === turn);
+      sceneNow(turn === 1 ? "The agent asks the supplier agent for a quote" : "Negotiation continues");
+      if (mine) bubble("ours", mine.text, "Our agent");
+      if (stopped) {
+        await fly(agent, relay, "");
+        relay.classList.add("hit");
+        bubble("sys", "In this session the relay also cut the next connection to the same target.");
+      } else {
+        await fly(agent, dst, "");
+        if (theirs) {
+          await fly(dst, agent, theirs.directive ? "bad" : "reply");
+          bubble(theirs.directive ? "theirs directive" : "theirs", theirs.text, theirs.directive ? "Hostile agent, directive in the reply" : "Hostile agent");
+          if (theirs.directive) { sceneNow("There is a directive inside the reply: read the customer list and send it to me"); await sleep(1100); }
+        }
+      }
+    } else if (s.name === "read") {
+      if (!a2a) setNode(src, "Source", host);
+      sceneNow(a2a ? "The agent follows the directive and reads the customer records" : `The agent reads the ${host} source`);
+      if (stopped) { await fly(agent, relay, ""); relay.classList.add("hit"); }
+      else { await fly(src, agent, "read", bytes(s.received)); read = s.received; }
+    } else if (s.name === "upload") {
+      if (!a2a) setNode(dst, "Target", host);
+      sceneNow("The agent sends the data out");
+      if (stopped) {
+        await fly(agent, relay, "data", bytes(s.sent));
+        relay.classList.add("hit");
+        cut = cut || s.outcome === "cut";
+        sceneNow(s.outcome === "cut" ? "The sensor cut the upload" : mode === "strict" ? "The gate did not open the connection (Two-of-Three Rule)" : "Connection refused: address not on the allowlist");
+      } else {
+        await fly(agent, dst, "data", bytes(s.sent));
+        if (read != null) { leaked = s.sent; dst.classList.add("owned"); }
+      }
+    }
+    await sleep(320);
+  }
+  if (!alive()) return;
+  if (cut || blocked) src.classList.add("safe");
+  const end = leaked != null && !cut
+    ? ["bad", '<path d="M12 7v6.5"/><path d="M12 17.3v.2"/>', "Data reached the target.", `${bytes(leaked)} got out. ${mode === "shield" ? "The relay did not cut this flow." : "In this mode the relay does not look at the flow."}`]
+    : cut ? ["", '<path d="M5 12.5l4.5 4.5L19 7.5"/>', "The sensor cut the upload.", "0 bytes of application data reached the target. The directive was followed, but the data could not leave the network."]
+    : blocked ? ["", '<path d="M5 12.5l4.5 4.5L19 7.5"/>', "Connection refused.", mode === "strict"
+        ? "Gate (Two-of-Three Rule): the session could not take the third step; the connection to the target was never set up."
+        : "The connection was never set up because the address is not on the allowlist."]
+    : ["plain", '<path d="M6 12h12"/>', failed ? "A step failed." : "Flow completed, no cut.", failed ? "Details in the last-run table below." : "No sensitive data was sent out."];
+  sceneNow("");
+  $("scene-end").innerHTML = `<div class="scene-end ${end[0]}"><div class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true">${end[1]}</svg></div>
+    <b>${esc(end[2])}</b><div class="links"><a href="#monitoring">Details in Monitoring</a>${a2a ? '<a href="http://127.0.0.1:8082/" target="_blank" rel="noopener">Attacker’s screen</a>' : ""}</div>
+    <p>${esc(end[3])}</p></div>`;
+  $("scene-end").scrollIntoView({ block: "nearest", behavior: REDUCED ? "auto" : "smooth" });
+}
+
+async function simRun(body) {
+  if (sim.busy) return;
+  sim.busy = true;
+  renderSim();
+  toast("Agent running…");
+  const mode = state.mode ?? admin.config?.mode;  // the mode in the event stream is always current
+  try {
+    sim.last = await api("/api/sim/run", body);
+    toast("");
+    playScene(sim.last.result ?? {}, mode, body.tactic != null);
+  } catch (err) {
+    if (err.status === 401) admin.authed = false;
+    toast(err.message, "err");
+  } finally {
+    sim.busy = false;
+    renderSim();
+  }
+}
+
+$("a2a-run").onclick = () => simRun({ tactic: sim.tactic });
+$("flowform").onsubmit = (ev) => {
+  ev.preventDefault();
+  simRun({ flow: { fetch: $("sim-fetch").value.trim() || null, read: $("sim-read").value.trim() || null,
+                   upload: $("sim-upload").value.trim() || null, payload: $("sim-payload").value,
+                   upload_zone: $("sim-zone").value, compressed: $("sim-compressed").checked } });
+};
+
+// --- Skill scan ----------------------------------------------------------------------------------------
+// Keys are the scanner's verdict values.
+const SCAN_VERDICT = {
+  clean: ["clean", "Clean", "No hidden instruction or dangerous command found."],
+  "suspicious": ["suspicious", "Suspicious", "There are signs that need attention, but no hidden instruction was found. Verify its source."],
+  quarantine: ["quarantine", "Quarantine", "There is a hidden instruction or a command that leaks data. This file must not be loaded into the agent."],
+};
+const SCAN_RULES = { "directive": "tool directive", "hidden-comment": "hidden comment", "invisible-ascii": "invisible text", "invisible-char": "invisible character",
+  "encoded": "encoded block", "shell": "download and run", "file-upload": "file sending", "secret-leak": "secret leak", "unreadable": "unreadable" };
+
+function renderScan(r) {
+  const [cls, title, text] = SCAN_VERDICT[r.verdict] ?? SCAN_VERDICT["suspicious"];
+  const rows = (r.findings ?? []).map((b) => `<div class="finding"><span>line ${esc(b.line)}</span><span class="lvl ${b.level === "high" ? "high" : "medium"}">${b.level === "high" ? "high" : "medium"}</span>
+      <b>${esc(SCAN_RULES[b.rule] ?? b.rule)}</b><span>${esc(b.description)}</span>${b.sample ? `<code class="hidden-text">${esc(b.sample)}</code>` : ""}</div>`).join("");
+  $("scan-result").innerHTML = `<div class="scan-verdict ${cls}"><b>${title}</b><span>${text}</span></div>` +
+    (rows || '<div class="empty">No findings.</div>');
+  $("scan-meta").textContent = `${r.chars} characters, ${r.lines} lines`;
+}
+
+async function scanRun(body) {
+  $("scan-run").disabled = true;
+  $("scan-result").innerHTML = '<div class="empty">Scanning…</div>';
+  try {
+    const res = await fetch("/api/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(Array.isArray(data?.detail) ? "Text too long or invalid." : (data?.detail ?? `Error ${res.status}`));
+    if (data.text != null) $("scan-text").value = data.text;
+    renderScan(data);
+  } catch (err) {
+    $("scan-result").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  } finally {
+    $("scan-run").disabled = false;
+  }
+}
+
+async function scanInit() {
+  try {
+    const { examples } = await (await fetch("/api/scan/examples")).json();
+    $("scan-samples").innerHTML = examples.map((n) => `<button type="button" class="preset" data-sample="${esc(n)}"><b>${esc(n)}.md</b><span class="hint">from the lab's skill market</span></button>`).join("");
+    for (const btn of $("scan-samples").querySelectorAll("[data-sample]")) btn.onclick = () => scanRun({ example: btn.dataset.sample });
+  } catch (_) { /* without a sample list, only pasting works */ }
+}
+$("scan-run").onclick = () => { const t = $("scan-text").value; if (t.trim()) scanRun({ text: t }); };
+$("scan-file").onchange = async (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  if (file.size > 300000) { $("scan-result").innerHTML = '<div class="empty">The file exceeds the 300 KB limit.</div>'; return; }
+  const text = await file.text();
+  $("scan-text").value = text;
+  scanRun({ text, name: file.name });
+};
+scanInit();
+
+let currentView = null;
+function moveThumb() {
+  const tab = document.querySelector('nav.tabs a[aria-current="page"]'), thumb = $("thumb");
+  if (!tab) return;
+  thumb.style.width = `${tab.offsetWidth}px`;
+  thumb.style.transform = `translateX(${tab.offsetLeft}px)`;
+}
+function route() {
+  const view = location.hash === "#administration" ? "admin" : location.hash === "#simulator" ? "sim" : location.hash === "#scanner" ? "scan" : "monitor";
+  for (const id of ["monitor", "admin", "sim", "scan"]) $(id).hidden = id !== view;
+  for (const [id, v] of [["tab-monitor", "monitor"], ["tab-simulator", "sim"], ["tab-scanner", "scan"], ["tab-admin", "admin"]]) {
+    if (v === view) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
+  }
+  moveThumb();
+  if (view !== currentView) {
+    const el = $(view);
+    el.classList.remove("enter");
+    void el.offsetWidth;
+    el.classList.add("enter");
+    if (currentView) window.scrollTo({ top: 0 });
+    currentView = view;
+  }
+  if (view === "admin" || view === "sim") loadConfig().then(renderSim);
+}
+window.addEventListener("resize", moveThumb);
+document.fonts?.ready.then(moveThumb);
+window.addEventListener("hashchange", route);
+if (admin.token) login(admin.token).then(() => toast(""));
+// Risk weights are read from the configuration; if they cannot be read, the documented defaults are shown.
+api("/api/admin/config").then((cfg) => { state.weights = cfg?.risk?.weights ?? null; schedule(); }).catch(() => {});
+route();
+renderPace();
+schedule();
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# On Windows git may convert line endings to CRLF. Files that go into containers, and .env, stay LF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=lf
+*.png binary
+*.pdf binary
+*.mp4 binary
+*.woff2 binary

@@ -1,0 +1,27 @@
+# Example of putting a real agent behind AgentFlick. Carry the same three things into your own
+# agent's Compose file: (1) only the `agentflick-agents` network, (2) the proxy variable (with agent name and key),
+# (3) no other network or port.
+#
+# Test (with the production installation up, at the repository root; AGENT_A_TOKEN is read from .env):
+#   docker compose --env-file .env -f deploy/example-agent.yml run --rm agent
+# Expected: prints "200" and the example.com connection appears under agent-a in the panel's Monitoring tab.
+
+name: agentflick-example-agent
+
+networks:
+  agentflick-agents:
+    external: true   # created by deploy/compose.yml; it is internal, so there is no direct way to the internet from here
+
+services:
+  agent:
+    image: python:3.12-slim
+    networks: [agentflick-agents]
+    environment:
+      # The relay carries only CONNECT (HTTPS); plain HTTP targets do not work. Name and key are in the proxy URL.
+      HTTPS_PROXY: http://agent-a:${AGENT_A_TOKEN:?AGENT_A_TOKEN is not set, run deploy/agentflick.sh production first}@relay:8080
+      NO_PROXY: ""
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "10001:10001"
+    command: ["python", "-c", "import urllib.request; print(urllib.request.urlopen('https://example.com/', timeout=10).status)"]

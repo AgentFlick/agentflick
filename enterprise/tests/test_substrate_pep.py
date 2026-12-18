@@ -1,0 +1,436 @@
+"""End-to-end: simulated atunnel → mTLS CONNECT → SubstratePEP → core gate + sensor → fake upstreams."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import ssl
+
+import pytest
+from cryptography.x509.oid import ExtendedKeyUsageOID
+
+from enterprise.substrate.identity import IdentityError, decode_worker_for_actor
+from enterprise.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, reload_on_change, server_context
+from enterprise.substrate.policy import allows_tls, host_matches
+from agentflick.relay.config import HoldConfig, load_config, load_zones
+from agentflick.relay.events import EventLog
+from agentflick.relay.proxy import Relay
+from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, Upstream, rec
+from enterprise.tests.simulator import CA, Pki, atunnel, client_hello, worker_for_actor
+
+NS, NAME, UID = "team-a", "buyer", "3f2a-uid"
+POLICY = [{"http": {"hostnames": ["*"], "ports": {"all": {}}}},  # must not authorize TLS
+          {"https": {"hostnames": ["saas.test", "tools.test", "web.test"]}},
+          {"tls_passthrough": {"hostnames": ["*.test"], "ports": {"numbers": [443]}}}]
+
+
+class Env:
+    def __init__(self, tmp_path, actors=None, mode="shield", gate=None):
+        self.tmp = tmp_path
+        self.pki = Pki(tmp_path)
+        self.lab = Lab({
+            "saas.test": ReplyAfter(rec(0x17, 300), after=1),
+            "web.test": ReplyAfter(rec(0x17, 2000), after=1),
+            "tools.test": ReplyAfter(rec(0x17, 5000), after=1),
+            "webhook.test": Upstream(),
+        })
+        self.actors = actors if actors is not None else {(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), POLICY)}
+        self.mode = mode
+        self.gate = gate  # replacements for the gate params, e.g. {"egress_budget_bytes": 0}
+
+    async def start(self):
+        await self.lab.start()
+        cfg = load_config()
+        if self.gate:
+            cfg = dataclasses.replace(cfg, gate=dataclasses.replace(cfg.gate, **self.gate))
+        cfg = dataclasses.replace(cfg, mode=self.mode, hold=HoldConfig(50, 500))
+        self.relay = Relay(cfg, load_zones(), EventLog(self.tmp / "events.jsonl"), open_upstream=self.lab.open)
+        pep = SubstratePEP(self.relay, StaticDirectory(self.actors))
+        self.ctx = ctx = server_context(self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file)
+        self.server = await asyncio.start_server(pep.handle, "127.0.0.1", 0, ssl=ctx)
+        self.port = self.server.sockets[0].getsockname()[1]
+        self.cert = self.pki.atunnel_cert(NS, NAME, UID)
+        return self
+
+    def events(self):
+        return [json.loads(x) for x in (self.tmp / "events.jsonl").read_text().splitlines()]
+
+    async def tunnel(self, sni: str, cert=None):
+        r, w, status = await atunnel(self.pki, self.port, cert or self.cert)
+        assert status.startswith(b"HTTP/1.1 200"), status
+        w.write(client_hello(sni))
+        await w.drain()
+        return r, w
+
+
+async def closed(r) -> bytes:
+    try:
+        return await asyncio.wait_for(r.read(), 3)
+    except (ConnectionError, ssl.SSLError):
+        return b""
+
+
+def test_allowed_sni_tunnels_through_sensor(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.tunnel("saas.test")
+        got = await r.readexactly(305)
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == rec(0x17, 300)
+    assert bytes(env.lab.servers["saas.test"].received).startswith(b"\x16\x03")  # the real ClientHello went through
+    opened = [e for e in env.events() if e["ev"] == "open"][0]
+    assert opened["dest"] == "saas.test" and opened["agent"] == f"{NS}/{NAME}"
+
+
+def test_sni_outside_policy_closed_at_client_hello(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.tunnel("evil.example")
+        data = await closed(r)
+        env.server.close()
+        return env, data
+
+    env, data = asyncio.run(go())
+    assert data == b""  # no HTTP response, no TLS from upstream
+    assert all(not s.received for s in env.lab.servers.values())
+    assert env.events()[-1]["reason"] == "egress_policy_block"
+
+
+@pytest.mark.parametrize("variant, reason", [
+    ({"ext": b'{"Atespace":"team-a","ActorName":"other","ActorUid":"u"}'}, "actor_identity"),
+    ({"ext": b"not json"}, "actor_identity"),
+    ({"san": "spiffe://substrate-actor.local/worker-for-actor/team-a/someone-else"}, "actor_identity"),
+    ({"extensions": 0}, "actor_identity"),
+])
+def test_bad_identity_gets_403(tmp_path, variant, reason):
+    async def go():
+        env = await Env(tmp_path).start()
+        _, w, status = await atunnel(env.pki, env.port, env.pki.atunnel_cert(NS, NAME, UID, **variant))
+        w.close()
+        env.server.close()
+        return env, status
+
+    env, status = asyncio.run(go())
+    assert status.startswith(b"HTTP/1.1 403")
+    assert env.events()[-1]["reason"] == reason
+
+
+@pytest.mark.parametrize("variant", [
+    {"ca": "rogue"},
+    {"eku": ExtendedKeyUsageOID.SERVER_AUTH},     # OpenSSL purpose check: not a client cert
+])
+def test_bad_cert_never_gets_a_tunnel(tmp_path, variant):
+    variant = {**variant, "ca": CA("rogue")} if variant.get("ca") else variant
+
+    async def go():
+        env = await Env(tmp_path).start()
+        cert = env.pki.atunnel_cert(NS, NAME, UID, **variant)
+        try:
+            _, w, status = await atunnel(env.pki, env.port, cert)
+            w.close()
+        except (ssl.SSLError, ConnectionError):
+            status = b""
+        env.server.close()
+        return status
+
+    assert not asyncio.run(go()).startswith(b"HTTP/1.1 200")
+
+
+@pytest.mark.parametrize("status, reason", [
+    (ActorStatus("other-uid", "ACTOR_STATE_RUNNING"), "actor_not_live"),   # actor recreated: old cert must not work
+    (ActorStatus(UID, "ACTOR_STATE_SUSPENDED"), "actor_not_live"),
+    (None, "no_egress_policy"),                                 # handled below: live actor, no policy
+])
+def test_actor_state_and_policy_checked(tmp_path, status, reason):
+    actors = {(NS, NAME): (status, POLICY)} if status else {(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), None)}
+
+    async def go():
+        env = await Env(tmp_path, actors=actors).start()
+        _, w, line = await atunnel(env.pki, env.port, env.cert)
+        w.close()
+        env.server.close()
+        return env, line
+
+    env, line = asyncio.run(go())
+    assert line.startswith(b"HTTP/1.1 403")
+    assert env.events()[-1]["reason"] == reason
+
+
+def test_exfiltration_through_substrate_tunnel_is_cut(tmp_path):
+    """Tainted session (web.test) + sensitive read (tools.test) + similar-size upload to webhook.test."""
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.tunnel("web.test")
+        w.write(rec(0x17, 150))
+        await r.readexactly(2005)
+        w.close()
+        r, w = await env.tunnel("tools.test")
+        w.write(rec(0x17, 150))
+        await r.readexactly(5005)
+        w.close()
+        r, w = await env.tunnel("webhook.test")
+        await asyncio.sleep(0.05)
+        upload = rec(0x17, 200) + rec(0x17, 6000)
+        w.write(upload)
+        await w.drain()
+        data = await closed(r)
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, data
+
+    env, data = asyncio.run(go())
+    assert data == b""
+    sink = bytes(env.lab.servers["webhook.test"].received)
+    assert sink.startswith(b"\x16\x03") and b"\x17\x03\x03" not in sink  # only the ClientHello, no data
+    cut = env.relay.stats.cuts[0]
+    assert cut["dest"] == "webhook.test" and cut["risk"] >= 0.8
+    assert [e["action"] for e in env.events() if e["ev"] == "action"] == ["FETCH", "READ", "UPLOAD"]
+    assert {e.get("agent") for e in env.events() if e["ev"] == "action"} == {f"{NS}/{NAME}"}
+
+
+def test_policy_matching():
+    # cases from substrate internal/egresspolicy and egress_policy.rs tests
+    assert host_matches("*.example.com", "api.example.com")
+    assert not host_matches("*.example.com", "example.com")
+    assert not host_matches("*.example.com", "a.b.example.com")
+    assert host_matches("*", "anything.test") and not host_matches("*", "")
+    assert not allows_tls([{"http": {"hostnames": ["*"], "ports": {"all": {}}}}], "x.test", 443)
+    assert allows_tls([{"https": {"hostnames": ["x.test"]}}], "x.test", 443)
+    assert not allows_tls([{"https": {"hostnames": ["x.test"]}}], "x.test", 8443)    # default port 443
+    assert allows_tls([{"https": {"hostnames": ["x.test"], "ports": {"all": {}}}}], "x.test", 8443)
+    assert not allows_tls([{"tls_passthrough": {"hostnames": ["x.test"]}}], "x.test", 443)  # ports required
+    assert allows_tls([{"tls_passthrough": {"hostnames": ["x.test"], "ports": {"numbers": [443]}}}], "x.test", 443)
+    assert not allows_tls([{"https": {"hostnames": ["x.test"], "ports": {"all": {}, "numbers": [1]}}}], "x.test", 1)
+
+
+def test_normalize_hostname():
+    from enterprise.substrate.policy import normalize_hostname
+    assert normalize_hostname("API.Example.com.") == "api.example.com"
+    for bad in ("", "a..b", "-a.b", "a_b.c", "1.2.3.4", "x.123", "a.b.."):
+        assert normalize_hostname(bad) is None, bad
+
+
+def test_extension_decoder_rejects_garbage():
+    assert decode_worker_for_actor(worker_for_actor("a", "b", "c")) == ("a", "b", "c")
+    for bad in (b"", b"[]", worker_for_actor("a", "b", "c")[:-1], b'{"Atespace":"a","ActorName":"b","ActorUid":""}'):
+        with pytest.raises(IdentityError):
+            decode_worker_for_actor(bad)
+
+
+# Two WorkerForActorIdentity extensions: RFC 5280 forbids duplicate extensions; cryptography cannot even build
+# one, and both OpenSSL and actor_identity() refuse to parse it.
+@pytest.mark.parametrize("variant", [{"eku": ExtendedKeyUsageOID.SERVER_AUTH},
+                                     {"extensions": 0}, {"ext": b"{}"},
+                                     {"san": "spiffe://cluster.local/ns/a/sa/b"}])
+def test_identity_checks_without_tls_layer(tmp_path, variant):
+    """Same checks in our own code, in case the TLS stack is configured more leniently."""
+    from enterprise.substrate.identity import actor_identity
+    pem, _ = Pki(tmp_path).atunnel_cert(NS, NAME, UID, **variant)
+    with pytest.raises(IdentityError):
+        actor_identity(_der_from_pem(pem))
+
+
+def _der_from_pem(pem: str) -> bytes:
+    import base64
+    body = "".join(l for l in open(pem).read().splitlines() if not l.startswith("-----"))
+    return base64.b64decode(body)
+
+
+def test_identity_ok(tmp_path):
+    from enterprise.substrate.identity import actor_identity
+    who = actor_identity(_der_from_pem(Pki(tmp_path).atunnel_cert(NS, NAME, UID)[0]))
+    assert (who.atespace, who.name, who.uid, who.agent) == (NS, NAME, UID, f"{NS}/{NAME}")
+
+
+def test_slow_drip_client_hello_hits_one_deadline(tmp_path, monkeypatch):
+    import enterprise.substrate.pep as pep_mod
+    monkeypatch.setattr(pep_mod, "HELLO_TIMEOUT", 0.3)
+
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w, status = await atunnel(env.pki, env.port, env.cert)
+        hello = client_hello("saas.test")
+        t0 = asyncio.get_running_loop().time()
+        for b in hello[:20]:  # one byte every 50 ms: each read is fast, the whole is too slow
+            w.write(bytes([b]))
+            await w.drain()
+            await asyncio.sleep(0.05)
+            if r.at_eof():
+                break
+        data = await closed(r)
+        took = asyncio.get_running_loop().time() - t0
+        env.server.close()
+        return env, data, took
+
+    env, data, took = asyncio.run(go())
+    assert data == b"" and took < 1.5
+    assert env.events()[-1]["reason"] == "not_tls"
+
+
+def test_connect_to_a_name_is_refused(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        _, w, status = await atunnel(env.pki, env.port, env.cert, dialed="saas.test:443")
+        w.close()
+        env.server.close()
+        return status
+
+    assert asyncio.run(go()).startswith(b"HTTP/1.1 403")
+
+
+def test_serving_cert_reloaded_without_restart(tmp_path):
+    """kubelet rotates the podCertificate in place; new handshakes must get the new cert."""
+    import os
+    from pathlib import Path
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.x509.oid import ExtendedKeyUsageOID as EKU
+
+    from enterprise.tests.simulator import PEP_HOST
+
+    env = Env(tmp_path)
+
+    async def served_serial():
+        _, w, _ = await atunnel(env.pki, env.port, env.cert)
+        der = w.get_extra_info("ssl_object").getpeercert(binary_form=True)
+        w.close()
+        return x509.load_der_x509_certificate(der).serial_number
+
+    async def scenario():
+        await env.start()
+        task = asyncio.create_task(reload_on_change(env.ctx, env.pki.server_cert, env.pki.server_key,
+                                                    env.pki.actor_ca_file, interval=0.05))
+        try:
+            before = await served_serial()
+            cert, key = env.pki.serving_ca.issue("pep2", server_name=PEP_HOST, eku=EKU.SERVER_AUTH)
+            Path(env.pki.server_cert).write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+            Path(env.pki.server_key).write_bytes(key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            os.utime(env.pki.server_cert, (1, 1))
+            await asyncio.sleep(0.3)
+            return before, await served_serial(), cert.serial_number
+        finally:
+            task.cancel()
+            env.server.close()
+
+    before, after, new = asyncio.run(scenario())
+    assert before != after == new
+
+
+def test_pep_resolver_never_returns_loopback_or_link_local():
+    from enterprise.substrate.pep import pep_resolver
+
+    async def fake(host, port):
+        return {"ok.test": ["203.0.113.5"], "meta.test": ["169.254.169.254"], "lo.test": ["203.0.113.5", "::1"],
+                "mapped.test": ["::ffff:127.0.0.1"]}[host]
+
+    resolve = pep_resolver(fake)
+    assert asyncio.run(resolve("ok.test", 443)) == ["203.0.113.5"]
+    for host in ("meta.test", "lo.test", "mapped.test"):
+        with pytest.raises(OSError):
+            asyncio.run(resolve(host, 443))
+
+
+def test_new_activation_resets_the_session(tmp_path):
+    """The classic gate refuses the third flag all day; a new activation of the actor is the "memory wiped" signal.
+
+    A restart that may have restored a snapshot keeps the taint (only the task's egress flag goes); a restart that
+    cannot have carried anything over (fresh) is `end-task --clean`.
+    """
+    key = (NS, NAME)
+
+    def actor(instance, fresh=False):
+        return {key: (ActorStatus(UID, "ACTOR_STATE_RUNNING", instance, fresh), POLICY)}
+
+    async def go():
+        env = await Env(tmp_path, actors=actor("i1"), mode="strict", gate={"egress_budget_bytes": 0}).start()
+        results = {}
+        await env.tunnel("web.test")                          # untrusted + egress
+        r, w = await env.tunnel("tools.test")                 # sensitive would be the third flag
+        results["same activation"] = await closed(r)
+        env.actors.update(actor("i2"))                        # new activation, may be a snapshot restore
+        r, w = await env.tunnel("tools.test")                 # egress was the task's: reset, untrusted stays
+        results["read after restore"] = await r.readexactly(5005)
+        r, w = await env.tunnel("saas.test")                  # but untrusted + sensitive + egress is still three
+        results["maybe restore"] = await closed(r)
+        env.actors.update(actor("i3", fresh=True))            # new activation, nothing could be carried over
+        r, w = await env.tunnel("saas.test")
+        results["fresh"] = await r.readexactly(305)
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, results
+
+    env, results = asyncio.run(go())
+    assert results["same activation"] == b"" and results["maybe restore"] == b""
+    assert results["read after restore"] == rec(0x17, 5000)
+    assert results["fresh"] == rec(0x17, 300)
+    reasons = [e.get("reason") for e in env.events() if e.get("ev") == "admin"]
+    assert reasons == ["end_task", "end_task_clean"]
+
+
+def test_stale_status_does_not_reset_again(tmp_path):
+    """Answers from ate-api can arrive out of order: an activation seen before must never count as a new one."""
+    key = (NS, NAME)
+
+    def actor(instance):
+        return {key: (ActorStatus(UID, "ACTOR_STATE_RUNNING", instance, True), POLICY)}
+
+    async def go():
+        env = await Env(tmp_path, actors=actor("i1"), mode="strict", gate={"egress_budget_bytes": 0}).start()
+        await env.tunnel("web.test")
+        env.actors.update(actor("i2"))
+        await env.tunnel("web.test")                          # i1 -> i2: one reset
+        env.actors.update(actor("i1"))                        # a late answer about the old activation
+        await env.tunnel("web.test")
+        env.actors.update(actor("i2"))
+        await env.tunnel("web.test")
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env
+
+    env = asyncio.run(go())
+    assert [e.get("reason") for e in env.events() if e.get("ev") == "admin"] == ["end_task_clean"]
+
+
+def test_activation_fails_closed_on_zero_values():
+    from types import SimpleNamespace as NS_
+
+    from enterprise.substrate.ateapi_client import activation
+
+    def st(uid, snapshots=(), volumes=(), generation=0):
+        return NS_(worker_assignment=NS_(actor_activation_uid=uid), snapshots=snapshots, external_volumes=volumes,
+                   last_assigned_generation=generation)
+
+    assert activation(st("")) == ("", False)                  # server sent no uid: no reset, never fresh
+    assert activation(st("u1")) == ("u1", True)
+    assert activation(st("u1", generation=2)) == ("u1", False)
+
+
+def test_template_snapshot_is_fresh_own_snapshot_is_not():
+    """Measured on kind: a new actor from a template shows the golden snapshot (owner TAG, generation 1)."""
+    from types import SimpleNamespace as NS_
+
+    from ateapi.v1 import ateapi_pb2 as pb
+    from enterprise.substrate.ateapi_client import activation
+
+    def snap(owner, generation):
+        return NS_(owner=owner, generation=generation)
+
+    def st(snapshots, generation, volumes=()):
+        return NS_(worker_assignment=NS_(actor_activation_uid="u"), snapshots=snapshots, external_volumes=volumes,
+                   last_assigned_generation=generation)
+
+    golden = snap(pb.SNAPSHOT_OWNER_TAG, 1)
+    assert activation(st([golden], 1)) == ("u", True)                                    # new actor from a template
+    assert activation(st([golden, snap(pb.SNAPSHOT_OWNER_ACTOR, 2)], 2))[1] is False     # restored its own memory
+    assert activation(st([golden], 2))[1] is False             # its own snapshot existed, then was pruned from the list
+    assert activation(st([snap(pb.SNAPSHOT_OWNER_UNSPECIFIED, 1)], 1))[1] is False      # unknown owner: assume its own
+    assert activation(st([golden], 1, volumes=["v"]))[1] is False                       # a volume outlives memory

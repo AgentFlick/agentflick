@@ -1,0 +1,158 @@
+"""Event log -> Prometheus (`/metrics`) and OpenTelemetry (OTLP/HTTP logs).
+
+Both read the relay's event log read-only, like the rest of the panel. They live here and not in the relay on purpose: the
+relay is fail-closed and has no business waiting on a collector or a scraper. Events are metadata only (docs/event-schema.md),
+so nothing sensitive is exported; labels are limited to small fixed sets (never host names, so a hostile agent cannot grow
+the series count by connecting to many names).
+
+shortcut: counters are "since the panel started" and kept in memory; OTLP batches are dropped (with a warning) if the collector
+is down, there is no retry queue. Add a queue if the export becomes an audit trail.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import urllib.request
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("panel.export")
+
+LINE_MAX_BYTES = 1 << 20
+READ_BYTES = 1 << 20
+OTLP_ENDPOINT = os.environ.get("PANEL_OTLP_ENDPOINT", "").strip().rstrip("/")  # e.g. http://collector:4318
+OTLP_INTERVAL_SECONDS = float(os.environ.get("PANEL_OTLP_INTERVAL", "5"))
+OTLP_BATCH = 500
+# Event types worth shipping. `record` is one line per TLS record: too chatty for a log backend (it stays in the panel).
+OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly"})
+
+
+class Tail:
+    """Returns the complete lines added to a file since the last call. Starts at the end of the file when created."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._file: tuple[int, int] | None = None
+        self._pos = 0
+        self._carry = b""
+        try:
+            info = path.stat()
+            self._file, self._pos = (info.st_dev, info.st_ino), info.st_size
+        except OSError:
+            pass
+
+    def read(self) -> list[bytes]:
+        try:
+            info = self.path.stat()
+            with self.path.open("rb") as fh:
+                if (info.st_dev, info.st_ino) != self._file or info.st_size < self._pos:  # new or rotated file
+                    self._file, self._pos, self._carry = (info.st_dev, info.st_ino), 0, b""
+                fh.seek(self._pos)
+                chunk = fh.read(READ_BYTES)
+        except OSError:
+            return []
+        self._pos += len(chunk)
+        *lines, self._carry = (self._carry + chunk).split(b"\n")
+        if len(self._carry) > LINE_MAX_BYTES:
+            self._carry = b""
+        return [line for line in lines if line]
+
+
+class Counters:
+    """Counts events by small label sets; `render()` is the Prometheus text format."""
+
+    def __init__(self, path: Path) -> None:
+        self.tail = Tail(path)
+        self.events: Counter[tuple[str, str, str]] = Counter()  # (ev, reason, decision)
+        self.bytes_out = 0
+        self.bytes_in = 0
+
+    def update(self) -> None:
+        for line in self.tail.read():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict) or not isinstance(e.get("ev"), str):
+                continue
+            self.events[(e["ev"], str(e.get("reason") or ""), str(e.get("decision") or ""))] += 1
+            if e["ev"] == "close":
+                self.bytes_out += int(e.get("fwd_out") or 0)
+                self.bytes_in += int(e.get("bytes_in") or 0)
+
+    def render(self) -> str:
+        self.update()
+        out = ["# HELP agentflick_events_total Relay events by type, reason and decision (since the panel started).",
+               "# TYPE agentflick_events_total counter"]
+        for (ev, reason, decision), n in sorted(self.events.items()):
+            out.append(f'agentflick_events_total{{ev="{_esc(ev)}",reason="{_esc(reason)}",decision="{_esc(decision)}"}} {n}')
+        out += ["# HELP agentflick_forwarded_bytes_total Bytes forwarded agent -> target (counted at connection close).",
+                "# TYPE agentflick_forwarded_bytes_total counter", f"agentflick_forwarded_bytes_total {self.bytes_out}",
+                "# HELP agentflick_received_bytes_total Bytes received from targets (counted at connection close).",
+                "# TYPE agentflick_received_bytes_total counter", f"agentflick_received_bytes_total {self.bytes_in}"]
+        return "\n".join(out) + "\n"
+
+
+def _esc(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")[:64]
+
+
+def _attr(key: str, value: Any) -> dict[str, Any] | None:
+    if isinstance(value, bool):
+        v: dict[str, Any] = {"boolValue": value}
+    elif isinstance(value, int):
+        v = {"intValue": str(value)}
+    elif isinstance(value, float):
+        v = {"doubleValue": value}
+    elif isinstance(value, str):
+        v = {"stringValue": value}
+    else:  # nested values (risk components) are flattened by the caller
+        return None
+    return {"key": key, "value": v}
+
+
+def to_otlp(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """OTLP/HTTP JSON `ExportLogsServiceRequest`: one log record per event, every field an `agentflick.*` attribute."""
+    records = []
+    for e in events:
+        flat = {k: v for k, v in e.items() if k != "components"} | {
+            f"component.{k}": v for k, v in (e.get("components") or {}).items()}
+        attrs = [a for k, v in flat.items() if k != "t" and (a := _attr(f"agentflick.{k}", v))]
+        warn = e.get("decision") in ("warn", "cut") or e["ev"] in ("would_block", "anomaly")
+        records.append({"timeUnixNano": str(int(float(e.get("t", 0)) * 1e9)), "severityText": "WARN" if warn else "INFO",
+                        "body": {"stringValue": f"agentflick.{e['ev']}"}, "attributes": attrs})
+    return {"resourceLogs": [{"resource": {"attributes": [_attr("service.name", "agentflick")]},
+                              "scopeLogs": [{"scope": {"name": "agentflick.relay"}, "logRecords": records}]}]}
+
+
+def _post(url: str, payload: dict[str, Any]) -> None:
+    req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=5):  # noqa: S310 - the endpoint is operator configuration, not agent input
+        pass
+
+
+async def otlp_loop(path: Path) -> None:
+    """Ships new events to PANEL_OTLP_ENDPOINT every few seconds. Never raises: an export problem must not hurt the panel."""
+    tail = Tail(path)
+    url = f"{OTLP_ENDPOINT}/v1/logs"
+    log.info("OTLP export on: %s", url)
+    while True:
+        await asyncio.sleep(OTLP_INTERVAL_SECONDS)
+        events = []
+        for line in await asyncio.to_thread(tail.read):
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("ev") in OTLP_KINDS:
+                events.append(e)
+        for i in range(0, len(events), OTLP_BATCH):
+            try:
+                await asyncio.to_thread(_post, url, to_otlp(events[i:i + OTLP_BATCH]))
+            except Exception as exc:  # noqa: BLE001 - see docstring
+                log.warning("OTLP export failed, %d events dropped: %s", len(events) - i, exc)
+                break

@@ -1,0 +1,169 @@
+"""Address check: a connection is judged not only by the name on the CONNECT line but also by the address it goes to.
+
+The zone is read from the name on the CONNECT line (`Zones.zone_of`). That alone is not enough: a client that connects
+to a protected server under another name that is not in the zone lists (a Compose service name, a second DNS record) or
+directly by IP falls into the default zone; neither the gate nor the sensor treats that connection as sensitive. So the
+relay resolves the name itself and, in `shield` and `strict` modes, applies two rules:
+
+1. Alias (`alias_block`): a protected name's address cannot be reached under a name that is not itself in a protected
+   zone, or by IP. Protected zones: those raising the `sensitive` flag, `sensitive_source` and `agent`.
+2. Internal address (`private_block`): a name or IP that is not in the zone lists at all cannot go to an address that is
+   not routed on the public internet (private, loopback, link-local ...). Internal services are listed by name;
+   an unlisted internal service (admin panel, cloud metadata endpoint) cannot be reached through the relay.
+   In a real deployment (`deny_private_outside`) a name in an outside-world zone cannot resolve to an internal address either.
+
+The relay connects to the address it resolved; the DNS answer cannot change between the check and the connection.
+
+3. Shared address (`shared_zone_block`): the relay sees only the name and address on the CONNECT line; the Host header
+   inside TLS is invisible. If two names configured in different zones share an address (one server, the same CDN edge),
+   a client can open the connection with one name and name the other inside (domain fronting): it connects as an
+   allowed SaaS and asks for the poisoned page, and the session is never tainted. So if a connection's address is
+   shared with a configured name in another zone, the connection is never opened. Zones that must be kept apart
+   must be put on separate addresses (in the lab every zone is in its own container). It can be turned off with
+   `deny_shared_zones`; when off, only a warning is written at startup.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import socket
+import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
+
+log = logging.getLogger("relay.addr")
+
+Resolver = Callable[[str, int], Awaitable[list[str]]]
+
+ALIAS_BLOCK = "alias_block"
+PRIVATE_BLOCK = "private_block"
+SHARED_ZONE_BLOCK = "shared_zone_block"
+ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK)
+
+
+async def system_resolve(host: str, port: int) -> list[str]:
+    """Resolves the name with the operating system's resolver; returns the addresses in answer order, without duplicates."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    out: list[str] = []
+    for info in infos:
+        addr = str(info[4][0])
+        if addr not in out:
+            out.append(addr)
+    if not out:
+        raise OSError(f"address not found: {host}")
+    return out
+
+
+def canonical(addr: str) -> str:
+    """Brings an address into comparable form: the scope suffix is dropped, IPv4-mapped IPv6 becomes IPv4."""
+    text = addr.strip().split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return text.lower()
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return str(ip)
+
+
+def is_internal(addr: str) -> bool:
+    """True if the address is not routed on the public internet: private, loopback, link-local, shared, reserved.
+
+    An address that cannot be parsed counts as internal (fail closed).
+    """
+    try:
+        ip = ipaddress.ip_address(canonical(addr))
+    except ValueError:
+        return True
+    return (not ip.is_global) or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+
+
+@dataclass(frozen=True, slots=True)
+class AddressVerdict:
+    addrs: tuple[str, ...]        # addresses to connect to (in resolution order)
+    reason: str | None = None     # None: passes; ALIAS_BLOCK, PRIVATE_BLOCK or SHARED_ZONE_BLOCK
+    alias_of: str | None = None   # ALIAS_BLOCK, SHARED_ZONE_BLOCK: the other name sharing the address
+    zone: str | None = None       # ALIAS_BLOCK, SHARED_ZONE_BLOCK: that name's zone
+
+
+class AddressBook:
+    """Resolved addresses of the protected names.
+
+    Re-resolved when they expire or when the name list changes. For a name that cannot be resolved the last known addresses
+    are kept: a DNS outage does not drop the protection. Retried more often while a name's address is still unknown.
+    """
+
+    RETRY_SECONDS = 2.0  # retry interval while there is a protected name whose address is unknown
+
+    def __init__(self, resolve: Resolver, refresh_seconds: float, timeout: float) -> None:
+        self.resolve = resolve
+        self.refresh_seconds = refresh_seconds
+        self.timeout = timeout
+        self._addrs: dict[str, frozenset[str]] = {}
+        self._fresh_for: frozenset[str] = frozenset()
+        self._refreshed = float("-inf")
+        self._lock = asyncio.Lock()
+        self._background: asyncio.Task[None] | None = None
+        self.unresolved: frozenset[str] = frozenset()  # protected names whose address was never known
+
+    def _stale(self) -> bool:
+        limit = min(self.refresh_seconds, self.RETRY_SECONDS) if self.unresolved else self.refresh_seconds
+        return time.monotonic() - self._refreshed >= limit
+
+    async def ensure(self, hosts: Iterable[str]) -> None:
+        """Called on the connection path.
+
+        If the name list changed (first use, a new zone from administration) it waits for the refresh: a new protected name
+        must take effect at once. If the entries only expired, it carries on with the addresses at hand and starts the refresh
+        in the background; connections do not wait for slow DNS.
+        """
+        wanted = frozenset(hosts)
+        if wanted != self._fresh_for:
+            await self.refresh(wanted)
+        elif self._stale() and (self._background is None or self._background.done()):
+            self._background = asyncio.create_task(self.refresh(wanted))
+
+    async def refresh(self, hosts: Iterable[str], force: bool = False) -> None:
+        wanted = frozenset(hosts)
+        async with self._lock:  # concurrent calls wait for the same refresh
+            if not force and wanted == self._fresh_for and not self._stale():
+                return
+            names = sorted(wanted)
+            results = await asyncio.gather(*(self._one(name) for name in names))
+            for name, addrs in zip(names, results, strict=True):
+                if addrs is not None:
+                    self._addrs[name] = addrs
+            for gone in set(self._addrs) - wanted:
+                del self._addrs[gone]
+            unresolved = frozenset(name for name in names if name not in self._addrs)
+            if unresolved != self.unresolved:
+                log.info("address book: %d protected names, address unknown: %s",
+                         len(names), ", ".join(sorted(unresolved)) or "none")
+            self.unresolved = unresolved
+            self._fresh_for, self._refreshed = wanted, time.monotonic()
+
+    async def _one(self, host: str) -> frozenset[str] | None:
+        try:
+            addrs = await asyncio.wait_for(self.resolve(host, 443), self.timeout)
+        except (OSError, TimeoutError):
+            return None
+        return frozenset(canonical(a) for a in addrs) or None
+
+    def owners(self, addrs: Iterable[str]) -> list[str]:
+        """Protected names holding at least one of the given addresses (sorted by name)."""
+        target = {canonical(a) for a in addrs}
+        return sorted(name for name, known in self._addrs.items() if known & target)
+
+    def shared(self, zone_of: Mapping[str, str]) -> list[tuple[str, list[str]]]:
+        """Addresses shared by protected names in different zones: [(address, names)]."""
+        by_addr: dict[str, set[str]] = {}
+        for name, known in self._addrs.items():
+            for addr in known:
+                by_addr.setdefault(addr, set()).add(name)
+        out = []
+        for addr, names in sorted(by_addr.items()):
+            if len({zone_of.get(name) for name in names}) > 1:
+                out.append((addr, sorted(names)))
+        return out

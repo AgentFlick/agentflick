@@ -1,0 +1,85 @@
+"""EgressPolicy decision at the ClientHello, as Substrate's own dataplane makes it.
+
+Mirrors match_tls_sni (cmd/dataplane/envoy/dynamic-modules/egress-policy) over the rules compiled by
+internal/egresspolicy: a TLS connection is allowed when an https or tls_passthrough rule has a hostname
+pattern matching the SNI and a port matching the dialed port. http rules never authorize TLS.
+Rules are the EgressPolicy proto as a dict (field names as in the proto: http, https, tls_passthrough).
+Precedence picks MITM (https) or passthrough; an https connection is terminated by enterprise.substrate.mitm.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+TLS_KINDS = ("https", "tls_passthrough")
+DEFAULT_PORT = {"https": 443}  # tls_passthrough has no default: a rule without ports is invalid
+
+
+def normalize_hostname(raw: str) -> str | None:
+    """Lowercase, one trailing dot stripped, a DNS-1123 subdomain whose last label is not all digits."""
+    name = raw.lower()
+    name = name[:-1] if name.endswith(".") else name
+    if not name or len(name) > 253:
+        return None
+    for label in name.split("."):
+        if not label or not (label[0].isalnum() and label[-1].isalnum()) or \
+                not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in label):
+            return None
+    return None if name.rsplit(".", 1)[-1].isdigit() else name
+
+
+def host_matches(pattern: str, host: str) -> bool:
+    """'*' every name; '*.example.com' exactly one non-empty leftmost label; else the exact name."""
+    if not host:
+        return False
+    if pattern == "*":
+        return True
+    if pattern.startswith("*."):
+        label, dot, rest = host.partition(".")
+        return bool(label) and dot == "." and rest == pattern[2:]
+    return host == pattern
+
+
+def _port_ok(kind: str, ports: dict[str, Any] | None, port: int) -> bool:
+    if ports is None:
+        return DEFAULT_PORT.get(kind) == port
+    if "all" in ports:
+        return "numbers" not in ports  # both set is invalid: fail closed
+    return port in ports.get("numbers", [])
+
+
+def _rank(kind: str, pattern: str, ports: dict[str, Any] | None) -> tuple[int, int]:
+    name = 2 if pattern == "*" else 1 if pattern.startswith("*.") else 0
+    return name, 1 if ports is not None and "all" in ports else 0
+
+
+def _matches(rules: list[dict[str, Any]], kinds: tuple[str, ...], host: str, port: int):
+    """(rank, policy order, kind, body) for each pattern that matches, like egresspolicy.buildDataplaneRules."""
+    for i, rule in enumerate(rules):
+        for kind in kinds:
+            body = rule.get(kind) if isinstance(rule, dict) else None
+            if body is None or not _port_ok(kind, body.get("ports"), port):
+                continue
+            for pattern in body.get("hostnames", []):
+                if host_matches(pattern, host):
+                    yield _rank(kind, pattern, body.get("ports")), i, kind, body
+
+
+def decide_tls(rules: list[dict[str, Any]], sni: str, port: int) -> tuple[str, dict[str, Any]] | None:
+    """The deciding https or tls_passthrough rule for a ClientHello, or None (match_tls_sni).
+
+    Most specific pattern first (exact, then '*.x', then '*'), then named ports before all ports, ties in
+    policy order. Returns (kind, rule body): kind "https" means the gateway terminates TLS (MITM).
+    """
+    best = min(_matches(rules, TLS_KINDS, sni, port), default=None, key=lambda m: (m[0], m[1]))
+    return (best[2], best[3]) if best else None
+
+
+def decide_request(rules: list[dict[str, Any]], host: str, port: int) -> dict[str, Any] | None:
+    """The deciding https rule for a decrypted request's authority (EvaluateRequest with decrypted=True)."""
+    best = min(_matches(rules, ("https",), host, port), default=None, key=lambda m: (m[0], m[1]))
+    return best[3] if best else None
+
+
+def allows_tls(rules: list[dict[str, Any]], sni: str, port: int) -> bool:
+    return decide_tls(rules, sni, port) is not None

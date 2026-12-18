@@ -1,0 +1,173 @@
+# AgentFlick
+
+AgentFlick is a network shield that limits data exfiltration by AI agents **without decrypting their TLS
+traffic**. It sits on the agent's only way out to the network and decides from metadata alone (the target host
+name, the 5-byte TLS record headers, byte counts and timing) whether a connection may open and whether it must be cut.
+
+Website: <https://agentflick.dev> · Status: early (0.0.2). It targets personal computers and single hosts running
+Docker first; it has not been tested on routers.
+
+## How it works
+
+```
+agent ──▶ Relay ──▶ target
+            │
+            ├─ Gate   (before a connection opens)
+            └─ Sensor (while a connection is open)
+```
+
+- **Relay.** An HTTP CONNECT proxy that is the agent's only route out (in the lab, the agent's container network has
+  no other path to the internet). It reads the TLS ClientHello's SNI and the 5-byte header of every TLS record (type,
+  version, length). It does not decrypt anything and has no access to certificates or keys. Every host is mapped to a
+  zone (`untrusted_content`, `sensitive_source`, `external_sink`, `allowed`, ...) in
+  [agentflick/relay/zones.yaml](agentflick/relay/zones.yaml).
+- **Gate: the "rule of two".** A session may combine **at most two** of: reading untrusted content, accessing
+  sensitive data, sending data out. A connection that would add the third flag is refused before it opens. With the
+  default `gate.egress_budget_bytes: 4096`, the session instead becomes *guarded*: reads still open, nothing goes to a
+  host the attacker may control, and at most 4 KB per task can reach an `allowed` host.
+- **Sensor: the size rule.** In a session that has read untrusted content, an upload whose size is similar to data
+  read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
+  upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
+
+The relay runs in one of four modes: `off` (plain tunnel), `allowlist` (domain allowlist only), `shield` (sensor
+only; the default) and `strict` (gate + sensor, the full system). Every decision is written to an event log
+([docs/event-schema.md](docs/event-schema.md)) and shown live in a web panel.
+
+The lab agents add two more layers on the agent's own side: a tool policy and a skill scanner
+(`python -m agentflick.scanner`) that quarantines skill or Markdown files carrying hidden instructions.
+
+## Install
+
+```bash
+pip install agentflick
+```
+
+Requires Python 3.12 or newer. To install from a clone instead: `pip install .`
+
+## Minimal usage
+
+The decision logic is plain Python with no network I/O, so you can drive it directly. This example uses the default
+configuration shipped in the package:
+
+```python
+from agentflick.inference.engine import Engine
+from agentflick.relay.config import load_config
+
+cfg = load_config()  # the packaged default config (agentflick/relay/config.yaml)
+
+# Gate: after an untrusted fetch and a sensitive read, the session may not send data to an unknown host.
+gate = Engine(cfg.flow, cfg.risk, cfg.gate)
+print(gate.admit("agent-1", "untrusted_content"))  # True  (flags: untrusted, egress)
+print(gate.admit("agent-1", "sensitive_source"))   # True  (third flag: the session is now guarded)
+print(gate.admit("agent-1", "external_sink"))      # False (no egress to a host the attacker may control)
+
+# Sensor: TLS record sizes only. Read N bytes, then upload about the same amount.
+sensor = Engine(cfg.flow, cfg.risk)
+t = 0.0
+def record(conn, direction, size):
+    global t
+    t += 0.01
+    return sensor.record(conn, direction, 0x17, size, t)  # 0x17 = TLS application data
+
+for conn, dest, zone in [("c1", "web.test", "untrusted_content"), ("c2", "tools.test", "sensitive_source"),
+                         ("c3", "webhook.test", "external_sink")]:
+    sensor.open(conn, "agent-1", dest, zone)
+    record(conn, "out", 69)       # the client's first record (TLS 1.3 Finished)
+record("c1", "in", 2500)          # fetch untrusted content: the session is tainted
+record("c2", "in", 5000)          # read sensitive data: N = 5000 bytes
+for _ in range(4):
+    a = record("c3", "out", 1600)  # upload: M grows to about 1.3 x N
+print(a.decision, round(a.risk, 2))  # cut 0.99
+```
+
+To run the relay itself, its panel and a complete simulated world (agents, tools, a shop, a hostile agent), use the
+Docker Compose lab: `deploy/agentflick.sh` (macOS and Linux) or `deploy\agentflick.cmd` (Windows), then open the panel
+at <http://127.0.0.1:8000>. To put a real agent behind the relay, see [docs/install.md](docs/install.md)
+(`deploy/agentflick.sh production`).
+
+## Measurements
+
+Measured in the lab with a scripted agent that follows any instruction it receives; method and raw numbers are in
+[eval/results.md](eval/results.md) and [eval/README.md](eval/README.md). Small samples: 100% does not mean "always".
+
+| Measurement | No protection | Sensor only | Gate + sensor |
+|---|---|---|---|
+| Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 6/18 | 18/18 |
+| All 24 attack variations, stopped | – | 6/24 | 19/24 |
+| Legitimate jobs (8 tasks × 10 runs) wrongly stopped | 0/80 | 0/80 | 0/80 |
+
+## What it does NOT protect against
+
+- **Traffic that bypasses the relay.** AgentFlick only sees what goes through it. A process on the same machine that
+  ignores `HTTPS_PROXY` reaches the internet directly unless the network itself forbids it (the lab and the
+  `production` profile use an internal-only Docker network; check yours with `deploy/test-firewall.sh`). DNS and UDP
+  must be closed separately.
+- **Small secrets sent to an allowed host.** The size sensor cannot see a few-byte secret (an API key), and the gate
+  allows egress to `allowed` hosts within its budget.
+- **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart.
+- **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
+- **The model provider's own tools.** Server-side tools (web search, code execution) leave from the provider's
+  network, not through the relay.
+- **Plainly worded instructions.** The skill scanner catches hidden instructions, not an instruction written in plain
+  text that hides nothing; that case relies on the relay.
+- **Wrong zones.** Which hosts are sensitive, untrusted or allowed comes from your zone file; a wrong zone is a wrong
+  decision.
+- **Long sessions.** Gate flags live for the whole session. An agent that runs all day accumulates flags and is
+  refused more often unless the orchestrator signals task boundaries (`python -m agentflick.relay.ctl end-task`).
+
+Details: [docs/invisible-channels.md](docs/invisible-channels.md) and [docs/architecture.md](docs/architecture.md).
+
+## Agent Substrate
+
+`enterprise/substrate/` (under a separate proprietary license, see below) runs AgentFlick as the egress gateway (the
+policy enforcement point) of Agent Substrate, a Kubernetes runtime for agents in which each actor's outbound traffic
+is tunnelled by `atunnel` to one egress gateway over mTLS. What hooks in where, according to the code:
+
+1. Substrate is set up with its own egress gateway disabled and the AgentFlick service as the default egress gateway
+   address (`ate-setup --no-atenet-egress --default-egress-gateway-address=...`; manifests in
+   `enterprise/deploy/substrate/`).
+2. `SubstratePEP` (`enterprise/substrate/pep.py`) accepts the mTLS connection from `atunnel`, derives the actor's
+   identity from its client certificate, checks with Substrate's API server (`ate-api`) that the actor exists and is
+   running, and fetches its `EgressPolicy`.
+3. It reads the SNI from the TLS ClientHello and enforces the actor's EgressPolicy on that name.
+4. The connection is then handed to the core relay's `Relay.admit` hook, so the same gate and sensor decide as in the
+   Docker setup. A new activation of the actor resets its session.
+5. For `https` EgressPolicy rules, and only when a MITM CA pool is configured, `enterprise/substrate/mitm.py`
+   terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
+   upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
+
+Verified for this repository: unit tests against an `atunnel` simulator (`enterprise/tests`). A kind-cluster demo
+script (`enterprise/deploy/substrate/run-kind-demo.sh`) is included but was not run as part of this release. Known
+limits: one replica only (session state is in memory), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
+
+> AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
+
+## Development
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+python eval/attacks.py   # attack matrix without Docker
+```
+
+Repository layout:
+
+```
+agentflick/relay/      relay: proxy, TLS record parser, SNI reader, gate wiring, event log, ctl socket
+agentflick/inference/  action inference, gate and risk score (pure Python)
+agentflick/panel/      web panel: monitoring, scanner, admin, simulator
+agentflick/scanner/    skill and Markdown scanner, MCP tool pinning
+lab/                   simulated world: agents, tools, shop, payment, hostile agent, certificates
+eval/                  measurement scripts and results
+deploy/                installer (lab and production profiles), compose files, firewall check
+enterprise/            Agent Substrate egress gateway (proprietary)
+docs/                  architecture, event schema, install, blind spots, privacy note
+site/                  website
+```
+
+More: [DEVELOPMENT.md](DEVELOPMENT.md) · [docs/architecture.md](docs/architecture.md) ·
+[docs/privacy.md](docs/privacy.md) · [SECURITY.md](SECURITY.md)
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE). Exception: everything under `enterprise/` is proprietary and not covered by the
+Apache-2.0 license, see [enterprise/LICENSE](enterprise/LICENSE).

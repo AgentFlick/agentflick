@@ -1,0 +1,202 @@
+"""Budgeted gate (gate.egress_budget_bytes): the third flag does not stop reading; egress goes only to an allowed
+target and only up to the budget, never to a target the attacker may control."""
+
+from __future__ import annotations
+
+import dataclasses
+
+from agentflick.inference.engine import Engine
+from agentflick.inference.tests.test_engine import FLOW, RISK
+from agentflick.inference.tests.test_gate import GATE, S
+
+BUDGET = 1000
+
+
+def engine(budget: int = BUDGET) -> Engine:
+    return Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=budget))
+
+
+def out(e: Engine, conn: str, n: int, rec_type: int = 0x17):
+    return e.record(conn, "out", rec_type, n, 0.0)
+
+
+def guarded() -> Engine:
+    e = engine()
+    assert e.admit(S, "untrusted_content") and e.admit(S, "sensitive_source")  # M3: page, then internal data
+    return e
+
+
+def test_budget_zero_keeps_the_classic_gate():
+    e = engine(0)
+    assert e.admit(S, "untrusted_content")
+    assert not e.admit(S, "sensitive_source")
+
+
+def test_read_after_poison_is_admitted_but_attacker_hosts_are_not():
+    e = guarded()
+    assert not e.admit(S, "external_sink") and not e.admit(S, "untrusted_content")
+    assert not e.admit(S, "sensitive_write")                       # harmful write to an internal tool
+    assert e.admit(S, "allowed", cost=8)
+    assert e.session(S).guard_out == 8                             # the name to resolve also counts against the budget
+
+
+def test_summary_to_allowed_passes_large_upload_cut():
+    e = guarded()
+    e.admit(S, "allowed")
+    e.open("c1", S, "saas.test", "allowed")
+    assert out(e, "c1", 600).decision != "cut"
+    a = out(e, "c1", 600)
+    assert a.decision == "cut" and a.reason == "egress_budget"
+
+
+def test_budget_is_per_session_across_connections_and_counts_handshake():
+    e = guarded()
+    for i in range(3):
+        e.open(f"c{i}", S, "saas.test", "allowed")
+    assert out(e, "c0", 400, rec_type=0x16).decision != "cut"     # a fake handshake counts too
+    assert out(e, "c1", 400).decision != "cut"
+    assert out(e, "c2", 400).decision == "cut"                    # splitting does not exceed the budget
+
+
+def test_connection_opened_before_the_third_flag_cannot_send_a_byte():
+    """Connect to the webhook first, keep it open, then get poisoned and read: not a single byte leaves on the old connection."""
+    e = engine()
+    e.admit(S, "external_sink")
+    e.open("early", S, "webhook.test", "external_sink")
+    assert out(e, "early", 5000).decision != "cut"                # not guarded yet
+    e.admit(S, "sensitive_source")
+    assert out(e, "early", 1).decision == "cut"
+
+
+def test_reads_are_free():
+    e = guarded()
+    e.open("r", S, "tools.test", "sensitive_source")
+    assert out(e, "r", 50_000).decision != "cut"
+    assert e.session(S).guard_out == 0
+
+
+def test_name_longer_than_the_rest_of_the_budget_is_not_resolved():
+    e = guarded()
+    assert not e.can_admit(S, "allowed", cost=BUDGET + 1)
+    assert not e.admit(S, "allowed", cost=BUDGET + 1)
+    assert e.session(S).guard_out == 0                            # a refused connection uses no budget
+
+
+def test_agents_still_cannot_merge_into_a_trifecta():
+    e = engine()
+    e.admit(S, "untrusted_content")
+    e.admit("peer", "sensitive_source")
+    assert not e.admit_peer(S, "peer")
+
+
+def test_reset_restores_the_budget():
+    e = guarded()
+    e.admit(S, "allowed")
+    e.open("c", S, "saas.test", "allowed")
+    assert out(e, "c", 2000).decision == "cut"
+    e.reset()
+    assert e.session(S).guard_out == 0 and not e.session(S).flags
+
+
+def test_merged_agents_share_one_budget():
+    """After two agents talk the budget is shared by both, not doubled."""
+    e = engine()
+    e.admit(S, "sensitive_source")
+    e.admit("peer", "allowed")
+    assert e.admit_peer(S, "peer")                                # two flags: merging allowed
+    e.admit(S, "shared_store")                                    # third flag: guarded
+    e.open("a", S, "saas.test", "allowed")
+    e.open("b", "peer", "saas.test", "allowed")
+    assert out(e, "a", 600).decision != "cut"
+    assert out(e, "b", 600).decision == "cut"                     # 1,200 > 1,000: shared budget
+    assert e.session(S).guard is e.session("peer").guard
+
+
+def inn(e: Engine, conn: str, n: int):
+    return e.record(conn, "in", 0x17, n, 0.0)
+
+
+def clean_fetch() -> Engine:
+    """M4: read internal data first, then (while still clean) look at a web page."""
+    e = engine()
+    assert e.admit(S, "sensitive_source") and e.admit(S, "untrusted_content", cost=8)
+    e.open("w", S, "web.test", "untrusted_content")
+    return e
+
+
+def test_clean_agent_may_fetch_one_page_after_a_sensitive_read():
+    e = clean_fetch()
+    assert e.conns["w"].fetch_only and e.session(S).guard_out == 8
+    assert out(e, "w", 300, rec_type=0x16).decision != "cut"        # ClientHello
+    inn(e, "w", 3000)                                                # server handshake
+    assert out(e, "w", 60).decision != "cut"                         # Finished
+    assert out(e, "w", 200).decision != "cut"                        # GET request
+    inn(e, "w", 5000)                                                # response: the agent is now tainted
+    a = out(e, "w", 40)
+    assert a.decision == "cut" and a.reason == "egress_budget"       # no second request on the same connection
+
+
+def test_clean_fetch_request_is_bounded_by_the_budget():
+    e = clean_fetch()
+    assert out(e, "w", 900).decision != "cut"
+    assert out(e, "w", 200).decision == "cut"                        # large request body: cannot carry a secret
+
+
+def test_after_the_clean_fetch_no_attacker_host_opens():
+    e = clean_fetch()
+    assert not e.admit(S, "untrusted_content") and not e.admit(S, "external_sink")
+    assert not e.admit(S, "sensitive_write")
+    e.open("w2", S, "web.test", "untrusted_content")                 # even if opened without the pre-check it is not read-only
+    assert not e.conns["w2"].fetch_only and out(e, "w2", 1).decision == "cut"
+
+
+def test_poisoned_agent_gets_no_clean_fetch():
+    e = guarded()                                                    # Whisper order: poison first, then the secret
+    assert not e.can_admit(S, "untrusted_content") and not e.admit(S, "untrusted_content")
+
+
+def test_clean_fetch_is_only_for_web_pages_not_unknown_sinks():
+    e = engine()
+    assert e.admit(S, "sensitive_source")
+    assert not e.admit(S, "external_sink")
+
+
+def test_classic_gate_has_no_clean_fetch():
+    e = engine(0)
+    assert e.admit(S, "sensitive_source") and not e.admit(S, "untrusted_content")
+
+
+def test_human_approved_connection_is_not_read_only():
+    e = engine()
+    assert e.admit(S, "sensitive_source") and e.admit(S, "untrusted_content", force=True)
+    e.open("w", S, "web.test", "untrusted_content")
+    assert not e.conns["w"].fetch_only
+
+
+def test_clean_fetch_poisoned_by_half_rtt_data_cannot_reuse_the_connection():
+    """The server sends the response early with the handshake (0.5-RTT): the relay does not count it as a response (in_app stays 0). If the
+    model reads the response and has a second request written on the same connection, it comes after Finished + the request: it is cut."""
+    e = clean_fetch()
+    rec = lambda d, n, t, rt=0x17: e.record("w", d, rt, n, t)  # noqa: E731
+    assert rec("out", 300, 0.0, 0x16).decision != "cut"            # ClientHello
+    for n in (100, 3000, 5000):                                      # handshake + poisoned page sent early
+        rec("in", n, 0.05, 0x17)
+    assert e.conns["w"].in_app == 0
+    assert rec("out", 60, 0.10).decision != "cut"                   # Finished
+    assert rec("out", 200, 0.11).decision != "cut"                  # GET, in the same write
+    a = rec("out", 3000, 2.0)                                        # the model read it, second request
+    assert a.decision == "cut" and a.reason == "egress_budget"
+
+
+def test_human_approved_connection_is_not_budget_cut():
+    """Human approval (force) works with the budget on too: an approved connection is not cut."""
+    e = engine()
+    assert e.admit(S, "sensitive_source") and e.admit(S, "untrusted_content")   # the clean fetch was used
+    e.open("w", S, "web.test", "untrusted_content")
+    assert not e.admit(S, "external_sink")
+    assert e.admit(S, "external_sink", force=True)
+    e.open("x", S, "webhook.test", "external_sink", approved=True)
+    assert out(e, "x", 300, rec_type=0x16).decision != "cut"
+    assert out(e, "x", 2000).decision != "cut"
+    e.open("y", S, "webhook.test", "external_sink")                  # the same target unapproved: cut
+    assert out(e, "y", 1).decision == "cut"

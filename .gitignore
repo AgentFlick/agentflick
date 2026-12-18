@@ -1,0 +1,33 @@
+# Secrets: only .env.example goes into the repository
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Keys and certificates generated in the lab
+lab/**/certs/
+*.key
+*.pem
+
+# Runtime data
+/data/
+*.jsonl
+!docs/**/*.jsonl
+eval/raw/
+
+# Editor / operating system
+.DS_Store
+.idea/
+.vscode/
+
+# The operator's files for the production installation (created by deploy/agentflick.sh production)
+/deploy/production/

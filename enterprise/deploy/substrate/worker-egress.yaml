@@ -1,0 +1,14 @@
+# Per atespace namespace (the controller's per-WorkerPool policy only allows app: atenet-egress).
+# Apply with: kubectl -n <atespace namespace> apply -f worker-egress.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agentflick-egress}
+spec:
+  podSelector:
+    matchExpressions: [{key: ate.dev/worker-pool, operator: Exists}]
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ate-system}}
+      podSelector: {matchLabels: {app: agentflick-egress}}
+    ports: [{protocol: TCP, port: 8443}]

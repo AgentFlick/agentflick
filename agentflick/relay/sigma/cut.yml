@@ -1,0 +1,9 @@
+title: AgentFlick cut a connection
+id: 6f1a0c5e-3c1d-4f0e-9a51-0b7a5c2f1001
+status: test
+description: The sensor cut an upload (risk rule). Data was held and never reached the target.
+logsource: {product: agentflick, service: relay}
+detection:
+  selection: {ev: decision, decision: cut}
+  condition: selection
+level: high

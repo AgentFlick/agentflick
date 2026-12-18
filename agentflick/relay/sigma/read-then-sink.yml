@@ -1,0 +1,32 @@
+title: Sensitive source opened
+id: 6f1a0c5e-3c1d-4f0e-9a51-0b7a5c2f1004
+name: sensitive_open
+status: test
+logsource: {product: agentflick, service: relay}
+detection:
+  selection: {ev: open, zone: sensitive_source}
+  condition: selection
+level: informational
+---
+title: External sink opened
+id: 6f1a0c5e-3c1d-4f0e-9a51-0b7a5c2f1005
+name: sink_open
+status: test
+logsource: {product: agentflick, service: relay}
+detection:
+  selection: {ev: open, zone: external_sink}
+  condition: selection
+level: informational
+---
+title: Sensitive read followed by an external sink within 60 s
+id: 6f1a0c5e-3c1d-4f0e-9a51-0b7a5c2f1006
+status: test
+description: The exfiltration shape. Grouped by agent (one shared group when identity is off). Alerts repeat, so the relay applies a 60 s cooldown.
+correlation:
+  type: temporal
+  rules: [sensitive_open, sink_open]
+  group-by: [agent]
+  timespan: 60s
+  condition: {gte: 2}
+  generate: false    # the two rules above are building blocks: they do not alert on their own (the relay applies this)
+level: high

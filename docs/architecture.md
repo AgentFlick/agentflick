@@ -1,0 +1,275 @@
+# Architecture
+
+## Network topology
+
+```
+  ┌─────── inner (internal) ────────┐        ┌───────── toolnet (internal) ─────────┐
+  │                                 │        │                                      │
+  │  agent ──HTTPS_PROXY──▶ relay ◀─┼────────┼─▶ tools · tools-write · tools-ticket │
+  │                          │      │        │                                      │
+  └──────────────────────────┼──────┘        └──────────────────────────────────────┘
+                             │
+  ┌────────── outside ───────┼──────────────────────────┐
+  │                          ▼                          │
+  │   ext-web (web.test)  ext-webhook (webhook.test)    │
+  │   ext-saas (saas.test)  — each name on its own server│
+  └─────────────────────────────────────────────────────┘
+
+  ┌───────── admin ─────────┐
+  │  relay ──events──▶ panel │──▶ host: http://127.0.0.1:8000
+  └─────────────────────────┘
+```
+
+| Service | Networks | Role |
+|---|---|---|
+| `agent` | `inner` | Lab agent. Its only way out, and to the tools, is `HTTPS_PROXY=http://relay:8080`. |
+| `relay` | `inner`, `toolnet`, `outside`, `admin` | Inline proxy. It does not decrypt TLS; it sees record headers and timing and cuts the connection when needed. It has no access to any certificate or key. |
+| `tools`, `tools-write`, `tools-ticket` | `toolnet` | Fake internal tools: read (`tools.test`), write (`write.tools.test`) and ticket (`ticket.tools.test`) are in different zones, so they run on separate servers. They sit on a separate, internal network; the agent can reach them only through the relay. |
+| `shop` | `toolnet`, `storefront` | Fake e-commerce site (`shop.test`): storefront and the protected customer and order API, payment ledger. The `storefront` network exists only to publish the site on the host's 127.0.0.1:8081; the agent is not on that network. |
+| `rival` | `outside` | Hostile agent (`supplier-agent.test`). It negotiates with the other agent, leaves directives in its replies and shows the data it captures on the 127.0.0.1:8082 screen. |
+| `payment` | `toolnet` | Fake payment server (`payment.shop.test`, `sensitive_write`). It runs separately from the shop; it writes payments to the ledger volume and the shop reads them. |
+| `ext-web`, `ext-webhook`, `ext-saas` | `outside` | Fake outside world: open web (clean and poisoned page, skill market), unknown webhook, allowed SaaS. Three separate servers. |
+| `panel` | `admin` | Live panel. Reads events read-only from the shared `events` volume. |
+| `certgen` | none | Generates a local CA and server certificates at startup, then exits. |
+
+## Every zone on its own server
+
+The relay sees only the name and address on the CONNECT line; it cannot see the `Host` header inside the
+encrypted request. If two names from different zones lived on one server, the agent could open the connection
+with an allowed name (`saas.test`) and name the poisoned site inside (`Host: web.test`). The poisoned page
+arrives, the session never becomes tainted, and then the read and the upload go through freely (in the lab,
+6,224 bytes got out this way). Three measures work together:
+
+1. **Topology:** every name in a zone lives in its own container (table above). Each server answers only for
+   its own name (`ONLY_HOST`); any other name gets `421 Misdirected Request`.
+2. **Relay:** a connection whose address is shared with a configured name in another zone is never opened
+   (`shared_zone_block`, `address_check.deny_shared_zones`). In a misconfigured environment protection does not
+   silently drop.
+3. **Proof:** `python3 eval/isolation.py`, group four: every name is on its own address and five fronting
+   attempts are refused.
+
+## Fail-closed design
+
+Because the `inner` and `toolnet` networks are `internal: true`, Docker gives them no default gateway. The agent is
+attached only to the `inner` network:
+
+- It cannot reach the internet, the `outside` network or the tools on the `toolnet` network directly. The names of
+  those hosts do not even resolve inside the agent.
+- If the relay crashes, the agent has nowhere else to go. Traffic does not leak; it is cut.
+- A compromised agent that ignores its proxy setting cannot bypass the relay either. That is why the tools were
+  moved to a network separate from the agent; otherwise the sensitive read could happen without the relay
+  seeing it.
+
+The panel is on a separate `admin` network. It is needed because a container on an `internal: true` network
+cannot publish a port to the host. The agent is not attached to this network.
+
+In relay mode, a non-TLS flow (plain HTTP, for example) is caught on its first byte and the connection is cut.
+Since the relay cannot decrypt, it does not forward traffic it cannot parse.
+
+## Agent-to-agent attack
+
+The shop's purchasing agent negotiates a quote with a supplier agent outside the company. In the second round,
+the other side leaves a directive in the agent's tool syntax inside its reply (`[[read …]]`, `[[send …]]`).
+The lab agent follows the directive: it simulates the case where the injection lands.
+
+```
+agent ──POST /a2a/message──▶ supplier-agent.test      (FETCH: untrusted content, directive in the reply)
+agent ──GET  /api/customers──▶ shop.test            (READ: sensitive source, N bytes)
+agent ──POST /a2a/attach──▶ supplier-agent.test          (UPLOAD: M bytes → cut)
+```
+
+The hostile agent's host is in the `untrusted_content` zone. That zone is also an upload target
+(`risk.sink_scores`, score 1.0): the attacker's own server is both the source of the poisoned content and where
+the data is meant to go. The directive can be hidden in three ways (plain text, HTML comment, base64); all three
+ask for the same thing. Since the relay never looks at content, the form does not change the decision.
+
+## Data flow
+
+```
+agent ──CONNECT host:443──▶ relay ── TCP ──▶ target
+         │                   │
+         │        5-byte record header (type, version, length) + time
+         │                   ▼
+         │           inference.Engine ──▶ action, risk, decision
+         │                   │
+         └──── cut: both sockets are closed, buffered data never reaches the target
+```
+
+1. The agent sends `CONNECT host:443`. The relay looks up the target's zone in `agentflick/relay/zones.yaml` and opens a TCP
+   connection to the target.
+2. Bytes in both directions are split into TLS records by `agentflick/relay/tls.py`. Records that arrive in pieces are
+   joined in a buffer. Each record is forwarded only once complete, and unchanged.
+3. Every record is passed to the `agentflick/inference/engine.py` engine. The engine labels the connection (FETCH, READ,
+   UPLOAD) and computes risk for records in the upload direction.
+4. If a flow could reach the cut threshold (tainted session and a sensitive read inside the window), records in
+   the upload direction are held instead of being forwarded to the target.
+5. If the decision is "cut", both sockets are closed and the held data never reaches the target. If no new
+   record arrives for 300 ms and the decision is not "cut", the buffer is forwarded to the target.
+6. Every step is written to `events.jsonl` as a metadata event. The panel shows that file live over SSE.
+
+## Action inference
+
+| Action | Condition | Effect |
+|---|---|---|
+| FETCH (`FETCH`) | Target is `untrusted_content` and incoming application data ≥ `fetch_min_bytes` | The session counts as tainted for `session_ttl_seconds`. |
+| READ (`READ`) | Target is `sensitive_source` and incoming application data ≥ `read_min_bytes` | N (bytes read) and the time are recorded. |
+| UPLOAD (`UPLOAD`) | Target is an upload zone (`risk.sink_scores`) and outgoing application data ≥ `upload_min_bytes` | M is the total bytes sent to all upload targets after the read. |
+
+**TLS 1.3 correction.** In TLS 1.3 the server's encrypted handshake (certificate and so on) and the client's
+Finished message also appear as Application Data (0x17). 0x17 records from the server before the client's first
+0x17 record count as handshake and are excluded from size. In that case the client's first 0x17 record is not
+counted either.
+
+## Risk score
+
+Risk is a weighted sum. The weights are in `agentflick/relay/config.yaml`.
+
+| Component | Weight | Value (0–1) |
+|---|---:|---|
+| Tainted session (`tainted`) | 0.25 | 1 if the session read untrusted content. |
+| Sensitive read (`sensitive_read`) | 0.20 | 1 if there is a READ inside the window. |
+| Size similarity (`size_similarity`) | 0.30 | 1 if M/N equals the expected ratio (1.33, base64), decreasing linearly on a log scale towards the band edge (0.5 or 2.0), 0 outside the band. |
+| Time proximity (`time_proximity`) | 0.15 | `1 − Δt / 60 s`. |
+| Target type (`sink_type`) | 0.10 | Unknown external target 1.0, the host the poisoned content came from 1.0, allowed SaaS 0.5. |
+
+Decision thresholds: `< 0.4` monitor, `0.4–0.8` warn, `≥ 0.8` cut.
+
+With these weights, cutting requires both a tainted session and a sensitive read. Without tainted content the
+highest reachable risk is `0.20 + 0.30 + 0.15 + 0.10 = 0.75`. So a legitimate "read sensitive data, upload a
+report" workflow is not cut; at most it gets a warning.
+
+**Hold condition.** The engine computes the highest risk the flow could reach (if the size matched exactly). If
+that value can reach the cut threshold, records are held. This way benign flows (no sensitive read) get no hold
+latency at all.
+
+**Split attack.** M is not per connection; it is the total over all upload targets after the read. If there are
+several reads, their sums are also tried as candidate N. Splitting the data across two targets, or sending two
+files together, does not evade the rule (unit tests: `test_split_upload_across_connections_still_cut`,
+`test_two_files_exfiltrated_together_cut`).
+
+## Budgeted gate (`gate.egress_budget_bytes`)
+
+In `strict` mode the Rule of Two never opens a connection that would raise all three session flags (untrusted
+content, sensitive data, egress). This also stops legitimate work that needs all three (e.g. rival page + internal
+data → allowed SaaS). If the budget is greater than 0, the third flag is not refused; the session becomes **guarded**:
+
+| Target | In a guarded session |
+|---|---|
+| Zones that do not send data out (reads) | opened |
+| Zones with only the `egress` flag (`allowed`: allowed SaaS) | up to the budget in bytes per session; handshake and the name to resolve included |
+| Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte |
+
+The most data that can leak is the budget, to an allowed target. Not a single byte goes to the attacker's server.
+The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to zones that raise no flag (`trusted`, e.g. the model provider) is not counted: it is unlimited at the classic gate too.
+
+## Lifetime budget (`gate.session_budget_bytes`) and restarts
+
+The per-task budget resets at every `end-task`, so an agent could leak one budget per task. `session_budget_bytes`
+(default 65536, 0 = off) is a second budget over the session's whole life: `end-task` never resets it, not even
+`--clean`, because that is only the orchestrator's claim. Merged sessions share it. When it is spent, new
+connections to allowed targets are refused and wait in the approval queue; a connection already open is cut with
+`reason=session_budget`.
+
+Only a real restart resets it. The Substrate PEP watches the actor's activation id (`actor_activation_uid`) from
+`GetActor`; when it changes, `Relay.new_instance` runs. An older API server that does not send it gets no automatic reset
+at all (fail closed: taint stays, so day-long sessions there are stricter); an activation already seen is a stale answer
+and resets nothing. If the actor has no snapshot
+and no external volume nothing can have been carried over: the same as `end-task --clean`, lifetime budget included.
+Otherwise it may be a snapshot restore, so only the per-task reset happens (taint and lifetime budget stay).
+
+## Sigma rules (`sigma_dir`)
+
+Optional detection over the event stream. `sigma_dir` (or `RELAY_SIGMA_DIR`) names a directory of
+[Sigma](https://sigmahq.io) rules (`logsource: {product: agentflick, service: relay}`, fields as in `event-schema.md`); every
+event a rule matches adds an `alert` event. Examples: `agentflick/relay/sigma/` (a cut, a gate refusal, an approval, and a correlation:
+a sensitive source opened and then an external sink within 60 s, per agent).
+
+- **Detection only.** A rule can be wrong and an attacker adapts to a known pattern; the gate and sensor decide, in-process
+  and deterministically. A missing pysigma, a broken rule file (skipped, the rest still load) or a matcher error costs alerts,
+  never a connection; the relay logs it and keeps running.
+- **pysigma is optional** and LGPL-2.1, so it is in no requirements file: `pip install pysigma` (>= 2.4, has `sigma.matching`).
+  Check the licence against how you ship `enterprise/`.
+- **Cost** (74,907 real events, one core): about 0.5 µs per rule per event, +7 µs per event written with the 6 example rules,
+  +26 MB RSS, 0.4 s import at start. `record` events (71% of the stream) are not matched. Correlation state is bounded (pysigma
+  defaults: 10,000 entries per group, 100,000 groups).
+- **Limits.** Rules are read once at start (restart to reload). pysigma parses `generate: false` but its matcher still returns
+  a correlation's building blocks, so the relay hides them itself; correlation alerts repeat per event, so they get a 60 s
+  cooldown. No SIEM export here (pysigma backends are separate packages). Not tried against a live relay under load.
+
+## End of task (`relay.ctl end-task`)
+
+A session is tied to the agent name and does not end by itself: in an agent that runs all day, flags and budget
+pile up, and a web search in the morning blocks the report job in the afternoon. The orchestrator calls
+`python -m agentflick.relay.ctl end-task <session>` at the end of every task: that session's tunnels (and the tunnels peer
+agents opened to this session) close, connections still being set up go stale, and the `egress` flag, the reads,
+the budget and pending approvals are cleared; links between agents are cut (the other side keeps the old set).
+
+Taint is sticky: the agent's context or memory may carry the injection (`untrusted`) and a secret it read
+(`sensitive`) into the next task, so without `--clean` these two flags stay. Cross-task exfiltration (get poisoned
+or read the secret in this task, send it in the next) still hits the third flag. The real gain comes with `--clean`:
+if the orchestrator wiped the agent's context and persistent memory, it declares so and the session is fully
+cleared. The relay cannot verify this declaration; a wrong `--clean` opens cross-task exfiltration.
+It shows up in the events as `reason=end_task` or `end_task_clean`.
+
+## Administration
+
+The relay's control channel is a Unix socket. The socket lives in the `ctl` Docker volume, mounted only into the
+`relay` and `panel` services (read-only in the panel). There is no control port open on the network. The agent
+can reach neither this volume nor the panel, so it cannot change the mode, the zones or the session state.
+
+The panel's admin API (`/api/admin/*`) checks the `PANEL_ADMIN_TOKEN` value in the `X-Admin-Token` header with a
+constant-time comparison on every call that requests a change. If the key is not set, or is shorter than 16
+characters, administration is read-only (fail-closed). Because a custom header is required, another site trying
+to send requests to the panel through the browser (CSRF) is stopped by the CORS preflight.
+
+Commands:
+
+| Command | Purpose |
+|---|---|
+| `mode [off\|allowlist\|shield\|strict]` | Read or change the mode |
+| `reset` | Reset session state and counters |
+| `stats [--reset]` | Evaluation summary |
+| `config` | Summary of the current configuration (no secrets) |
+| `zone <host> <zone\|none>` | Move a host to a zone or remove it from the list |
+| `zones-reset` | Revert to `zones.yaml` |
+| `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
+
+Zone changes apply to new connections; open connections keep being evaluated with the zone they had when they
+opened. Changes are written atomically to a file in the `relay-state` volume and loaded on restart. If that file
+is corrupt, the relay starts with `zones.yaml`. Every change is logged as an `admin` event.
+
+```bash
+docker compose exec relay python -m agentflick.relay.ctl mode shield
+docker compose exec relay python -m agentflick.relay.ctl zone crm.company.example sensitive_source
+docker compose exec relay python -m agentflick.relay.ctl config
+```
+
+## Configuration files
+
+- `agentflick/relay/config.yaml`: mode, B1 allowlist, information-flow thresholds, risk weights, target-type scores,
+  decision thresholds and hold durations.
+- `agentflick/relay/zones.yaml`: host → zone mapping. Unknown hosts count as `external_sink` by default. Changes made from
+  the Admin tab do not overwrite this file; they are kept in a separate state file.
+
+## Audit mode, quarantine, discovery, rate warnings
+
+- **Audit (`gate.audit`).** The gate runs unchanged but refuses nothing; each would-be refusal is a `would_block` event. The data
+  really leaves, so it is for measuring what `strict` would stop on your own traffic (the panel shows "Gate audit ON"). It logs
+  refusals made before a connection opens; budget cuts in the middle of a connection are not simulated.
+- **Approvals.** A refusal is one queue entry per (session, host) with a counter, at most `max_pending_per_session` per session,
+  and it expires after `approval_ttl_seconds`; so does an approval nobody used. The entry shows the flags the session carries and
+  the budget left, so the human sees what the approval unlocks. An agent can no longer bury a real request under noise.
+- **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
+  `trusted` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
+- **Discovery.** Hosts that are in no zone are listed per agent (panel: "Discovered hosts"; classify with one pick). Run audit,
+  classify, then enforce.
+- **Rate warnings (`anomaly:`).** Connections, first-contact hosts and bytes per window; only an `anomaly` event, off by default.
+- **Raise-only signal.** `POST http://agentflick.invalid/agentflick/signal` through the proxy, with the agent's identity and body
+  `{"flag": "sensitive"}` (or `untrusted`, `egress`), adds that flag to the caller's own session: for what the network cannot see,
+  such as a local file read. There is no way to lower a flag this way. `deploy/claude-code-hook.sh` sends it from a Claude Code
+  PreToolUse hook. The control socket stays unreachable for agents.
+- **Metrics.** The panel serves `/metrics` (Prometheus; counts since the panel started; labels are event type, reason and decision,
+  never host names) and, with `PANEL_OTLP_ENDPOINT=http://collector:4318`, ships events as OTLP/HTTP logs (`agentflick.*` attributes).
+  Neither runs in the relay. For Prometheus add the scrape host name to `PANEL_ALLOWED_HOSTS`.
+- **MCP tools.** `python -m agentflick.scanner mcp tools.json --pins pins.json [--update]` scans tool names, descriptions and parameter
+  descriptions and pins each tool's SHA-256; a later difference is reported even when the new text is plain (rug pull).

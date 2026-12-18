@@ -1,0 +1,49 @@
+# Lab targets for the PEP demo. Secret lab-tls is created by run-kind-demo.sh.
+apiVersion: v1
+kind: Namespace
+metadata: {name: agentflick-lab}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lab, namespace: agentflick-lab}
+spec:
+  selector: {matchLabels: {app: lab}}
+  template:
+    metadata: {labels: {app: lab}}
+    spec:
+      containers:
+      - name: lab
+        image: python:3.12-slim
+        command: [python, /app/lab_server.py]
+        ports: [{containerPort: 8443}]
+        volumeMounts:
+        - {name: app, mountPath: /app}
+        - {name: tls, mountPath: /tls}
+      volumes:
+      - {name: app, configMap: {name: lab-server}}
+      - {name: tls, secret: {secretName: lab-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: agentflick-lab}
+spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tools, namespace: agentflick-lab}
+spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: webhook, namespace: agentflick-lab}
+spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api, namespace: agentflick-lab}
+spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: other, namespace: agentflick-lab}
+spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}

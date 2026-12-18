@@ -1,0 +1,9 @@
+title: AgentFlick approval granted to a refused connection
+id: 6f1a0c5e-3c1d-4f0e-9a51-0b7a5c2f1003
+status: test
+description: A human let a refused connection through. Worth a second look at who approved what.
+logsource: {product: agentflick, service: relay}
+detection:
+  selection: {ev: admin, reason: gate_approve}
+  condition: selection
+level: medium

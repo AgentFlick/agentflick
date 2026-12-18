@@ -1,0 +1,138 @@
+"""ActorDirectory backed by ate-api-server (gRPC over mTLS), as atenet-egress uses it.
+
+Auth: the client cert is the pod's podidentity.podcert.ate.dev credential bundle; ateapi grants the
+egress_gateway role (read actors and their egress policies) to the SPIFFE IDs in --egress-gateway-spiffe-id
+(default: the atenet-egress service account). The server CA is the servicedns.podcert.ate.dev trust bundle.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import grpc
+from google.protobuf.json_format import MessageToDict
+
+sys.path.insert(0, str(Path(__file__).with_name("gen")))  # generated stubs import `ateapi.v1`
+from ateapi.v1 import ateapi_pb2, ateapi_pb2_grpc  # noqa: E402
+
+from enterprise.substrate.pep import ActorStatus  # noqa: E402
+
+RPC_TIMEOUT = 5.0
+POLICY_TTL = 10.0  # like atenet-egress --egress-policy-cache-ttl
+
+
+def _split_bundle(pem: bytes) -> tuple[bytes, bytes]:
+    """podCertificate credential bundle: private key block first, then the chain."""
+    marker = b"-----BEGIN CERTIFICATE-----"
+    i = pem.index(marker)
+    return pem[:i], pem[i:]
+
+
+def activation(st: Any) -> tuple[str, bool]:
+    """(activation id, nothing can have been carried over) from an actor's status; fails closed.
+
+    Protobuf3 gives a field the server never sent the value 0 / empty, which here would read as "no snapshot, first
+    generation" and wipe the session's taint and lifetime budget. So both answers depend on `actor_activation_uid`: a server that
+    does not send it gets no reset at all (instance "") and never counts as fresh.
+    A Restore of the actor's own snapshot also starts a new activation, so "fresh" needs every snapshot to be a template
+    baseline and no volume (measured on a kind cluster: a new actor shows one TAG snapshot, generation 1).
+    """
+    uid = st.worker_assignment.actor_activation_uid
+    if not uid:
+        return "", False
+    # Every actor made from a template starts from the template's golden snapshot (owner TAG, generation 1): that is
+    # the template's baseline, not this actor's past. Only a snapshot the actor took of itself (owner ACTOR) can carry
+    # the injection or a secret over; one assigned generation past the tags' means such a snapshot existed, even if it
+    # was pruned from the list. An unknown owner (0) is treated as the actor's own.
+    # shortcut: a Tag an operator cut from a tainted actor would count as a baseline too; upgrade if tags of live
+    # actors are used to start new ones.
+    snaps = list(st.snapshots)
+    only_tags = all(s.owner == ateapi_pb2.SNAPSHOT_OWNER_TAG for s in snaps)
+    newest_tag = max((s.generation for s in snaps), default=0)
+    return uid, only_tags and not st.external_volumes and st.last_assigned_generation <= newest_tag
+
+
+class AteApiDirectory:
+    def __init__(self, address: str, ca_file: str, client_bundle: str) -> None:
+        self.address, self.ca_file, self.client_bundle = address, ca_file, client_bundle
+        self._mtime = 0.0
+        self._stub: ateapi_pb2_grpc.ControlStub | None = None
+        self._policies: dict[tuple[str, str], tuple[float, list[dict[str, Any]] | None]] = {}
+
+    def _control(self) -> ateapi_pb2_grpc.ControlStub:
+        # kubelet rotates the projected pod certificate: rebuild the channel when the files change
+        mtime = max(os.stat(self.client_bundle).st_mtime, os.stat(self.ca_file).st_mtime)
+        if self._stub is None or mtime != self._mtime:
+            key, chain = _split_bundle(Path(self.client_bundle).read_bytes())
+            creds = grpc.ssl_channel_credentials(Path(self.ca_file).read_bytes(), key, chain)
+            target = self.address.removeprefix("dns:///")
+            self._stub = ateapi_pb2_grpc.ControlStub(grpc.aio.secure_channel(target, creds))
+            self._mtime = mtime
+        return self._stub
+
+    async def status(self, atespace: str, name: str) -> ActorStatus | None:
+        req = ateapi_pb2.GetActorRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name))
+        try:
+            actor = await self._control().GetActor(req, timeout=RPC_TIMEOUT)
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() == grpc.StatusCode.NOT_FOUND:
+                return None
+            raise  # control plane failure: the PEP fails closed
+        st = actor.status
+        instance, fresh = activation(st)
+        return ActorStatus(actor.metadata.uid, ateapi_pb2.ActorState.Name(st.state), instance, fresh)
+
+    async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
+        key = (atespace, name)
+        hit = self._policies.get(key)
+        if hit and time.monotonic() - hit[0] < POLICY_TTL:
+            return hit[1]
+        req = ateapi_pb2.GetActorEgressPolicyRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
+                                                     name="default")
+        try:
+            policy = await self._control().GetActorEgressPolicy(req, timeout=RPC_TIMEOUT)
+            rules = MessageToDict(policy, preserving_proto_field_name=True).get("rules", [])
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() != grpc.StatusCode.NOT_FOUND:
+                raise
+            rules = None
+        self._policies[key] = (time.monotonic(), rules)
+        return rules
+
+    async def mint_actor_jwt(self, atespace: str, name: str, audiences: list[str], expiration_seconds: int) -> str:
+        req = ateapi_pb2.MintActorJwtRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
+                                             audiences=audiences, expiration_seconds=expiration_seconds)
+        try:
+            return (await self._control().MintActorJwt(req, timeout=RPC_TIMEOUT)).actor_jwt
+        except grpc.aio.AioRpcError as exc:
+            raise LookupError(f"ateapi refused to mint an actor JWT: {exc.code().name}") from exc
+
+
+class CredentialProviderClient:
+    """Substrate credential provider (FetchSecret), e.g. the reference k8s-credential-provider.
+
+    The provider admits one injector SPIFFE ID (its --injector-identity): this PEP's service account.
+    """
+
+    def __init__(self, address: str, server_name: str, ca_file: str, client_bundle: str) -> None:
+        from credprovider.v1 import credprovider_pb2, credprovider_pb2_grpc  # generated, see hack/gen-ateapi.sh
+
+        self._pb = credprovider_pb2
+        key, chain = _split_bundle(Path(client_bundle).read_bytes())
+        creds = grpc.ssl_channel_credentials(Path(ca_file).read_bytes(), key, chain)
+        # shortcut: credentials read once; restart the PEP before the pod certificate expires (kubelet rotates it)
+        channel = grpc.aio.secure_channel(address.removeprefix("dns:///"), creds,
+                                          options=[("grpc.ssl_target_name_override", server_name)])
+        self._stub = credprovider_pb2_grpc.CredentialProviderStub(channel)
+
+    async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes:
+        try:
+            resp = await self._stub.FetchSecret(
+                self._pb.FetchSecretRequest(uri=uri, actor_spiffe_id=actor_spiffe_id), timeout=RPC_TIMEOUT)
+        except grpc.aio.AioRpcError as exc:
+            raise LookupError(f"credential provider refused {uri}: {exc.code().name}") from exc
+        return resp.opaque_bytes

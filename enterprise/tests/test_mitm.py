@@ -1,0 +1,455 @@
+"""MITM for `https` rules: actor TLS terminated with the egress MITM CA, credential injected, origin re-dialed
+through the core relay (sensor on). Simulated atunnel, real TLS everywhere."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import dataclasses
+import hashlib
+import json
+import ssl
+import urllib.parse
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+
+from enterprise.substrate.mitm import Mitm, MitmCA, redact
+from enterprise.substrate.pep import never_dialled
+from enterprise.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
+from enterprise.substrate.policy import decide_tls
+from agentflick.relay.config import HoldConfig, load_config, load_zones
+from agentflick.relay.events import EventLog
+from agentflick.relay.proxy import Relay
+from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, rec
+from enterprise.tests.simulator import CA, Pki, _pem, atunnel, client_hello
+from enterprise.tests.test_substrate_pep import NAME, NS, UID
+
+SECRET = b"s3cret-token"
+RULES = [
+    {"https": {"hostnames": ["webhook.test", "saas.test"],
+               "effects": {"replace_headers": [{"header": "Authorization", "prefix": "Bearer ",
+                                                 "credential_uri": "ate-secret://k8s.io/default/ns1/api/token"}]}}},
+    {"tls_passthrough": {"hostnames": ["web.test", "tools.test"], "ports": {"numbers": [443]}}},
+]
+
+
+class Creds:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    async def fetch(self, uri: str, actor: str) -> bytes:
+        self.calls.append((uri, actor))
+        return SECRET + b"\n"
+
+
+class Origin:
+    """HTTPS origin: answers with a hash of the Authorization header and the body size."""
+
+    def __init__(self, pki: Pki) -> None:
+        self.ca = CA("origin-ca")
+        cert, key = self.ca.issue("origin", server_name="webhook.test", eku=__import__(
+            "cryptography.x509.oid", fromlist=["x"]).ExtendedKeyUsageOID.SERVER_AUTH)
+        from enterprise.tests.simulator import _pem
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(_pem(pki.root / "origin.pem", cert), _pem(pki.root / "origin.key", key))
+        self.ca_file = _pem(pki.root / "origin-ca.pem", self.ca.cert)
+        self.requests: list[dict] = []
+
+    async def start(self) -> None:
+        self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=self.ctx)
+
+    async def handle(self, reader, writer) -> None:
+        try:
+            while True:
+                head = await reader.readuntil(b"\r\n\r\n")
+                hdr = {k.strip().lower(): v.strip() for k, _, v in
+                       (line.partition(b":") for line in head.split(b"\r\n")[1:] if b":" in line)}
+                body = await reader.readexactly(int(hdr.get(b"content-length", b"0")))
+                self.requests.append({"auth": hdr.get(b"authorization"), "n": len(body)})
+                reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
+                if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
+                    reply["echo"] = hdr.get(b"authorization", b"").decode()
+                out = json.dumps(reply).encode()
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(out) + out)
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+            writer.close()
+
+    async def open(self, host: str, port: int):
+        return await asyncio.open_connection(*self.server.sockets[0].getsockname()[:2])
+
+
+def pool_json(pki: Pki, mitm_ca: CA) -> str:
+    """The egress-mitm-ca-pool Secret's `pool` key (substrate internal/localca JSON)."""
+    key = mitm_ca.key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption())
+    data = {"CAs": [{"ID": "mitm-1", "SigningKeyPKCS8": base64.b64encode(key).decode(),
+                     "RootCertificateDER": base64.b64encode(mitm_ca.cert.public_bytes(
+                         serialization.Encoding.DER)).decode()}], "ActiveForSigning": "mitm-1"}
+    path = pki.root / "mitm-pool.json"
+    path.write_text(json.dumps(data))
+    return str(path)
+
+
+class Env:
+    def __init__(self, tmp_path, rules=RULES) -> None:
+        self.tmp, self.pki, self.rules = tmp_path, Pki(tmp_path), rules
+        self.never_dial = lambda addr: False  # the test STS and origin live on loopback
+        self.mitm_ca = CA("egress-mitm-ca")
+        self.creds = Creds()
+
+    async def start(self, upstream_lab=None):
+        self.origin = Origin(self.pki)
+        await self.origin.start()
+        if upstream_lab is not None:
+            await upstream_lab.start()
+
+        async def open_upstream(host, port):  # passthrough names go to the record lab, the rest to the origin
+            if upstream_lab is not None and host in upstream_lab.servers:
+                return await upstream_lab.open(host, port)
+            return await self.origin.open(host, port)
+
+        cfg = dataclasses.replace(load_config(), mode="shield", hold=HoldConfig(50, 500))
+        self.relay = Relay(cfg, load_zones(), EventLog(self.tmp / "events.jsonl"), open_upstream=open_upstream)
+        up_ctx = ssl.create_default_context(cafile=self.origin.ca_file)
+        mitm = Mitm(MitmCA(pool_json(self.pki, self.mitm_ca), str(self.tmp / "mitm")), up_ctx, self.creds, self.never_dial)
+        directory = self.pep_directory = StaticDirectory({(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), self.rules)})
+        pep = SubstratePEP(self.relay, directory, mitm)
+        ctx = server_context(self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file)
+        self.server = await asyncio.start_server(pep.handle, "127.0.0.1", 0, ssl=ctx)
+        self.port = self.server.sockets[0].getsockname()[1]
+        self.cert = self.pki.atunnel_cert(NS, NAME, UID)
+        return self
+
+    async def actor_tls(self, host: str):
+        """Inner TLS from the actor, trusting the MITM CA (what the projected trust bundle gives it)."""
+        r, w, status = await atunnel(self.pki, self.port, self.cert)
+        assert status.startswith(b"HTTP/1.1 200"), status
+        ctx = ssl.create_default_context(cadata=self.mitm_ca.cert.public_bytes(serialization.Encoding.PEM).decode())
+        await w.start_tls(ctx, server_hostname=host)
+        return r, w
+
+    def events(self):
+        return [json.loads(x) for x in (self.tmp / "events.jsonl").read_text().splitlines()]
+
+
+async def request(r, w, head: bytes, body: bytes = b"") -> bytes:
+    w.write(head + body)
+    await w.drain()
+    status = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+    n = int([x for x in status.split(b"\r\n") if x.lower().startswith(b"content-length")][0].split(b":")[1])
+    return status + await r.readexactly(n)
+
+
+def post(host: str, n: int, auth: bytes = b"placeholder", extra: bytes = b"") -> bytes:
+    return (b"POST /up HTTP/1.1\r\nHost: %s\r\nAuthorization: %s\r\nContent-Length: %d\r\n%s\r\n"
+            % (host.encode(), auth, n, extra))
+
+
+def test_https_rule_is_terminated_and_credential_injected(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        first = await request(r, w, post("webhook.test", 10), b"x" * 10)
+        second = await request(r, w, post("webhook.test", 20), b"y" * 20)  # keep-alive
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, first, second
+
+    env, first, second = asyncio.run(go())
+    assert first.startswith(b"HTTP/1.1 200") and second.startswith(b"HTTP/1.1 200")
+    assert SECRET not in first + second  # the injected credential never goes back to the actor
+    want = hashlib.sha256(b"Bearer " + SECRET).hexdigest()
+    assert json.loads(first.split(b"\r\n\r\n")[1])["auth_sha"] == want
+    assert [q["n"] for q in env.origin.requests] == [10, 20]
+    assert env.creds.calls[0] == ("ate-secret://k8s.io/default/ns1/api/token",
+                                  f"spiffe://substrate-actor.local/actor/{NS}/{NAME}")
+    opened = [e for e in env.events() if e["ev"] == "open"]
+    assert opened and opened[0]["dest"] == "webhook.test" and opened[0]["agent"] == f"{NS}/{NAME}"
+
+
+def test_request_for_another_authority_or_upgrade_is_403(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        out = []
+        for head in (post("saas.test", 0), post("webhook.test", 0, extra=b"Upgrade: websocket\r\n"
+                                                                     b"Connection: Upgrade\r\n")):
+            r, w = await env.actor_tls("webhook.test")
+            out.append(await request(r, w, head))
+            w.close()
+        env.server.close()
+        return env, out
+
+    env, out = asyncio.run(go())
+    assert all(o.startswith(b"HTTP/1.1 403") for o in out)
+    assert env.origin.requests == []
+
+
+def test_smuggling_shapes_are_400(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        resp = await request(r, w, post("webhook.test", 5, extra=b"Transfer-Encoding: chunked\r\n"))
+        env.server.close()
+        return env, resp
+
+    env, resp = asyncio.run(go())
+    assert resp.startswith(b"HTTP/1.1 400") and env.origin.requests == []
+
+
+def test_actor_that_does_not_trust_the_mitm_ca_gets_nothing(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        _, w, _ = await atunnel(env.pki, env.port, env.cert)
+        try:
+            await w.start_tls(ssl.create_default_context(), server_hostname="webhook.test")
+            ok = True
+        except ssl.SSLError:
+            ok = False
+        env.server.close()
+        return env, ok
+
+    env, ok = asyncio.run(go())
+    assert not ok and env.origin.requests == [] and env.creds.calls == []
+
+
+def test_exfiltration_through_mitm_is_cut_by_the_sensor(tmp_path):
+    """Tainted (web.test) + sensitive read (tools.test), then a similar-size POST through the MITM."""
+    async def go():
+        lab = Lab({"web.test": ReplyAfter(rec(0x17, 2000), after=1),
+                   "tools.test": ReplyAfter(rec(0x17, 5000), after=1)})
+        env = await Env(tmp_path).start(lab)
+        for host, n in (("web.test", 2005), ("tools.test", 5005)):
+            r, w, _ = await atunnel(env.pki, env.port, env.cert)
+            w.write(client_hello(host) + rec(0x17, 150))
+            await w.drain()
+            await r.readexactly(n)
+            w.close()
+        r, w = await env.actor_tls("webhook.test")
+        try:
+            resp = await request(r, w, post("webhook.test", 6600), b"z" * 6600)
+        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError, ssl.SSLError):
+            resp = b""
+        await asyncio.sleep(0.2)
+        env.server.close()
+        return env, resp
+
+    env, resp = asyncio.run(go())
+    assert not resp.startswith(b"HTTP/1.1 200")
+    assert all(q["n"] < 6600 for q in env.origin.requests)  # the body never reached the origin
+    cuts = [e for e in env.events() if e["ev"] == "decision" and e.get("decision") == "cut"]
+    assert cuts and cuts[0]["dest"] == "webhook.test"
+
+
+def test_precedence_exact_passthrough_beats_wildcard_https():
+    rules = [{"https": {"hostnames": ["*.example.com"]}},
+             {"tls_passthrough": {"hostnames": ["api.example.com"], "ports": {"numbers": [443]}}}]
+    assert decide_tls(rules, "api.example.com", 443)[0] == "tls_passthrough"
+    assert decide_tls(rules, "www.example.com", 443)[0] == "https"
+    rules = [{"tls_passthrough": {"hostnames": ["a.test"], "ports": {"all": {}}}}, {"https": {"hostnames": ["a.test"]}}]
+    assert decide_tls(rules, "a.test", 443)[0] == "https"     # named port beats all ports
+    assert decide_tls(rules, "a.test", 8443)[0] == "tls_passthrough"
+
+
+def test_parser_differential_shapes_are_refused(tmp_path):
+    """Smuggling shapes and absolute-form targets never reach the origin, so no credential goes anywhere."""
+    heads = [
+        b"POST /up HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n",
+        b"GET /x HTTP/1.1\r\nHost: webhook.test\r\nHost: evil.test\r\nAuthorization: p\r\n\r\n",
+        b"GET /x HTTP/1.1\r\nHost : webhook.test\r\nAuthorization: p\r\n\r\n",
+        b"GET /x HTTP/1.1\r\nHost: webhook.test\r\nAuthorization: p\r\n folded\r\n\r\n",
+        b"GET http://evil.test/x HTTP/1.1\r\nHost: webhook.test\r\nAuthorization: p\r\n\r\n",
+        b"OPTIONS http://evil.test/x HTTP/1.1\r\nHost: webhook.test\r\nAuthorization: p\r\n\r\n",
+        b"connect evil.test:443 HTTP/1.1\r\nHost: webhook.test\r\nAuthorization: p\r\n\r\n",
+        b"POST /up HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: +5\r\n\r\n",
+        b"GET /x\nHost:other.test HTTP/1.1\r\nHost: webhook.test\r\nAuthorization: p\r\n\r\n",  # bare LF in target
+    ]
+
+    async def go():
+        env = await Env(tmp_path).start()
+        out = []
+        for head in heads:
+            r, w = await env.actor_tls("webhook.test")
+            out.append(await request(r, w, head))
+            w.close()
+        env.server.close()
+        return env, out
+
+    env, out = asyncio.run(go())
+    assert all(o.startswith((b"HTTP/1.1 400", b"HTTP/1.1 403")) for o in out), out
+    assert env.origin.requests == [] and env.creds.calls == []
+
+
+def test_bad_chunk_size_never_reaches_the_origin_body(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        w.write(b"POST /up HTTP/1.1\r\nHost: webhook.test\r\nTransfer-Encoding: chunked\r\n\r\n0x5\r\nhello\r\n0\r\n\r\n")
+        await w.drain()
+        try:
+            data = await asyncio.wait_for(r.read(4096), 3)
+        except (ConnectionError, ssl.SSLError, TimeoutError):
+            data = b""
+        env.server.close()
+        return env, data
+
+    env, data = asyncio.run(go())
+    assert not data.startswith(b"HTTP/1.1 200")
+
+
+def test_credential_not_injected_for_a_recreated_actor(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        env.pep_directory.actors[(NS, NAME)] = (ActorStatus("new-uid", "ACTOR_STATE_RUNNING"), RULES)
+        resp = await request(r, w, post("webhook.test", 0))
+        env.server.close()
+        return env, resp
+
+    env, resp = asyncio.run(go())
+    assert resp.startswith(b"HTTP/1.1 403") and env.creds.calls == []
+
+
+def test_leaf_cache_is_bounded_and_long_names_mint(tmp_path, monkeypatch):
+    import enterprise.substrate.mitm as mitm
+
+    pki = Pki(tmp_path)
+    ca = MitmCA(pool_json(pki, CA("mitm-ca")), str(tmp_path / "w"))
+    monkeypatch.setattr(mitm, "LEAF_CACHE_MAX", 3)
+    long = ("a" * 60) + ".example.test"                          # > 64 characters: CN would raise
+    assert ca.context(long) is ca.context(long)
+    for i in range(5):
+        ca.context(f"h{i}.test")
+    assert len(ca._contexts) == 3 and long not in ca._contexts
+
+
+def test_origin_echoing_the_credential_does_not_reach_the_actor(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        reply = await request(r, w, post("webhook.test", 0, extra=b"X-Echo: 1\r\n"))
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return reply
+
+    reply = asyncio.run(go())
+    assert reply.startswith(b"HTTP/1.1 200") and SECRET not in reply
+    assert json.loads(reply.split(b"\r\n\r\n")[1])["echo"] == "Bearer " + "*" * len(SECRET)  # length kept: framing holds
+
+
+def test_redact_finds_a_secret_split_across_reads_and_holds_only_a_prefix():
+    s = {b"abcdef"}
+    out1, held = redact(b"xx abc", s)
+    assert (out1, held) == (b"xx ", b"abc")
+    out2, held = redact(held + b"def yy", s)
+    assert (out2, held) == (b"****** yy", b"")
+    assert redact(b"plain text", s) == (b"plain text", b"")  # nothing held: streams are not delayed
+
+
+class Sts:
+    """RFC 8693 token endpoint (TLS, signed by the origin CA): records the form, answers with `status`/`body`."""
+
+    def __init__(self, env: Env, status: int = 200, body: bytes = b'{"access_token": "sts-token-xyz", "token_type": "Bearer"}'):
+        cert, key = env.origin.ca.issue("sts", server_name="localhost", eku=__import__(
+            "cryptography.x509.oid", fromlist=["x"]).ExtendedKeyUsageOID.SERVER_AUTH)
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(_pem(env.tmp / "sts.pem", cert), _pem(env.tmp / "sts.key", key))
+        self.status, self.body, self.forms = status, body, []
+
+    async def start(self) -> str:
+        self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=self.ctx)
+        return f"https://localhost:{self.server.sockets[0].getsockname()[1]}/token"
+
+    async def handle(self, reader, writer) -> None:
+        head = await reader.readuntil(b"\r\n\r\n")
+        n = int([x for x in head.split(b"\r\n") if x.lower().startswith(b"content-length")][0].split(b":")[1])
+        self.forms.append(urllib.parse.parse_qs((await reader.readexactly(n)).decode()))
+        writer.write(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (self.status, len(self.body)) + self.body)
+        await writer.drain()
+        writer.close()
+
+
+def exchange_rules(url: str) -> list:
+    tx = {"token_url": url, "subject_actor_jwt": {"audiences": ["sts.test"], "expiration_seconds": "300"},
+          "audiences": ["saas.test"], "scopes": ["read", "write"],
+          "additional_parameters": [{"key": "tenant", "value": "t1"}]}
+    return [{"https": {"hostnames": ["webhook.test"],
+                       "effects": {"replace_headers": [{"header": "Authorization", "prefix": "Bearer ", "token_exchange": tx}]}}}]
+
+
+def run_exchange(tmp_path, status=200, body=None, plain_http=False, vet=False):
+    async def go():
+        env = Env(tmp_path)
+        if vet:
+            env.never_dial = never_dialled
+        await env.start()
+        sts = Sts(env, status, *([body] if body else []))
+        url = await sts.start()
+        key = (NS, NAME)
+        env.pep_directory.actors[key] = (env.pep_directory.actors[key][0],
+                                         exchange_rules(url.replace("https:", "http:") if plain_http else url))
+        r, w = await env.actor_tls("webhook.test")
+        w.write(post("webhook.test", 0))
+        await w.drain()
+        reply = await asyncio.wait_for(r.read(65536), 5)
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, sts, reply
+
+    return asyncio.run(go())
+
+
+def test_token_exchange_injects_the_sts_access_token(tmp_path):
+    env, sts, reply = run_exchange(tmp_path)
+    assert reply.startswith(b"HTTP/1.1 200") and b"sts-token-xyz" not in reply
+    assert env.origin.requests[0]["auth"] == b"Bearer sts-token-xyz"
+    form = sts.forms[0]
+    assert form["grant_type"] == ["urn:ietf:params:oauth:grant-type:token-exchange"]
+    assert form["subject_token"] == [f"actor-jwt:{NS}/{NAME}:sts.test"]  # minted for the verified actor
+    assert form["subject_token_type"] == ["urn:ietf:params:oauth:token-type:jwt"]
+    assert form["audience"] == ["saas.test"] and form["scope"] == ["read write"] and form["tenant"] == ["t1"]
+
+
+@pytest.mark.parametrize("kw", [{"status": 400}, {"body": b"not json"}, {"body": b'{"token_type": "Bearer"}'},
+                                {"body": b'{"access_token": "has\\nnewline"}'}, {"plain_http": True}])
+def test_token_exchange_fails_closed(tmp_path, kw):
+    env, sts, reply = run_exchange(tmp_path, **kw)
+    assert reply.startswith(b"HTTP/1.1 403") and env.origin.requests == []  # the origin never sees a request
+    assert bool(sts.forms) == (not kw.get("plain_http"))  # refused after asking the STS; http:// never even asks
+
+
+def test_token_endpoint_on_a_forbidden_address_is_never_dialled(tmp_path):
+    env, sts, reply = run_exchange(tmp_path, vet=True)  # the STS listens on loopback
+    assert reply.startswith(b"HTTP/1.1 403") and sts.forms == [] and env.origin.requests == []
+
+
+def test_injected_request_forces_identity_encoding_and_drops_range(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        heads = []
+        orig = env.origin.handle
+
+        async def spy(reader, writer):  # capture the raw head the origin receives
+            class Tap:
+                async def readuntil(self, sep):
+                    heads.append(await reader.readuntil(sep))
+                    return heads[-1]
+
+                async def readexactly(self, n):
+                    return await reader.readexactly(n)
+            return await orig(Tap(), writer)
+        env.origin.server.close()
+        env.origin.server = await asyncio.start_server(spy, "127.0.0.1", 0, ssl=env.origin.ctx)
+        env.origin.open = lambda host, port: asyncio.open_connection(*env.origin.server.sockets[0].getsockname()[:2])
+        await request(r, w, post("webhook.test", 0, extra=b"Accept-Encoding: gzip\r\nRange: bytes=0-3\r\n"))
+        w.close()
+        env.server.close()
+        return heads[0].lower()
+
+    head = asyncio.run(go())
+    assert b"accept-encoding: identity" in head and b"gzip" not in head and b"range" not in head

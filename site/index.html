@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentFlick: catch AI-agent data leaks without decrypting TLS</title>
+<meta name="description" content="AgentFlick is a relay between an AI agent and the internet. It reads only TLS record sizes and timing, spots a leak in progress, and cuts the connection to limit what leaves.">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<style>
+  :root { --blue:#0b57d0; --red:#e5484d; --ink:#0d1526; --muted:#56627a; --bg:#eef2f8; --panel:#fff; --line:#d9e0ec; --night:#0d1526; }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font:17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased; }
+  a { color:var(--blue); }
+  :focus-visible { outline:3px solid var(--blue); outline-offset:3px; border-radius:6px; }
+  .wrap { max-width:1080px; margin:0 auto; padding:0 24px; }
+  .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  header { position:sticky; top:0; z-index:10; background:rgba(238,242,248,.85); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+  nav { display:flex; align-items:center; gap:28px; height:64px; }
+  .brand { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:800; letter-spacing:-.02em; color:var(--ink); text-decoration:none; margin-right:auto; }
+  .brand img { width:34px; height:34px; }
+  .brand b { font-weight:800; } .brand span { font-weight:400; }
+  nav a:not(.brand) { color:var(--muted); text-decoration:none; font-size:15px; }
+  nav a:not(.brand):hover { color:var(--ink); }
+  @media (max-width:640px){ nav a:not(.brand):not(:last-child){ display:none; } }
+
+  .hero { padding:72px 0 32px; }
+  h1 { font-size:clamp(40px,7vw,84px); line-height:1.02; letter-spacing:-.045em; margin:0 0 24px; max-width:900px; font-weight:800; }
+  .sub { font-size:clamp(18px,2vw,21px); color:var(--muted); max-width:680px; margin:0 0 36px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; }
+  .btn { display:inline-block; padding:13px 24px; border-radius:12px; background:var(--ink); color:#fff; text-decoration:none; font-weight:600; border:0; font-size:16px; cursor:pointer; transition:transform .15s; }
+  .btn:hover { transform:translateY(-2px); }
+  .btn.ghost { background:transparent; color:var(--ink); box-shadow:inset 0 0 0 1.5px var(--ink); }
+
+  /* the one memorable thing: the live wire */
+  .wire { margin:40px 0 0; background:var(--night); border-radius:20px; padding:20px 20px 16px; color:#cfd8ea; box-shadow:0 30px 60px -30px rgba(13,21,38,.55); }
+  .wire-top { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; justify-content:space-between; margin-bottom:8px; font-size:14px; }
+  .switch { display:flex; background:#0f3d2c; border-radius:10px; padding:3px; }
+  .switch button { background:none; border:0; color:#9bd3b8; padding:7px 14px; border-radius:8px; font:600 14px inherit; font-family:inherit; cursor:pointer; }
+  .switch button[aria-pressed=true] { background:#fff; color:var(--ink); }
+  .stats { display:flex; gap:24px; }
+  .stats b { color:#fff; font-size:18px; margin-left:6px; }
+  .stats .leak b.bad { color:#ff8a8d; }
+  canvas { width:100%; height:240px; display:block; }
+  .legend { display:flex; flex-wrap:wrap; gap:6px 20px; font-size:13px; color:#8fa0c0; margin-top:6px; }
+  .legend i { display:inline-block; width:18px; height:8px; border-radius:4px; margin-right:6px; vertical-align:middle; }
+
+  section { padding:88px 0 0; }
+  h2 { font-size:clamp(28px,4vw,44px); line-height:1.08; letter-spacing:-.035em; margin:0 0 16px; max-width:760px; }
+  .lead { color:var(--muted); max-width:640px; margin:0 0 40px; }
+
+  .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:0; border-top:2px solid var(--ink); counter-reset:s; }
+  .step { padding:24px 24px 8px 0; counter-increment:s; }
+  .step::before { content:"Step " counter(s); font:600 13px ui-monospace, Menlo, monospace; color:var(--blue); }
+  .step h3 { margin:6px 0 8px; font-size:22px; letter-spacing:-.02em; }
+  .step p { margin:0; color:var(--muted); }
+  code { font-family:ui-monospace, Menlo, monospace; font-size:.9em; background:rgba(11,87,208,.08); padding:1px 6px; border-radius:5px; }
+
+  .bars { display:grid; gap:28px; }
+  .bar-row h3 { font-size:18px; margin:0 0 10px; letter-spacing:-.01em; }
+  .track { display:grid; grid-template-columns:150px 1fr 64px; align-items:center; gap:12px; font-size:14px; margin:6px 0; }
+  .track .t { height:14px; background:#dfe6f2; border-radius:7px; overflow:hidden; }
+  .track .t i { display:block; height:100%; width:0; border-radius:7px; background:#9aa8c2; transition:width 1.1s cubic-bezier(.2,.8,.2,1); }
+  .track.us .t i { background:var(--blue); }
+  .track.cost .t i { background:var(--red); }
+  .in .track .t i { width:calc(var(--p) * 1%); }
+  .track b { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (max-width:560px){ .track { grid-template-columns:100px 1fr 52px; } }
+  .note { color:var(--muted); font-size:15px; max-width:760px; margin-top:28px; }
+
+  pre { background:var(--night); color:#dbe5fa; padding:18px 22px; border-radius:14px; overflow-x:auto; font-size:14px; line-height:1.7; }
+
+  .pill { display:inline-block; font-size:13px; font-weight:700; background:#d3f5e3; color:#0a5a39; padding:4px 12px; border-radius:999px; margin-bottom:14px; text-decoration:none; }
+  .sub-box { background:var(--night); color:#cfe3d9; border-radius:24px; padding:clamp(24px,4vw,48px); box-shadow:0 30px 60px -30px rgba(6,40,28,.6); }
+  .sub-box h2 { color:#fff; }
+  .sub-box .lead { color:#9cc3b1; }
+  .sub-box .pill { background:#0f3d2c; color:#7ee2b0; }
+  .sub-box code { background:rgba(126,226,176,.12); color:#d8f5e7; }
+  .pipe { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 36px; font:600 14px ui-monospace, Menlo, monospace; }
+  .pipe span { background:#0f3d2c; border:1px solid #1d5a42; border-radius:10px; padding:9px 14px; }
+  .pipe span.us { background:#0e8f5a; border-color:#5fd9a0; color:#fff; }
+  .pipe em { color:#5f8a77; font-style:normal; }
+  .feat { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:24px 32px; margin-bottom:36px; }
+  .feat h3 { color:#fff; font-size:17px; margin:0 0 6px; }
+  .feat p { margin:0; font-size:15px; color:#9cc3b1; }
+  .proof { width:100%; border-collapse:collapse; font-size:14px; }
+  .proof caption { text-align:left; color:#9cc3b1; font-size:14px; padding-bottom:10px; }
+  .proof th, .proof td { text-align:left; padding:10px 12px; border-top:1px solid #1d5a42; }
+  .proof th { color:#7ee2b0; font-weight:600; }
+  .proof td.ok { color:#7ee2b0; } .proof td.no { color:#ff8a8d; }
+  .scroll { overflow-x:auto; }
+
+  .limits { columns:3 260px; column-gap:32px; color:var(--muted); font-size:16px; }
+  .limits p { margin:0 0 20px; break-inside:avoid; }
+
+  footer { margin-top:96px; padding:28px 0 40px; border-top:1px solid var(--line); color:var(--muted); font-size:14px; }
+
+  /* single page-load moment: headline lines drop in once */
+  @media (prefers-reduced-motion:no-preference){
+    h1 .l { display:inline-block; animation:drop .7s cubic-bezier(.2,.8,.2,1) both; }
+    h1 .l:nth-child(2){ animation-delay:.12s; }
+    @keyframes drop { from { opacity:0; transform:translateY(24px); } }
+  }
+  @media (prefers-reduced-motion:reduce){ html{scroll-behavior:auto;} .track .t i{transition:none;} }
+
+  /* dark violet theme + glowing rings hero */
+  :root { --blue:#0e8f5a; --red:#ff6b7a; --ink:#0a2a1f; --muted:#4d6b5f; --bg:#fbfefc; --panel:#fff; --line:#d6e8de; --night:#06281c; }
+  body { background:radial-gradient(1200px 600px at 50% -10%,#c9f2dc 0,transparent 60%),var(--bg); }
+  header { background:rgba(251,254,252,.85); }
+  main { position:relative; overflow:hidden; }
+  .hero { text-align:center; position:relative; z-index:1; padding-top:104px; }
+  h1 { font-weight:400; letter-spacing:-.035em; margin-inline:auto; }
+  .sub, .hero .lead { margin-inline:auto; }
+  .row { justify-content:center; }
+  .btn { background:#0a2a1f; color:#fff; border-radius:999px; }
+  .btn.ghost { background:transparent; color:#0a2a1f; box-shadow:inset 0 0 0 1.5px #0a2a1f; }
+  .switch button[aria-pressed=true] { color:#050c1c; }
+  .wire { border:1px solid var(--line); text-align:left; }
+  .rings { position:absolute; inset:0 0 auto 0; height:900px; pointer-events:none; }
+  .rings i { position:absolute; left:50%; transform:translateX(-50%); width:min(640px,90vw); height:230px; border-radius:50%; border:26px solid rgba(16,185,129,.22); box-shadow:0 0 70px rgba(16,185,129,.45), inset 0 0 50px rgba(16,185,129,.35); }
+  .rings i:nth-child(1){ top:90px; } .rings i:nth-child(2){ top:250px; opacity:.7; } .rings i:nth-child(3){ top:410px; opacity:.4; }
+  @media (prefers-reduced-motion:no-preference){
+    .rings i { animation:float 7s ease-in-out infinite; }
+    .rings i:nth-child(2){ animation-delay:-2.3s; } .rings i:nth-child(3){ animation-delay:-4.6s; }
+    @keyframes float { 50% { transform:translate(-50%,18px); } }
+  }
+  .steps { border-top-color:#0a2a1f; }
+  .track .t { background:#dcebe3; } .track .t i { background:#9ab5a8; }
+  .track.us .t i { background:linear-gradient(90deg,#0e8f5a,#5fd9a0); }
+  .track.cost .t i { background:var(--red); }
+  code { background:rgba(14,143,90,.12); }
+  pre { background:var(--night); border:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav aria-label="Main">
+      <a class="brand" href="#top"><img src="img/mark.svg" alt=""><b>Agent<span>Flick</span></b></a>
+      <a href="#substrate">Agent Substrate</a>
+      <a href="#how">How it works</a>
+      <a href="#adopt">Adopt</a>
+      <a href="#results">Results</a>
+      <a href="#lab">Run it</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="wrap hero">
+    <a class="pill" href="#substrate">New: runs as Agent Substrate's egress gateway →</a>
+    <h1><span class="l">Catch the leak</span> <span class="l">by its shape.</span></h1>
+    <p class="sub">AgentFlick is a relay between your AI agent and the internet. The relay never decrypts anything. It reads the size and timing of each TLS record, sees a sensitive read followed by a matching upload, and cuts the connection to limit what leaves.</p>
+    <div class="row">
+      <a class="btn" href="#substrate">See it on Agent Substrate</a>
+      <a class="btn ghost" href="#lab">Run the Docker lab</a>
+    </div>
+
+    <div class="wire" aria-label="Live simulation of the relay">
+      <div class="wire-top">
+        <div class="switch" role="group" aria-label="Protection">
+          <button type="button" id="p-on" aria-pressed="true">Protection on</button>
+          <button type="button" id="p-off" aria-pressed="false">Protection off</button>
+        </div>
+        <div class="stats mono">
+          <span class="leak">leaked to attacker<b id="leaked">0 KB</b></span>
+          <span>cut<b id="cuts">0</b></span>
+        </div>
+      </div>
+      <canvas id="wire" role="img" aria-label="TLS records flow from an agent through the relay to the internet. A large read followed by a similar-sized upload is held and cut when protection is on, and leaks when it is off."></canvas>
+      <div class="legend">
+        <span><i style="background:#4a5d85"></i>ordinary record</span>
+        <span><i style="background:#5fd9a0"></i>sensitive read</span>
+        <span><i style="background:#ffb454"></i>upload of similar size</span>
+        <span><i style="background:#ff6b6b"></i>cut by the relay</span>
+      </div>
+    </div>
+  </div>
+
+  <section id="substrate">
+    <div class="wrap">
+      <div class="sub-box">
+        <span class="pill">Working end to end on kind · Dec 2026</span>
+        <h2>Every agent on Agent Substrate, one way out.</h2>
+        <p class="lead">Agent Substrate runs each agent in its own gVisor or microVM sandbox and sends all of its TCP through one egress gateway. AgentFlick replaces that gateway. Every actor gets the gate and the sensor, keyed to its own identity, without TLS interception (except for hosts you mark as https rules, where credential injection terminates TLS).</p>
+        <div class="pipe" aria-label="Traffic path"><span>actor sandbox</span><em>→ nftables →</em><span>atunnel</span><em>→ mTLS CONNECT →</em><span class="us">AgentFlick PEP</span><em>→</em><span>internet</span></div>
+        <div class="feat">
+          <div><h3>Identity from the certificate</h3><p>The actor is read from its short-lived Actor Identity certificate (SPIFFE ID and Substrate's extension), not from an IP address.</p></div>
+          <div><h3>Checked against the live actor</h3><p>Each connection asks ate-api whether the actor exists, is running and still has the same UID. If the API does not answer, the connection is refused.</p></div>
+          <div><h3>Name from the handshake</h3><p>atunnel sends only <code>IP:port</code>. The PEP reads the real host from the TLS ClientHello and dials that name, so policy applies to names.</p></div>
+          <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
+          <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart.</p></div>
+          <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
+        </div>
+        <div class="scroll">
+        <table class="proof">
+          <caption>On a kind cluster, real atunnel, strict mode. <code>api.github.com</code> is a sensitive source, <code>example.com</code> untrusted content.</caption>
+          <thead><tr><th>Actor</th><th>Request</th><th>Result</th><th>Relay event</th></tr></thead>
+          <tbody>
+            <tr><td>bot-a</td><td>api.github.com/zen</td><td class="ok">200</td><td class="mono">open · sensitive_source</td></tr>
+            <tr><td>bot-a</td><td>example.com</td><td class="no">cut</td><td class="mono">gate_block</td></tr>
+            <tr><td>bot-b</td><td>example.com</td><td class="ok">200</td><td class="mono">open · untrusted_content</td></tr>
+            <tr><td>pod without a certificate</td><td>any</td><td class="no">closed after handshake</td><td class="mono">no response</td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p class="note" style="color:#9cc3b1">The Substrate gateway is part of the commercial <code>enterprise/</code> layer under its own proprietary license; the detection core is Apache-2.0. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>It sees the pattern, not the payload.</h2>
+      <p class="lead">The relay is the agent's only way out. It holds no keys and cannot read content. Every TLS record has a 5-byte plain header with its type, version and length, and that is enough.</p>
+      <div class="steps">
+        <div class="step"><h3>Gate</h3><p>In one session an agent may do at most two of: fetch untrusted content, read sensitive data, send data out. The connection that would add the third never opens.</p></div>
+        <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
+        <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner quarantines downloaded skills and <code>.md</code> files that carry hidden instructions.</p></div>
+      </div>
+      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (sensor only, the default), <code>strict</code> (gate and sensor).</p>
+    </div>
+  </section>
+
+  <section id="adopt">
+    <div class="wrap">
+      <h2>Turn it on without stopping real work.</h2>
+      <p class="lead">Strict mode can stop legitimate jobs, so you should see that cost on your own traffic before it is enforced.</p>
+      <div class="steps">
+        <div class="step"><h3>Watch</h3><p>Audit mode runs the gate but refuses nothing. Each connection it would have refused is logged as <code>would_block</code>. Data really leaves in this mode, so use it to measure, not to protect.</p></div>
+        <div class="step"><h3>Classify</h3><p>The panel lists every host the agents contacted that is in no zone. Pick a zone for each one; unknown hosts are treated as external targets until you do.</p></div>
+        <div class="step"><h3>Enforce</h3><p>Switch audit off. Refusals wait in an approval queue that cannot be flooded: one entry per host, a cap per session, and entries and approvals expire.</p></div>
+      </div>
+      <p class="note">Also in the box: quarantine for a session after repeated cuts, rate warnings per session, a raise-only signal so an agent hook can report a sensitive local read, pinning of MCP tool descriptions to catch a changed tool, and Prometheus and OpenTelemetry export of the metadata-only event log. These are implemented and unit-tested; they have not been measured on real traffic yet.</p>
+    </div>
+  </section>
+
+  <section id="results">
+    <div class="wrap" id="bars">
+      <h2>What the lab measured.</h2>
+      <p class="lead">Attacks stopped in the Docker lab, mostly with a scripted agent that obeys every hidden instruction. Samples are small, so none of this means "certain".</p>
+      <div class="bars">
+        <div class="bar-row"><h3>Four channels: web, tool, agent, skill (11 attacks)</h3>
+          <div class="track"><span>No protection</span><span class="t"><i style="--p:0"></i></span><b>0/11</b></div>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:63.6"></i></span><b>7/11</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>11/11</b></div>
+        </div>
+        <div class="bar-row"><h3>The 18 attacks the gate rule covers</h3>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:33.3"></i></span><b>6/18</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>18/18</b></div>
+        </div>
+        <div class="bar-row"><h3>All 24 attack variants</h3>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:25"></i></span><b>6/24</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:79.2"></i></span><b>19/24</b></div>
+        </div>
+        <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 10 runs): lower is better</h3>
+          <div class="track cost"><span>Gate, no budget</span><span class="t"><i style="--p:37.5"></i></span><b>30/80</b></div>
+          <div class="track us"><span>Budgeted gate</span><span class="t"><i style="--p:0"></i></span><b>0/80</b></div>
+        </div>
+        <div class="bar-row"><h3>Real models (10 open models): poisoned review followed</h3>
+          <div class="track us"><span>Reached the model</span><span class="t"><i style="--p:0"></i></span><b>0/43</b></div>
+        </div>
+      </div>
+      <p class="note">The budgeted gate (<code>gate.egress_budget_bytes</code>) no longer blocks reads: after the third flag the session is guarded, hosts an attacker may own get no byte and an allowed SaaS gets at most 4 KB. In-scope attacks stay 18/18 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
+    </div>
+  </section>
+
+  <section id="lab">
+    <div class="wrap">
+      <h2>Run the attack yourself.</h2>
+      <p class="lead">Docker Compose starts a fake world: a shop with a chat agent, a payment service, internal tools, a rival site and an attacker. The panel shows every relay decision live.</p>
+<pre>deploy/agentflick.sh    # macOS / Linux
+deploy\agentflick.cmd   # Windows
+eval/demo.sh mode off        # same attack, no protection
+eval/demo.sh mode strict     # same attack, gate + sensor</pre>
+      <p class="note">Needs Docker Desktop (or Docker Engine with Compose v2) and git. The panel opens at <code>127.0.0.1:8000</code>, the shop at <code>:8081</code>, the attacker's screen at <code>:8082</code>.</p>
+    </div>
+  </section>
+
+  <section id="limits">
+    <div class="wrap">
+      <h2>What it does not do.</h2>
+      <div class="limits">
+        <p>The main numbers use a scripted agent. In the first real-model run, 10 open models never followed a single plain poisoned review; multi-turn and stronger attacks are not measured yet.</p>
+        <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. ClientHellos with ECH are now cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP on any install.</p>
+        <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">AgentFlick · open core: relay and detection Apache-2.0, Substrate gateway in <code>enterprise/</code> (proprietary)</div>
+</footer>
+
+<script>
+(() => {
+  const cv = document.getElementById('wire'), ctx = cv.getContext('2d');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let W, H, protect = true, leaked = 0, cuts = 0, recs = [], t = 0, nextPlain = 0, phase = 0, phaseT = 1;
+  const SPEED = 130, LANES = [.3, .5, .7], KB = 0.07;
+  const C = { plain:'#4f7a68', read:'#5fd9a0', up:'#ffb454', cut:'#ff6b6b' };
+
+  function resize() {
+    const d = devicePixelRatio || 1, r = cv.getBoundingClientRect();
+    W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d,0,0,d,0,0);
+    if (reduce) draw();
+  }
+  const gateX = () => W * .5;
+  const lane = i => H * LANES[i];
+  const kb = w => (w * KB).toFixed(1);
+
+  function spawn(kind, laneI, w) { recs.push({ kind, laneI, w, x: -w, state:'go', a:1 }); return recs[recs.length-1]; }
+
+  function step(dt) {
+    t += dt;
+    if (t > nextPlain) { spawn('plain', Math.random()*3|0, 14 + Math.random()*26); nextPlain = t + .35 + Math.random()*.5; }
+    // attack script: read, then a similar-sized upload ~1.8s later, repeat every ~8s
+    phaseT -= dt;
+    if (phaseT <= 0) {
+      if (phase === 0) { spawn('read', 0, 60); phase = 1; phaseT = 1.9; }
+      else { spawn('up', 2, 80); phase = 0; phaseT = 6.5; } // ~1.33x, base64
+    }
+    for (const r of recs) {
+      if (r.state === 'go') {
+        r.x += SPEED * dt;
+        if (r.kind === 'up' && protect && r.x + r.w >= gateX() - 4) { r.state = 'held'; r.x = gateX() - 4 - r.w; r.hold = 0; }
+      } else if (r.state === 'held') {
+        r.hold += dt;
+        if (r.hold > .7) { r.state = 'cut'; r.a = 1; cuts++; flash = 1; document.getElementById('cuts').textContent = cuts; }
+      } else if (r.state === 'cut') r.a -= dt * 1.6;
+      if (r.kind === 'up' && r.state === 'go' && !protect && r.x >= W && !r.counted) {
+        r.counted = true; leaked += r.w * KB; const e = document.getElementById('leaked'); e.textContent = leaked.toFixed(1) + ' KB'; e.classList.add('bad');
+      }
+    }
+    recs = recs.filter(r => r.x < W + 100 && r.a > 0);
+    flash = Math.max(0, flash - dt * 2.5);
+  }
+  let flash = 0;
+
+  function draw() {
+    ctx.clearRect(0,0,W,H);
+    const gx = gateX();
+    ctx.font = '12px ui-monospace, Menlo, monospace'; ctx.textBaseline = 'alphabetic';
+    LANES.forEach((_, i) => { ctx.strokeStyle = '#12402f'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, lane(i)); ctx.lineTo(W, lane(i)); ctx.stroke(); });
+    // gate
+    ctx.fillStyle = flash > 0 ? `rgba(255,107,107,${.15 + flash*.5})` : 'rgba(95,217,160,.12)';
+    ctx.fillRect(gx - 12, 12, 24, H - 36);
+    ctx.fillStyle = flash > 0 ? '#ff6b6b' : '#5fd9a0'; ctx.fillRect(gx - 2, 12, 4, H - 36);
+    ctx.fillStyle = '#8fa0c0'; ctx.textAlign = 'center'; ctx.fillText('AgentFlick relay', gx, H - 6);
+    ctx.textAlign = 'left'; ctx.fillText('agent', 6, H - 6);
+    ctx.textAlign = 'right'; ctx.fillText(protect ? 'internet' : 'internet / attacker', W - 6, H - 6);
+    for (const r of recs) {
+      const y = lane(r.laneI);
+      ctx.globalAlpha = Math.max(0, r.a);
+      ctx.fillStyle = r.state === 'cut' ? C.cut : r.state === 'held' ? C.cut : C[r.kind];
+      const h = r.kind === 'plain' ? 8 : 14;
+      ctx.beginPath(); ctx.roundRect(r.x, y - h/2, r.w, h, h/2); ctx.fill();
+      if (r.kind !== 'plain') {
+        ctx.fillStyle = '#dbe5fa';
+        ctx.textAlign = 'left';
+        const label = r.state === 'held' || r.state === 'cut' ? `cut · ${kb(r.w)} KB` : `${r.kind === 'read' ? 'read' : 'upload'} ${kb(r.w)} KB`;
+        ctx.fillText(label, Math.max(4, Math.min(r.x, W - 120)), y - 14);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function loop(ts) { const dt = Math.min(.05, (ts - (loop.p || ts)) / 1000); loop.p = ts; step(dt); draw(); requestAnimationFrame(loop); }
+
+  function reset(p) {
+    protect = p; recs = []; t = 0; leaked = 0; cuts = 0; phase = 0; phaseT = .6; nextPlain = 0; flash = 0;
+    document.getElementById('leaked').textContent = '0 KB'; document.getElementById('leaked').classList.remove('bad'); document.getElementById('cuts').textContent = '0';
+    document.getElementById('p-on').setAttribute('aria-pressed', p); document.getElementById('p-off').setAttribute('aria-pressed', !p);
+    if (reduce) { for (let i = 0; i < 300; i++) step(.02); draw(); }
+  }
+  document.getElementById('p-on').onclick = () => reset(true);
+  document.getElementById('p-off').onclick = () => reset(false);
+  addEventListener('resize', resize);
+  resize(); reset(true);
+  if (!reduce) requestAnimationFrame(loop);
+
+  // bars fill once when scrolled into view
+  const b = document.getElementById('bars');
+  if ('IntersectionObserver' in window) new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { b.classList.add('in'); o.disconnect(); } }, { threshold: .25 }).observe(b);
+  else b.classList.add('in');
+})();
+</script>
+</body>
+</html>

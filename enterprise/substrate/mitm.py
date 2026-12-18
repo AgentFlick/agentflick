@@ -1,0 +1,489 @@
+"""Terminating TLS for `https` EgressPolicy rules (MITM), as atenet-egress does, with the sensor still on.
+
+    actor ─TLS(leaf for SNI, egress MITM CA)─▶ MITM ─plaintext HTTP/1.1, per-request policy + replaceHeaders─▶
+          TLS client ─socketpair─▶ core Relay.admit (gate, address check, sensor) ─▶ upstream
+
+The actor trusts the MITM CA through the ClusterTrustBundle ate-controller derives from the
+`egress-mitm-ca-pool` Secret. The re-originated TLS to the origin passes through the core relay, so the
+size/timing sensor sees the real outbound records, injected credential included.
+
+Limits (shortcut, upgrade when needed): HTTP/1.1 only (ALPN offers http/1.1); a request's authority must be
+the SNI host (atenet-egress re-dials per authority); credential sources: credential_uri and token_exchange
+(RFC 8693; actor_jwt is refused, fail closed).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import datetime as dt
+import json
+import logging
+import os
+import re
+import socket
+import ssl
+import tempfile
+from pathlib import Path
+from typing import Any, Callable, Protocol
+from urllib.parse import urlencode, urlsplit
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from enterprise.substrate.pep import LIVE_STATES, never_dialled
+from enterprise.substrate.policy import decide_request, normalize_hostname
+
+log = logging.getLogger("agentflick.substrate.mitm")
+
+HEAD_LIMIT = 64 * 1024
+CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
+TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
+SINGLE = (b"host", b"content-length", b"transfer-encoding")  # duplicates are a smuggling shape
+LEAF_LIFETIME = dt.timedelta(hours=24)
+LEAF_CACHE_MAX = 512  # minted leaf contexts kept; a `*` https rule must not grow memory without bound
+TARGET = re.compile(rb"[\x21-\x7e]+")  # request-target: visible ASCII only (no CR/LF/space/control)
+UPSTREAM_TIMEOUT = 10.0
+TOKEN_RESPONSE_MAX = 64 * 1024
+FORBIDDEN = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+BAD_GATEWAY = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+
+class CredentialSource(Protocol):
+    async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes: ...
+
+
+class MitmCA:
+    """Mints leaf certificates from the egress MITM CA pool (substrate internal/localca JSON)."""
+
+    def __init__(self, pool_file: str, workdir: str) -> None:
+        pool = json.loads(Path(pool_file).read_text())
+        active = pool.get("ActiveForSigning") or ""
+        cas = pool["CAs"]
+        ca = next((c for c in cas if c["ID"] == active), cas[0]) if active else cas[0]
+        self.key = serialization.load_der_private_key(base64.b64decode(ca["SigningKeyPKCS8"]), None)
+        self.cert = x509.load_der_x509_certificate(base64.b64decode(ca["RootCertificateDER"]))
+        self.workdir = Path(workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._contexts: dict[str, tuple[dt.datetime, ssl.SSLContext]] = {}
+
+    def context(self, host: str) -> ssl.SSLContext:
+        now = dt.datetime.now(dt.UTC)
+        hit = self._contexts.get(host)
+        if hit and hit[0] - now > dt.timedelta(hours=1):
+            return hit[1]
+        key = ec.generate_private_key(ec.SECP384R1())
+        expires = now + LEAF_LIFETIME
+        leaf = (x509.CertificateBuilder()
+                # CN is capped at 64 characters; clients check the SAN, which carries the full name
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host[:64])]))
+                .issuer_name(self.cert.subject).public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(expires)
+                .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.cert.public_key()),
+                               critical=False)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+                .sign(self.key, hashes.SHA384()))
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()) + leaf.public_bytes(serialization.Encoding.PEM)
+        # ssl only loads keys from files: a private tmpfs file, removed right after loading
+        fd, path = tempfile.mkstemp(dir=self.workdir)
+        try:
+            os.write(fd, pem)
+            os.close(fd)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(path)
+        finally:
+            os.unlink(path)
+        ctx.set_alpn_protocols(["http/1.1"])
+        self._contexts.pop(host, None)
+        if len(self._contexts) >= LEAF_CACHE_MAX:
+            self._contexts.pop(next(iter(self._contexts)))  # oldest minted first (dict keeps insertion order)
+        self._contexts[host] = (expires, ctx)
+        return ctx
+
+
+class BioTLS:
+    """TLS server over an existing stream whose first bytes (the ClientHello) were already read."""
+
+    def __init__(self, ctx: ssl.SSLContext, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
+                 prefix: bytes) -> None:
+        self.inb, self.outb = ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.obj = ctx.wrap_bio(self.inb, self.outb, server_side=True)
+        self.inb.write(prefix)
+        self.r, self.w = reader, writer
+
+    async def _flush(self) -> None:
+        if data := self.outb.read():
+            self.w.write(data)
+            await self.w.drain()
+
+    async def _fill(self) -> bool:
+        data = await self.r.read(65536)
+        if not data:
+            self.inb.write_eof()
+            return False
+        self.inb.write(data)
+        return True
+
+    async def handshake(self) -> None:
+        while True:
+            try:
+                self.obj.do_handshake()
+                await self._flush()
+                return
+            except ssl.SSLWantReadError:
+                await self._flush()
+                if not await self._fill():
+                    raise ConnectionError("client closed during the TLS handshake") from None
+
+    async def read(self) -> bytes:
+        while True:
+            try:
+                return self.obj.read(65536)
+            except ssl.SSLWantReadError:
+                await self._flush()
+                if not await self._fill():
+                    return b""
+            except (ssl.SSLZeroReturnError, ssl.SSLEOFError):
+                return b""
+
+    async def write(self, data: bytes) -> None:
+        self.obj.write(data)
+        await self._flush()
+
+
+class HttpReader:
+    """Buffered HTTP/1.1 framing over BioTLS (request side only)."""
+
+    def __init__(self, tls: BioTLS) -> None:
+        self.tls, self.buf = tls, bytearray()
+
+    async def _more(self) -> bool:
+        data = await self.tls.read()
+        self.buf += data
+        return bool(data)
+
+    async def head(self) -> bytes | None:
+        while (i := self.buf.find(b"\r\n\r\n")) < 0:
+            if len(self.buf) > HEAD_LIMIT:
+                raise ValueError("request head too large")
+            if not await self._more():
+                if self.buf:
+                    raise ValueError("truncated request head")
+                return None
+        head, self.buf = bytes(self.buf[:i + 4]), self.buf[i + 4:]
+        return head
+
+    async def exactly(self, n: int):
+        while n:
+            if not self.buf and not await self._more():
+                raise ValueError("truncated body")
+            part = bytes(self.buf[:n])
+            del self.buf[:len(part)]
+            n -= len(part)
+            yield part
+
+    async def line(self) -> bytes:
+        while (i := self.buf.find(b"\r\n")) < 0:
+            if len(self.buf) > HEAD_LIMIT or not await self._more():
+                raise ValueError("bad chunk line")
+        line, self.buf = bytes(self.buf[:i + 2]), self.buf[i + 2:]
+        return line
+
+    async def chunked(self):
+        while True:
+            line = await self.line()
+            yield line
+            raw = line[:-2].split(b";", 1)[0]
+            if not CHUNK_SIZE.fullmatch(raw):
+                raise ValueError("bad chunk size")
+            size = int(raw, 16)
+            if size == 0:
+                while (trailer := await self.line()) != b"\r\n":
+                    yield trailer
+                yield b"\r\n"
+                return
+            async for part in self.exactly(size + 2):
+                yield part
+
+
+def _sanitize(secret: bytes) -> bytes:
+    secret = secret.strip()
+    if not secret or any(b < 0x20 or b == 0x7F for b in secret):
+        raise ValueError("credential is empty or has control characters")
+    return secret
+
+
+def redact(buf: bytes, secrets: set[bytes]) -> tuple[bytes, bytes]:
+    """(bytes safe to send, tail to hold): an origin that echoes the injected credential must not hand it to the actor.
+
+    Same-length `*` fill keeps Content-Length and chunk framing intact. The held tail is only the longest suffix that
+    is a proper prefix of a secret, so streams (SSE) are not delayed otherwise.
+    shortcut: a secret re-encoded by the origin (gzip, base64, split by chunk framing) is not found; upgrade by
+    stripping Accept-Encoding on the forwarded head and scanning decoded bodies.
+    """
+    hold = 0
+    for s in secrets:
+        buf = buf.replace(s, b"*" * len(s))
+        for k in range(min(len(s) - 1, len(buf)), hold, -1):
+            if s.startswith(buf[-k:]):
+                hold = k
+                break
+    return buf[:len(buf) - hold], buf[len(buf) - hold:]
+
+
+class Mitm:
+    def __init__(self, ca: MitmCA, upstream_ctx: ssl.SSLContext, credentials: CredentialSource | None,
+                 never_dial: Callable[[str], bool] = never_dialled) -> None:
+        self.ca, self.upstream_ctx, self.credentials, self.never_dial = ca, upstream_ctx, credentials, never_dial
+
+    async def serve(self, pep: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, who: Any,
+                    host: str, port: int, prefix: bytes, source: str, conn: str) -> None:
+        try:
+            tls = BioTLS(self.ca.context(host), reader, writer, prefix)
+            await asyncio.wait_for(tls.handshake(), UPSTREAM_TIMEOUT)
+        except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
+            log.info("%s %s actor TLS handshake failed (does it trust the MITM CA?): %s", conn, host, exc)
+            writer.close()
+            return
+        http = HttpReader(tls)
+        upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+        pipe: asyncio.Task | None = None
+        admit: asyncio.Task | None = None
+        injected: set[bytes] = set()  # filled by _authorize, read live by the response pipe
+        try:
+            while (head := await http.head()) is not None:
+                forward, refusal = await self._authorize(pep, who, host, port, head, injected)
+                if refusal is not None:
+                    await tls.write(refusal)
+                    return
+                if upstream is None:
+                    upstream, admit = await self._open(pep, who, host, port, source, conn)
+                    if upstream is None:
+                        await tls.write(BAD_GATEWAY)
+                        return
+                    pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected))
+                up_w = upstream[1]
+                up_w.write(forward)
+                for body in self._body(http, forward):
+                    async for part in body:
+                        up_w.write(part)
+                        await up_w.drain()
+                await up_w.drain()
+        except (ValueError, ConnectionError, ssl.SSLError) as exc:
+            log.info("%s %s MITM stream ended: %s", conn, host, exc)
+            try:
+                await tls.write(BAD_REQUEST)
+            except (ssl.SSLError, ConnectionError):
+                pass
+        finally:
+            if pipe is not None:
+                try:
+                    await asyncio.wait_for(pipe, 5)
+                except (TimeoutError, ConnectionError, ssl.SSLError):
+                    pipe.cancel()
+            if upstream is not None:
+                upstream[1].close()
+            if admit is not None:
+                await asyncio.gather(admit, return_exceptions=True)
+            writer.close()
+
+    @staticmethod
+    def _body(http: HttpReader, head: bytes):
+        headers = _headers(head)
+        te = headers.get(b"transfer-encoding", b"").lower()
+        if te:
+            return [http.chunked()]
+        n = int(headers.get(b"content-length", b"0"))
+        return [http.exactly(n)] if n else []
+
+    async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
+                         injected: set[bytes]) -> tuple[bytes, None] | tuple[None, bytes]:
+        """(head for the origin, None) or (None, refusal for the actor: 403 policy, 400 malformed).
+
+        The forwarded head carries the injected credential: it must never be written back to the actor.
+        """
+        lines = head[:-4].split(b"\r\n")
+        parts = lines[0].split(b" ")
+        if len(parts) != 3 or not TOKEN.fullmatch(parts[0]) or parts[2] not in (b"HTTP/1.1", b"HTTP/1.0"):
+            return None, BAD_REQUEST
+        method = parts[0]  # case-sensitive (RFC 9110): "connect" is not CONNECT, and is refused below as unknown form
+        if not TARGET.fullmatch(parts[1]):
+            return None, BAD_REQUEST  # a bare LF in the target could smuggle a Host line past the Host==SNI check
+        if not (parts[1].startswith(b"/") or (method == b"OPTIONS" and parts[1] == b"*")):
+            return None, FORBIDDEN  # origin-form only: an absolute-form target could name another authority
+        try:
+            headers = _headers(head, strict=True)
+        except ValueError:
+            return None, BAD_REQUEST
+        if method == b"CONNECT" or b"upgrade" in headers.get(b"connection", b"").lower() or b"upgrade" in headers:
+            return None, FORBIDDEN  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
+        if b"transfer-encoding" in headers and b"content-length" in headers:
+            return None, BAD_REQUEST  # request smuggling
+        te = headers.get(b"transfer-encoding", b"").lower()
+        if te and te != b"chunked":
+            return None, BAD_REQUEST
+        if not te and not re.fullmatch(rb"[0-9]{1,15}", headers.get(b"content-length", b"0")):
+            return None, BAD_REQUEST
+        name, _, aport = headers.get(b"host", b"").decode("latin-1").partition(":")
+        if normalize_hostname(name) != host or (aport and aport != str(port)):
+            return None, FORBIDDEN  # shortcut: one upstream per tunnel, so the authority must be the SNI host
+        rules = await pep.directory.egress_policy(who.atespace, who.name)
+        rule = decide_request(rules or [], host, port)
+        if rule is None:
+            return None, FORBIDDEN
+        replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
+        if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
+            # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
+            status = await pep.directory.status(who.atespace, who.name)
+            if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
+                return None, FORBIDDEN
+        out = [lines[0]]
+        injecting = False
+        for line in lines[1:]:
+            key = line.split(b":", 1)[0].strip().lower()
+            entry = replace.get(key)
+            if entry is not None:
+                try:
+                    value = await self._credential(entry, who, pep.directory)
+                except (ValueError, LookupError, ConnectionError) as exc:
+                    log.warning("%s/%s credential for %s refused: %s", who.atespace, who.name, host, exc)
+                    return None, FORBIDDEN
+                injected.add(value)
+                injecting = True
+                line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value
+            out.append(line)
+        if injecting:  # an encoded or partial body would hide an echoed credential from redact()
+            out = out[:1] + [x for x in out[1:] if x.split(b":", 1)[0].strip().lower()
+                             not in (b"accept-encoding", b"range", b"if-range")] + [b"Accept-Encoding: identity"]
+        return b"\r\n".join(out) + b"\r\n\r\n", None
+
+    async def _credential(self, entry: dict[str, Any], who: Any, directory: Any) -> bytes:
+        if "token_exchange" in entry:
+            return _sanitize(await self._exchange(entry["token_exchange"], who, directory))
+        uri = entry.get("credential_uri")
+        if not uri:
+            raise LookupError("only credential_uri and token_exchange are supported (actor_jwt: not yet)")
+        if self.credentials is None:
+            raise LookupError("no credential provider configured")
+        actor = f"spiffe://substrate-actor.local/actor/{who.atespace}/{who.name}"
+        return _sanitize(await self.credentials.fetch(uri, actor))
+
+    async def _exchange(self, tx: dict[str, Any], who: Any, directory: Any) -> bytes:
+        """RFC 8693: the actor's JWT (minted by ateapi) is the subject token; the origin gets the access_token.
+
+        shortcut: one mint + one token request per HTTP request, no cache and the JWT is not bound to the actor
+        certificate; upgrade with a cache keyed by (actor uid, rule) until expires_in when the STS becomes a bottleneck.
+        """
+        raw_url = tx.get("token_url", "")
+        url = urlsplit(raw_url)
+        if not TARGET.fullmatch(raw_url.encode()):
+            raise LookupError("token_url has spaces or control characters")  # it is written into the request head
+        if url.scheme != "https" or not url.hostname:
+            raise LookupError("token_exchange needs an https token_url")  # the JWT must not travel in clear
+        src = tx.get("subject_actor_jwt")
+        if src is None:
+            raise LookupError("token_exchange needs subject_actor_jwt")
+        jwt = await directory.mint_actor_jwt(who.atespace, who.name, src.get("audiences", []),
+                                             int(src.get("expiration_seconds", 0)))
+        form = [("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"), ("subject_token", jwt),
+                ("subject_token_type", "urn:ietf:params:oauth:token-type:jwt")]
+        form += [("resource", r) for r in tx.get("resources", [])] + [("audience", a) for a in tx.get("audiences", [])]
+        if tx.get("scopes"):
+            form.append(("scope", " ".join(tx["scopes"])))
+        if tx.get("requested_token_type"):
+            form.append(("requested_token_type", tx["requested_token_type"]))
+        form += [(e.get("key", ""), e.get("value", "")) for e in tx.get("additional_parameters", [])]
+        try:
+            status, body = await asyncio.wait_for(self._post_form(url, urlencode(form)), UPSTREAM_TIMEOUT)
+            token = json.loads(body)["access_token"]
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:  # network, TLS, bad JSON, no access_token
+            raise LookupError(f"token exchange with {url.hostname} failed: {type(exc).__name__}") from exc
+        if status != 200 or not isinstance(token, str):
+            raise LookupError(f"token exchange with {url.hostname} refused: HTTP {status}")
+        return token.encode()
+
+    async def _post_form(self, url: Any, body: str) -> tuple[int, bytes]:
+        """One POST (HTTP/1.0: no chunked reply, read to EOF, no redirects) to an address the PEP may dial.
+
+        The name is resolved here, vetted with the same rule as the actors' egress (never loopback, link-local,
+        unspecified) and the vetted IP is the one dialled; the certificate is still checked against the name.
+        """
+        port = url.port or 443
+        infos = await asyncio.get_running_loop().getaddrinfo(url.hostname, port, type=socket.SOCK_STREAM)
+        addrs = [i[4][0] for i in infos if not self.never_dial(i[4][0])]
+        err: OSError = ConnectionError(f"{url.hostname} resolves only to addresses the PEP never dials")
+        for addr in addrs:
+            try:
+                r, w = await asyncio.open_connection(addr, port, ssl=self.upstream_ctx, server_hostname=url.hostname)
+                break
+            except OSError as exc:
+                err = exc
+        else:
+            raise err
+        data = body.encode()
+        head = (f"POST {url.path or '/'}{'?' + url.query if url.query else ''} HTTP/1.0\r\nHost: {url.netloc.rpartition('@')[2]}\r\n"
+                f"Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n"
+                f"Content-Length: {len(data)}\r\n\r\n").encode()
+        try:
+            w.write(head + data)
+            await w.drain()
+            raw = b""
+            while len(raw) <= TOKEN_RESPONSE_MAX and (chunk := await r.read(65536)):
+                raw += chunk
+        finally:
+            w.close()
+        status_line, _, rest = raw.partition(b"\r\n")
+        return int(status_line.split(b" ", 2)[1]), rest.partition(b"\r\n\r\n")[2]  # oversize: truncated, JSON fails
+
+    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str):
+        """TLS to the origin through the core relay (gate, address check, sensor) over a socketpair."""
+        a, b = socket.socketpair()
+        ra, wa = await asyncio.open_connection(sock=a)
+        admit = asyncio.create_task(pep.relay.admit(ra, wa, host, port, agent=who.agent, source=source,
+                                                    established=True, conn_id=conn))
+        try:
+            up = await asyncio.wait_for(
+                asyncio.open_connection(sock=b, ssl=self.upstream_ctx, server_hostname=host), UPSTREAM_TIMEOUT)
+        except (OSError, ssl.SSLError, TimeoutError) as exc:
+            log.info("%s %s upstream TLS failed (refused by the relay or origin): %s", conn, host, exc)
+            b.close()
+            await asyncio.gather(admit, return_exceptions=True)
+            return None, None
+        return up, admit
+
+    @staticmethod
+    async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes]) -> None:
+        held = b""  # tail that may be the start of a secret split across reads
+        try:
+            while data := await up_r.read(65536):
+                out, held = redact(held + data, injected)
+                if out:
+                    await tls.write(out)
+            if held:
+                await tls.write(held)
+        finally:
+            tls.w.close()  # origin closed (or was cut): end the actor's connection too
+
+
+def _headers(head: bytes, strict: bool = False) -> dict[bytes, bytes]:
+    """Header map (lower-case names). strict: reject the shapes proxies and origins can parse differently."""
+    out: dict[bytes, bytes] = {}
+    for line in head[:-4].split(b"\r\n")[1:]:
+        name, sep, value = line.partition(b":")
+        if strict and (not sep or not TOKEN.fullmatch(name) or b"\r" in value or b"\n" in value):
+            raise ValueError("malformed header line")  # also obs-fold (leading space) and space before ':'
+        key = name.strip().lower()
+        if strict and key in SINGLE and key in out:
+            raise ValueError(f"duplicate {key.decode()}")
+        if sep:
+            out[key] = value.strip()
+    return out

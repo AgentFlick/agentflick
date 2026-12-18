@@ -1,0 +1,231 @@
+"""Invariants of the installation files: the production Compose file, the zone template, agentflick.sh and connect.sh.
+
+The scripts run with fake `docker`, `openssl` and `ssh` commands instead of real Docker; this measures that keys
+never reach the screen or the arguments, and that re-running does not change an existing key.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from agentflick.relay.config import parse_zones
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy"
+PROD = yaml.safe_load((DEPLOY / "compose.yml").read_text(encoding="utf-8"))
+
+
+def nets(service: str) -> set[str]:
+    raw = PROD["services"][service]["networks"]
+    return set(raw) if isinstance(raw, (list, dict)) else set()
+
+
+# --- production Compose file ------------------------------------------------------------------------------
+
+def test_production_runs_only_relay_and_panel():
+    assert set(PROD["services"]) == {"relay", "panel"}
+
+
+def test_agent_network_is_internal_and_named_for_external_agents():
+    assert PROD["networks"]["agents"] == {"name": "agentflick-agents", "internal": True}
+
+
+def test_relay_and_panel_share_no_network_and_relay_publishes_no_port():
+    assert nets("relay") == {"agents", "egress"}
+    assert nets("panel") == {"publish"}
+    assert "ports" not in PROD["services"]["relay"]
+    assert all(str(p).startswith("127.0.0.1:") for p in PROD["services"]["panel"]["ports"])
+
+
+def test_relay_listens_only_on_the_agent_network():
+    env = PROD["services"]["relay"]["environment"]
+    assert env["RELAY_LISTEN_HOSTS"] == "relay.agents,127.0.0.1"
+    assert PROD["services"]["relay"]["networks"]["agents"]["aliases"] == ["relay.agents"]
+
+
+@pytest.mark.parametrize("name", ["relay", "panel"])
+def test_production_services_are_hardened(name):
+    svc = PROD["services"][name]
+    assert svc["cap_drop"] == ["ALL"] and "cap_add" not in svc
+    assert svc["read_only"] is True and svc["security_opt"] == ["no-new-privileges:true"]
+    assert svc["restart"] == "unless-stopped" and svc["mem_limit"] and svc["pids_limit"] > 0
+    assert svc["logging"]["options"]["max-size"]
+
+
+def test_production_panel_has_no_simulator_and_requires_identity_by_default():
+    assert PROD["services"]["panel"]["environment"]["PANEL_SIM_DIR"] == ""
+    assert "sim" not in str(PROD["services"]["panel"].get("volumes"))
+    assert PROD["services"]["relay"]["environment"]["RELAY_AUTH_UNAUTHENTICATED"] == "${RELAY_AUTH_UNAUTHENTICATED:-reject}"
+
+
+def test_zone_template_is_valid_and_empty():
+    zones = parse_zones(yaml.safe_load((DEPLOY / "zones.example.yaml").read_text(encoding="utf-8")))
+    assert zones.hosts == {} and zones.default == "external_sink"
+
+
+def test_operator_files_are_not_tracked():
+    assert "/deploy/production/" in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+# --- agentflick.sh and connect.sh -----------------------------------------------------------------------------------
+
+def _exe(path: Path, body: str) -> None:
+    path.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+@pytest.fixture
+def repo_copy(tmp_path):
+    """The part of the repository agentflick.sh touches, and the fake commands."""
+    repo = tmp_path / "repo"
+    shutil.copytree(DEPLOY, repo / "deploy", ignore=shutil.ignore_patterns("tests", "production", "__pycache__"))
+    shutil.copy(ROOT / ".env.example", repo / ".env.example")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "commands.log"
+    # Fake docker: records every call's arguments. `ps -q` is empty (the other profile is not running).
+    _exe(bin_dir / "docker", f'echo "docker $*" >> {log}\nexit 0\n')
+    _exe(bin_dir / "openssl", 'echo "$(date +%s%N)$RANDOM$RANDOM" | shasum -a 256 | cut -c1-48\n')
+    _exe(bin_dir / "ssh", f'echo "ssh $*" >> {log}\n')
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    return repo, env, log
+
+
+def install(repo: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", str(repo / "deploy" / "agentflick.sh"), *args], env=env, capture_output=True,
+                          text=True, timeout=60)
+
+
+def dotenv(repo: Path) -> dict[str, str]:
+    lines = (repo / ".env").read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+
+
+def test_lab_install_creates_private_env_with_admin_token_and_never_prints_it(repo_copy):
+    repo, env, log = repo_copy
+    out = install(repo, env)
+    assert out.returncode == 0, out.stderr
+    values = dotenv(repo)
+    token = values["PANEL_ADMIN_TOKEN"]
+    assert len(token) == 48
+    assert stat.S_IMODE((repo / ".env").stat().st_mode) == 0o600
+    assert token not in out.stdout + out.stderr + log.read_text()
+    assert "COMPOSE_FILE" not in values
+    assert "docker compose up --build -d --wait" in log.read_text()
+
+
+def test_rerun_keeps_existing_tokens(repo_copy):
+    repo, env, _ = repo_copy
+    install(repo, env, "production")
+    first = dotenv(repo)
+    install(repo, env, "production")
+    assert dotenv(repo) == first
+
+
+def test_production_install_selects_compose_file_requires_identity_and_copies_zones(repo_copy):
+    repo, env, log = repo_copy
+    out = install(repo, env, "production")
+    assert out.returncode == 0, out.stderr
+    values = dotenv(repo)
+    assert values["COMPOSE_FILE"] == "deploy/compose.yml"
+    assert values["RELAY_AUTH_UNAUTHENTICATED"] == "reject"
+    assert len(values["AGENT_A_TOKEN"]) == 48 and values["AGENT_A_TOKEN"] not in out.stdout + log.read_text()
+    assert (repo / "deploy" / "production" / "zones.yaml").read_text() == (DEPLOY / "zones.example.yaml").read_text()
+    # Back to the lab: the production choice is removed, the keys stay.
+    install(repo, env, "lab")
+    assert "COMPOSE_FILE" not in dotenv(repo) and dotenv(repo)["AGENT_A_TOKEN"] == values["AGENT_A_TOKEN"]
+
+
+def test_install_refuses_while_the_other_profile_runs(repo_copy):
+    repo, env, log = repo_copy
+    _exe(Path(env["PATH"].split(os.pathsep)[0]) / "docker",
+         f'echo "docker $*" >> {log}\n[ "$1" = ps ] && echo abc123\nexit 0\n')
+    out = install(repo, env, "production")
+    assert out.returncode != 0 and "the other installation" in out.stderr
+    assert "compose up" not in log.read_text()
+
+
+def test_unknown_profile_is_rejected(repo_copy):
+    repo, env, _ = repo_copy
+    assert install(repo, env, "live").returncode == 2
+
+
+def test_tunnel_forwards_only_loopback_ports(repo_copy):
+    repo, env, log = repo_copy
+    run = subprocess.run(["bash", str(repo / "deploy" / "connect.sh"), "user@server"], env=env,
+                         capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stderr
+    line = log.read_text().strip()
+    assert "-L 8000:127.0.0.1:8000 -L 8081:127.0.0.1:8081 -L 8082:127.0.0.1:8082 user@server" in line
+    assert "ExitOnForwardFailure=yes" in line
+
+
+def test_tunnel_production_forwards_only_the_panel_and_ports_can_move(repo_copy):
+    repo, env, log = repo_copy
+    subprocess.run(["bash", str(repo / "deploy" / "connect.sh"), "server", "production"],
+                   env={**env, "LOCAL_PANEL": "18000"}, capture_output=True, text=True, timeout=30, check=True)
+    line = log.read_text()
+    assert "-L 18000:127.0.0.1:8000" in line and "8081" not in line and "8082" not in line
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
+@pytest.mark.parametrize("script", ["agentflick.sh", "connect.sh"])
+def test_scripts_pass_shellcheck(script):
+    subprocess.run(["shellcheck", str(DEPLOY / script)], check=True)
+
+
+def test_local_agent_overlay_opens_the_relay_only_on_loopback():
+    overlay = yaml.safe_load((DEPLOY / "local-agent.yml").read_text(encoding="utf-8"))
+    relay = overlay["services"]["relay"]
+    assert set(overlay["services"]) == {"relay"}
+    assert all(str(p).startswith("127.0.0.1:") for p in relay["ports"])
+    assert "relay.local" in relay["environment"]["RELAY_LISTEN_HOSTS"].split(",")
+
+
+# --- Windows: agentflick.ps1 / agentflick.cmd (static checks only on a non-Windows machine) ----------------------
+
+PS1 = (DEPLOY / "agentflick.ps1").read_bytes()
+CMD = (DEPLOY / "agentflick.cmd").read_bytes()
+
+
+def test_ps1_has_utf8_bom_for_windows_powershell_51():
+    assert PS1.startswith(b"\xef\xbb\xbf")
+
+
+def test_cmd_uses_crlf_and_bypasses_policy_for_this_run_only():
+    assert b"\r\n" in CMD and b"\n" not in CMD.replace(b"\r\n", b"")
+    assert b"-ExecutionPolicy Bypass" in CMD and b"-File" in CMD
+
+
+def test_ps1_generates_token_securely_and_never_prints_it():
+    text = PS1.decode("utf-8")
+    assert "RandomNumberGenerator" in text
+    for line in text.splitlines():
+        if line.lstrip().startswith(("Write-Host", "Info ", "Ok ")):
+            assert "Env-Get" not in line and "New-Key" not in line and "$value" not in line
+
+
+def test_ps1_writes_env_without_bom_and_starts_compose():
+    text = PS1.decode("utf-8")
+    assert "UTF8Encoding $false" in text
+    assert "docker compose up --build -d --wait" in text
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    assert "Out-File" not in code and "Set-Content" not in code
+
+
+def test_gitattributes_keeps_scripts_runnable():
+    attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "*.cmd" in attrs and "eol=crlf" in attrs
+    assert "*.sh" in attrs or "eol=lf" in attrs
+
+
+def test_cmd_starts_a_script_that_exists():
+    name = CMD.decode().split("%~dp0")[1].split('"')[0]
+    assert (DEPLOY / name).is_file()

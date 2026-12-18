@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentflick"
+version = "0.0.2"
+description = "A network shield that limits data exfiltration by AI agents without decrypting TLS traffic"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "AgentFlick" }]
+keywords = ["ai-agents", "security", "egress", "proxy", "data-exfiltration", "tls"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX",
+    "Topic :: Security",
+]
+dependencies = ["PyYAML>=6.0", "fastapi>=0.115", "uvicorn>=0.34"]
+
+[project.urls]
+Homepage = "https://agentflick.dev"
+Repository = "https://github.com/AgentFlick/agentflick"
+Issues = "https://github.com/AgentFlick/agentflick/issues"
+
+[tool.setuptools.packages.find]
+include = ["agentflick*"]
+exclude = ["*.tests", "*.tests.*"]
+
+[tool.setuptools.package-data]
+"agentflick.relay" = ["*.yaml", "sigma/*.yml"]
+"agentflick.panel" = ["static/*.html", "static/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["agentflick/relay/tests", "agentflick/inference/tests", "agentflick/panel/tests", "agentflick/scanner/tests", "lab/tests", "eval/tests", "deploy/tests", "enterprise/tests"]
+pythonpath = ["."]
+addopts = "--import-mode=importlib -q"
