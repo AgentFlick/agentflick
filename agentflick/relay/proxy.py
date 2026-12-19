@@ -287,6 +287,13 @@ class Relay:
         if fresh:
             self.engine.forget(session)
 
+    def unknown_past(self, session: str, actor: str = "substrate") -> None:
+        """The session is older than this relay, which keeps sessions in memory: after a restart an agent that has read
+        secrets would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it."""
+        self.engine.assume_the_worst(session, time.time())
+        log.warning("%s is older than this relay: treated as tainted and as having read sensitive data", session)
+        self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="unknown_past")
+
     # --- approvals, quarantine, discovery ---------------------------------------------
 
     def _expire_approvals(self) -> None:
@@ -320,8 +327,8 @@ class Relay:
                              "count": 1, **self.engine.summary(session)}
 
     def _label(self, session: str) -> str | None:
-        """The session's name for events: an agent identity is written, a source IP never is."""
-        return session if session in self.cfg.auth.agents else None
+        """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
+        return session if session in self.cfg.auth.agents or "/" in session else None
 
     def quarantine(self, session: str, on: bool = True, actor: str = "ctl") -> None:
         """No egress except `trusted` for this session until a human lifts it; open tunnels to anything else are cut."""

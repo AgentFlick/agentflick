@@ -93,7 +93,9 @@ class AteApiDirectory:
             raise  # control plane failure: the PEP fails closed
         st = actor.status
         instance, fresh = activation(st)
-        return ActorStatus(actor.metadata.uid, ateapi_pb2.ActorState.Name(st.state), instance, fresh)
+        meta = actor.metadata
+        return ActorStatus(meta.uid, ateapi_pb2.ActorState.Name(st.state), instance, fresh,
+                           meta.create_time.ToMilliseconds() / 1000, meta.update_time.ToMilliseconds() / 1000)
 
     async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
         key = (atespace, name)

@@ -12,8 +12,10 @@ import asyncio
 import ipaddress
 import itertools
 import logging
+import math
 import os
 import ssl
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -29,6 +31,7 @@ log = logging.getLogger("agentflick.substrate")
 
 HEAD_TIMEOUT = 10.0
 HELLO_TIMEOUT = 10.0
+CLOCK_SKEW = 5.0  # seconds the clocks of ate-api and this pod may differ
 LIVE_STATES = ("ACTOR_STATE_RESUMING", "ACTOR_STATE_RUNNING")  # placed on a worker (egress.go validateActor)
 
 
@@ -38,6 +41,8 @@ class ActorStatus:
     state: str  # ateapi ActorState enum name
     instance: str = ""  # the current activation (a new one per Run/Restore); "" until the actor is RUNNING
     fresh: bool = False  # nothing can have been carried over into this activation: no snapshot, no volume
+    created: float = math.inf  # when the actor was created (Unix time; 0: the API server does not say)
+    changed: float = math.inf  # when its record last changed: the current activation is at least this old
 
 
 class ActorDirectory(Protocol):
@@ -132,6 +137,7 @@ class SubstratePEP:
         self.directory = directory
         self.mitm = mitm  # agentflick.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
         self._ids = itertools.count(1)
+        self._since = time.time() + CLOCK_SKEW  # actors and activations older than this have a past this gateway did not see
         self._instances: dict[str, dict[str, None]] = {}  # agent -> activations seen, oldest first; the last is current
 
     async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
@@ -149,9 +155,15 @@ class SubstratePEP:
 
     def _track_instance(self, agent: str, status: ActorStatus) -> None:
         """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session."""
+        if agent not in self._instances:
+            self._instances[agent] = {}
+            # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
+            # ate-api reports the activation's own start time.
+            if not (status.created > self._since or (status.fresh and status.changed > self._since)):
+                self.relay.unknown_past(agent)
         if not status.instance:
             return
-        seen = self._instances.setdefault(agent, {})
+        seen = self._instances[agent]
         if status.instance in seen:
             return  # an activation id is never reused: a status for one we already saw is stale (answers can arrive out of order)
         prev = next(reversed(seen), None)

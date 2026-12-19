@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import grpc
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
+from google.protobuf.timestamp_pb2 import Timestamp
 
 from agentflick.substrate.ateapi_client import ateapi_pb2, ateapi_pb2_grpc
 from agentflick.substrate.tests.simulator import CA, _pem
@@ -39,6 +41,7 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         self.state = "ACTOR_STATE_RUNNING"
         self.hostnames = ["saas.test", "localhost"]
         self.down = False
+        self.created = Timestamp(seconds=int(time.time()) + 3600)  # after the gateway's start
         self.peers: list[str] = []      # serial number of the client certificate of every call
         self.secrets: list[tuple[str, str]] = []
 
@@ -63,7 +66,7 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         uid = self.actors.get((request.actor.atespace, request.actor.name))
         if uid is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, "no such actor")
-        return ateapi_pb2.Actor(metadata={"uid": uid}, status={
+        return ateapi_pb2.Actor(metadata={"uid": uid, "create_time": self.created, "update_time": self.created}, status={
             "state": self.state, "worker_assignment": {"actor_activation_uid": "act-1"}})
 
     async def GetActorEgressPolicy(self, request, context):

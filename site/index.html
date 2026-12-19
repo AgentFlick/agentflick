@@ -197,13 +197,14 @@
         </div>
         <div class="scroll">
         <table class="proof">
-          <caption>From an earlier run on a kind cluster with the real atunnel, strict mode; this release was tested against an atunnel simulator, the cluster run was not repeated. <code>api.github.com</code> is a sensitive source, <code>example.com</code> untrusted content.</caption>
-          <thead><tr><th>Actor</th><th>Request</th><th>Result</th><th>Relay event</th></tr></thead>
+          <caption>From this release on a kind cluster (19 December 2026), real atunnel and gVisor, strict mode. "Received" is the target server's own count.</caption>
+          <thead><tr><th>Actor</th><th>What it did</th><th>Received</th><th>Gateway event</th></tr></thead>
           <tbody>
-            <tr><td>bot-a</td><td>api.github.com/zen</td><td class="ok">200</td><td class="mono">open · sensitive_source</td></tr>
-            <tr><td>bot-a</td><td>example.com</td><td class="no">cut</td><td class="mono">gate_block</td></tr>
-            <tr><td>bot-b</td><td>example.com</td><td class="ok">200</td><td class="mono">open · untrusted_content</td></tr>
-            <tr><td>pod without a certificate</td><td>any</td><td class="no">closed after handshake</td><td class="mono">no response</td></tr>
+            <tr><td>actor A</td><td>read a web page, then customer records</td><td class="ok">allowed</td><td class="mono">open</td></tr>
+            <tr><td>actor A</td><td>sent the records to a stranger</td><td class="no">0 B</td><td class="mono">gate_block</td></tr>
+            <tr><td>actor B</td><td>its own work, at the same time</td><td class="ok">allowed</td><td class="mono">open</td></tr>
+            <tr><td>actor A</td><td>tried again after a snapshot restore</td><td class="no">0 B</td><td class="mono">gate_block</td></tr>
+            <tr><td>actor A</td><td>tried again after the gateway restarted</td><td class="no">0 B</td><td class="mono">unknown_past, gate_block</td></tr>
           </tbody>
         </table>
         </div>

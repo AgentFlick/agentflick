@@ -195,6 +195,12 @@ class Engine:
             raise ValueError(f"unknown flag: {flag}")
         self.session(session).flags.add(flag)
 
+    def assume_the_worst(self, session: str, t: float) -> None:
+        """Nobody knows what this session did before: it counts as tainted and as having read sensitive data."""
+        s = self.session(session)
+        s.flags |= {"untrusted", "sensitive"}
+        s.tainted_until = t + self.flow.session_ttl_seconds
+
     # --- Two-of-Three Rule -----------------------------------------------------
 
     def can_admit(self, session: str, zone: str, cost: int = 0) -> bool:

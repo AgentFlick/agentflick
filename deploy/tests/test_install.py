@@ -239,3 +239,13 @@ def test_everything_the_substrate_image_copies_is_sent_to_the_build():
     sent = {line[1:] for line in (DEPLOY / "substrate/Dockerfile.dockerignore").read_text().splitlines() if line.startswith("!")}
     assert copied and all((ROOT / path).exists() for path in copied)
     assert set(copied) == sent
+
+
+def test_every_cluster_scenario_is_in_the_table():
+    """run-scenarios.py needs a cluster; here it only has to load, and no scenario may be written but never run."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("run_scenarios", DEPLOY / "substrate/scenarios/run-scenarios.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 17
