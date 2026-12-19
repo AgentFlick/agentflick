@@ -37,6 +37,6 @@ exclude = ["*.tests", "*.tests.*"]
 "agentflick.panel" = ["static/*.html", "static/fonts/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["agentflick/relay/tests", "agentflick/inference/tests", "agentflick/panel/tests", "agentflick/scanner/tests", "lab/tests", "eval/tests", "deploy/tests", "agentflick/substrate/tests"]
+testpaths = ["agentflick/relay/tests", "agentflick/inference/tests", "agentflick/panel/tests", "agentflick/scanner/tests", "lab/tests", "eval/tests", "deploy/tests", "agentflick/substrate/tests", "examples/tests"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib -q"

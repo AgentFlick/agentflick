@@ -1,0 +1,21 @@
+# Prometheus alert rules for the panel's /metrics (scrape http://127.0.0.1:8000/metrics on the relay's host).
+groups:
+  - name: agentflick
+    rules:
+      - alert: AgentLeakCut
+        expr: increase(agentflick_events_total{ev="decision", decision="cut"}[5m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "AgentFlick cut an upload that looked like sensitive data just read"}
+      - alert: AgentRefusedRepeatedly
+        expr: increase(agentflick_events_total{ev="close", reason="gate_block"}[15m]) > 20
+        labels: {severity: warning}
+        annotations: {summary: "The gate keeps refusing: an agent that insists, or legitimate work that needs a zone change"}
+      - alert: AgentHidesItsTarget
+        expr: increase(agentflick_events_total{ev="close", reason=~"sni_mismatch|ech_block"}[5m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "A TLS handshake named another host than the one the relay was asked for"}
+      - alert: AgentFlickPanelDown
+        expr: absent(agentflick_events_total)
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "No events since the panel started, or the panel is not scraped"}

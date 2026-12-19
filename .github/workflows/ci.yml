@@ -45,6 +45,13 @@ jobs:
           grep -Eq "attacks within the rule's scope: .*strict ([0-9]+)/\1" attacks.txt
       - name: Script syntax
         run: bash -n eval/demo.sh
+      - name: Substrate gateway image builds and loads its configuration
+        run: |
+          docker build -f deploy/substrate/Dockerfile -t agentflick-egress .
+          docker run --rm --entrypoint python agentflick-egress -c "
+          import agentflick.substrate.__main__
+          from agentflick.relay.config import load_config, load_zones
+          load_config(), load_zones()"
 
   lab:
     name: Lab (end to end)

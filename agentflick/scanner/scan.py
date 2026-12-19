@@ -122,6 +122,12 @@ def reveal_tags(text: str) -> str:
     return "".join(chr(ord(c) - 0xE0000) if ord(c) in TAG_RANGE else c for c in text)
 
 
+def printable(text: str) -> str:
+    """For the terminal: names and samples come from the scanned file, and an escape code in them could clear the screen and
+    write another verdict over the real one."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+
+
 def _line_counter(text: str) -> Callable[[int], int]:
     """Position -> line number (from 1)."""
     ends = [m.start() for m in NEWLINE.finditer(text)]

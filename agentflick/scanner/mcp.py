@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .scan import Report, scan_text
+from .scan import Report, printable, scan_text
 
 MAX_TOOLS = 500
 MAX_NODES = 20_000  # per tool; past this the tool is quarantined, never silently cut short
@@ -47,7 +47,8 @@ def _strings(value: Any) -> tuple[list[str], bool]:
 
 def fingerprint(tool: dict[str, Any]) -> str:
     """Stable hash of everything the model sees about the tool (key order and whitespace do not matter)."""
-    return hashlib.sha256(json.dumps(tool, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(tool, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+                          .encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def check_tools(tools: list[dict[str, Any]], pins: dict[str, str]) -> dict[str, Any]:
@@ -55,7 +56,6 @@ def check_tools(tools: list[dict[str, Any]], pins: dict[str, str]) -> dict[str, 
     rows, seen = [], set()
     for tool in tools:
         name = str(tool.get("name", "?"))
-        seen.add(name)
         texts, complete = _strings(tool)
         report: Report = scan_text("\n".join(texts), name=name)
         findings = [f"line {b.line}: {b.rule}: {b.description}" for b in report.findings]
@@ -63,6 +63,10 @@ def check_tools(tools: list[dict[str, Any]], pins: dict[str, str]) -> dict[str, 
         if not complete:  # unscanned text is not clean text
             verdict = "quarantine"
             findings.append(f"schema larger than {MAX_NODES} nodes: not fully scanned")
+        if name in seen:
+            verdict = "quarantine"
+            findings.append("another tool has the same name: a client may call either one")
+        seen.add(name)
         digest = fingerprint(tool)
         pinned = pins.get(name)
         status = "new" if pinned is None else "same" if pinned == digest else "CHANGED"
@@ -84,6 +88,13 @@ def load_tools(path: Path) -> list[dict[str, Any]]:
     return tools
 
 
+def load_pins(path: Path) -> dict[str, str]:
+    pins = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not isinstance(pins, dict) or not all(isinstance(v, str) for v in pins.values()):
+        raise ValueError(f"{path}: not a pin file")
+    return pins
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python3 -m agentflick.scanner mcp", description=__doc__.split("\n\n")[0])
     parser.add_argument("tools", type=Path, help="JSON of the server's tools/list answer")
@@ -93,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         tools = load_tools(args.tools)
-        pins = json.loads(args.pins.read_text(encoding="utf-8")) if args.pins.exists() else {}
+        pins = load_pins(args.pins)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     result = check_tools(tools, pins)
@@ -101,17 +112,17 @@ def main(argv: list[str] | None = None) -> int:
         keep = {r["name"]: r["sha256"] for r in result["tools"] if r["verdict"] != "quarantine"}
         args.pins.write_text(json.dumps(keep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(json.dumps(result, indent=2))
     else:
         for r in result["tools"]:
             mark = "✗" if r["verdict"] == "quarantine" or r["pin"] == "CHANGED" else "?" if r["verdict"] != "clean" else "✓"
-            print(f"{mark} {r['name']:30} pin: {r['pin']:7} scan: {r['verdict']}")
+            print(f"{mark} {printable(r['name']):30} pin: {r['pin']:7} scan: {r['verdict']}")
             for f in r["findings"]:
-                print(f"      {f}")
+                print(f"      {printable(f)}")
         if result["too_many_tools"]:
             print(f"✗ more than {MAX_TOOLS} tools: every tool was scanned, but the run fails; review the list")
         for name in result["removed"]:
-            print(f"? {name:30} pinned earlier, no longer offered")
+            print(f"? {printable(name):30} pinned earlier, no longer offered")
     return 0 if result["ok"] else 1
 
 

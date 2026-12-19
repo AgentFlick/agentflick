@@ -1,5 +1,7 @@
 # BuildKit reads <Dockerfile>.dockerignore: send only what the PEP image needs
 *
 !agentflick
+!deploy/substrate/relay-config.yaml
+!deploy/substrate/zones.yaml
 **/tests
 **/__pycache__

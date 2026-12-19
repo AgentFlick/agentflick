@@ -41,6 +41,7 @@ log = logging.getLogger("agentflick.substrate.mitm")
 HEAD_LIMIT = 64 * 1024
 CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
 TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
+CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")  # never in a field value (RFC 9110); a tab is
 SINGLE = (b"host", b"content-length", b"transfer-encoding")  # duplicates are a smuggling shape
 LEAF_LIFETIME = dt.timedelta(hours=24)
 LEAF_CACHE_MAX = 512  # minted leaf contexts kept; a `*` https rule must not grow memory without bound
@@ -199,20 +200,28 @@ class HttpReader:
         return line
 
     async def chunked(self):
+        """The body as the origin must read it. Anything two parsers could split differently ends the stream: a bare LF in an
+        extension or a trailer would otherwise let the origin find a second request here, one no policy has seen."""
         while True:
-            line = await self.line()
-            yield line
-            raw = line[:-2].split(b";", 1)[0]
-            if not CHUNK_SIZE.fullmatch(raw):
-                raise ValueError("bad chunk size")
+            raw, _, extension = (await self.line())[:-2].partition(b";")
+            if not CHUNK_SIZE.fullmatch(raw) or CONTROL.search(extension):
+                raise ValueError("bad chunk size line")
             size = int(raw, 16)
             if size == 0:
-                while (trailer := await self.line()) != b"\r\n":
-                    yield trailer
-                yield b"\r\n"
-                return
-            async for part in self.exactly(size + 2):
+                break
+            yield raw + b"\r\n"  # extensions are for this hop only (RFC 9112, 7.1.1)
+            async for part in self.exactly(size):
                 yield part
+            if b"".join([part async for part in self.exactly(2)]) != b"\r\n":
+                raise ValueError("chunk data without its CRLF")
+            yield b"\r\n"
+        trailers = b""
+        while (line := await self.line()) != b"\r\n":
+            name = _field(line[:-2])[0]
+            trailers += line
+            if name in SINGLE or len(trailers) > HEAD_LIMIT:
+                raise ValueError("trailer not allowed")
+        yield b"0\r\n" + trailers + b"\r\n"  # only now: a body with a bad trailer is never completed
 
 
 def _sanitize(secret: bytes) -> bytes:
@@ -261,7 +270,11 @@ class Mitm:
         injected: set[bytes] = set()  # filled by _authorize, read live by the response pipe
         try:
             while (head := await http.head()) is not None:
-                forward, refusal = await self._authorize(pep, who, host, port, head, injected)
+                try:
+                    forward, refusal = await self._authorize(pep, who, host, port, head, injected)
+                except Exception as exc:  # ate-api did not answer: the request is not forwarded
+                    log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
+                    refusal = BAD_GATEWAY
                 if refusal is not None:
                     await tls.write(refusal)
                     return
@@ -321,17 +334,17 @@ class Mitm:
         if not (parts[1].startswith(b"/") or (method == b"OPTIONS" and parts[1] == b"*")):
             return None, FORBIDDEN  # origin-form only: an absolute-form target could name another authority
         try:
-            headers = _headers(head, strict=True)
+            headers = _headers(head)
         except ValueError:
             return None, BAD_REQUEST
         if method == b"CONNECT" or b"upgrade" in headers.get(b"connection", b"").lower() or b"upgrade" in headers:
             return None, FORBIDDEN  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
         if b"transfer-encoding" in headers and b"content-length" in headers:
             return None, BAD_REQUEST  # request smuggling
-        te = headers.get(b"transfer-encoding", b"").lower()
-        if te and te != b"chunked":
-            return None, BAD_REQUEST
-        if not te and not re.fullmatch(rb"[0-9]{1,15}", headers.get(b"content-length", b"0")):
+        te = headers.get(b"transfer-encoding", b"absent").lower()
+        if te != b"absent" and (te != b"chunked" or parts[2] != b"HTTP/1.1"):
+            return None, BAD_REQUEST  # HTTP/1.0 has no chunked framing: servers disagree on what the body is
+        if te == b"absent" and not re.fullmatch(rb"[0-9]{1,15}", headers.get(b"content-length", b"0")):
             return None, BAD_REQUEST
         name, _, aport = headers.get(b"host", b"").decode("latin-1").partition(":")
         if normalize_hostname(name) != host or (aport and aport != str(port)):
@@ -474,16 +487,21 @@ class Mitm:
             tls.w.close()  # origin closed (or was cut): end the actor's connection too
 
 
-def _headers(head: bytes, strict: bool = False) -> dict[bytes, bytes]:
-    """Header map (lower-case names). strict: reject the shapes proxies and origins can parse differently."""
+def _field(line: bytes) -> tuple[bytes, bytes]:
+    """(lower-case name, value) of a header or trailer line; ValueError on shapes proxies and origins can parse differently:
+    no colon, obs-fold (leading space), space before the colon, control characters (bare CR or LF, NUL)."""
+    name, sep, value = line.partition(b":")
+    if not sep or not TOKEN.fullmatch(name) or CONTROL.search(value):
+        raise ValueError("malformed header line")
+    return name.lower(), value.strip()
+
+
+def _headers(head: bytes) -> dict[bytes, bytes]:
+    """Header map (lower-case names) of a request head."""
     out: dict[bytes, bytes] = {}
     for line in head[:-4].split(b"\r\n")[1:]:
-        name, sep, value = line.partition(b":")
-        if strict and (not sep or not TOKEN.fullmatch(name) or b"\r" in value or b"\n" in value):
-            raise ValueError("malformed header line")  # also obs-fold (leading space) and space before ':'
-        key = name.strip().lower()
-        if strict and key in SINGLE and key in out:
+        key, value = _field(line)
+        if key in SINGLE and key in out:
             raise ValueError(f"duplicate {key.decode()}")
-        if sep:
-            out[key] = value.strip()
+        out[key] = value
     return out

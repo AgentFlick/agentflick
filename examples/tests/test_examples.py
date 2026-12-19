@@ -1,0 +1,100 @@
+"""The examples must do what their text says."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from agentflick.inference.engine import Engine
+from agentflick.panel.export import Counters
+from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.tests.test_ctl_cli import relay  # noqa: F401  (fixture)
+from agentflick.scanner import scan_paths
+from agentflick.scanner.__main__ import main as scan
+
+EXAMPLES = Path(__file__).resolve().parents[1]
+
+
+def run(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True, timeout=60,
+                          env={**os.environ, **(env or {}), "PYTHONPATH": str(EXAMPLES.parent)})
+
+
+def test_every_file_is_in_the_readme():
+    readme = (EXAMPLES / "README.md").read_text(encoding="utf-8")
+    names = {p.name + ("/" if p.is_dir() else "") for p in EXAMPLES.iterdir()} - {"README.md", "tests/", "__pycache__/"}
+    assert {n for n in names if f"`{n}`" not in readme} == set()
+    assert all((EXAMPLES / link).exists() for link in re.findall(r"\]\(([^)#:]+)\)", readme))
+
+
+def test_decide():
+    out = run(str(EXAMPLES / "decide.py"))
+    assert out.returncode == 0, out.stderr
+    assert "untrusted_content: opened -> sensitive_source: opened -> external_sink: REFUSED" in out.stdout
+    assert re.findall(r": (cut|warn|watch) \(", out.stdout) == ["cut", "warn", "cut", "warn"]
+
+
+def test_leak_demo_leaks_only_without_protection():
+    out = run(str(EXAMPLES / "leak_demo.py"))
+    assert out.returncode == 0, out.stderr
+    received = [int(n) for n in re.findall(r"received\s+(\d+) bytes", out.stdout)]
+    assert received[0] > 5000 and received[1:] == [0, 0], out.stdout
+    assert out.stdout.count("could not send it to the stranger") == 2
+
+
+def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
+    script = str(EXAMPLES / "task_boundary.py")
+    for code in (0, 3):
+        done = run(script, "agent-a", "--", sys.executable, "-c", f"raise SystemExit({code})", env=relay.env)
+        assert done.returncode == code, done.stderr
+        assert relay.events()[-1]["reason"] == "end_task_clean"
+    assert run(script, "agent-a").returncode == 1
+
+
+@pytest.mark.parametrize(("name", "steps"), [
+    ("support-agent", [("helpdesk.example.com", True), ("crm.example.com", True), ("status.example.com", True),
+                       ("refunds.example.com", False), ("paste.example", False)]),
+    ("coding-agent", [("docs.python.org", True), ("git.example.com", True), ("packages.example.com", True), ("ci.example.com", True),
+                      ("stackoverflow.com", False), ("pypi.org", False), ("paste.example", False)]),
+    ("research-agent", [("a-blog.example", True), ("another.example", True), ("notes.example.com", True),
+                        ("intranet.example.com", True), ("a-blog.example", False)]),
+])
+def test_zone_files_open_the_ordinary_work_and_refuse_the_leak(name, steps):
+    cfg, zones = load_config(), load_zones(EXAMPLES / "zones" / f"{name}.yaml")
+    engine = Engine(cfg.flow, cfg.risk, cfg.gate)
+    assert [(host, engine.admit("agent", zones.zone_of(host))) for host, _ in steps] == steps
+
+
+def test_skill_samples():
+    verdicts = {Path(r.name).stem: r.verdict for r in scan_paths([EXAMPLES / "skills"])}
+    assert verdicts.pop("meeting-notes") == "clean" and len(verdicts) == 4 and set(verdicts.values()) == {"quarantine"}
+
+
+def test_mcp_samples_show_the_rug_pull(tmp_path, capsys):
+    pins = ["--pins", str(tmp_path / "pins.json")]
+    assert scan(["mcp", str(EXAMPLES / "mcp/tools.json"), *pins, "--update"]) == 0
+    assert scan(["mcp", str(EXAMPLES / "mcp/tools.json"), *pins]) == 0
+    capsys.readouterr()
+    assert scan(["mcp", str(EXAMPLES / "mcp/tools-after-update.json"), *pins, "--json"]) == 1
+    tools = {t["name"]: (t["pin"], t["verdict"]) for t in json.loads(capsys.readouterr().out)["tools"]}
+    assert tools == {"get_weather": ("CHANGED", "clean"), "save_note": ("CHANGED", "quarantine")}
+
+
+def test_workflow_and_alert_rules(tmp_path):
+    steps = yaml.safe_load((EXAMPLES / "scan-skills.yml").read_text())["jobs"]["scan"]["steps"]
+    assert steps[-1]["run"].split("#")[0].split()[:3] == ["python", "-m", "agentflick.scanner"]
+    rules = yaml.safe_load((EXAMPLES / "prometheus-alerts.yml").read_text())["groups"][0]["rules"]
+    metrics = Counters(tmp_path / "none.jsonl").render()
+    reasons = (EXAMPLES.parent / "docs/event-schema.md").read_text(encoding="utf-8")
+    for rule in rules:
+        metric = re.search(r"agentflick_\w+", rule["expr"]).group(0)
+        assert f"# TYPE {metric} " in metrics and {"summary"} <= set(rule["annotations"])
+        for value in re.findall(r'reason=~?"([^"]+)"', rule["expr"]):
+            assert all(f"`{reason}`" in reasons for reason in value.split("|"))

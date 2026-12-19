@@ -56,23 +56,32 @@ def activation(st: Any) -> tuple[str, bool]:
     return uid, only_tags and not st.external_volumes and st.last_assigned_generation <= newest_tag
 
 
-class AteApiDirectory:
-    def __init__(self, address: str, ca_file: str, client_bundle: str) -> None:
-        self.address, self.ca_file, self.client_bundle = address, ca_file, client_bundle
-        self._mtime = 0.0
-        self._stub: ateapi_pb2_grpc.ControlStub | None = None
-        self._policies: dict[tuple[str, str], tuple[float, list[dict[str, Any]] | None]] = {}
+class RotatingChannel:
+    """mTLS gRPC stub that is rebuilt when the certificate files change: the pod certificate is short-lived and kubelet
+    replaces it in place, so a client that read it once stops working when it expires."""
 
-    def _control(self) -> ateapi_pb2_grpc.ControlStub:
-        # kubelet rotates the projected pod certificate: rebuild the channel when the files change
-        mtime = max(os.stat(self.client_bundle).st_mtime, os.stat(self.ca_file).st_mtime)
-        if self._stub is None or mtime != self._mtime:
+    def __init__(self, stub_cls: Any, address: str, ca_file: str, client_bundle: str,
+                 options: list[tuple[str, str]] | None = None) -> None:
+        self.stub_cls, self.target, self.options = stub_cls, address.removeprefix("dns:///"), options
+        self.ca_file, self.client_bundle = ca_file, client_bundle
+        self._mtimes: tuple[float, float] | None = None
+        self._stub: Any = None
+
+    def stub(self) -> Any:
+        mtimes = (os.stat(self.client_bundle).st_mtime, os.stat(self.ca_file).st_mtime)
+        if mtimes != self._mtimes:
             key, chain = _split_bundle(Path(self.client_bundle).read_bytes())
             creds = grpc.ssl_channel_credentials(Path(self.ca_file).read_bytes(), key, chain)
-            target = self.address.removeprefix("dns:///")
-            self._stub = ateapi_pb2_grpc.ControlStub(grpc.aio.secure_channel(target, creds))
-            self._mtime = mtime
+            # The old channel is dropped, not closed: calls still running on it finish, then it is collected.
+            self._stub = self.stub_cls(grpc.aio.secure_channel(self.target, creds, options=self.options))
+            self._mtimes = mtimes
         return self._stub
+
+
+class AteApiDirectory:
+    def __init__(self, address: str, ca_file: str, client_bundle: str) -> None:
+        self._control = RotatingChannel(ateapi_pb2_grpc.ControlStub, address, ca_file, client_bundle).stub
+        self._policies: dict[tuple[str, str], tuple[float, list[dict[str, Any]] | None]] = {}
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
         req = ateapi_pb2.GetActorRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name))
@@ -122,16 +131,12 @@ class CredentialProviderClient:
         from credprovider.v1 import credprovider_pb2, credprovider_pb2_grpc  # generated, see hack/gen-ateapi.sh
 
         self._pb = credprovider_pb2
-        key, chain = _split_bundle(Path(client_bundle).read_bytes())
-        creds = grpc.ssl_channel_credentials(Path(ca_file).read_bytes(), key, chain)
-        # shortcut: credentials read once; restart the PEP before the pod certificate expires (kubelet rotates it)
-        channel = grpc.aio.secure_channel(address.removeprefix("dns:///"), creds,
-                                          options=[("grpc.ssl_target_name_override", server_name)])
-        self._stub = credprovider_pb2_grpc.CredentialProviderStub(channel)
+        self._provider = RotatingChannel(credprovider_pb2_grpc.CredentialProviderStub, address, ca_file, client_bundle,
+                                         [("grpc.ssl_target_name_override", server_name)]).stub
 
     async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes:
         try:
-            resp = await self._stub.FetchSecret(
+            resp = await self._provider().FetchSecret(
                 self._pb.FetchSecretRequest(uri=uri, actor_spiffe_id=actor_spiffe_id), timeout=RPC_TIMEOUT)
         except grpc.aio.AioRpcError as exc:
             raise LookupError(f"credential provider refused {uri}: {exc.code().name}") from exc

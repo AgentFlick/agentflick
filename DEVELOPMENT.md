@@ -134,6 +134,7 @@ agentflick/scanner/      scan.py (skills, Markdown), mcp.py (MCP tool descriptio
 agentflick/substrate/    Agent Substrate egress gateway: pep.py, identity.py, policy.py, mitm.py, ateapi_client.py
 agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), static/index.html (single-file UI), static/fonts/
 eval/         run.py (method × scenario runner), demo.sh, results.md, results.json
+examples/     runnable examples, each checked by examples/tests
 docs/         architecture.md, event-schema.md, privacy.md, install.md, invisible-channels.md, todo.md
 ```
 

@@ -7,7 +7,8 @@
 # Needs HTTPS_PROXY=http://<agent>:<key>@relay:8080 (the same identity as the agent's CONNECTs). Never blocks the tool call.
 input=$(cat)
 case "$input" in
-  *.env*|*.ssh/*|*id_rsa*|*.aws/credentials*|*.netrc*|*.npmrc*|*.pypirc*|*.kube/config*|*secrets*)
+  *.env*|*.ssh/*|*id_rsa*|*id_ed25519*|*id_ecdsa*|*.pem*|*.gnupg/*|*.aws/credentials*|*credentials.json*|*.git-credentials*|\
+  *.netrc*|*.npmrc*|*.pypirc*|*.kube/config*|*.docker/config.json*|*secrets*)
     curl -s -m 2 -x "${HTTPS_PROXY:-}" -X POST -H 'Content-Type: application/json' \
       -d '{"flag":"sensitive"}' http://agentflick.invalid/agentflick/signal >/dev/null 2>&1 ;;
 esac

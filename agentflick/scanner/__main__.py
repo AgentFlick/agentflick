@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from .scan import scan_paths
+from .scan import printable, scan_paths
 
 ICON = {"clean": "✓", "suspicious": "?", "quarantine": "✗"}
 LABEL = {"clean": "CLEAN", "suspicious": "SUSPICIOUS", "quarantine": "QUARANTINE"}
@@ -30,16 +30,16 @@ def main(argv: list[str] | None = None) -> int:
 
     reports = scan_paths(args.paths)
     if args.json:
-        print(json.dumps([r.as_dict() for r in reports], ensure_ascii=False, indent=2))
+        print(json.dumps([r.as_dict() for r in reports], indent=2))
     else:
         for r in reports:
             if r.verdict == "clean" and not args.all:
                 continue
-            print(f"{ICON[r.verdict]} {LABEL[r.verdict]:10} {r.name}")
+            print(f"{ICON[r.verdict]} {LABEL[r.verdict]:10} {printable(r.name)}")
             for b in r.findings:
                 print(f"    line {b.line:<4} {b.level:6} {b.rule:17} {b.description}")
                 if b.sample:
-                    print(f"{'':34}» {b.sample}")
+                    print(f"{'':34}» {printable(b.sample)}")
         counts = {k: sum(r.verdict == k for r in reports) for k in ICON}
         print(f"\n{len(reports)} files scanned: {counts['clean']} clean, {counts['suspicious']} suspicious, "
               f"{counts['quarantine']} quarantined.")
