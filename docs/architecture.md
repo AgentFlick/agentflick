@@ -148,7 +148,7 @@ files together, does not evade the rule (unit tests: `test_split_upload_across_c
 `test_two_files_exfiltrated_together_cut`).
 
 **Kept-open connections.** Clients reuse connections. On a sensitive source's connection every request (an outgoing record
-that does not have the size of HTTP/2 WINDOW_UPDATE frames) starts a new READ; responses below `read_min_bytes` are added up. Candidates
+that is not a WINDOW_UPDATE by its size and timing) starts a new READ; responses below `read_min_bytes` are added up. Candidates
 for N are each response, all responses of one connection, and all reads together. So neither an old nor a large earlier
 response hides a later one (`test_keepalive.py`, `test_real_tls.py`).
 

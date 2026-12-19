@@ -99,12 +99,30 @@ def test_many_small_reads_do_not_hide_the_latest_one():
     assert upload(sim, 6650) == "cut"
 
 
-def test_read_in_progress_is_not_lost_when_old_reads_are_merged():
+def test_many_small_reads_do_not_dilute_an_earlier_big_one():
     sim = tainted()
-    slow = sim.get("tools.test", "sensitive_source", 2000)  # the oldest read, its response is still coming
+    src = sim.get("tools.test", "sensitive_source", 6000)
+    for _ in range(2 * MAX_LIVE_READS):
+        again(sim, src, 1100)
+    assert upload(sim, 8000) == "cut"
+
+
+def test_any_record_after_a_pause_is_a_request():
+    """WINDOW_UPDATE frames are sent while a response arrives, not seconds later."""
+    sim = tainted()
+    src = sim.get("tools.test", "sensitive_source", 60_000)
+    sim.t += 2
+    sim.rec(src, "out", 30)
+    sim.rec(src, "in", 5000)
+    assert upload(sim, 6650) == "cut"
+
+
+def test_read_in_progress_is_not_lost_when_it_is_merged():
+    sim = tainted()
+    slow = sim.get("tools.test", "sensitive_source", 2000)  # the smallest read, its response is still coming
     other = sim.conn("crm.test", "sensitive_source")
     for _ in range(MAX_LIVE_READS + 5):
-        again(sim, other, 1100)
+        again(sim, other, 5000)
     sim.rec(slow, "in", 9000)
     assert sim.engine.session("10.0.0.2").reads[-1].n == 9000
 
