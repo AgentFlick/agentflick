@@ -45,10 +45,11 @@ The lab agents add two more layers on the agent's own side: a tool policy and a 
 ## Install
 
 ```bash
-pip install agentflick
+pip install "git+https://github.com/AgentFlick/agentflick"
 ```
 
-Requires Python 3.12 or newer. To install from a clone instead: `pip install .`
+Requires Python 3.12 or newer. To install from a clone instead: `pip install .`. The `agentflick` 0.0.1 package on PyPI is
+an empty placeholder, not this code.
 
 ## Minimal usage
 
@@ -110,7 +111,8 @@ Measured in the lab with a scripted agent that follows any instruction it receiv
   must be closed separately.
 - **Small secrets sent to an allowed host.** The size sensor cannot see a few-byte secret (an API key), and the gate
   allows egress to `allowed` hosts within its budget.
-- **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart.
+- **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
+  Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
 - **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
 - **The model provider's own tools.** Server-side tools (web search, code execution) leave from the provider's
   network, not through the relay.

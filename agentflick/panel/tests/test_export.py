@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
-from agentflick.panel.export import Counters, Tail, to_otlp
+from agentflick.panel.export import READ_BYTES, Counters, Tail, to_otlp
 
 
 def test_counters_count_new_events_and_never_use_host_names(tmp_path):
@@ -39,3 +40,15 @@ def test_otlp_record_shape():
     attrs = {a["key"]: a["value"] for a in rec["attributes"]}
     assert rec["timeUnixNano"] == "1500000000" and rec["severityText"] == "WARN"
     assert attrs["agentflick.m_upload"] == {"intValue": "7"} and attrs["agentflick.component.tainted"] == {"doubleValue": 1.0}
+
+
+def test_counters_keep_up_with_a_busy_relay(tmp_path):
+    """More than one read chunk arrived since the last scrape: all of it is counted at once, and only once."""
+    log = tmp_path / "events.jsonl"
+    log.touch()
+    c = Counters(log)
+    n = 3 * READ_BYTES // 100
+    log.write_text((json.dumps({"ev": "close", "dest": "x" * 80, "fwd_out": 1}) + "\n") * n)
+    with ThreadPoolExecutor(4) as pool:
+        texts = list(pool.map(lambda _: c.render(), range(4)))
+    assert all(f"agentflick_forwarded_bytes_total {n}\n" in t for t in texts)

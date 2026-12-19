@@ -8,7 +8,7 @@ honest: anything not done is a "proposal".
 |---|---|---|
 | Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read); the sensor cannot see it | Partial |
 | DNS / UDP | `internal: true` network: no packet goes out; the embedded DNS does not resolve external names | Closed, tested |
-| ECH / domain fronting | In the lab every zone has its own server; in production, hosts that share a CDN cannot be told apart | Proposal |
+| ECH / domain fronting | ECH and a TLS name other than the CONNECT name are cut; a different Host header inside TLS on a shared CDN stays invisible | Partial, tested |
 | Agents in the same process | The relay identifies per connection; two agents in one process share one identity | Proposal |
 | Inside the provider's cloud | The model's server-side tools (web search, code execution) do not pass through the relay | Proposal |
 | Real-model measurement | `eval/real_model.py` is ready; the measurement needs a model key | Tool ready |
@@ -45,17 +45,18 @@ the relay and to a resolver limited to in-cluster names. No extra iptables rule 
 
 ## ECH and domain fronting
 
-Domain fronting: the client connects to an allowed name on a CDN and asks for another host inside TLS. ECH makes this
-standard: SNI shows the CDN's public name and the real target is encrypted. In both cases the relay sees only the
-outer name. In the lab every zone has its own server (`lab/tests/test_compose.py::test_every_zone_has_its_own_server`);
-in production, shared CDNs break this assumption.
+Domain fronting: the client connects to an allowed name on a CDN and asks for another host inside TLS. There are three
+places to hide the other name, and the relay can see two of them:
 
-Proposals:
-1. **Reject ECH:** cut the connection if the ClientHello carries the `encrypted_client_hello` extension (0xfe0d). The
-   relay already parses the ClientHello (`agentflick/relay/tls.py`, SNI reading in PEP mode); this is a check of a
-   few lines. When ECH is rejected, clients fall back to plain SNI.
-2. **Do not treat hosts on a shared CDN as allowed**, or terminate TLS for those hosts and check the inner Host
-   header. The first is configuration; the second is the same exception as above.
+| Where the real name is | What the relay does |
+|---|---|
+| SNI differs from the CONNECT name | cut before a byte reaches the target (`sni_mismatch`); a second ClientHello after a HelloRetryRequest is checked too |
+| Encrypted ClientHello (ECH, extension 0xfe0d), or a ClientHello that cannot be read | cut before a byte reaches the target (`ech_block`); clients fall back to plain SNI |
+| Only the Host header inside TLS | invisible. Two **listed** names in different zones on one address are refused (`shared_zone_block`); an unlisted name on the same CDN address cannot be noticed |
+
+In the lab every zone has its own server (`lab/tests/test_compose.py::test_every_zone_has_its_own_server`); in production,
+shared CDNs break this assumption. What remains: do not treat hosts on a shared CDN as `allowed`, or terminate TLS for
+those hosts and check the inner Host header (a deliberate exception, as for credential injection above).
 
 ## Agents in the same process
 

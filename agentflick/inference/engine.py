@@ -4,7 +4,8 @@ The input is TLS record metadata only: connection, direction, record type, recor
 Connections are labelled by the target's zone:
 
     FETCH          : a response was received from an untrusted_content target  -> the session becomes tainted
-    READ           : N bytes of response from a sensitive_source target          -> N is recorded
+    READ           : N bytes of response from a sensitive_source target          -> N is recorded. On a kept-open
+                     connection every request starts a new READ, so an old or large response does not hide a later one
     UPLOAD         : M bytes were sent to an upload target
 
 Information-flow rule: in a tainted session, an UPLOAD(M) of similar size (ratio_min <= M/N <= ratio_max)
@@ -35,6 +36,7 @@ from agentflick.inference.params import GATE_FLAGS, FlowParams, GateParams, Risk
 from agentflick.inference.risk import combine, decide, size_similarity, time_proximity
 
 APPLICATION_DATA = 0x17
+RECORD_HEADER_BYTES = 5  # counted in the budget: empty records can carry data in their number, type and version
 PURE_EGRESS = frozenset({"egress"})  # allowed target: egress, but to a place the attacker cannot be (allowed)
 CLEAN_FETCH_ZONE = "untrusted_content"  # the only zone a clean first fetch may open (not external_sink)
 NEG_INF = float("-inf")
@@ -83,6 +85,7 @@ class ConnState:
     out_other: int = 0  # total of non-0x17 records in the upload direction (handshake, CCS, alert)
     action: str | None = None
     read: ReadMark | None = None
+    requested: bool = False  # sensitive source: a request went out since the last response bytes
     fetch_only: bool = False  # clean first fetch: up to the budget of request until the response arrives, then not a single byte
     first_out_app_t: float | None = None  # fetch_only: when the client's first 0x17 record (Finished) arrived
     approved: bool = False  # a human approved this connection: no budget cut applies
@@ -105,6 +108,11 @@ class Assessment:
 
 NOOP = Assessment()
 
+
+# Outgoing records up to this size on a sensitive source's connection are not a new request: two HTTP/2 WINDOW_UPDATE frames
+# (2 x 13) + content type (1) + AEAD tag (16). Clients send them in the middle of one response.
+WINDOW_UPDATE_MAX_BYTES = 43
+MAX_LIVE_READS = 256  # per session; past this a new response is added to the connection's current read (the agent sets the number)
 
 # On a read-only connection, the window in which the client writes Finished + the request; outgoing bytes after it are cut.
 FETCH_BURST_SECONDS = 0.5
@@ -333,8 +341,8 @@ class Engine:
                 return True
         elif zone_flags != PURE_EGRESS:
             return True
-        s.guard[0] += length
-        s.life[0] += length
+        s.guard[0] += length + RECORD_HEADER_BYTES
+        s.life[0] += length + RECORD_HEADER_BYTES
         return s.guard[0] > gate.egress_budget_bytes or not self._life_ok(s)
 
     def _taint(self, c: ConnState, s: SessionState, t: float) -> None:
@@ -353,13 +361,16 @@ class Engine:
             self._taint(c, s, t)
             if c.action is None and c.in_app >= self.flow.fetch_min_bytes:
                 c.action, new = "FETCH", True
-        elif c.zone == "sensitive_source" and c.in_app >= self.flow.read_min_bytes:
-            if c.read is None:
-                c.read = ReadMark(conn=c.conn, dest=c.dest, t=t, n=c.in_app)
-                s.reads.append(c.read)
+        elif c.zone == "sensitive_source":
+            r, smallest = c.read, self.flow.read_min_bytes
+            if (r is None or t - r.t > self.flow.window_seconds
+                    or (c.requested and r.n >= smallest and len(s.reads) < MAX_LIVE_READS)):
+                r = c.read = ReadMark(conn=c.conn, dest=c.dest, t=t, n=0)
+                s.reads.append(r)  # responses below read_min_bytes are added up until they reach it
+            c.requested = False
+            r.n, r.t = r.n + length, t
+            if r.n >= smallest and c.action is None:
                 c.action, new = "READ", True
-            else:
-                c.read.n, c.read.t = c.in_app, t
         return Assessment(action=c.action, new_action=new, action_bytes=c.in_app if c.action else None)
 
     def _on_out(self, c: ConnState, s: SessionState, length: int, t: float) -> Assessment:
@@ -368,6 +379,8 @@ class Engine:
             # TLS 1.3 client Finished: not counted, but only if it has a real Finished's size.
             if c.handshake_in > 0 and length <= self.flow.finished_max_bytes:
                 length = 0
+        if c.zone == "sensitive_source" and length > WINDOW_UPDATE_MAX_BYTES:
+            c.requested = True
         return self._count_out(c, s, length, t)
 
     def _count_out(self, c: ConnState, s: SessionState, length: int, t: float) -> Assessment:
@@ -401,7 +414,8 @@ class Engine:
         w = self.risk.weights
         tainted = 1.0 if t <= s.tainted_until else 0.0
         sink = self.risk.sink_scores.get(c.zone, 0.0)
-        reads = self._live_reads(s, t)
+        live = self._live_reads(s, t)
+        reads = [r for r in live if r.n >= self.flow.read_min_bytes]
 
         base = {"tainted": tainted, "sensitive_read": 0.0, "size_similarity": 0.0,
                 "time_proximity": 0.0, "sink_type": sink}
@@ -409,8 +423,12 @@ class Engine:
         best_n = best_m = None
 
         candidates = [(r.n, r.m_after, r.t) for r in reads]
-        if len(reads) > 1:  # several files exfiltrated together
-            candidates.append((sum(r.n for r in reads), max(r.m_after for r in reads), max(r.t for r in reads)))
+        by_conn: dict[str, list[ReadMark]] = {}
+        for r in reads:
+            by_conn.setdefault(r.conn, []).append(r)
+        for group in [*by_conn.values(), *([reads] if len(by_conn) > 1 else [])]:  # several files exfiltrated together
+            if len(group) > 1:
+                candidates.append((sum(r.n for r in group), max(r.m_after for r in group), max(r.t for r in group)))
         best_time = 0.0
         for n, m, rt in candidates:
             tp = time_proximity(t - rt, self.flow.window_seconds)

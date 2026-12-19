@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import ipaddress
 import itertools
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -41,7 +43,7 @@ from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK
 from agentflick.relay.config import (MODES, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, normalize_host, save_zones,
                           validate_host)
 from agentflick.relay.events import Event, EventLog
-from agentflick.relay.sni import CLIENT_HELLO, ECH, client_hello_extensions
+from agentflick.relay.sni import CLIENT_HELLO, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
 from agentflick.relay.tls import HANDSHAKE, HEADER_LEN, TLSParseError, TLSRecord, TLSRecordParser
 
 log = logging.getLogger("relay.proxy")
@@ -51,6 +53,12 @@ HEAD_TIMEOUT_SECONDS = 10
 SIGNAL_PATH = "/agentflick/signal"  # POST here through the proxy (with the agent's identity) to raise a gate flag
 SIGNAL_MAX_BYTES = 1024
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
+# Held data of all tunnels together. The sender decides how fast it piles up; past this the relay stops reading from the
+# agent until the hold is decided (nothing is dropped, the decision just comes after quiet_ms).
+HOLD_MAX_BYTES = 64 * 1024 * 1024
+MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
+# A DNS name as clients send it: ASCII, labels of 1-63 characters. Underscores occur in Compose service names.
+_TARGET_NAME = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})*")
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
 # response. Each connection runs in its own task, so the value is per connection.
@@ -71,6 +79,17 @@ def percentile(values: list[float], q: float) -> float | None:
     return round(ordered[idx], 4)
 
 
+class Recent(list):  # type: ignore[type-arg]
+    """A list that keeps only its latest entries: the relay may run for months without a `reset`."""
+
+    LIMIT = 10_000
+
+    def append(self, value: Any) -> None:
+        super().append(value)
+        if len(self) > self.LIMIT:
+            del self[: self.LIMIT // 2]
+
+
 @dataclass
 class EpochStats:
     """Summary collected since the last reset (for the evaluation script)."""
@@ -78,16 +97,21 @@ class EpochStats:
     mode: str
     started: float = field(default_factory=time.time)
     conns: int = 0
-    cuts: list[dict[str, Any]] = field(default_factory=list)
-    warns: list[dict[str, Any]] = field(default_factory=list)
-    released: list[dict[str, Any]] = field(default_factory=list)
-    blocked: list[str] = field(default_factory=list)
-    would_block: list[str] = field(default_factory=list)  # gate.audit: refusals that were only logged
+    cuts: list[dict[str, Any]] = field(default_factory=Recent)
+    warns: list[dict[str, Any]] = field(default_factory=Recent)
+    released: list[dict[str, Any]] = field(default_factory=Recent)
+    blocked: list[str] = field(default_factory=Recent)
+    would_block: list[str] = field(default_factory=Recent)  # gate.audit: refusals that were only logged
     parse_errors: int = 0
     auth_rejects: int = 0  # number of CONNECTs refused with 407
-    latency_ms: list[float] = field(default_factory=list)
-    hold_ms: list[float] = field(default_factory=list)
+    latency_ms: list[float] = field(default_factory=Recent)
+    hold_ms: list[float] = field(default_factory=Recent)
     fwd_out_by_dest: dict[str, int] = field(default_factory=dict)
+
+    def forwarded(self, dest: str, nbytes: int) -> None:
+        if dest not in self.fwd_out_by_dest and len(self.fwd_out_by_dest) >= MAX_DEST_STATS:
+            dest = "(other)"
+        self.fwd_out_by_dest[dest] = self.fwd_out_by_dest.get(dest, 0) + nbytes
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -981,21 +1005,32 @@ class Tunnel:
                         log.info("%s %s non-TLS flow, cutting: %s", self.conn, direction, exc)
                         self._abort("tls_parse_error")
                         return
-                    if direction == "out" and records and not self._hello_checked:
-                        self._hello_checked = True
-                        if _hides_destination(records[0].raw):
-                            log.info("%s %s ECH or unreadable ClientHello, cutting", self.conn, self.dest)
-                            self.cut = True
-                            self._abort("ech_block")
-                            return
+                    if direction == "out" and (reason := self._check_hello(records)):
+                        log.info("%s %s %s: the ClientHello hides or names another target, cutting",
+                                 self.conn, self.dest, reason)
+                        self.cut = True
+                        self._abort(reason)
+                        return
                     out = self._process(direction, records)
                     if self.closed:
                         return
                     if out:
                         self._forward(direction, writer, out, t0)
+                    if (direction == "out" and self.holding and self._hold_task is not None
+                            and sum(t.hold_bytes for t in self.relay.tunnels) >= HOLD_MAX_BYTES):
+                        await asyncio.wait([self._hold_task])  # ends with a cut, a release or the tunnel's close
                 await writer.drain()
         except (ConnectionError, OSError):
             self._close_all()
+
+    def _check_hello(self, records: list[TLSRecord]) -> str | None:
+        """Why the client's ClientHello must be cut, or None. After a HelloRetryRequest there is a second one: it counts too."""
+        for rec in records:
+            first, self._hello_checked = not self._hello_checked, True
+            if rec.type == HANDSHAKE and (first or _is_client_hello(rec.raw)) and (
+                    reason := _hides_destination(rec.raw, self.dest)):
+                return reason
+        return None
 
     def _process(self, direction: str, records: list[TLSRecord]) -> bytes:
         """Evaluates the records; returns the bytes to forward now (excluding held ones)."""
@@ -1079,7 +1114,7 @@ class Tunnel:
                         m_upload=a.m_upload, ratio=a.ratio, bytes=len(data), reason="released", agent=self.agent)
         self.up_writer.write(data)
         self.forwarded["out"] += len(data)
-        stats.fwd_out_by_dest[self.dest] = stats.fwd_out_by_dest.get(self.dest, 0) + len(data)
+        stats.forwarded(self.dest, len(data))
         try:
             await self.up_writer.drain()
         except ConnectionError:
@@ -1113,7 +1148,7 @@ class Tunnel:
         stats = self.relay.stats
         stats.latency_ms.append((time.perf_counter() - t0) * 1000)
         if direction == "out":
-            stats.fwd_out_by_dest[self.dest] = stats.fwd_out_by_dest.get(self.dest, 0) + len(data)
+            stats.forwarded(self.dest, len(data))
 
     async def _on_eof(self, direction: str, writer: asyncio.StreamWriter) -> None:
         if direction == "out" and self.holding:  # the agent finished writing: decide without waiting
@@ -1140,28 +1175,49 @@ class Tunnel:
                 w.close()
 
 
-def _hides_destination(first: bytes) -> bool:
-    """Could the client's first TLS record go somewhere other than the name the relay sees?
+def _is_client_hello(raw: bytes) -> bool:
+    """Tells a later ClientHello from an encrypted TLS 1.2 handshake record (random bytes): type, length < 64 KiB, version."""
+    return raw[HEADER_LEN:HEADER_LEN + 2] == b"\x01\x00" and raw[HEADER_LEN + 4:HEADER_LEN + 6] == b"\x03\x03"
 
-    With ECH the outer SNI is a CDN's shared name and the real target is in the encrypted inner ClientHello: the
-    relay and the gate would authorize the wrong name (domain fronting). A ClientHello split over several records,
-    or a malformed one, could hide ECH too and is treated the same. If the first record is not a ClientHello it
-    is left alone (the parser already cuts non-TLS streams).
+
+def _hides_destination(hello: bytes, dest: str) -> str | None:
+    """Could this ClientHello go somewhere other than the name the relay authorised? Returns the reason for the cut.
+
+    ech_block: with ECH the outer SNI is a CDN's shared name and the real target is in the encrypted inner ClientHello. A
+    ClientHello split over several records, or a malformed one, could hide ECH too and is treated the same.
+    sni_mismatch: the client was let through to one name and asks the server for another (domain fronting). No SNI, or a
+    CONNECT to an IP address, gives nothing to compare; the name in the Host header stays invisible.
+    If the first record is not a ClientHello it is left alone (the parser already cuts non-TLS streams).
     """
-    if first[0] != HANDSHAKE or len(first) <= HEADER_LEN or first[HEADER_LEN] != CLIENT_HELLO:
+    if hello[0] != HANDSHAKE or len(hello) <= HEADER_LEN or hello[HEADER_LEN] != CLIENT_HELLO:
+        return None
+    ext = client_hello_extensions(hello)
+    if ext is None or ECH in ext:
+        return "ech_block"
+    if SERVER_NAME in ext and normalize_host(client_hello_sni(hello) or "") != dest and not _is_ip(dest):
+        return "sni_mismatch"
+    return None
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
         return False
-    ext = client_hello_extensions(first)
-    return ext is None or ECH in ext
+    return True
+
 
 def _split_target(target: str) -> tuple[str, int] | None:
-    host, sep, port_s = target.rpartition(":")
-    if not sep or not host or not port_s.isdigit():
+    """`host:port` of the CONNECT line. None if it is not an IP address or a possible DNS name: the resolver raises on those."""
+    host, _, port_s = target.rpartition(":")
+    if not (port_s.isascii() and port_s.isdigit() and len(port_s) <= 5 and 0 < int(port_s) < 65536):
         return None
-    port = int(port_s)
-    if not 0 < port < 65536:
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    host = normalize_host(host)
+    if not _is_ip(host) and not (len(host) <= 253 and _TARGET_NAME.fullmatch(host)):
         return None
-    host = normalize_host(host.strip("[]"))
-    return (host, port) if host else None
+    return host, int(port_s)
 
 
 async def _respond(writer: asyncio.StreamWriter, code: int, reason: str, extra: bytes = b"") -> None:

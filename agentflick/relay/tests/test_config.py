@@ -266,3 +266,24 @@ def test_gate_session_budget(raw_config, monkeypatch):
         broken["gate"]["session_budget_bytes"] = bad
         with pytest.raises(ConfigError):
             parse_config(broken)
+
+
+@pytest.mark.parametrize("section", [None, "gate", "flow", "risk", "hold"])
+def test_misspelt_key_is_an_error(raw_config, section):
+    bad = copy.deepcopy(raw_config)
+    (bad if section is None else bad[section])["quarantine_after_cut"] = 3
+    with pytest.raises(ConfigError, match="unknown keys.*quarantine_after_cut"):
+        parse_config(bad)
+
+
+def test_zone_without_gate_flags_is_an_error(raw_config):
+    """Leaving a zone out would raise no flag for it, so the gate would let its data through."""
+    bad = copy.deepcopy(raw_config)
+    del bad["gate"]["flags"]["shared_store"]
+    with pytest.raises(ConfigError, match="missing zones.*shared_store"):
+        parse_config(bad)
+
+
+def test_substrate_config_loads(monkeypatch):
+    path = DEFAULT_CONFIG_PATH.parents[2] / "deploy" / "substrate" / "relay-config.yaml"
+    assert load_config(path).address_check.enabled

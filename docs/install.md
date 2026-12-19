@@ -145,7 +145,10 @@ is why the relay does not come back up by itself after a crash (lab), or must be
 - The CONNECT request between the agent and the relay is unencrypted. The agent and the relay must be on the same
   machine, on the `agentflick-agents` network.
 - Every container runs with capabilities dropped, a read-only root file system and a memory limit.
-- Known gaps: the images have not yet moved to a non-root user; the event log is not rotated.
+- Known gap: the images have not yet moved to a non-root user.
+- The relay does not rotate the event log (one line per TLS record). Rotate it with `logrotate` and **`copytruncate`**: the
+  relay keeps the file open, so a rename would leave it writing to the old file. Deleted lines include the audit trail of
+  admin changes; ship them first if you need them (`PANEL_OTLP_ENDPOINT`).
 
 ## 6. Channels the relay does not see
 
