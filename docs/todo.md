@@ -15,7 +15,7 @@ read sensitive data → upload outside = `untrusted` + `sensitive` + `egress`), 
 | strict mode, all day, no signal | **2/8** |
 | `end-task` between jobs (sticky flags stay) | **4/8** |
 | `end-task --clean` between jobs (orchestrator's claim) | **8/8** |
-| shield (the default) | 8/8 — but the gate is off |
+| shield (the default), all day, no signal | **6/8** (the sensor cuts M7 and M8); 8/8 with `end-task` — but the gate is off |
 
 Root cause: the relay cannot see the **task boundary**; clearing a flag means trusting the claim
 "the agent's memory was actually wiped". Clearing without proof opens cross-task exfiltration;

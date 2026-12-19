@@ -109,10 +109,11 @@ class Assessment:
 NOOP = Assessment()
 
 
-# Outgoing records up to this size on a sensitive source's connection are not a new request: two HTTP/2 WINDOW_UPDATE frames
-# (2 x 13) + content type (1) + AEAD tag (16). Clients send them in the middle of one response.
-WINDOW_UPDATE_MAX_BYTES = 43
-MAX_LIVE_READS = 256  # per session; past this a new response is added to the connection's current read (the agent sets the number)
+# Outgoing records of these sizes on a sensitive source's connection are not a new request: 1-3 HTTP/2 WINDOW_UPDATE frames
+# (13 bytes each) + the AEAD overhead (16 or 24 in TLS 1.2, 17 in TLS 1.3). Clients send them in the middle of one response.
+# shortcut: a request of exactly such a size is missed; like padding the upload, only a hand-made client gets there.
+WINDOW_UPDATE_SIZES = frozenset(13 * frames + overhead for frames in (1, 2, 3) for overhead in (16, 17, 24))
+MAX_LIVE_READS = 256  # per session (the agent sets the number); past this the two oldest reads become one
 
 # On a read-only connection, the window in which the client writes Finished + the request; outgoing bytes after it are cut.
 FETCH_BURST_SECONDS = 0.5
@@ -364,14 +365,23 @@ class Engine:
         elif c.zone == "sensitive_source":
             r, smallest = c.read, self.flow.read_min_bytes
             if (r is None or t - r.t > self.flow.window_seconds
-                    or (c.requested and r.n >= smallest and len(s.reads) < MAX_LIVE_READS)):
+                    or (c.requested and r.n >= smallest)):
                 r = c.read = ReadMark(conn=c.conn, dest=c.dest, t=t, n=0)
                 s.reads.append(r)  # responses below read_min_bytes are added up until they reach it
+                if len(s.reads) > MAX_LIVE_READS:
+                    self._merge_oldest(s.reads)
             c.requested = False
             r.n, r.t = r.n + length, t
             if r.n >= smallest and c.action is None:
                 c.action, new = "READ", True
         return Assessment(action=c.action, new_action=new, action_bytes=c.in_app if c.action else None)
+
+    def _merge_oldest(self, reads: list[ReadMark]) -> None:
+        old, into = reads.pop(0), reads[0]
+        into.n, into.t, into.m_after = into.n + old.n, max(into.t, old.t), max(into.m_after, old.m_after)
+        owner = self.conns.get(old.conn)
+        if owner is not None and owner.read is old:
+            owner.read = None  # the rest of that response starts a read of its own
 
     def _on_out(self, c: ConnState, s: SessionState, length: int, t: float) -> Assessment:
         if not c.seen_out_app:
@@ -379,7 +389,7 @@ class Engine:
             # TLS 1.3 client Finished: not counted, but only if it has a real Finished's size.
             if c.handshake_in > 0 and length <= self.flow.finished_max_bytes:
                 length = 0
-        if c.zone == "sensitive_source" and length > WINDOW_UPDATE_MAX_BYTES:
+        if c.zone == "sensitive_source" and length not in WINDOW_UPDATE_SIZES:
             c.requested = True
         return self._count_out(c, s, length, t)
 
