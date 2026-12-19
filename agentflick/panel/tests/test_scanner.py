@@ -47,3 +47,9 @@ def test_scan_tab_is_wired_into_the_page():
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'href="#scanner"' in page and '<main id="scan" hidden>' in page
     assert '"/api/scan"' in page and 'location.hash === "#scanner"' in page
+
+
+def test_text_that_is_not_valid_unicode_is_refused_not_a_crash(client):
+    """JSON can carry half of a surrogate pair; it cannot be written back, not even in the error message."""
+    r = client.post("/api/scan", content=b'{"text": "\\ud800"}', headers={"Content-Type": "application/json"})
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "text"]

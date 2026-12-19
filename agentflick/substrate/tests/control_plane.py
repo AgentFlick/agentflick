@@ -1,0 +1,86 @@
+"""A stand-in for ate-api-server and the credential provider: the real gRPC services over mTLS, with canned answers."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import grpc
+from cryptography.hazmat.primitives import serialization
+from cryptography.x509.oid import ExtendedKeyUsageOID
+
+from agentflick.substrate.ateapi_client import ateapi_pb2, ateapi_pb2_grpc
+from agentflick.substrate.tests.simulator import CA, _pem
+from credprovider.v1 import credprovider_pb2, credprovider_pb2_grpc  # on sys.path through ateapi_client
+
+UID = "3f2a-uid"
+
+
+def write_bundle(path: Path, ca: CA, name: str) -> str:
+    """A podCertificate credential bundle: private key first, then the chain. Replaced in one step, as kubelet does."""
+    cert, key = ca.issue(name, uris=[f"spiffe://cluster.local/ns/ate-system/sa/{name}"],
+                         eku=[ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH], server_name="pep")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
+    stamp = path.stat().st_mtime + 2 if path.exists() else None
+    os.replace(tmp, path)
+    if stamp:
+        os.utime(path, (stamp, stamp))  # a rotation is seen by its modification time
+    return str(path)
+
+
+class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.CredentialProviderServicer):
+    def __init__(self, root: Path) -> None:
+        self.root, self.ca = root, CA("service-ca")
+        self.ca_file = _pem(root / "service-ca.pem", self.ca.cert)
+        self.bundle = write_bundle(root / "client.pem", self.ca, "agentflick-egress")
+        self.actors = {("team-a", "buyer"): UID}
+        self.state = "ACTOR_STATE_RUNNING"
+        self.hostnames = ["saas.test", "localhost"]
+        self.down = False
+        self.peers: list[str] = []      # serial number of the client certificate of every call
+        self.secrets: list[tuple[str, str]] = []
+
+    async def start(self) -> ControlPlane:
+        cert, key = self.ca.issue("api", server_name="localhost", eku=ExtendedKeyUsageOID.SERVER_AUTH)
+        pem = [Path(_pem(self.root / f"api.{kind}", obj)).read_bytes() for kind, obj in (("key", key), ("pem", cert))]
+        creds = grpc.ssl_server_credentials([(pem[0], pem[1])], Path(self.ca_file).read_bytes(), require_client_auth=True)
+        self.server = grpc.aio.server()
+        ateapi_pb2_grpc.add_ControlServicer_to_server(self, self.server)
+        credprovider_pb2_grpc.add_CredentialProviderServicer_to_server(self, self.server)
+        self.port = self.server.add_secure_port("localhost:0", creds)
+        await self.server.start()
+        return self
+
+    async def _seen(self, context) -> None:
+        self.peers.append(context.auth_context()["x509_pem_cert"][0].decode())
+        if self.down:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, "control plane down")
+
+    async def GetActor(self, request, context):
+        await self._seen(context)
+        uid = self.actors.get((request.actor.atespace, request.actor.name))
+        if uid is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "no such actor")
+        return ateapi_pb2.Actor(metadata={"uid": uid}, status={
+            "state": self.state, "worker_assignment": {"actor_activation_uid": "act-1"}})
+
+    async def GetActorEgressPolicy(self, request, context):
+        await self._seen(context)
+        if request.actor.name != "buyer":
+            await context.abort(grpc.StatusCode.NOT_FOUND, "no policy")
+        return ateapi_pb2.EgressPolicy(rules=[{"tls_passthrough": {"hostnames": self.hostnames, "ports": {"numbers": [443]}}}])
+
+    async def MintActorJwt(self, request, context):
+        await self._seen(context)
+        if request.actor.name != "buyer":
+            await context.abort(grpc.StatusCode.PERMISSION_DENIED, "not yours")
+        return ateapi_pb2.MintActorJwtResponse(actor_jwt=f"jwt-for-{'+'.join(request.audiences)}")
+
+    async def FetchSecret(self, request, context):
+        await self._seen(context)
+        self.secrets.append((request.uri, request.actor_spiffe_id))
+        if "missing" in request.uri:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "no such secret")
+        return credprovider_pb2.FetchSecretResponse(opaque_bytes=b"s3cret")

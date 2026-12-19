@@ -199,6 +199,28 @@ def test_smuggling_shapes_are_400(tmp_path):
     assert resp.startswith(b"HTTP/1.1 400") and env.origin.requests == []
 
 
+def test_control_plane_outage_is_an_answer_not_a_crash(tmp_path):
+    async def go():
+        errors = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, ctx: errors.append(ctx))
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        first = await request(r, w, post("webhook.test", 3), b"abc")
+
+        async def down(*_):
+            raise RuntimeError("UNAVAILABLE")
+
+        env.pep_directory.egress_policy = down
+        second = await request(r, w, post("webhook.test", 3), b"abc")
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, first, second, errors
+
+    env, first, second, errors = asyncio.run(go())
+    assert b" 200 " in first and b" 502 " in second and errors == []
+    assert len(env.origin.requests) == 1
+
+
 def test_actor_that_does_not_trust_the_mitm_ca_gets_nothing(tmp_path):
     async def go():
         env = await Env(tmp_path).start()

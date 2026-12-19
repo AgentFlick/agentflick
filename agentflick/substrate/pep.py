@@ -175,7 +175,12 @@ class SubstratePEP:
             await self._refuse(writer, conn, "?", "actor_identity", None, http=True)
             return
         # 4: actor exists, same UID, live
-        status = await self.directory.status(who.atespace, who.name)
+        try:
+            status = await self.directory.status(who.atespace, who.name)
+        except Exception as exc:  # whatever the client raises: without an answer nobody is let through, and the log says why
+            log.error("%s ate-api did not answer: %s", conn, type(exc).__name__)
+            await self._refuse(writer, conn, "?", "control_plane_error", who, http=True)
+            return
         if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
             await self._refuse(writer, conn, "?", "actor_not_live", who, http=True)
             return
@@ -192,11 +197,17 @@ class SubstratePEP:
             ipaddress.ip_address(ip_s.removeprefix("[").removesuffix("]"))
         except ValueError:
             sep = ""
-        if not sep or not port_s.isdigit() or not 0 < int(port_s) < 65536:
-            await self._refuse(writer, conn, target or "?", "bad_connect", who, http=True)
+        if not sep or not (port_s.isascii() and port_s.isdigit() and len(port_s) <= 5 and 0 < int(port_s) < 65536):
+            shown = ascii(target)[1:-1][:256] or "?"  # the actor's text goes into the log: no control characters
+            await self._refuse(writer, conn, shown, "bad_connect", who, http=True)
             return
         port = int(port_s)
-        rules = await self.directory.egress_policy(who.atespace, who.name)
+        try:
+            rules = await self.directory.egress_policy(who.atespace, who.name)
+        except Exception as exc:
+            log.error("%s ate-api did not answer: %s", conn, type(exc).__name__)
+            await self._refuse(writer, conn, target, "control_plane_error", who, http=True)
+            return
         if not rules:  # no policy, or one with no rules, can authorize nothing (egress.go lookupPolicy)
             await self._refuse(writer, conn, target, "no_egress_policy", who, http=True)
             return

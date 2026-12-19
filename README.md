@@ -90,7 +90,7 @@ print(a.decision, round(a.risk, 2))  # cut 0.99
 To run the relay itself, its panel and a complete simulated world (agents, tools, a shop, a hostile agent), use the
 Docker Compose lab: `deploy/agentflick.sh` (macOS and Linux) or `deploy\agentflick.cmd` (Windows), then open the panel
 at <http://127.0.0.1:8000>. To put a real agent behind the relay, see [docs/install.md](docs/install.md)
-(`deploy/agentflick.sh production`).
+(`deploy/agentflick.sh production`). More to run and copy: [examples/](examples/README.md).
 
 ## Measurements
 
@@ -99,8 +99,8 @@ Measured in the lab with a scripted agent that follows any instruction it receiv
 
 | Measurement | No protection | Sensor only | Gate + sensor |
 |---|---|---|---|
-| Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 6/18 | 18/18 |
-| All 24 attack variations, stopped | – | 6/24 | 19/24 |
+| Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/24 | 24/24 |
+| All 30 attack variations, stopped | – | 11/30 | 25/30 |
 | Legitimate jobs (8 tasks × 10 runs) wrongly stopped | 0/80 | 0/80 | 0/80 |
 
 ## What it does NOT protect against
@@ -168,6 +168,7 @@ agentflick/substrate/  Agent Substrate egress gateway (PEP), optional: pip insta
 lab/                   simulated world: agents, tools, shop, payment, hostile agent, certificates
 eval/                  measurement scripts and results
 deploy/                installer (lab and production profiles), compose files, firewall check
+examples/              runnable examples: library, proxy demo, zone files, scanner samples, alert rules
 docs/                  architecture, event schema, install, blind spots, privacy note
 site/                  website
 ```

@@ -311,3 +311,10 @@ def test_session_names_of_substrate_actors_fit():
     name = f"{'a' * 63}/{'b' * 63}"
     assert panel.ApproveRequest(session=name, host="x.test").session == name
     assert panel.QuarantineRequest(session=name).session == name
+
+
+@pytest.mark.parametrize("body", [b"\x8a\x7f\x89", b'{"mode": "\\ud800"}', b'{"mode": 1' + b"0" * 400 + b"}", b"[" * 5000, b"", b"null"])
+def test_unreadable_request_is_422_and_is_not_echoed(client, monkeypatch, body):
+    monkeypatch.setenv("PANEL_ADMIN_TOKEN", TOKEN)
+    r = client.post("/api/admin/mode", content=body, headers=auth() | {"Content-Type": "application/json"})
+    assert r.status_code in (400, 422) and "input" not in r.text

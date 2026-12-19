@@ -48,7 +48,9 @@ async def serve_ctl(relay: Relay, path: str) -> asyncio.AbstractServer:
         try:
             line = await reader.readline()
             try:
-                response = relay.control(json.loads(line))
+                command = json.loads(line)
+                response = (relay.control(command) if isinstance(command, dict)
+                            else {"ok": False, "error": "the command must be a JSON object"})
             except (ValueError, TypeError) as exc:
                 response = {"ok": False, "error": str(exc)}
             writer.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")

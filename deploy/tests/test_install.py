@@ -229,3 +229,13 @@ def test_gitattributes_keeps_scripts_runnable():
 def test_cmd_starts_a_script_that_exists():
     name = CMD.decode().split("%~dp0")[1].split('"')[0]
     assert (DEPLOY / name).is_file()
+
+
+# --- Substrate gateway image ------------------------------------------------------------------------------
+
+def test_everything_the_substrate_image_copies_is_sent_to_the_build():
+    """The .dockerignore starts with `*`: a file that is copied but not listed there breaks the build, and nothing else notices."""
+    copied = [line.split()[1] for line in (DEPLOY / "substrate/Dockerfile").read_text().splitlines() if line.startswith("COPY ")]
+    sent = {line[1:] for line in (DEPLOY / "substrate/Dockerfile.dockerignore").read_text().splitlines() if line.startswith("!")}
+    assert copied and all((ROOT / path).exists() for path in copied)
+    assert set(copied) == sent

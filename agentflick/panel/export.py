@@ -151,6 +151,18 @@ def _post(url: str, payload: dict[str, Any]) -> None:
         pass
 
 
+def _new_events(tail: Tail) -> list[dict[str, Any]]:
+    events = []
+    for line in tail.read_all():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("ev") in OTLP_KINDS:
+            events.append(e)
+    return events
+
+
 async def otlp_loop(path: Path) -> None:
     """Ships new events to PANEL_OTLP_ENDPOINT every few seconds. Never raises: an export problem must not hurt the panel."""
     tail = Tail(path)
@@ -158,14 +170,7 @@ async def otlp_loop(path: Path) -> None:
     log.info("OTLP export on: %s", url)
     while True:
         await asyncio.sleep(OTLP_INTERVAL_SECONDS)
-        events = []
-        for line in await asyncio.to_thread(lambda: list(tail.read_all())):
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(e, dict) and e.get("ev") in OTLP_KINDS:
-                events.append(e)
+        events = await asyncio.to_thread(_new_events, tail)
         for i in range(0, len(events), OTLP_BATCH):
             try:
                 await asyncio.to_thread(_post, url, to_otlp(events[i:i + OTLP_BATCH]))

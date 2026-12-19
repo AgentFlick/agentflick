@@ -96,6 +96,8 @@ docker compose --env-file .env -f deploy/example-agent.yml run --rm agent
 The expected output is `200`; the `example.com` connection appears under the name `agent-a` in the panel's
 Monitoring tab.
 
+Ready-made pieces (client settings, zone files, alert rules, a task boundary): [examples/](../examples/README.md).
+
 For a second agent, add `AGENT_B_TOKEN` to `.env`. For other names, add an entry to the relay's configuration
 (`agentflick/relay/config.yaml`, `auth.agents`); you write either the name of the environment variable (`token_env`) or a
 digest (`token_sha256`), never the key itself. To generate a digest:

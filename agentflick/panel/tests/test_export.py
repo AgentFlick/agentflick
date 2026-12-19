@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from agentflick.panel import export
 from agentflick.panel.export import READ_BYTES, Counters, Tail, to_otlp
 
 
@@ -52,3 +56,54 @@ def test_counters_keep_up_with_a_busy_relay(tmp_path):
     with ThreadPoolExecutor(4) as pool:
         texts = list(pool.map(lambda _: c.render(), range(4)))
     assert all(f"agentflick_forwarded_bytes_total {n}\n" in t for t in texts)
+
+
+def test_otlp_loop_ships_in_batches_and_survives_an_outage(tmp_path, monkeypatch):
+    """A real HTTP collector: refuses the first request, takes the rest; `record` events and broken lines stay home."""
+    got, answers = [], [503]
+
+    class Collector(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            status = answers.pop() if answers else 200
+            if status == 200:
+                got.append((self.path, [r["body"]["stringValue"] for r in body["resourceLogs"][0]["scopeLogs"][0]["logRecords"]]))
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Collector)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(export, "OTLP_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(export, "OTLP_INTERVAL_SECONDS", 0.02)
+    log = tmp_path / "events.jsonl"
+    log.touch()
+
+    def add(*lines: str) -> None:
+        with log.open("a") as fh:
+            fh.write("".join(line + "\n" for line in lines))
+
+    async def wait_for(condition):
+        for _ in range(250):
+            if condition():
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("nothing arrived")
+
+    async def scenario():
+        task = asyncio.create_task(export.otlp_loop(log))
+        await asyncio.sleep(0.05)
+        add('{"ev": "open", "t": 1}')
+        await wait_for(lambda: not answers)                             # dropped: the collector was down
+        add(*['{"ev": "close", "t": 2}'] * 700, '{"ev": "record", "t": 2}', "not json", "[]")
+        await wait_for(lambda: sum(len(names) for _, names in got) >= 700)
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        task.cancel()
+
+    asyncio.run(scenario())
+    server.shutdown()
+    assert {path for path, _ in got} == {"/v1/logs"} and all(len(names) <= export.OTLP_BATCH for _, names in got)
+    assert [n for _, names in got for n in names] == ["agentflick.close"] * 700

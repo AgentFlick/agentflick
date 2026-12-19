@@ -233,7 +233,7 @@ def test_matrix_gives_the_expected_result(capsys):
     assert run_bounded(S.main(), 180) == 0
     out = capsys.readouterr().out
     assert "ERROR" not in out and "<--" not in out and "FAILED" not in out
-    assert "attacks within the rule's scope: shield 6/18, strict 18/18" in out  # the budgeted gate may append "(1 of them ...)"
+    assert "attacks within the rule's scope: shield 11/24, strict 24/24" in out  # the budgeted gate may append "(1 of them ...)"
     assert "non-default setting (gate.initial): shield 0/1, strict 1/1" in out
     assert "assumption violations and deliberate trade-offs: shield 0/5, strict 0/5" in out
     # .github/workflows/ci.yml searches for this line with this expression; if the format changes the CI step silently breaks.

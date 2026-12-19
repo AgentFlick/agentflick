@@ -1,0 +1,134 @@
+"""The gRPC clients against a real (local) server, and the gateway started the way its container starts it."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+import grpc
+import pytest
+
+from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
+from agentflick.substrate.tests.control_plane import UID, ControlPlane, write_bundle
+from agentflick.substrate.tests.simulator import Pki, atunnel, client_hello
+from agentflick.substrate.tests.test_substrate_pep import closed
+
+
+def run(tmp_path, scenario):
+    async def go():
+        api = await ControlPlane(tmp_path).start()
+        try:
+            return await asyncio.wait_for(scenario(api), 40)
+        finally:
+            await api.server.stop(None)
+    return asyncio.run(go())
+
+
+def directory(api: ControlPlane) -> AteApiDirectory:
+    return AteApiDirectory(f"dns:///localhost:{api.port}", api.ca_file, api.bundle)
+
+
+def test_directory_reads_actors_policies_and_tokens(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        status = await d.status("team-a", "buyer")
+        assert (status.uid, status.state, status.instance, status.fresh) == (UID, "ACTOR_STATE_RUNNING", "act-1", True)
+        assert await d.status("team-a", "nobody") is None
+        rules = await d.egress_policy("team-a", "buyer")
+        assert rules == [{"tls_passthrough": {"hostnames": ["saas.test", "localhost"], "ports": {"numbers": [443]}}}]
+        assert await d.egress_policy("team-a", "nobody") is None
+        assert await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 60) == "jwt-for-a+b"
+        with pytest.raises(LookupError, match="PERMISSION_DENIED"):
+            await d.mint_actor_jwt("team-a", "nobody", [], 60)
+    run(tmp_path, scenario)
+
+
+def test_policy_is_cached_but_an_outage_is_not_an_answer(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.egress_policy("team-a", "buyer")
+        calls = len(api.peers)
+        await d.egress_policy("team-a", "buyer")
+        assert len(api.peers) == calls
+        api.down = True
+        for call in (d.status("team-a", "buyer"), d.egress_policy("team-a", "other")):
+            with pytest.raises(grpc.aio.AioRpcError):
+                await call
+        api.down = False
+        assert await d.egress_policy("team-a", "other") is None
+    run(tmp_path, scenario)
+
+
+def test_both_clients_pick_up_a_rotated_certificate(tmp_path):
+    """The pod certificate is short-lived and replaced in place: a client that keeps the old one stops working when it expires."""
+    async def scenario(api):
+        d = directory(api)
+        creds = CredentialProviderClient(f"localhost:{api.port}", "localhost", api.ca_file, api.bundle)
+        await d.status("team-a", "buyer")
+        assert await creds.fetch("ate-secret://x", "spiffe://a") == b"s3cret" and api.secrets == [("ate-secret://x", "spiffe://a")]
+        assert len(set(api.peers)) == 1
+        write_bundle(Path(api.bundle), api.ca, "agentflick-egress")
+        await d.status("team-a", "buyer")
+        await creds.fetch("ate-secret://x", "spiffe://a")
+        assert api.peers[2] == api.peers[3] != api.peers[0]
+        with pytest.raises(LookupError, match="NOT_FOUND"):
+            await creds.fetch("ate-secret://missing", "spiffe://a")
+    run(tmp_path, scenario)
+
+
+def test_gateway_process_end_to_end(tmp_path):
+    """`python -m agentflick.substrate` with the files and variables of deploy/substrate/pep.yaml."""
+    pki = Pki(tmp_path)
+    bundle = tmp_path / "serving.pem"
+    bundle.write_bytes(Path(pki.server_key).read_bytes() + Path(pki.server_cert).read_bytes())
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    events = tmp_path / "events.jsonl"
+    root = Path(__file__).resolve().parents[3]
+
+    async def scenario(api):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
+            "PYTHONPATH": str(root), "PEP_PORT": str(port), "SERVING_BUNDLE": str(bundle), "ACTOR_CA_FILE": pki.actor_ca_file,
+            "ATEAPI_ADDRESS": f"dns:///localhost:{api.port}", "ATEAPI_CA_FILE": api.ca_file,
+            "ATEAPI_CLIENT_BUNDLE": api.bundle, "MITM_CA_POOL": str(tmp_path / "none.json"),
+            "RELAY_CONFIG": str(root / "deploy/substrate/relay-config.yaml"), "RELAY_ZONES": str(root / "deploy/substrate/zones.yaml"),
+            "RELAY_EVENTS_PATH": str(events), "RELAY_CTL_SOCKET": f"/tmp/aft-{os.getpid()}.sock"}
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.substrate", env=env, cwd=tmp_path,
+                                                    stderr=asyncio.subprocess.STDOUT, stdout=asyncio.subprocess.PIPE)
+        log = b""
+        try:
+            while b"PEP listening" not in log:
+                line = await asyncio.wait_for(proc.stdout.readline(), 20)
+                assert line, log.decode()
+                log += line
+
+            async def dial(sni: str | None, name: str = "buyer", uid: str = UID) -> bytes:
+                r, w, status = await atunnel(pki, port, pki.atunnel_cert("team-a", name, uid))
+                if sni and b" 200 " in status:
+                    w.write(client_hello(sni))
+                    assert await closed(r) == b""
+                w.close()
+                return status
+
+            assert b" 200 " in await dial("evil.example")             # the policy does not list it
+            assert b" 200 " in await dial("localhost")                # listed, but resolves to loopback: never dialled
+            assert b" 403 " in await dial(None, name="nobody")        # no such actor
+            assert b" 403 " in await dial(None, uid="an-older-life")  # the certificate of a deleted actor with the same name
+            api.down = True
+            assert b" 403 " in await dial("saas.test")                # control plane down: refused, and it is in the log
+            reasons = [e["reason"] for e in map(json.loads, events.read_text().splitlines()) if e["ev"] == "close"]
+            assert reasons == ["egress_policy_block", "upstream_error", "actor_not_live", "actor_not_live", "control_plane_error"]
+            ctl = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.relay.ctl", "mode", env=env,
+                                                       stdout=asyncio.subprocess.PIPE)
+            assert json.loads((await ctl.communicate())[0]) == {"ok": True, "mode": "shield"}
+        finally:
+            proc.terminate()
+            log += (await proc.communicate())[0]
+            Path(env["RELAY_CTL_SOCKET"]).unlink(missing_ok=True)
+        assert b"Traceback" not in log, log.decode()
+
+    run(tmp_path, scenario)

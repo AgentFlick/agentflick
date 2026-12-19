@@ -1009,6 +1009,7 @@ class Tunnel:
                         log.info("%s %s %s: the ClientHello hides or names another target, cutting",
                                  self.conn, self.dest, reason)
                         self.cut = True
+                        self.relay.stats.blocked.append(self.dest)  # nothing reached the target, as with a refusal
                         self._abort(reason)
                         return
                     out = self._process(direction, records)

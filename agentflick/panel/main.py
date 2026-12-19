@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -181,6 +182,13 @@ class PanelGuard:
 
 
 app.add_middleware(PanelGuard)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """What is wrong and where, without the rejected input: it may hold a key, or bytes that cannot be written as JSON."""
+    return JSONResponse({"detail": [{"loc": [str(p) for p in e["loc"]], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]},
+                        status_code=422)
 
 
 # --- monitoring -----------------------------------------------------------------

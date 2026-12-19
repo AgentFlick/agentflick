@@ -1,0 +1,7 @@
+# Research: browses anywhere and writes its notes into one SaaS tool; it has no business with internal data.
+# The risk is small as long as it stays that way, so internal hosts are listed although the agent never needs them:
+# the day it reaches one, the session is guarded.
+sensitive_source: [intranet.example.com, files.example.com]
+allowed: [notes.example.com]
+trusted: [api.anthropic.com]
+default: untrusted_content                   # every page counts as untrusted, not as an upload target only
