@@ -116,6 +116,25 @@ def test_second_client_hello_is_checked_too(tmp_path):
         assert second not in received and close["reason"] == reason
 
 
+def fragments(hello: bytes, first: int) -> bytes:
+    """The same ClientHello split over two records, `first` bytes in the first one."""
+    body = hello[5:]
+    return b"".join(bytes([0x16, 3, 1]) + len(part).to_bytes(2, "big") + part for part in (body[:first], body[first:]))
+
+
+def old_version(hello: bytes) -> bytes:
+    return hello[:9] + b"\x03\x01" + hello[11:]
+
+
+@pytest.mark.parametrize("before", [rec(0x14, 1), rec(0x15, 2), rec(0x16, 0), client_hello("saas.test") + rec(0x14, 1)],
+                         ids=["ccs", "alert", "empty", "second hello"])
+@pytest.mark.parametrize("shape", [lambda h: h, old_version, lambda h: fragments(h, 1), lambda h: fragments(h, 5),
+                                   lambda h: fragments(h, 60)], ids=["whole", "old version", "split 1", "split 5", "split 60"])
+def test_a_hello_for_another_host_cannot_be_smuggled_past_the_check(tmp_path, before, shape):
+    received, close = run_hello(tmp_path, "saas.test:443", before, shape(client_hello("attacker.test")))
+    assert b"attacker.test" not in received and close["reason"] in ("sni_mismatch", "ech_block")
+
+
 def test_encrypted_handshake_record_is_not_mistaken_for_a_client_hello(tmp_path):
     """TLS 1.2: the encrypted Finished is a handshake record with random bytes; one in 256 starts like a ClientHello."""
     finished = bytes([0x16, 3, 3, 0, 40, 1]) + b"\x9c" * 39

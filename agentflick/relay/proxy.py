@@ -1026,9 +1026,10 @@ class Tunnel:
     def _check_hello(self, records: list[TLSRecord]) -> str | None:
         """Why the client's ClientHello must be cut, or None. After a HelloRetryRequest there is a second one: it counts too."""
         for rec in records:
+            if rec.type != HANDSHAKE or rec.raw[HEADER_LEN:HEADER_LEN + 1] != b"\x01":
+                continue  # something in front of the ClientHello does not make the ClientHello a later one
             first, self._hello_checked = not self._hello_checked, True
-            if rec.type == HANDSHAKE and (first or _is_client_hello(rec.raw)) and (
-                    reason := _hides_destination(rec.raw, self.dest)):
+            if (first or _is_client_hello(rec.raw)) and (reason := _hides_destination(rec.raw, self.dest)):
                 return reason
         return None
 
@@ -1176,8 +1177,13 @@ class Tunnel:
 
 
 def _is_client_hello(raw: bytes) -> bool:
-    """Tells a later ClientHello from an encrypted TLS 1.2 handshake record (random bytes): type, length < 64 KiB, version."""
-    return raw[HEADER_LEN:HEADER_LEN + 2] == b"\x01\x00" and raw[HEADER_LEN + 4:HEADER_LEN + 6] == b"\x03\x03"
+    """Tells a later ClientHello from an encrypted TLS 1.2 handshake record, whose random bytes may start with 0x01 too.
+
+    A ClientHello is shorter than 64 KiB and its version starts with 3. An encrypted record is never shorter than its AEAD
+    tag, so a shorter one is the first piece of a split ClientHello.
+    """
+    body = raw[HEADER_LEN:]
+    return len(body) < 16 or (body[1] == 0 and body[4] == 3)
 
 
 def _hides_destination(hello: bytes, dest: str) -> str | None:
