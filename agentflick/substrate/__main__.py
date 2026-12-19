@@ -19,6 +19,9 @@ from agentflick.substrate.mitm import Mitm, MitmCA
 from agentflick.substrate.pep import SubstratePEP, pep_resolver, reload_on_change, server_context
 
 
+log = logging.getLogger("agentflick.substrate")
+
+
 async def main() -> None:
     env = os.environ
     cfg = load_config()
@@ -29,7 +32,10 @@ async def main() -> None:
     if Path(env.get("MITM_CA_POOL", "/run/ca-state/mitm-pool.json")).exists():
         upstream = ssl.create_default_context()
         if extra := env.get("UPSTREAM_CA_FILE"):  # private origins (like --egress-upstream-ca-bundle-configmap)
-            upstream.load_verify_locations(extra)
+            if Path(extra).exists():
+                upstream.load_verify_locations(extra)
+            else:  # the ConfigMap behind it is optional: without it, origins with a private CA are refused
+                log.info("%s is not there: only publicly trusted origins", extra)
         creds = None
         if address := env.get("CREDPROVIDER_ADDRESS"):
             creds = CredentialProviderClient(address, env["CREDPROVIDER_SERVER_NAME"], env["ATEAPI_CA_FILE"],
@@ -40,8 +46,7 @@ async def main() -> None:
     ctx = server_context(env["SERVING_BUNDLE"], None, env["ACTOR_CA_FILE"])
     port = int(env.get("PEP_PORT", "8443"))
     server = await asyncio.start_server(pep.handle, None, port, ssl=ctx)  # None: IPv4 and IPv6
-    logging.getLogger("agentflick.substrate").info("PEP listening on :%d, relay mode %s, https rules: %s", port,
-                                                  relay.mode, "MITM" if mitm else "passthrough (no MITM CA pool)")
+    log.info("PEP listening on :%d, relay mode %s, https rules: %s", port, relay.mode, "MITM" if mitm else "passthrough (no MITM CA pool)")
     ctl = await serve_ctl(relay, cfg.ctl_socket)  # python -m agentflick.relay.ctl (mode, reset, stats, approve) via kubectl exec
     async with server, ctl:
         await asyncio.gather(server.serve_forever(), ctl.serve_forever(),

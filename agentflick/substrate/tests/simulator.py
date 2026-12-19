@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import os
 import ssl
 from pathlib import Path
 
@@ -41,8 +42,12 @@ def _pem(path: Path, obj) -> str:
 
 
 class CA:
+    """Like a CA made by Go (Substrate's are): its key identifier is not the SHA-1 of the key, and OpenSSL checks that the
+    certificates it issued name exactly this identifier."""
+
     def __init__(self, cn: str) -> None:
         self.key = ec.generate_private_key(ec.SECP256R1())
+        self.ski = x509.SubjectKeyIdentifier(os.urandom(20))
         now = dt.datetime.now(dt.UTC)
         self.cert = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(_name(cn))
                      .public_key(self.key.public_key()).serial_number(x509.random_serial_number())
@@ -50,7 +55,7 @@ class CA:
                      .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
                      .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False),
                                     critical=True)
-                     .add_extension(x509.SubjectKeyIdentifier.from_public_key(self.key.public_key()), critical=False)
+                     .add_extension(self.ski, critical=False)
                      .sign(self.key, hashes.SHA256()))
 
     def issue(self, cn: str, *, server_name: str | None = None, eku=ExtendedKeyUsageOID.CLIENT_AUTH,
@@ -65,7 +70,7 @@ class CA:
              .not_valid_before(now - dt.timedelta(minutes=1)).not_valid_after(now + dt.timedelta(minutes=30))
              .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
              .add_extension(x509.ExtendedKeyUsage(eku if isinstance(eku, list) else [eku]), critical=False)
-             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.key.public_key()), critical=False))
+             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(self.ski), critical=False))
         if sans:
             b = b.add_extension(x509.SubjectAlternativeName(sans), critical=False)
         for ext in extensions:

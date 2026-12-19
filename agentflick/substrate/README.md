@@ -6,7 +6,8 @@ Runs AgentFlick as the egress gateway (policy enforcement point) of Agent Substr
 - `mitm.py`: TLS termination and credential injection for `https` rules.
 - `gen/`: generated Substrate API stubs (`deploy/substrate/hack/gen-ateapi.sh`).
 - `tests/`: unit tests with an atunnel simulator (`python -m pytest agentflick/substrate/tests`).
-- `deploy/substrate/` (repository root): image, manifests, kind demo (`SUBSTRATE=<substrate checkout> deploy/substrate/run-kind-demo.sh`).
+- `deploy/substrate/` (repository root): image, manifests, kind demo (`SUBSTRATE=<substrate checkout> deploy/substrate/run-kind-demo.sh`),
+  and 17 scenarios on the same cluster: ordinary work, leaks, evasions, restarts (`python deploy/substrate/scenarios/run-scenarios.py`).
 
 Image: `docker build -f deploy/substrate/Dockerfile -t agentflick-egress .` (from the repository root).
 Install the extra dependencies with `pip install "agentflick[substrate]"`.

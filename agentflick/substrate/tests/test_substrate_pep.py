@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import ssl
+import time
 
 import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
@@ -434,3 +435,36 @@ def test_template_snapshot_is_fresh_own_snapshot_is_not():
     assert activation(st([golden], 2))[1] is False             # its own snapshot existed, then was pruned from the list
     assert activation(st([snap(pb.SNAPSHOT_OWNER_UNSPECIFIED, 1)], 1))[1] is False      # unknown owner: assume its own
     assert activation(st([golden], 1, volumes=["v"]))[1] is False                       # a volume outlives memory
+
+
+# --- actors that are older than the gateway ----------------------------------------------------------------
+
+@pytest.mark.parametrize(("created", "changed", "fresh", "known"), [
+    (-600, -300, True, False),   # was already running: it may have read anything
+    (-600, +60, False, False),   # resumed since, from a snapshot it took of itself
+    (-600, +60, True, True),     # created earlier, but first started since
+    (+60, +60, True, True),      # created since
+    (+60, +90, False, True),     # created since and restored since: every read of it went through this gateway
+    (None, None, True, False),   # an API server that sends no times
+])
+def test_an_actor_with_an_unknown_past_is_not_taken_for_a_clean_one(tmp_path, created, changed, fresh, known):
+    """The sessions are in memory. After a restart the gateway sees every actor for the first time; only some are new."""
+    async def go():
+        now = time.time()
+        status = ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-1", fresh, *(0.0 if t is None else now + t for t in (created, changed)))
+        env = await Env(tmp_path, {(NS, NAME): (status, POLICY)}, mode="strict").start()
+        r, w = await env.tunnel("webhook.test")  # a target the attacker may control
+        w.write(rec(0x17, 40))
+        await asyncio.sleep(0.2)
+        w.close()
+        opened = bool(env.lab.servers["webhook.test"].received)
+        r, w = await env.tunnel("tools.test")    # reading goes on either way
+        assert len(await r.readexactly(5005)) == 5005
+        w.close()
+        env.server.close()
+        return env, opened
+
+    env, opened = asyncio.run(go())
+    assert opened is known
+    reasons = [e["reason"] for e in env.events() if e["ev"] == "admin"]
+    assert reasons == ([] if known else ["unknown_past"])

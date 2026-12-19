@@ -67,6 +67,11 @@ class MitmCA:
         ca = next((c for c in cas if c["ID"] == active), cas[0]) if active else cas[0]
         self.key = serialization.load_der_private_key(base64.b64decode(ca["SigningKeyPKCS8"]), None)
         self.cert = x509.load_der_x509_certificate(base64.b64decode(ca["RootCertificateDER"]))
+        try:  # the root's own identifier, whatever it was computed with: OpenSSL clients refuse a leaf that names another one
+            ski = self.cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+            self.authority = x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski)
+        except x509.ExtensionNotFound:
+            self.authority = x509.AuthorityKeyIdentifier.from_issuer_public_key(self.cert.public_key())
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._contexts: dict[str, tuple[dt.datetime, ssl.SSLContext]] = {}
@@ -87,8 +92,7 @@ class MitmCA:
                 .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-                .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self.cert.public_key()),
-                               critical=False)
+                .add_extension(self.authority, critical=False)
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
                 .sign(self.key, hashes.SHA384()))
         pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,

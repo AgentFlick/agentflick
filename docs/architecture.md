@@ -185,6 +185,12 @@ and resets nothing. If the actor has no snapshot
 and no external volume nothing can have been carried over: the same as `end-task --clean`, lifetime budget included.
 Otherwise it may be a snapshot restore, so only the per-task reset happens (taint and lifetime budget stay).
 
+**When the gateway itself restarts**, its sessions are gone, but the actors still know what they read. The Substrate PEP
+compares the actor's creation and activation times with its own start: an actor with a past it did not see gets the
+`untrusted` and `sensitive` flags and counts as tainted (`admin` event `unknown_past`). It can go on reading and can use its
+budget for `allowed` targets; a fresh activation or `ctl end-task <session> --clean` lifts it. How much of the lifetime budget
+was used before is not known and starts over. The Docker relay has no such source of times: there a restart clears the flags.
+
 ## Sigma rules (`sigma_dir`)
 
 Optional detection over the event stream. `sigma_dir` (or `RELAY_SIGMA_DIR`) names a directory of

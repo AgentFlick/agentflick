@@ -14,7 +14,8 @@ import pytest
 
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
 from agentflick.substrate.tests.control_plane import UID, ControlPlane, write_bundle
-from agentflick.substrate.tests.simulator import Pki, atunnel, client_hello
+from agentflick.substrate.tests.simulator import CA, Pki, atunnel, client_hello
+from agentflick.substrate.tests.test_mitm import pool_json
 from agentflick.substrate.tests.test_substrate_pep import closed
 
 
@@ -37,6 +38,7 @@ def test_directory_reads_actors_policies_and_tokens(tmp_path):
         d = directory(api)
         status = await d.status("team-a", "buyer")
         assert (status.uid, status.state, status.instance, status.fresh) == (UID, "ACTOR_STATE_RUNNING", "act-1", True)
+        assert status.created == status.changed == api.created.seconds
         assert await d.status("team-a", "nobody") is None
         rules = await d.egress_policy("team-a", "buyer")
         assert rules == [{"tls_passthrough": {"hostnames": ["saas.test", "localhost"], "ports": {"numbers": [443]}}}]
@@ -94,7 +96,8 @@ def test_gateway_process_end_to_end(tmp_path):
         env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
             "PYTHONPATH": str(root), "PEP_PORT": str(port), "SERVING_BUNDLE": str(bundle), "ACTOR_CA_FILE": pki.actor_ca_file,
             "ATEAPI_ADDRESS": f"dns:///localhost:{api.port}", "ATEAPI_CA_FILE": api.ca_file,
-            "ATEAPI_CLIENT_BUNDLE": api.bundle, "MITM_CA_POOL": str(tmp_path / "none.json"),
+            "ATEAPI_CLIENT_BUNDLE": api.bundle, "MITM_CA_POOL": pool_json(pki, CA("mitm")), "TMPDIR": str(tmp_path),
+            "UPSTREAM_CA_FILE": str(tmp_path / "optional-configmap-that-is-not-there.crt"),
             "RELAY_CONFIG": str(root / "deploy/substrate/relay-config.yaml"), "RELAY_ZONES": str(root / "deploy/substrate/zones.yaml"),
             "RELAY_EVENTS_PATH": str(events), "RELAY_CTL_SOCKET": f"/tmp/aft-{os.getpid()}.sock"}
         proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.substrate", env=env, cwd=tmp_path,
