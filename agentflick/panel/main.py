@@ -411,6 +411,9 @@ ZoneName = Literal["untrusted_content", "sensitive_source", "external_sink", "al
                    "sensitive_write", "shared_store"]
 
 
+SESSION_MAX_CHARS = 127  # a Substrate session is "<atespace>/<actor>", two names of up to 63 characters
+
+
 class ModeRequest(BaseModel):
     mode: Mode
 
@@ -425,12 +428,12 @@ class AuditRequest(BaseModel):
 
 
 class QuarantineRequest(BaseModel):
-    session: str = Field(min_length=1, max_length=64)
+    session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
     on: bool = True
 
 
 class ApproveRequest(BaseModel):
-    session: str = Field(min_length=1, max_length=64)
+    session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
     host: str = Field(min_length=1, max_length=253)
 
 

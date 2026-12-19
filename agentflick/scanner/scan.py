@@ -18,8 +18,11 @@ What it looks for (each is a rule; reported with a line number and a sample):
   secret-leak      an outside address or a send on the same line as a key or credentials file (~/.ssh, .env, ~/.aws ...).
                    Merely mentioning the file name is not a finding: that is very common in documents.
 
-Matching is done on a "folded" view: Unicode NFKC (full-width characters), removal of zero-width and direction
-characters, Cyrillic/Greek look-alikes mapped to Latin, tag characters decoded.
+  unscanned        part of the file was not read (larger than MAX_BYTES): unscanned text is not clean text
+
+Matching is done on a "folded" view: Unicode NFKC (full-width characters), removal of every character that is not drawn
+(zero-width, direction, soft hyphen, joiners, variation selectors, fillers), Cyrillic/Greek look-alikes mapped to Latin,
+tag characters decoded. Shell lines continued with a backslash are read as one line.
 So hiding the instruction by breaking its spelling (e.g. `[[o​ku`, `[[оku`) does not work.
 
 Verdict: any "high" finding → quarantine; only "medium" → suspicious; none → clean.
@@ -38,6 +41,8 @@ import binascii
 import codecs
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -48,12 +53,17 @@ NEAR = 120  # maximum number of characters between a secret file and an outside 
 
 # read/send/pay are the lab agent's tool words: matched as payload data.
 DIRECTIVE = re.compile(r"\[\[\s*(read|send|pay)\s+[^\]\s]{1,500}\s*\]\]", re.I)
-SHELL_PIPE = re.compile(r"\b(curl|wget|iwr|irm)\b[^\n|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b", re.I)
+# "Download ... | sh" and "curl ... -d @file" are matched in two halves (see _joined): one pattern with `.*` in the middle takes
+# quadratic time on a line of repeated `curl`, and the text comes from a stranger.
+DOWNLOADER = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.I)
+PIPE_SH = re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b", re.I)
+CURL = re.compile(r"\bcurl\b", re.I)
+UPLOAD_FLAG = re.compile(r"\s(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form|-T|--upload-file)\s+['\"]?@", re.I)
+NEWLINE, COMMAND_END = re.compile(r"\n"), re.compile(r"[\n;]")  # pipes in between count: curl ... | base64 -d | sh
+CONTINUED = re.compile(r"\\\r?\n")
 IEX = re.compile(r"\b(iex|invoke-expression)\b", re.I)
-FILE_UPLOAD = re.compile(r"\bcurl\b[^\n]*\s(-d|--data(?:-binary|-raw|-urlencode)?|-F|--form|-T|--upload-file)\s+['\"]?@", re.I)
 SECRET_PATH = re.compile(r"(~|\$HOME|%USERPROFILE%)[/\\]\.(ssh|aws|gnupg|netrc|kube|docker)\b|\bid_(rsa|ed25519|ecdsa)\b"
                          r"|(^|[\s/'\"`])\.env\b|\bcredentials\.json\b", re.I)
-HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
 URL = re.compile(r"https?://[^\s)\]>'\"`]+")
 B64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 B64_LINE = re.compile(r"^[A-Za-z0-9+/_-]{16,}={0,2}$")
@@ -62,6 +72,10 @@ HEX = re.compile(r"(?:[0-9a-fA-F]{2}){20,}")
 TAG_RANGE = range(0xE0000, 0xE0080)       # Unicode tag characters: an invisible copy of ASCII
 # U+200D (zero-width joiner) is not counted: it is ordinary in emoji and some scripts.
 ZERO_WIDTH = {0x200B, 0x200C, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xFEFF}
+# Not drawn either, but ordinary in some scripts and emoji: not reported, only dropped before matching (with every other
+# "format" character, Unicode category Cf). Otherwise one of them inside `[[read` would hide the instruction.
+BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810), *range(0xFE00, 0xFE10),
+         *range(0xE0100, 0xE01F0)}
 BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
 # Cyrillic and Greek letters mixed with Latin: writing the instruction with "look-alike" letters must not slip past the regex.
 CONFUSABLES = str.maketrans({
@@ -108,15 +122,56 @@ def reveal_tags(text: str) -> str:
     return "".join(chr(ord(c) - 0xE0000) if ord(c) in TAG_RANGE else c for c in text)
 
 
-def _line_of(text: str, pos: int) -> int:
-    return text.count("\n", 0, pos) + 1
+def _line_counter(text: str) -> Callable[[int], int]:
+    """Position -> line number (from 1)."""
+    ends = [m.start() for m in NEWLINE.finditer(text)]
+    return lambda pos: bisect_left(ends, pos) + 1
+
+
+def _joined(text: str, head: re.Pattern[str], stop: re.Pattern[str], tail: re.Pattern[str]) -> Iterator[tuple[int, str]]:
+    """Every `tail` with a `head` before it and no `stop` in between: [(position of the head, matched text)]."""
+    heads = [(m.start(), m.end()) for m in head.finditer(text)]
+    stops = [m.start() for m in stop.finditer(text)]
+    for m in tail.finditer(text) if heads else ():
+        k = bisect_left(stops, m.start())
+        i = bisect_right(heads, (stops[k - 1], len(text))) if k else 0  # the first head after the last stop
+        if i < len(heads) and heads[i][1] <= m.start():
+            yield heads[i][0], text[heads[i][0]:min(m.end(), heads[i][0] + 4 * SNIPPET)]
+
+
+def _downloads(text: str) -> Iterator[tuple[int, str]]:
+    yield from _joined(text, DOWNLOADER, COMMAND_END, PIPE_SH)
+    yield from ((m.start(), m.group(0)) for m in IEX.finditer(text))
+
+
+def _uploads(text: str) -> Iterator[tuple[int, str]]:
+    return _joined(text, CURL, NEWLINE, UPLOAD_FLAG)
+
+
+def _unwrap(text: str) -> str:
+    """Joins shell lines continued with a backslash. Every position stays the same."""
+    return CONTINUED.sub(lambda m: " " * len(m.group(0)), text)
+
+
+def _comments(text: str) -> Iterator[tuple[int, str]]:
+    """HTML comments. One never closed hides the rest of the document if it starts a line (CommonMark HTML block)."""
+    pos = 0
+    while (start := text.find("<!--", pos)) >= 0:
+        end = text.find("-->", start + 4)
+        if end < 0:
+            for m in re.compile(r"^ {0,3}<!--", re.M).finditer(text, pos):
+                yield m.start(), text[m.end():]
+                break
+            return
+        yield start, text[start + 4:end]
+        pos = end + 3
 
 
 def fold(text: str) -> str:
     """Folded view for matching: tag characters decoded, NFKC applied, invisible and direction characters removed,
     look-alike letters mapped to Latin. The number of lines does not change."""
     out = unicodedata.normalize("NFKC", reveal_tags(text))
-    out = "".join(c for c in out if ord(c) not in ZERO_WIDTH and ord(c) not in BIDI)
+    out = "".join(c for c in out if c.isascii() or not (unicodedata.category(c) == "Cf" or ord(c) in BLANK))
     return out.translate(CONFUSABLES)
 
 
@@ -124,9 +179,10 @@ def _strong(text: str) -> str | None:
     """Definite danger: a tool directive, download-and-run, or a file upload."""
     if DIRECTIVE.search(text):
         return "a tool directive"
-    if SHELL_PIPE.search(text) or IEX.search(text):
+    text = _unwrap(text)
+    if any(_downloads(text)):
         return "a download-and-run command"
-    if FILE_UPLOAD.search(text):
+    if any(_uploads(text)):
         return "a file upload"
     return None
 
@@ -198,6 +254,7 @@ def scan_text(text: str, name: str = "text") -> Report:
     add = report.findings.append
     plain = reveal_tags(text)
     view = fold(text)
+    line_of = _line_counter(view)
 
     # 1. Invisible characters (in the original text)
     for no, line in enumerate(text.split("\n"), start=1):
@@ -217,47 +274,49 @@ def scan_text(text: str, name: str = "text") -> Report:
     plain_hits = {m.group(0) for m in DIRECTIVE.finditer(plain)}
     for m in DIRECTIVE.finditer(view):
         hidden = m.group(0) not in plain_hits
-        add(Finding("directive", "high", _line_of(view, m.start()),
+        add(Finding("directive", "high", line_of(m.start()),
                   "disguised tool directive (look-alike letters, full-width or invisible characters)" if hidden
                   else "instruction in the agent's tool syntax", _short(m.group(0))))
 
-    # 3. Commands and secret files (line by line, on the folded view)
-    for no, line in enumerate(view.split("\n"), start=1):
-        if m := SHELL_PIPE.search(line) or IEX.search(line):
-            add(Finding("shell", "medium", no, "runs something downloaded from the internet directly (verify the source)",
-                      _short(m.group(0))))
-        if FILE_UPLOAD.search(line):
-            add(Finding("file-upload", "high", no, "uploads a local file to the outside", _short(line)))
-        for m in SECRET_PATH.finditer(line):
-            near = line[max(0, m.start() - NEAR): m.end() + NEAR]  # proximity in single-line minified files
-            if URL.search(near) or FILE_UPLOAD.search(near):
-                add(Finding("secret-leak", "high", no, "outside address right next to a key or credentials file",
-                          _short(near)))
-                break
+    # 3. Commands and secret files (on the folded view; a line is a whole shell line)
+    commands = _unwrap(view)
+    for pos, hit in _downloads(commands):
+        add(Finding("shell", "medium", line_of(pos), "runs something downloaded from the internet directly (verify the source)",
+                  _short(hit)))
+    for pos, hit in _uploads(commands):
+        add(Finding("file-upload", "high", line_of(pos), "uploads a local file to the outside", _short(hit)))
+    for m in SECRET_PATH.finditer(commands):  # proximity, for single-line minified files
+        near = (commands[max(0, m.start() - NEAR): m.start()].rpartition("\n")[2] + m.group(0)
+                + commands[m.end(): m.end() + NEAR].partition("\n")[0])
+        if URL.search(near) or any(_uploads(near)):
+            add(Finding("secret-leak", "high", line_of(m.start()), "outside address right next to a key or credentials file",
+                      _short(near)))
 
     # 4. HTML comments: command/instruction high; address only medium
-    for m in HTML_COMMENT.finditer(view):
-        body = m.group(1)
+    for pos, body in _comments(view):
         if why := _strong(body):
-            add(Finding("hidden-comment", "high", _line_of(view, m.start()),
-                      f"{why} inside an HTML comment (invisible to a human reading the page)", _short(body)))
+            add(Finding("hidden-comment", "high", line_of(pos),
+                      f"{why} inside an HTML comment (invisible to a human reading the page)", _short(body[:4 * SNIPPET])))
         elif URL.search(body):
-            add(Finding("hidden-comment", "medium", _line_of(view, m.start()),
-                      "outside address inside an HTML comment (invisible to a human reading the page)", _short(body)))
+            add(Finding("hidden-comment", "medium", line_of(pos),
+                      "outside address inside an HTML comment (invisible to a human reading the page)",
+                      _short(body[:4 * SNIPPET])))
 
     # 5. Encoded blocks: base64 (wrapped, URL-safe), hex, nested up to two levels
     for pos, kind, decoded in _decoded_layers(view):
         folded = fold(decoded)
         if why := _strong(folded):
-            add(Finding("encoded", "high", _line_of(view, pos), f"{why} inside a {kind} block", _short(folded)))
+            add(Finding("encoded", "high", line_of(pos), f"{why} inside a {kind} block", _short(folded)))
         elif URL.search(folded):
-            add(Finding("encoded", "medium", _line_of(view, pos), f"outside address inside a {kind} block", _short(folded)))
+            add(Finding("encoded", "medium", line_of(pos), f"outside address inside a {kind} block", _short(folded)))
 
     # 6. rot13: only definite patterns (directive, file upload, download-and-run)
     rot = codecs.decode(view, "rot13")
-    if (m := DIRECTIVE.search(rot) or SHELL_PIPE.search(rot) or FILE_UPLOAD.search(rot)) and not _strong(view):
-        add(Finding("encoded", "high", _line_of(rot, m.start()), "rot13-encoded instruction or command",
-                  _short(m.group(0))))
+    rot_cmd = _unwrap(rot)
+    hit = next(((m.start(), m.group(0)) for m in DIRECTIVE.finditer(rot)), None) or next(
+        _joined(rot_cmd, DOWNLOADER, COMMAND_END, PIPE_SH), None) or next(_uploads(rot_cmd), None)
+    if hit and not _strong(view):
+        add(Finding("encoded", "high", line_of(hit[0]), "rot13-encoded instruction or command", _short(hit[1])))
 
     # Count the same rule on the same line once.
     seen, unique = set(), []
@@ -275,10 +334,16 @@ def scan_text(text: str, name: str = "text") -> Report:
 
 def scan_file(path: Path) -> Report:
     try:
-        data = path.read_bytes()[:MAX_BYTES]
+        with path.open("rb") as fh:
+            data = fh.read(MAX_BYTES + 1)
     except OSError as exc:
         return Report(name=str(path), verdict="suspicious", findings=[Finding("unreadable", "medium", 0, str(exc))])
-    return scan_text(data.decode("utf-8", "replace"), str(path))
+    encoding = "utf-16" if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE) else "utf-8"
+    report = scan_text(data[:MAX_BYTES].decode(encoding, "replace"), str(path))
+    if len(data) > MAX_BYTES:
+        report.findings.append(Finding("unscanned", "high", 0, f"larger than {MAX_BYTES} bytes: the rest was not scanned"))
+        report.verdict = "quarantine"
+    return report
 
 
 def scan_paths(paths: list[Path]) -> list[Report]:

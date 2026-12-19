@@ -71,7 +71,7 @@ Unit tests (no Docker needed, Python 3.12):
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
 ```
 
-104 tests pass at the time of writing. To reproduce the evaluation (about 3 minutes, the stack must be up):
+To reproduce the evaluation (about 3 minutes, the stack must be up):
 
 ```bash
 python3 eval/run.py --reps 20
@@ -82,7 +82,7 @@ browser, open an SSH tunnel: `ssh -L 8000:127.0.0.1:8000 user@server`.
 
 ## 3. Architecture
 
-There are six Docker services and four networks. The core of the design is that it fails closed: the agent's
+The main Docker services are below (`docker compose config --services` lists all 15). The core of the design is that it fails closed: the agent's
 only way out is the relay.
 
 | Service | Networks | Role |
@@ -130,12 +130,14 @@ lab/          laboratory
   external/     fake outside world (web, webhook, saas: same code, three servers) and upload metadata log
   payment/      payment server (payment.shop.test)
   certgen/      local CA generator
+agentflick/scanner/      scan.py (skills, Markdown), mcp.py (MCP tool descriptions and pins)
+agentflick/substrate/    Agent Substrate egress gateway: pep.py, identity.py, policy.py, mitm.py, ateapi_client.py
 agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), static/index.html (single-file UI), static/fonts/
 eval/         run.py (method × scenario runner), demo.sh, results.md, results.json
 docs/         architecture.md, event-schema.md, privacy.md, install.md, invisible-channels.md, todo.md
 ```
 
-Tests live in each package's `tests/` folder: `agentflick/relay/tests`, `agentflick/inference/tests`, `agentflick/panel/tests`.
+Tests live in each package's `tests/` folder; `pyproject.toml` (`testpaths`) lists them all.
 
 ## 5. Decision logic
 
@@ -177,7 +179,8 @@ Relay modes (the methods in the evaluation):
 |---|---|---|
 | `off` | B0 | Plain tunnel, no protection |
 | `allowlist` | B1 | Domain allowlist only (`web.test`, `tools.test`, `saas.test`) |
-| `shield` | B3 | Sensor only |
+| `shield` | B3 | Sensor only (the default) |
+| `strict` | B4 | Gate (Two-of-Three Rule) + sensor |
 
 Mode and zones can be changed at runtime: from the panel's Admin tab or with commands such as
 `docker compose exec relay python -m agentflick.relay.ctl mode shield`. Zone changes are written atomically to the
@@ -235,7 +238,7 @@ agent cannot bypass the relay, and the name `poison.test` became `web.test`.
   `mode` subcommand and a coloured result line at every step. After running a single scenario the relay stays
   in the chosen mode.
 
-With these changes 104 tests pass. The panel was checked with screenshots in the S1 (cut), S1 `off` and S2
+The panel was checked with screenshots in the S1 (cut), S1 `off` and S2
 `allowlist` scenarios. The Admin tab has not yet been checked visually in the new theme.
 
 ### Skipped
@@ -253,9 +256,8 @@ With these changes 104 tests pass. The panel was checked with screenshots in the
 - **Attacks that evade the size signal.** Compression pushes M/N out of the band; spreading the data over more
   than 60 seconds weakens the rule; small secrets such as a 40-byte API key get lost in the signal. These need
   new scenarios and rules.
-- **Multiple agents.** A session is currently identified by the agent's source IP address.
-- **Detail inside a connection.** HTTP keep-alive and HTTP/2 combine several requests on one connection; labels
-  are per connection.
+- **Detail inside a connection.** On a sensitive source every request is its own READ; parallel HTTP/2 streams on one
+  connection still count as one response.
 - **Deployment outside the lab.** In a real environment the agent's DNS and UDP (QUIC) egress must also be
   closed.
 

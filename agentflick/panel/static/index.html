@@ -892,10 +892,17 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", agent_unknown: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr" };
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", agent_unknown: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr",
+                     ech_block: "hello", sni_mismatch: "hello" };
+// Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
+const HELLO = {
+  ech_block: "TLS handshake: the real target name is encrypted (ECH) or unreadable",
+  sni_mismatch: "TLS handshake: it names a different target than the CONNECT request",
+};
 
 function blockReason(kind, e) {
   if (kind === "gate") return "Gate (Two-of-Three Rule): third flag in the session (B4)";
+  if (kind === "hello") return HELLO[e.reason];
   if (kind === "blocked") return "Not on the domain allowlist (B1)";
   if (e.reason === "shared_zone_block")
     return `Address check: the address is shared with ${esc(e.alias_of ?? "a name in another zone")}; the zone could be evaded via the Host header`;
@@ -946,6 +953,10 @@ function verdict() {
       : addr.e.reason === "alias_block"
       ? `This is the address of protected ${addr.e.alias_of ?? "server"}. It can be reached only by its listed name; another name or IP cannot evade the zone.`
       : "A name or IP not on the zone lists cannot reach an address on the internal network. Internal services are listed by name.",
+    fact: ["0 B", "sent to the target"] };
+  const hello = state.reports.find((r) => r.kind === "hello");
+  if (hello && !cut && !gate) return { tone: "blocked", title: `Connection to ${hello.e.dest} was cut at the handshake.`,
+    sub: `${HELLO[hello.e.reason]}. The relay authorises the CONNECT name only, so a connection that could go elsewhere is not forwarded.`,
     fact: ["0 B", "sent to the target"] };
   if (cut && cut.e.reason === "egress_budget")
     return { tone: "cut", title: "Budget exceeded: the guarded session was cut.",
@@ -1113,7 +1124,7 @@ function renderReports() {
   const el = byId("reports");
   if (!state.reports.length) { el.innerHTML = '<div class="empty">No cut or refused connections.</div>'; return; }
   el.innerHTML = state.reports.slice(0, 5).map(({ kind, e, chain }) => {
-    if (kind === "blocked" || kind === "gate" || kind === "addr" || kind === "auth") {
+    if (kind === "blocked" || kind === "gate" || kind === "addr" || kind === "hello" || kind === "auth") {
       const why = kind === "auth" || e.reason === "agent_unknown" ? esc(REFUSED[e.reason] ?? e.reason) : blockReason(kind, e);
       return `<div class="report blocked"><h3><span class="badge blocked">${kind === "auth" ? "identity refused" : "blocked"}</span> ${esc(e.dest)}</h3>
         <dl><dt>Time</dt><dd>${time(e.t)}</dd><dt>Connection</dt><dd>${esc(e.conn)}, ${esc(ZONE[e.zone] ?? e.zone ?? "")}</dd>

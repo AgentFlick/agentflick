@@ -305,3 +305,9 @@ def test_agent_identity_fields_pass_through_and_approval_by_agent_name(client, c
     assert client.post("/api/admin/approve", json={"session": "agent-a", "host": "tools.test"},
                        headers=auth()).status_code == 200
     assert calls[-1] == {"cmd": "approve", "session": "agent-a", "host": "tools.test", "actor": "panel"}
+
+
+def test_session_names_of_substrate_actors_fit():
+    name = f"{'a' * 63}/{'b' * 63}"
+    assert panel.ApproveRequest(session=name, host="x.test").session == name
+    assert panel.QuarantineRequest(session=name).session == name

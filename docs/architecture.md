@@ -147,6 +147,14 @@ several reads, their sums are also tried as candidate N. Splitting the data acro
 files together, does not evade the rule (unit tests: `test_split_upload_across_connections_still_cut`,
 `test_two_files_exfiltrated_together_cut`).
 
+**Kept-open connections.** Clients reuse connections. On a sensitive source's connection every request (an outgoing record
+larger than two HTTP/2 WINDOW_UPDATE frames) starts a new READ; responses below `read_min_bytes` are added up. Candidates
+for N are each response, all responses of one connection, and all reads together. So neither an old nor a large earlier
+response hides a later one (`test_keepalive.py`, `test_real_tls.py`).
+
+**Memory.** The sender decides how fast held data piles up: past 64 MB over all tunnels the relay stops reading from the
+agent until the hold is decided. Statistics keep only their latest entries.
+
 ## Budgeted gate (`gate.egress_budget_bytes`)
 
 In `strict` mode the Rule of Two never opens a connection that would raise all three session flags (untrusted
@@ -156,7 +164,7 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 | Target | In a guarded session |
 |---|---|
 | Zones that do not send data out (reads) | opened |
-| Zones with only the `egress` flag (`allowed`: allowed SaaS) | up to the budget in bytes per session; handshake and the name to resolve included |
+| Zones with only the `egress` flag (`allowed`: allowed SaaS) | up to the budget in bytes per session; handshake, record headers and the name to resolve included |
 | Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte |
 
 The most data that can leak is the budget, to an allowed target. Not a single byte goes to the attacker's server.

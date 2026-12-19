@@ -194,9 +194,17 @@ def _require(section: Any, key: str, where: str) -> Any:
     return section[key]
 
 
+def _known(section: dict[str, Any], keys: set[str], where: str) -> None:
+    """A misspelt key would be ignored and the protection it sets would silently stay at its default."""
+    if unknown := set(section) - keys:
+        raise ConfigError(f"{where}: unknown keys {sorted(map(str, unknown))}")
+
+
 def _parse_flow(raw: dict[str, Any]) -> FlowParams:
     def num(key: str) -> float:
         return float(_require(raw, key, "flow"))
+
+    _known(raw, set(FlowParams.__slots__), "flow")
 
     flow = FlowParams(
         window_seconds=num("window_seconds"),
@@ -224,6 +232,7 @@ def _parse_flow(raw: dict[str, Any]) -> FlowParams:
 
 def _parse_risk(raw: dict[str, Any]) -> RiskParams:
     weights_raw = _require(raw, "weights", "risk")
+    _known(raw, set(RiskParams.__slots__), "risk")
     missing = set(RISK_COMPONENTS) - set(weights_raw)
     unknown = set(weights_raw) - set(RISK_COMPONENTS)
     if missing or unknown:
@@ -258,8 +267,11 @@ def _parse_risk(raw: dict[str, Any]) -> RiskParams:
 
 def _parse_gate(raw: dict[str, Any]) -> GateParams:
     flags_raw = _require(raw, "flags", "gate")
+    _known(raw, set(GateParams.__slots__), "gate")
     if bad := set(flags_raw) - set(ZONES):
         raise ConfigError(f"gate.flags: unknown zones {sorted(bad)}")
+    if missing := set(ZONES) - {"trusted"} - set(flags_raw):  # a zone with no entry would raise no flag: the gate would be open
+        raise ConfigError(f"gate.flags: missing zones {sorted(missing)} (write [] for a zone that raises no flag)")
     flags = {zone: frozenset(str(f) for f in names or []) for zone, names in flags_raw.items()}
     if bad := set().union(*flags.values()) - set(GATE_FLAGS):
         raise ConfigError(f"gate.flags: unknown flags {sorted(bad)} (options: {', '.join(GATE_FLAGS)})")
@@ -421,7 +433,10 @@ def parse_config(data: dict[str, Any]) -> RelayConfig:
     if mode not in MODES:
         raise ConfigError(f"mode invalid: {mode} (options: {', '.join(MODES)})")
 
+    _known(data, {"listen", "mode", "baseline_allowlist", "connect_timeout_seconds", "events_path", "ctl_socket", "zones_state",
+                  "flow", "risk", "gate", "hold", "address_check", "auth", "anomaly", "sigma_dir"}, "config")
     hold_raw = _require(data, "hold", "config")
+    _known(hold_raw, set(HoldConfig.__slots__), "hold")
     hold = HoldConfig(
         quiet_ms=float(_require(hold_raw, "quiet_ms", "hold")),
         max_ms=float(_require(hold_raw, "max_ms", "hold")),

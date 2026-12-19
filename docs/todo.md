@@ -1,7 +1,7 @@
 # To-do: the day-long-session flag cost (2/8 problem)
 
 > Follow-up plan for the "Gate without budget: 30/80 → Budgeted gate: 0/80" change: the remaining
-> **cost to legitimate work** in strict mode. Roadmap entry: README "Roadmap" section.
+> **cost to legitimate work** in strict mode. Roadmap entry: DEVELOPMENT.md, section 9.
 
 ## Problem
 

@@ -15,8 +15,10 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import urllib.request
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,7 @@ log = logging.getLogger("panel.export")
 
 LINE_MAX_BYTES = 1 << 20
 READ_BYTES = 1 << 20
+READ_CHUNKS_MAX = 64  # per scrape or export round, so that a flood cannot keep one busy without end
 OTLP_ENDPOINT = os.environ.get("PANEL_OTLP_ENDPOINT", "").strip().rstrip("/")  # e.g. http://collector:4318
 OTLP_INTERVAL_SECONDS = float(os.environ.get("PANEL_OTLP_INTERVAL", "5"))
 OTLP_BATCH = 500
@@ -44,6 +47,14 @@ class Tail:
             self._file, self._pos = (info.st_dev, info.st_ino), info.st_size
         except OSError:
             pass
+
+    def read_all(self) -> Iterator[bytes]:
+        """Everything new, chunk by chunk. One chunk per scrape would fall behind a busy relay for good."""
+        for _ in range(READ_CHUNKS_MAX):
+            lines = self.read()
+            if not lines:
+                return
+            yield from lines
 
     def read(self) -> list[bytes]:
         try:
@@ -70,9 +81,10 @@ class Counters:
         self.events: Counter[tuple[str, str, str]] = Counter()  # (ev, reason, decision)
         self.bytes_out = 0
         self.bytes_in = 0
+        self._lock = threading.Lock()  # every scrape runs in its own thread; two must not count the same lines
 
     def update(self) -> None:
-        for line in self.tail.read():
+        for line in self.tail.read_all():
             try:
                 e = json.loads(line)
             except ValueError:
@@ -85,7 +97,11 @@ class Counters:
                 self.bytes_in += int(e.get("bytes_in") or 0)
 
     def render(self) -> str:
-        self.update()
+        with self._lock:
+            self.update()
+            return self._text()
+
+    def _text(self) -> str:
         out = ["# HELP agentflick_events_total Relay events by type, reason and decision (since the panel started).",
                "# TYPE agentflick_events_total counter"]
         for (ev, reason, decision), n in sorted(self.events.items()):
@@ -143,7 +159,7 @@ async def otlp_loop(path: Path) -> None:
     while True:
         await asyncio.sleep(OTLP_INTERVAL_SECONDS)
         events = []
-        for line in await asyncio.to_thread(tail.read):
+        for line in await asyncio.to_thread(lambda: list(tail.read_all())):
             try:
                 e = json.loads(line)
             except ValueError:

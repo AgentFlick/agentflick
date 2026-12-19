@@ -185,8 +185,9 @@ def main() -> int:
     table.group("2. The relay listens only on agent networks")
     seen = inside("agent-b", TCP, "relay", "8080")
     table.row("control: the second agent can connect to the relay", seen, seen == "open")
+    # Some home routers answer every unknown name with their own address: only the panel's real address counts.
     table.row("the relay cannot resolve the panel's name (no shared network)", ", ".join(relay_sees_panel) or "not resolved",
-              not relay_sees_panel)
+              not set(relay_sees_panel) & set(panel_ips))
     for service, network in (("ext-web", "outside network"), ("rival", "outside network"), ("tools", "tool network"), ("panel", "admin network")):
         seen = inside(service, TCP, "relay", "8080")
         table.row(f"{service} ({network}) → relay:8080", seen, seen.startswith("closed"))

@@ -25,7 +25,7 @@
   nav a:not(.brand):hover { color:var(--ink); }
   @media (max-width:640px){ nav a:not(.brand):not(:last-child){ display:none; } }
 
-  .hero { padding:72px 0 32px; }
+  .hero { padding:72px 24px 32px; }
   h1 { font-size:clamp(40px,7vw,84px); line-height:1.02; letter-spacing:-.045em; margin:0 0 24px; max-width:900px; font-weight:800; }
   .sub { font-size:clamp(18px,2vw,21px); color:var(--muted); max-width:680px; margin:0 0 36px; }
   .row { display:flex; flex-wrap:wrap; gap:12px; }
@@ -153,7 +153,7 @@
   <div class="wrap hero">
     <a class="pill" href="#substrate">Built for Agent Substrate: the egress gateway for every agent →</a>
     <h1><span class="l">Catch the leak</span> <span class="l">by its shape.</span></h1>
-    <p class="sub">AgentFlick is a relay between your AI agent and the internet. The relay never decrypts anything. It reads the size and timing of each TLS record, sees a sensitive read followed by a matching upload, and cuts the connection to limit what leaves.</p>
+    <p class="sub">AgentFlick is a relay between your AI agent and the internet. It does not open your TLS traffic to inspect it. It reads the size and timing of each TLS record, sees a sensitive read followed by a matching upload, and cuts the connection to limit what leaves.</p>
     <div class="row">
       <a class="btn" href="#substrate">See it on Agent Substrate</a>
       <a class="btn ghost" href="#local">Run it on one machine</a>
@@ -183,7 +183,7 @@
   <section id="substrate">
     <div class="wrap">
       <div class="sub-box">
-        <span class="pill">Working end to end on kind · Dec 2026</span>
+        <span class="pill">Open source · early release</span>
         <h2>Every agent on Agent Substrate, one way out.</h2>
         <p class="lead">Agent Substrate runs each agent in its own gVisor or microVM sandbox and sends all of its TCP through one egress gateway. AgentFlick replaces that gateway. Every actor gets the gate and the sensor, keyed to its own identity, without TLS interception (except for hosts you mark as https rules, where credential injection terminates TLS).</p>
         <div class="pipe" aria-label="Traffic path"><span>actor sandbox</span><em>→ nftables →</em><span>atunnel</span><em>→ mTLS CONNECT →</em><span class="us">AgentFlick PEP</span><em>→</em><span>internet</span></div>
@@ -197,7 +197,7 @@
         </div>
         <div class="scroll">
         <table class="proof">
-          <caption>On a kind cluster, real atunnel, strict mode. <code>api.github.com</code> is a sensitive source, <code>example.com</code> untrusted content.</caption>
+          <caption>From an earlier run on a kind cluster with the real atunnel, strict mode; this release was tested against an atunnel simulator, the cluster run was not repeated. <code>api.github.com</code> is a sensitive source, <code>example.com</code> untrusted content.</caption>
           <thead><tr><th>Actor</th><th>Request</th><th>Result</th><th>Relay event</th></tr></thead>
           <tbody>
             <tr><td>bot-a</td><td>api.github.com/zen</td><td class="ok">200</td><td class="mono">open · sensitive_source</td></tr>
@@ -216,9 +216,14 @@
     <div class="wrap">
       <h2>Or start small: one machine, Docker only.</h2>
       <p class="lead">The local version needs no cluster. The same relay, gate and sensor run in Docker Compose on your laptop or one server: the agent's container has no route out except through the relay, and a live panel shows every decision. Use it to try the idea, to test your own agent, or to protect a single host.</p>
-<pre>pip install agentflick                 # the decision engine as a library
-deploy/agentflick.sh                  # macOS / Linux: lab with panel on 127.0.0.1:8000
-python -m agentflick.relay.main       # just the relay, in front of your own agent</pre>
+<pre># the lab with a live panel on 127.0.0.1:8000 (macOS / Linux)
+deploy/agentflick.sh
+
+# the decision engine as a Python library
+pip install "git+https://github.com/AgentFlick/agentflick"
+
+# just the relay, on port 8080, in front of your own agent
+RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
       <p class="note">Everything runs on this one machine. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">docs/install.md</a>. The simple local version has its own website: <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
     </div>
   </section>
@@ -296,7 +301,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
       <h2>What it does not do.</h2>
       <div class="limits">
         <p>The main numbers use a scripted agent. In the first real-model run, 10 open models never followed a single plain poisoned review; multi-turn and stronger attacks are not measured yet.</p>
-        <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. ClientHellos with ECH are now cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP on any install.</p>
+        <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP on any install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>
     </div>

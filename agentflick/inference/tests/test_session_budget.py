@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from agentflick.inference.engine import Engine
+from agentflick.inference.engine import RECORD_HEADER_BYTES, Engine
 from agentflick.inference.tests.test_engine import FLOW, RISK
 from agentflick.inference.tests.test_gate import GATE, S
 from agentflick.inference.tests.test_gate_budget import out
@@ -65,7 +65,7 @@ def test_peers_share_one_lifetime_budget():
     e = guarded()
     spend(e, "c1", 900)
     assert e.admit_peer(S, "b", force=True)
-    assert e.session("b").life_out == 900 and e.session("b").life is e.session(S).life
+    assert e.session("b").life_out == 900 + RECORD_HEADER_BYTES and e.session("b").life is e.session(S).life
 
 
 def test_zero_means_off():
