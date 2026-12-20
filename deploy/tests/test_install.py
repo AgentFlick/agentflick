@@ -241,6 +241,24 @@ def test_everything_the_substrate_image_copies_is_sent_to_the_build():
     assert set(copied) == sent
 
 
+def test_every_augment_scenario_is_in_the_table():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("run_augment", DEPLOY / "substrate/augment/run-augment-scenarios.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 9
+
+
+def test_the_extproc_manifest_names_what_the_service_reads():
+    """Variables the manifest sets must be the ones the program reads, or the pod starts and then fails on a KeyError."""
+    import re
+    manifest = (DEPLOY / "substrate/augment/extproc.yaml").read_text()
+    code = (ROOT / "agentflick/substrate/extproc.py").read_text()
+    needed = set(re.findall(r'env\["([A-Z_]+)"\]', code))
+    assert needed <= set(re.findall(r"name: ([A-Z_]+)", manifest))
+
+
 def test_every_cluster_scenario_is_in_the_table():
     """run-scenarios.py needs a cluster; here it only has to load, and no scenario may be written but never run."""
     import importlib.util

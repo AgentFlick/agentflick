@@ -8,6 +8,9 @@
 #   ate-setup deploy ate-system ... \
 #     --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051 \
 #     --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
+# `ate-setup deploy atenet` alone applies no NetworkPolicy: the policy that lets workers reach atenet-egress (`atenet-egress` in
+# manifests/ate-install/ate-system-networkpolicies.yaml) comes with `ate-setup deploy ate-system`. If actors cannot complete a TLS handshake
+# after the install, that policy is the first thing to look at. Origins with a private CA need --egress-upstream-ca-bundle-configmap.
 # Envoy fails closed: while this service is not running, atenet-egress refuses the requests it terminates.
 apiVersion: v1
 kind: ServiceAccount
