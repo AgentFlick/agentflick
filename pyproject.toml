@@ -20,7 +20,7 @@ classifiers = [
 dependencies = ["PyYAML>=6.0", "fastapi>=0.115", "uvicorn>=0.34"]
 
 [project.optional-dependencies]
-substrate = ["cryptography>=51", "grpcio>=1.86", "protobuf>=7"]
+substrate = ["cryptography>=51", "grpcio>=1.86", "protobuf>=7", "xds-protos>=1.86"]
 
 [project.urls]
 Homepage = "https://agentflick.dev"

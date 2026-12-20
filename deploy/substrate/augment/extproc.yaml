@@ -1,0 +1,114 @@
+# AgentFlick as an addition to Substrate's own egress gateway (the "augment" mode): an ext_proc service that Substrate's atenet-egress
+# calls for every request it terminates. Substrate keeps identity, EgressPolicy, MITM and credential injection; this adds the
+# Two-of-Three Rule and the budget. See agentflick/substrate/extproc.py for what it can and cannot see.
+#
+# Apply this file first, so that the service exists when Envoy starts:  kubectl apply -f deploy/substrate/augment/extproc.yaml
+# Then install (or re-run) Substrate with the service named, and with this service's identity allowed to read actors
+# (ate-api only admits the egress_gateway role to GetActor):
+#   ate-setup deploy ate-system ... \
+#     --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051 \
+#     --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
+# Envoy fails closed: while this service is not running, atenet-egress refuses the requests it terminates.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: agentflick-extproc, namespace: ate-system}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: agentflick-extproc, namespace: ate-system}
+spec:
+  replicas: 1   # the sessions are in memory: two replicas would each see half of an actor's requests
+  selector:
+    matchLabels: {app: agentflick-extproc}
+  template:
+    metadata:
+      labels: {app: agentflick-extproc}
+    spec:
+      serviceAccountName: agentflick-extproc
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: extproc
+        image: localhost:5001/agentflick-egress:dev   # the same image as the replacement gateway; only the command differs
+        imagePullPolicy: Always
+        command: [python, -m, agentflick.substrate.extproc]
+        env:
+        - {name: EXTPROC_PORT, value: "50051"}
+        - {name: SERVING_BUNDLE, value: /run/servicedns.podcert.ate.dev/credential-bundle.pem}
+        # Whoever may ask. The caller's certificate is checked against this trust bundle AND must carry this SPIFFE ID.
+        - {name: CALLER_CA_FILE, value: /run/podidentity.podcert.ate.dev/trust-bundle.pem}
+        - {name: CALLER_SPIFFE_ID, value: "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"}
+        - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}
+        - {name: ATEAPI_CA_FILE, value: /run/servicedns.podcert.ate.dev/trust-bundle.pem}
+        - {name: ATEAPI_CLIENT_BUNDLE, value: /run/podidentity.podcert.ate.dev/credential-bundle.pem}
+        # `strict` enforces the gate. `shield` has no sensor in this mode: it only logs what strict would have refused (would_block).
+        - {name: RELAY_MODE, value: strict}
+        - {name: RELAY_CONFIG, value: /etc/agentflick/config.yaml}
+        - {name: RELAY_ZONES, value: /etc/agentflick/zones.yaml}
+        - {name: RELAY_EVENTS_PATH, value: /tmp/agentflick/events.jsonl}
+        - {name: RELAY_CTL_SOCKET, value: /tmp/agentflick/ctl.sock}
+        - {name: PYTHONUNBUFFERED, value: "1"}
+        ports:
+        - {name: grpc, containerPort: 50051}
+        readinessProbe:
+          tcpSocket: {port: grpc}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities: {drop: [ALL]}
+        volumeMounts:
+        - {name: servicedns, mountPath: /run/servicedns.podcert.ate.dev, readOnly: true}
+        - {name: podidentity, mountPath: /run/podidentity.podcert.ate.dev, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: tmp
+        emptyDir: {medium: Memory}
+      - name: servicedns
+        projected:
+          sources:
+          - podCertificate: {signerName: servicedns.podcert.ate.dev/identity, keyType: ECDSAP256, credentialBundlePath: credential-bundle.pem}
+          - clusterTrustBundle:
+              signerName: servicedns.podcert.ate.dev/identity
+              labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+              path: trust-bundle.pem
+      - name: podidentity
+        projected:
+          sources:
+          - podCertificate: {signerName: podidentity.podcert.ate.dev/identity, keyType: ECDSAP256, credentialBundlePath: credential-bundle.pem}
+          - clusterTrustBundle:
+              signerName: podidentity.podcert.ate.dev/identity
+              labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+              path: trust-bundle.pem
+---
+apiVersion: v1
+kind: Service
+metadata: {name: agentflick-extproc, namespace: ate-system}
+spec:
+  selector: {app: agentflick-extproc}
+  ports: [{name: grpc, port: 50051, targetPort: grpc, protocol: TCP}]
+---
+# ate-system denies ingress by default: only Substrate's egress gateway may reach this service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agentflick-extproc, namespace: ate-system}
+spec:
+  podSelector: {matchLabels: {app: agentflick-extproc}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: atenet-egress}}
+    ports: [{protocol: TCP, port: 50051}]
+---
+# ate-api-server only admits its own components: add this service (additive to the stock policy). It reads actors, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ate-api-server-from-agentflick-extproc, namespace: ate-system}
+spec:
+  podSelector: {matchLabels: {app: ate-api-server}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app: agentflick-extproc}}
+    ports: [{protocol: TCP, port: 443}]

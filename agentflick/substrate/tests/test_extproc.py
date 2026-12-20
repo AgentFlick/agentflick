@@ -1,0 +1,357 @@
+"""The ext_proc service as Substrate's Envoy uses it: real gRPC over mTLS, the messages Envoy sends, the answers it understands."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import time
+from pathlib import Path
+
+import grpc
+import pytest
+from envoy.config.core.v3 import base_pb2
+from envoy.service.ext_proc.v3 import external_processor_pb2 as pb
+from envoy.service.ext_proc.v3 import external_processor_pb2_grpc as pb_grpc
+from google.protobuf import struct_pb2
+
+from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.events import EventLog
+from agentflick.relay.proxy import Relay
+from agentflick.substrate import extproc
+from agentflick.substrate.pep import ActorStatus, StaticDirectory
+from agentflick.substrate.tests.control_plane import write_bundle
+from agentflick.substrate.tests.simulator import CA, _pem
+
+NS, NAME = "team-a", "buyer"
+SPIFFE = f"spiffe://substrate-actor.local/worker-for-actor/{NS}/{NAME}"
+FUTURE = time.time() + 3600  # an actor created after this service started: its whole past went through it
+
+
+class Service:
+    """The service on a free port with real certificates, and a client that is Substrate's egress Envoy (or somebody else)."""
+
+    def __init__(self, tmp: Path, mode: str = "strict", status: ActorStatus | None = None, bind: str = "localhost", **gate) -> None:
+        self.tmp, self.ca, self.bind = tmp, CA("podidentity-ca"), bind
+        self.serving = write_bundle(tmp / "serving.pem", self.ca, "agentflick-extproc")
+        self.ca_file = _pem(tmp / "ca.pem", self.ca.cert)
+        cfg = load_config()
+        cfg = dataclasses.replace(cfg, mode=mode, gate=dataclasses.replace(cfg.gate, **gate))
+        self.relay = Relay(cfg, load_zones(), EventLog(tmp / "events.jsonl"))
+        status = status or ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-1", True, FUTURE, FUTURE)
+        self.directory = StaticDirectory({(NS, NAME): (status, None)})
+        self.gate = extproc.ExtProcGate(self.relay, self.directory)
+
+    async def __aenter__(self) -> Service:
+        self.server = grpc.aio.server()
+        pb_grpc.add_ExternalProcessorServicer_to_server(self.gate, self.server)
+        self.port = self.server.add_secure_port(f"{self.bind}:0", extproc.credentials(self.serving, self.ca_file))
+        await self.server.start()
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.server.stop(None)
+
+    def channel(self, caller: str = "atenet-egress", ca: CA | None = None) -> grpc.aio.Channel:
+        bundle = write_bundle(self.tmp / f"{caller}.pem", ca or self.ca, caller)
+        key, chain = bundle_parts(bundle)
+        creds = grpc.ssl_channel_credentials(Path(self.ca_file).read_bytes(), key, chain)
+        return grpc.aio.secure_channel(f"localhost:{self.port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
+
+    async def ask(self, host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
+                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None) -> pb.ProcessingResponse:
+        headers = {":method": method, ":authority": host, ":path": "/", **({"content-length": str(length)} if length is not None else {}),
+                   **(extra or {})}
+        request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
+            headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
+            end_of_stream=(length is None and method == "GET") if end is None else end))
+        if who:
+            request.attributes["envoy.filters.http.ext_proc"].CopyFrom(
+                struct_pb2.Struct(fields={extproc.IDENTITY_ATTRIBUTE: struct_pb2.Value(string_value=who)}))
+        own = channel or self.channel()
+        try:
+            async def one():
+                yield request
+            async for answer in pb_grpc.ExternalProcessorStub(own).Process(one()):
+                return answer
+        finally:
+            if channel is None:
+                await own.close(None)
+
+    def events(self) -> list[dict]:
+        return [json.loads(x) for x in (self.tmp / "events.jsonl").read_text().splitlines()]
+
+
+def bundle_parts(path: str) -> tuple[bytes, bytes]:
+    from agentflick.substrate.ateapi_client import _split_bundle
+    return _split_bundle(Path(path).read_bytes())
+
+
+def run(tmp_path, scenario, **kw):
+    async def go():
+        async with Service(tmp_path, **kw) as svc:
+            return svc, await asyncio.wait_for(scenario(svc), 30)
+    return asyncio.run(go())
+
+
+def allowed(answer) -> bool:
+    return answer.WhichOneof("response") == "request_headers"
+
+
+def refused_with(answer) -> str:
+    assert answer.WhichOneof("response") == "immediate_response" and answer.immediate_response.status.code == 403
+    return answer.immediate_response.details
+
+
+def test_ordinary_requests_pass_and_leave_events(tmp_path):
+    async def scenario(svc):
+        return [await svc.ask("saas.test"), await svc.ask("web.test"), await svc.ask("saas.test", "POST", 900)]
+    svc, answers = run(tmp_path, scenario)
+    assert all(map(allowed, answers))
+    assert [e["dest"] for e in svc.events() if e["ev"] == "open"] == ["saas.test", "web.test", "saas.test"]
+
+
+def test_the_third_flag_is_refused_whatever_the_size(tmp_path):
+    """untrusted page, sensitive records, then a stranger: the attack of the lab, one HTTP request at a time."""
+    async def scenario(svc):
+        return [await svc.ask("web.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
+    svc, (page, records, leak) = run(tmp_path, scenario)
+    assert allowed(page) and allowed(records) and refused_with(leak) == "agentflick_gate_block"
+    assert leak.immediate_response.body == b"AgentFlick: request refused (gate_block)\n"
+    assert svc.events()[-1]["reason"] == "gate_block" and svc.events()[-1]["agent"] == f"{NS}/{NAME}"
+    assert svc.relay.pending[(f"{NS}/{NAME}", "webhook.test")]["count"] == 1   # waits for a human, like the relay's refusals
+
+
+def test_a_guarded_session_may_send_its_budget_to_an_allowed_target_and_no_more(tmp_path):
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return [await svc.ask("saas.test", "POST", 1000), await svc.ask("saas.test", "POST", 1000),
+                await svc.ask("saas.test", "POST", 5000), await svc.ask("saas.test", "POST", 1000)]
+    _, answers = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert [allowed(a) for a in answers] == [True, True, False, True]
+
+
+@pytest.mark.parametrize("kind", ["chunked", "no length", "unknown length on PUT"])
+def test_a_body_of_unknown_size_cannot_spend_the_budget(tmp_path, kind):
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        extra = {"transfer-encoding": "chunked"} if kind == "chunked" else None
+        return await svc.ask("saas.test", "PUT" if "PUT" in kind else "POST", None, False, extra=extra)
+    _, answer = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert refused_with(answer) == "agentflick_gate_block"
+
+
+def test_headers_count_and_a_get_has_no_body(tmp_path):
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return [await svc.ask("saas.test", extra={"x-pad": "p" * 3000}), await svc.ask("saas.test", extra={"x-pad": "p" * 3000})]
+    _, (first, second) = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert allowed(first) and not allowed(second)
+
+
+def test_actors_do_not_share_flags(tmp_path):
+    other = "spiffe://substrate-actor.local/worker-for-actor/team-a/other"
+
+    async def scenario(svc):
+        svc.directory.actors[(NS, "other")] = svc.directory.actors[(NS, NAME)]
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return await svc.ask("webhook.test", "POST", 10, who=other)
+    assert allowed(run(tmp_path, scenario)[1])
+
+
+@pytest.mark.parametrize("who", [None, "", "spiffe://elsewhere.example/a/b", f"{SPIFFE}/extra", SPIFFE + "?x=1", "team-a/buyer"])
+def test_no_identity_from_envoy_means_no_answer_yes(tmp_path, who):
+    async def scenario(svc):
+        return await svc.ask("saas.test", who=who)
+    svc, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_identity" and svc.events()[-1]["reason"] == "actor_identity"
+
+
+@pytest.mark.parametrize("authority", ["10.0.0.1", "10.0.0.1:443", "[::1]:443", "", "a..b", "-x.test"])
+def test_a_name_no_policy_could_allow_is_refused(tmp_path, authority):
+    async def scenario(svc):
+        return await svc.ask(authority)
+    assert refused_with(run(tmp_path, scenario)[1]) in ("agentflick_host", "agentflick_gate_block")
+
+
+def test_host_header_with_a_port_is_the_host(tmp_path):
+    async def scenario(svc):
+        return [await svc.ask("saas.test:8443"), await svc.ask("SaaS.TEST.")]
+    assert all(map(allowed, run(tmp_path, scenario)[1]))
+    assert extproc.host_of("saas.test:443") == "saas.test" and extproc.host_of("saas.test") == "saas.test"
+
+
+def test_only_the_egress_gateway_may_ask(tmp_path):
+    """Whoever can ask can raise flags on any actor: only Substrate's Envoy gets an answer."""
+    async def scenario(svc):
+        out = []
+        for caller, ca in (("someone-else", None), ("atenet-egress", CA("rogue-ca"))):
+            channel = svc.channel(caller, ca)
+            try:
+                out.append(await svc.ask("saas.test", channel=channel))
+            except grpc.aio.AioRpcError as exc:
+                out.append(exc.code())
+            finally:
+                await channel.close(None)
+        return out
+    svc, out = run(tmp_path, scenario)
+    assert out[0] == grpc.StatusCode.PERMISSION_DENIED and isinstance(out[1], grpc.StatusCode)  # the rogue CA fails the handshake
+    assert svc.events() == [] if (tmp_path / "events.jsonl").exists() else True
+
+
+def test_a_client_without_a_certificate_cannot_connect(tmp_path):
+    async def scenario(svc):
+        creds = grpc.ssl_channel_credentials(Path(svc.ca_file).read_bytes())
+        channel = grpc.aio.secure_channel(f"localhost:{svc.port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
+        try:
+            await svc.ask("saas.test", channel=channel)
+        except grpc.aio.AioRpcError as exc:
+            return exc.code()
+        finally:
+            await channel.close(None)
+    assert run(tmp_path, scenario)[1] == grpc.StatusCode.UNAVAILABLE
+
+
+@pytest.mark.parametrize(("status", "reason"), [
+    (ActorStatus("u", "ACTOR_STATE_SUSPENDED", "a", True, FUTURE, FUTURE), "actor_not_live"),
+    (None, "actor_not_live")])
+def test_an_actor_ate_api_does_not_know_as_running_gets_nothing(tmp_path, status, reason):
+    async def scenario(svc):
+        if status is None:
+            svc.directory.actors.clear()
+        return await svc.ask("saas.test")
+    svc, answer = run(tmp_path, scenario, status=status)
+    assert refused_with(answer) == f"agentflick_{reason}"
+
+
+def test_a_control_plane_outage_is_a_refusal_with_a_reason(tmp_path):
+    async def scenario(svc):
+        async def down(*_):
+            raise RuntimeError("UNAVAILABLE")
+        svc.directory.status = down
+        return await svc.ask("saas.test")
+    svc, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_control_plane_error" and svc.events()[-1]["reason"] == "control_plane_error"
+
+
+def test_an_actor_older_than_this_service_counts_as_tainted(tmp_path):
+    """The service keeps its sessions in memory: after a restart an old actor may have read anything."""
+    async def scenario(svc):
+        return [await svc.ask("saas.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
+    old = time.time() - 3600
+    svc, answers = run(tmp_path, scenario, status=ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, old))
+    assert [allowed(a) for a in answers] == [True, True, False]
+    assert any(e.get("reason") == "unknown_past" for e in svc.events())
+
+
+def test_a_new_activation_starts_clean(tmp_path):
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        refused = await svc.ask("webhook.test", "POST", 10)
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", True, FUTURE, FUTURE), None)
+        svc.gate._status.clear()
+        return refused, await svc.ask("webhook.test", "POST", 10)
+    _, (before, after) = run(tmp_path, scenario)
+    assert not allowed(before) and allowed(after)
+
+
+def test_modes_shield_observes_and_off_lets_everything_through(tmp_path):
+    async def attack(svc):
+        return [await svc.ask("web.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
+    svc, answers = run(tmp_path, attack, mode="shield")
+    assert all(map(allowed, answers)) and any(e["ev"] == "would_block" for e in svc.events())   # no sensor here: it can only watch
+    svc, answers = run(tmp_path / "off", attack, mode="off") if (tmp_path / "off").mkdir() is None else None
+    assert all(map(allowed, answers)) and not any(e["ev"] == "would_block" for e in svc.events())
+
+
+def test_approval_lets_one_refused_request_through(tmp_path):
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        first = await svc.ask("webhook.test", "POST", 10)
+        svc.relay.approve(f"{NS}/{NAME}", "webhook.test")
+        return first, await svc.ask("webhook.test", "POST", 10), await svc.ask("webhook.test", "POST", 10)
+    _, (first, second, third) = run(tmp_path, scenario)
+    assert [allowed(first), allowed(second), allowed(third)] == [False, True, False]
+
+
+def test_a_quarantined_actor_reaches_only_trusted_hosts(tmp_path):
+    async def scenario(svc):
+        svc.relay.quarantine(f"{NS}/{NAME}")
+        return await svc.ask("saas.test"), await svc.ask("api.anthropic.com")
+    _, (a, b) = run(tmp_path, scenario)
+    assert not allowed(a) and allowed(b)
+
+
+def test_other_message_kinds_are_let_through_unchanged(tmp_path):
+    async def scenario(svc):
+        channel = svc.channel()
+        try:
+            async def many():
+                yield pb.ProcessingRequest(response_headers=pb.HttpHeaders())
+                yield pb.ProcessingRequest(request_body=pb.HttpBody(body=b"x"))
+                yield pb.ProcessingRequest(request_trailers=pb.HttpTrailers())
+            return [a.WhichOneof("response") async for a in pb_grpc.ExternalProcessorStub(channel).Process(many())]
+        finally:
+            await channel.close(None)
+    assert run(tmp_path, scenario)[1] == ["response_headers", "request_body", "request_trailers"]
+
+
+def test_the_certificate_is_reloaded_when_the_files_change(tmp_path):
+    async def scenario(svc):
+        before = await svc.ask("saas.test")
+        write_bundle(Path(svc.serving), svc.ca, "agentflick-extproc")
+        for _ in range(3):
+            await asyncio.sleep(0.2)
+            after = await svc.ask("saas.test")
+        return before, after
+    assert all(map(allowed, run(tmp_path, scenario)[1]))
+
+
+def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
+    """`python -m agentflick.substrate.extproc` with the variables of deploy/substrate/augment/extproc.yaml, against a stand-in for ate-api."""
+    import os
+    import socket
+    import subprocess
+    import sys
+
+    from agentflick.substrate.tests.control_plane import ControlPlane
+
+    root = Path(__file__).resolve().parents[3]
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+
+    async def scenario():
+        api = await ControlPlane(tmp_path).start()
+        ca = CA("podidentity-ca")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
+            "PYTHONPATH": str(root), "EXTPROC_PORT": str(port), "SERVING_BUNDLE": write_bundle(tmp_path / "serving.pem", ca, "agentflick-extproc"),
+            "CALLER_CA_FILE": _pem(tmp_path / "caller-ca.pem", ca.cert), "ATEAPI_ADDRESS": f"dns:///localhost:{api.port}",
+            "ATEAPI_CA_FILE": api.ca_file, "ATEAPI_CLIENT_BUNDLE": api.bundle, "RELAY_MODE": "strict",
+            "RELAY_CONFIG": str(root / "deploy/substrate/relay-config.yaml"), "RELAY_ZONES": str(root / "deploy/substrate/zones.yaml"),
+            "RELAY_EVENTS_PATH": str(tmp_path / "events.jsonl"), "RELAY_CTL_SOCKET": f"/tmp/afx-{os.getpid()}.sock"}
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.substrate.extproc", env=env,
+                                                    stderr=asyncio.subprocess.STDOUT, stdout=asyncio.subprocess.PIPE)
+        log = b""
+        try:
+            while b"ext_proc listening" not in log:
+                line = await asyncio.wait_for(proc.stdout.readline(), 20)
+                assert line, log.decode()
+                log += line
+            key, chain = bundle_parts(write_bundle(tmp_path / "caller.pem", ca, "atenet-egress"))
+            creds = grpc.ssl_channel_credentials(Path(env["CALLER_CA_FILE"]).read_bytes(), key, chain)
+            channel = grpc.aio.secure_channel(f"localhost:{port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
+            svc = Service.__new__(Service)
+            svc.tmp, svc.ca, svc.bind = tmp_path, ca, "localhost"
+            answers = [await svc.ask(host, channel=channel) for host in ("saas.test", "web.test")]
+            await channel.close(None)
+            events = [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines()]
+            return answers, events
+        finally:
+            proc.terminate()
+            log += (await proc.communicate())[0]
+            Path(env["RELAY_CTL_SOCKET"]).unlink(missing_ok=True)
+            assert b"Traceback" not in log, log.decode()
+            await api.server.stop(None)
+
+    answers, events = asyncio.run(asyncio.wait_for(scenario(), 60))
+    assert all(map(allowed, answers)) and [e["dest"] for e in events if e["ev"] == "open"] == ["saas.test", "web.test"]

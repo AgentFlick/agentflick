@@ -128,32 +128,18 @@ async def reload_on_change(ctx: ssl.SSLContext, cert: str, key: str | None, acto
             log.exception("serving cert reload failed, keeping the old one")
 
 
-class SubstratePEP:
-    def __init__(self, relay: Relay, directory: ActorDirectory, mitm: Any = None) -> None:
-        if relay.mode not in ("shield", "strict") or not relay.cfg.address_check.enabled:
-            # loopback/link-local/unspecified must never be dialled (contract); the core does it only here
-            raise ValueError("SubstratePEP needs relay mode shield|strict with address_check enabled")
+class ActivationTracker:
+    """What the gateway knows about each actor's past, from ate-api: shared by every front end that decides for actors."""
+
+    def __init__(self, relay: Relay) -> None:
         self.relay = relay
-        self.directory = directory
-        self.mitm = mitm  # agentflick.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
-        self._ids = itertools.count(1)
         self._since = time.time() + CLOCK_SKEW  # actors and activations older than this have a past this gateway did not see
         self._instances: dict[str, dict[str, None]] = {}  # agent -> activations seen, oldest first; the last is current
 
-    async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
-                      who: ActorIdentity | None, http: bool) -> None:
-        self.relay.emit(ev="close", conn=conn, dest=dest, mode=self.relay.mode, decision="cut", reason=reason,
-                        agent=who.agent if who else None)
-        log.info("%s %s refused: %s", conn, dest, reason)
-        if http:
-            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            try:
-                await writer.drain()
-            except ConnectionError:
-                pass
-        writer.close()
+    def known(self, agent: str) -> bool:
+        return agent in self._instances
 
-    def _track_instance(self, agent: str, status: ActorStatus) -> None:
+    def track(self, agent: str, status: ActorStatus) -> None:
         """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session."""
         if agent not in self._instances:
             self._instances[agent] = {}
@@ -173,6 +159,31 @@ class SubstratePEP:
         if prev:
             log.info("actor %s: new activation, resetting its session (fresh=%s)", agent, status.fresh)
             self.relay.new_instance(agent, status.fresh)
+
+
+class SubstratePEP:
+    def __init__(self, relay: Relay, directory: ActorDirectory, mitm: Any = None) -> None:
+        if relay.mode not in ("shield", "strict") or not relay.cfg.address_check.enabled:
+            # loopback/link-local/unspecified must never be dialled (contract); the core does it only here
+            raise ValueError("SubstratePEP needs relay mode shield|strict with address_check enabled")
+        self.relay = relay
+        self.directory = directory
+        self.mitm = mitm  # agentflick.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
+        self._ids = itertools.count(1)
+        self.activations = ActivationTracker(relay)
+
+    async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
+                      who: ActorIdentity | None, http: bool) -> None:
+        self.relay.emit(ev="close", conn=conn, dest=dest, mode=self.relay.mode, decision="cut", reason=reason,
+                        agent=who.agent if who else None)
+        log.info("%s %s refused: %s", conn, dest, reason)
+        if http:
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            try:
+                await writer.drain()
+            except ConnectionError:
+                pass
+        writer.close()
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         conn = f"s{next(self._ids)}"
@@ -196,7 +207,7 @@ class SubstratePEP:
         if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
             await self._refuse(writer, conn, "?", "actor_not_live", who, http=True)
             return
-        self._track_instance(who.agent, status)
+        self.activations.track(who.agent, status)
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, ConnectionError):

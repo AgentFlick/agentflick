@@ -554,6 +554,43 @@ class Relay:
             return "agent"
         return (zones or self.zones).zone_of(host)
 
+    def judge(self, session: str, host: str, cost: int, *, agent: str | None, conn_id: str) -> str | None:
+        """The gate for a front end that sees requests, not connections (Substrate's ext_proc). Returns the reason to refuse, or None.
+
+        What admit() does before it connects, without a socket: quarantine, allowlist, the Two-of-Three Rule with its budget (`cost`
+        is what the request declares it will send), approvals and audit. `shield` has no sensor here, so it observes: the gate runs and
+        a would-be refusal is logged (`would_block`) but not enforced, like `gate.audit`.
+        """
+        mode, zone = self.mode, self.effective_zone(host)
+        self._note_contact(session, host, agent)
+        if mode == "off":
+            return None
+        reason, enforce = None, True
+        if session in self.quarantined and zone != "trusted":
+            reason = "quarantine"
+        elif mode == "allowlist" and not self.allowlisted(host):
+            reason = "allowlist_block"
+        elif mode in ("shield", "strict"):
+            granted = mode == "strict" and self._has_grant(session, host)
+            if not granted and not self.engine.can_admit(session, zone, cost=cost):
+                reason, enforce = "gate_block", mode == "strict" and not self.audit
+            else:
+                self.engine.admit(session, zone, force=mode == "strict" and self._pop_grant(session, host), cost=cost)
+        if reason is None:
+            self.emit(ev="open", conn=conn_id, dest=host, zone=zone, mode=mode, agent=agent)
+            self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=cost, fwd_out=cost, agent=agent)
+            return None
+        if reason == "gate_block":
+            self._remember_refusal(session, host, zone, agent)
+            if not enforce:
+                self.engine.admit(session, zone, force=True, cost=cost)  # as audit does: the flags are raised, the request goes
+        if not enforce:
+            self._would_block(conn_id, host, zone, agent)
+            return None
+        self.stats.blocked.append(host)
+        self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason=reason, agent=agent)
+        return reason
+
     # --- address check -------------------------------------------------------
 
     def protected_zones(self) -> frozenset[str]:
