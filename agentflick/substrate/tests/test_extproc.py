@@ -131,12 +131,13 @@ def test_a_guarded_session_may_send_its_budget_to_an_allowed_target_and_no_more(
     assert [allowed(a) for a in answers] == [True, True, False, True]
 
 
-@pytest.mark.parametrize("kind", ["chunked", "no length", "unknown length on PUT"])
+@pytest.mark.parametrize("kind", ["chunked", "no length", "unknown length on PUT", "a body on a GET", "a body on a DELETE"])
 def test_a_body_of_unknown_size_cannot_spend_the_budget(tmp_path, kind):
     async def scenario(svc):
         await svc.ask("web.test"), await svc.ask("tools.test")
         extra = {"transfer-encoding": "chunked"} if kind == "chunked" else None
-        return await svc.ask("saas.test", "PUT" if "PUT" in kind else "POST", None, False, extra=extra)
+        method = "PUT" if "PUT" in kind else "GET" if "GET" in kind else "DELETE" if "DELETE" in kind else "POST"
+        return await svc.ask("saas.test", method, None, False, extra=extra)
     _, answer = run(tmp_path, scenario, egress_budget_bytes=4096)
     assert refused_with(answer) == "agentflick_gate_block"
 
