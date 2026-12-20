@@ -171,7 +171,9 @@ agent (`agent` zone) is refused in `strict`: per request there is no second sess
 
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
-egress (`agentflick/substrate/tests/test_real_envoy.py`); **not yet run inside a Substrate cluster**. Install notes:
+egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 20 December 2026 on a kind cluster inside Substrate's own `atenet-egress`
+with two real actors: nine scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
+403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything, as the table says. Install notes:
 [deploy/substrate/augment/extproc.yaml](deploy/substrate/augment/extproc.yaml).
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
