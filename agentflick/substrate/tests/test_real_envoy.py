@@ -156,6 +156,8 @@ def envoy(tmp_path):
     shutil.copy(svc.ca_file, certs / "ca.pem")
     for f in certs.iterdir():
         f.chmod(0o644)
+    for d in (certs, tmp_path):  # pytest makes them 0700; on Linux Envoy runs as another user and could not read its config
+        d.chmod(0o755)
     config = CONFIG % {"listeners": "".join(LISTENER % {"port": p, "ns": NS, "name": n} for p, n in ACTORS.items()),
                        "origin_ip": "127.0.0.1", "origin_port": origin.server_port, "host": "127.0.0.1", "port": svc.port}
     (tmp_path / "envoy.yaml").write_text(config)
@@ -176,6 +178,10 @@ def envoy(tmp_path):
             except OSError:
                 import time
                 time.sleep(0.5)
+        else:  # never answered: say why (Envoy's own log), instead of a bare connection refusal in every test
+            out = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+            state = subprocess.run(["docker", "ps", "-a", "--filter", f"name={name}", "--format", "{{.Status}}"], capture_output=True, text=True).stdout
+            pytest.fail(f"Envoy never answered ({state.strip()}):\n{out.stdout}{out.stderr}")
         svc.relay.reset()  # the probe was an actor's request too
         origin.hits.clear()
         svc.loop = loop
