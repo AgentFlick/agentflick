@@ -151,6 +151,25 @@ sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 17 scenarios with 
 default, a 40-byte secret did (the sensor cannot see small secrets). Known limits: one replica only (session state is in
 memory; after a restart, actors older than the gateway are treated as tainted), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
 
+### Next to Substrate's own gateway (augment mode)
+
+Replacing Substrate's gateway is not the only way in. Substrate can call an extra `ext_proc` service for every request its own
+gateway terminates (`--experimental-additional-egress-extproc-service`); `agentflick/substrate/extproc.py` is such a service.
+Substrate keeps its identity checks, EgressPolicy, MITM and credential injection, and AgentFlick adds the **gate**: the
+Two-of-Three Rule and the egress budget, per actor. What it cannot do is decided by what Substrate sends it:
+
+| | Replace the gateway | Augment it |
+|---|---|---|
+| Two-of-Three Rule, budget, approvals, quarantine | yes | yes, with the size a request declares (`Content-Length`); a body of unknown length counts as unbounded |
+| Size and timing sensor (the leak that looks like what was just read) | **yes** | **no**: it sees headers only, no bodies and no responses |
+| Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter |
+| Needs the gateway to terminate TLS | only for `https` rules | for every host the gate should see |
+
+So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
+refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
+egress (`agentflick/substrate/tests/test_real_envoy.py`); **not yet run inside a Substrate cluster**. Install notes:
+[deploy/substrate/augment/extproc.yaml](deploy/substrate/augment/extproc.yaml).
+
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
 
 ## Development

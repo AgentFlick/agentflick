@@ -194,6 +194,7 @@
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
           <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
+          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement.</p></div>
         </div>
         <div class="scroll">
         <table class="proof">

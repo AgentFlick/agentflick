@@ -36,6 +36,8 @@ jobs:
             agentflick/panel/requirements.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
+      - name: Envoy image (one test runs the ext_proc service behind a real Envoy)
+        run: docker pull envoyproxy/envoy:v1.34-latest
       - name: Tests
         run: python -m pytest
       - name: Attack matrix
@@ -49,7 +51,7 @@ jobs:
         run: |
           docker build -f deploy/substrate/Dockerfile -t agentflick-egress .
           docker run --rm --entrypoint python agentflick-egress -c "
-          import agentflick.substrate.__main__
+          import agentflick.substrate.__main__, agentflick.substrate.extproc
           from agentflick.relay.config import load_config, load_zones
           load_config(), load_zones()"
 

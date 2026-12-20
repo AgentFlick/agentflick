@@ -191,6 +191,20 @@ compares the actor's creation and activation times with its own start: an actor 
 budget for `allowed` targets; a fresh activation or `ctl end-task <session> --clean` lifts it. How much of the lifetime budget
 was used before is not known and starts over. The Docker relay has no such source of times: there a restart clears the flags.
 
+## Substrate: replacing the gateway or adding to it
+
+Two front ends feed the same `Relay` state (gate, approvals, quarantine, events, `ctl`):
+
+- `agentflick.substrate` (`pep.py`) **replaces** Substrate's egress gateway. It sees the connection, so the whole system runs: gate and
+  sensor.
+- `agentflick.substrate.extproc` **adds** to it, as the `ext_proc` service Substrate's Envoy calls after it has authenticated the actor and
+  applied the EgressPolicy. `Relay.judge` is the gate for a request instead of a connection. Substrate sends the request headers and
+  the actor's identity, nothing else, so: the cost of a request is its headers plus the `Content-Length` it declares (a body of
+  unknown length is unbounded and cannot spend a guarded session's budget); there are no responses, so no `READ` size and no sensor;
+  `shield` can only observe (it logs `would_block`); and a `tls_passthrough` host never reaches the service. The caller is checked
+  twice: its certificate against Substrate's pod-identity trust bundle and its SPIFFE ID against `atenet-egress`'s. The
+  activation tracking of the replacement gateway (`unknown_past`, new activation) is shared (`ActivationTracker`).
+
 ## Sigma rules (`sigma_dir`)
 
 Optional detection over the event stream. `sigma_dir` (or `RELAY_SIGMA_DIR`) names a directory of
