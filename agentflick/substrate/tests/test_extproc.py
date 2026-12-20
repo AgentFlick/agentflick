@@ -275,6 +275,16 @@ def test_approval_lets_one_refused_request_through(tmp_path):
     assert [allowed(first), allowed(second), allowed(third)] == [False, True, False]
 
 
+def test_a_request_to_another_agent_is_refused_because_its_flags_cannot_be_merged(tmp_path):
+    """The gate joins the flags of two agents that talk; per request there is no peer session, so strict refuses and shield only logs."""
+    async def scenario(svc):
+        return await svc.ask("agent-b.test")
+    svc, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_agent_unknown" and svc.events()[-1]["reason"] == "agent_unknown"
+    svc, answer = run(tmp_path / "s", scenario, mode="shield") if (tmp_path / "s").mkdir() is None else None
+    assert allowed(answer) and svc.events()[-1]["ev"] == "would_block"
+
+
 def test_a_quarantined_actor_reaches_only_trusted_hosts(tmp_path):
     async def scenario(svc):
         svc.relay.quarantine(f"{NS}/{NAME}")

@@ -165,6 +165,10 @@ Two-of-Three Rule and the egress budget, per actor. What it cannot do is decided
 | Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter |
 | Needs the gateway to terminate TLS | only for `https` rules | for every host the gate should see |
 
+The gate judges the request by its `Host`/`:authority`, which Substrate has already tied to the TLS name and to the EgressPolicy
+(`ate-setup` sends this service only the actor's identity, so it cannot compare with the name Envoy dials itself). A request to another
+agent (`agent` zone) is refused in `strict`: per request there is no second session to merge its flags with.
+
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
 egress (`agentflick/substrate/tests/test_real_envoy.py`); **not yet run inside a Substrate cluster**. Install notes:
