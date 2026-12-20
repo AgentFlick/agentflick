@@ -44,7 +44,6 @@ IDENTITY_ATTRIBUTE = "filter_state['dev.ate.actor.identity']"  # what ate-setup 
 CALLER = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"  # the only client: Substrate's egress Envoy
 STATUS_TTL = 5.0  # seconds an actor's status from ate-api is reused (like the gateway's policy cache)
 UNBOUNDED = 1 << 40  # cost of a body whose length is not declared: no budget covers it
-BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 
 
 def refusal(reason: str) -> pb.ProcessingResponse:
@@ -70,8 +69,8 @@ def host_of(authority: str) -> str | None:
 def declared_cost(headers: Any, end_of_stream: bool) -> int:
     """Bytes this request will put on the wire, as far as it says: its headers, plus the body it declares.
 
-    A request that ends with its headers has no body. One with a Content-Length has that much. Anything else that can carry a body
-    (chunked, or no length at all) has an unknown amount: it counts as unbounded, so a guarded session cannot spend its budget on it.
+    A request that ends with its headers has no body. One with a Content-Length has that much. Anything else (chunked, or a body with
+    no length, with any method) has an unknown amount: it counts as unbounded, so a guarded session cannot spend its budget on it.
     """
     sent = sum(len(h.key) + len(h.raw_value or h.value.encode()) + 4 for h in headers.headers)
     if end_of_stream:
@@ -80,7 +79,7 @@ def declared_cost(headers: Any, end_of_stream: bool) -> int:
     length = h.get("content-length", "")
     if length.isascii() and length.isdigit() and len(length) <= 15 and "transfer-encoding" not in h:
         return sent + int(length)
-    return UNBOUNDED if h.get(":method", "POST").upper() in BODY_METHODS or "transfer-encoding" in h else sent
+    return UNBOUNDED  # whatever the method says: a GET can carry a body too
 
 
 def actor_of(request: pb.ProcessingRequest) -> str | None:
