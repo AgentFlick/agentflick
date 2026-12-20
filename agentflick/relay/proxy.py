@@ -568,6 +568,10 @@ class Relay:
         reason, enforce = None, True
         if session in self.quarantined and zone != "trusted":
             reason = "quarantine"
+        elif zone == "agent" and mode in ("shield", "strict"):
+            # Another agent: admit() merges the two sessions' flags. A request has no peer session to merge with, and without the merge the
+            # connection would raise no flag at all, so it is refused (observed in `shield`) instead of waved through.
+            reason, enforce = "agent_unknown", mode == "strict"
         elif mode == "allowlist" and not self.allowlisted(host):
             reason = "allowlist_block"
         elif mode in ("shield", "strict"):
