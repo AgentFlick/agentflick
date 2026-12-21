@@ -1,0 +1,58 @@
+"""The Helm chart renders the same objects as the plain manifests: only the image, the mode and the address list differ."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+DEPLOY = Path(__file__).resolve().parents[1]
+CHART = DEPLOY / "helm" / "agentflick-substrate"
+ZONES = DEPLOY / "zones.example.yaml"
+RAW = {"replace": DEPLOY / "substrate" / "pep.yaml", "augment": DEPLOY / "substrate" / "augment" / "extproc.yaml"}
+
+pytestmark = pytest.mark.skipif(not shutil.which("helm"), reason="helm is not installed (CI has it)")
+
+
+def helm(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["helm", "template", "x", str(CHART), *args], capture_output=True, text=True)
+
+
+def objects(text: str) -> dict[tuple[str, str, str], dict]:
+    return {(d["kind"], d["metadata"].get("namespace", ""), d["metadata"]["name"]): d for d in yaml.safe_load_all(text) if d}
+
+
+@pytest.mark.parametrize("way", ["replace", "augment"])
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_chart_equals_the_plain_manifests(way, mode):
+    done = helm("--set", f"way={way},relayMode={mode},image.tag=t", "--set-file", f"zones={ZONES}")
+    assert done.returncode == 0, done.stderr
+    got, want = objects(done.stdout), objects(RAW[way].read_text(encoding="utf-8"))
+    zones = got.pop(("ConfigMap", "ate-system", "agentflick-zones"))
+    assert zones["data"]["zones.yaml"] == ZONES.read_text(encoding="utf-8")
+    deploy, = (d for d in want.values() if d["kind"] == "Deployment")
+    container = deploy["spec"]["template"]["spec"]["containers"][0]
+    container["image"] = "ghcr.io/agentflick/agentflick-egress:t"
+    next(e for e in container["env"] if e["name"] == "RELAY_MODE")["value"] = mode
+    assert got == want
+
+
+def test_worker_namespaces_get_the_policy():
+    done = helm("--set", "way=replace,workerNamespaces={a,b}", "--set-file", f"zones={ZONES}")
+    got = objects(done.stdout)
+    want = yaml.safe_load((DEPLOY / "substrate" / "worker-egress.yaml").read_text(encoding="utf-8"))
+    for ns in ("a", "b"):
+        assert got[("NetworkPolicy", ns, "agentflick-egress")]["spec"] == want["spec"]
+
+
+@pytest.mark.parametrize("args", [
+    ["--set-file", f"zones={ZONES}"],                                                  # no way chosen
+    ["--set", "way=replace"],                                                          # no address list
+    ["--set", "way=replace,relayMode=off", "--set-file", f"zones={ZONES}"],            # would run without protection
+    ["--set", "way=augment,workerNamespaces={a}", "--set-file", f"zones={ZONES}"],
+])
+def test_incomplete_values_are_refused(args):
+    assert helm(*args).returncode != 0

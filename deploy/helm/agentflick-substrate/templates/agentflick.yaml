@@ -1,0 +1,17 @@
+{{- /* The manifests are the ones in deploy/substrate (files/ holds links to them); only the image and the mode change. */ -}}
+{{- if not (has .Values.way (list "augment" "replace")) }}{{ fail "set way to augment or replace: docs/substrate.md, section 1" }}{{ end }}
+{{- if not (has .Values.relayMode (list "shield" "strict")) }}{{ fail "relayMode must be shield or strict" }}{{ end }}
+{{- if and .Values.workerNamespaces (ne .Values.way "replace") }}{{ fail "workerNamespaces is only for way=replace" }}{{ end }}
+{{- $image := printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}
+{{- $mode := printf "{name: RELAY_MODE, value: %s}" .Values.relayMode }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: agentflick-zones, namespace: ate-system}
+data:
+  zones.yaml: {{ required "pass your address list: --set-file zones=my-zones.yaml" .Values.zones | quote }}
+---
+{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: RELAY_MODE, value: shield}" $mode | replace "{name: RELAY_MODE, value: strict}" $mode }}
+{{- range .Values.workerNamespaces }}
+---
+{{ $.Files.Get "files/worker-egress.yaml" | replace "metadata: {name: agentflick-egress}" (printf "metadata: {name: agentflick-egress, namespace: %s}" .) }}
+{{- end }}

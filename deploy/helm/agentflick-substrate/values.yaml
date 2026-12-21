@@ -1,0 +1,17 @@
+# How to choose, and the ate-setup flags each way needs: docs/substrate.md
+
+# augment: Substrate's gateway stays and asks AgentFlick per request. replace: AgentFlick is the gateway.
+way: ""   # required
+
+# Your address list, the content of my-zones.yaml. Required: --set-file zones=my-zones.yaml
+zones: ""
+
+# shield (watch) or strict (enforce). Every change restarts the pod, and sessions are in memory.
+relayMode: shield
+
+image:
+  repository: ghcr.io/agentflick/agentflick-egress
+  tag: ""   # empty: the chart's appVersion
+
+# replace only: namespaces that have a WorkerPool; each gets a NetworkPolicy that lets its workers reach AgentFlick.
+workerNamespaces: []
