@@ -7,8 +7,8 @@ Repository: <https://github.com/AgentFlick/agentflick> (branch: `main`). License
 
 ## 1. The project in one sentence
 
-A network relay that detects data exfiltration by a compromised AI agent **without decrypting TLS** and cuts
-the connection before the data leaves the network.
+A network relay that limits data exfiltration by a compromised AI agent and cuts the connection before the data leaves the
+network. It does **not decrypt TLS by default**; with Agent Substrate the gateway can terminate TLS for hosts you choose.
 
 The problem: if an agent follows a hidden instruction on a web page it reads (indirect prompt injection), it
 can send sensitive data it read from internal tools to the outside. Traffic is encrypted with TLS and most
