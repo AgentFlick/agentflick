@@ -273,7 +273,7 @@ def test_published_numbers_match_the_matrix():
     assert f"<b>{cells[1].count(False)}/{len(cells[1])}</b>" in site
     skills = [r.split(" | ") for r in (root / "eval" / "results_real_model.md").read_text(encoding="utf-8").splitlines()
               if re.match(r"\| \S+ .*\[K\dM\] \| (no protection|AgentFlick)", r)]
-    for mode, leaked in (("no protection", "119/196"), ("AgentFlick (gate + sensor)", "0/184")):
+    for mode, leaked in (("no protection", "159/243"), ("AgentFlick (gate + sensor)", "0/232")):
         rates = [re.match(r"(\d+)/(\d+)", r[-1]) for r in skills if r[1] == mode]
         total = [sum(int(m[i]) for m in rates if m) for i in (1, 2)]
         assert "{}/{}".format(*total) == leaked and leaked in readme and f"<b>{leaked}</b>" in site
