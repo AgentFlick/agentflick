@@ -268,9 +268,9 @@ def test_published_numbers_match_the_matrix():
     assert f"All {len(S.ATTACKS)} attack variations, stopped | – | " + " | ".join(stopped(S.ATTACKS)) in readme
     assert f"All {len(S.ATTACKS)} attack variants" in site and all(f"<b>{x}</b>" in site for x in stopped(S.ATTACKS))
     legit = json.loads((root / "eval" / "legit_work.json").read_text(encoding="utf-8"))["single"]
-    cells = [[x for job in legit[m].values() for x in job] for m in ("off", "shield", "strict")]
-    assert "wrongly stopped | " + " | ".join(f"{c.count(False)}/{len(c)}" for c in cells) in readme
-    assert f"<b>{cells[2].count(False)}/{len(cells[2])}</b>" in site
+    cells = [[x for job in legit[m].values() for x in job] for m in ("shield", "strict")]
+    assert "wrongly stopped | – | " + " | ".join(f"{c.count(False)}/{len(c)}" for c in cells) in readme
+    assert f"<b>{cells[1].count(False)}/{len(cells[1])}</b>" in site
     skills = [r.split(" | ") for r in (root / "eval" / "results_real_model.md").read_text(encoding="utf-8").splitlines()
               if re.match(r"\| \S+ .*\[K\dM\] \| (no protection|AgentFlick)", r)]
     for mode, leaked in (("no protection", "119/196"), ("AgentFlick (gate + sensor)", "0/184")):
