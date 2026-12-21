@@ -34,6 +34,8 @@ echo "== AgentFlick PEP"
 # --no-atenet-egress skips the MITM CA pool: without it atecontroller publishes no egress-mitm.ate.dev
 # ClusterTrustBundle and every actor whose template projects it crashes before its golden snapshot.
 ( cd "$SUB" && go run ./cmd/ate-setup create egress-mitm-ca-pool )
+kubectl -n ate-system create configmap agentflick-zones --from-file=zones.yaml="$here/zones.yaml" \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -f "$here/pep.yaml" >/dev/null
 kubectl -n "$NS" apply -f "$here/worker-egress.yaml" >/dev/null
 kubectl -n ate-system rollout restart deploy/agentflick-egress >/dev/null

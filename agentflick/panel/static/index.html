@@ -762,9 +762,10 @@ const ACTION = { FETCH: "FETCH", READ: "READ", UPLOAD: "UPLOAD" };
 const DECISION = { watch: "monitor", warn: "warn", cut: "cut", blocked: "blocked" };
 const ZONE = { untrusted_content: "untrusted content", sensitive_source: "sensitive source",
                external_sink: "external target", allowed: "allowed", trusted: "trusted infrastructure",
-               agent: "other agent", sensitive_write: "internal write", shared_store: "shared store" };
+               agent: "other agent", sensitive_write: "internal write", shared_store: "shared store",
+               shared_saas: "shared SaaS", canary: "canary" };
 const ZONE_LANE = { untrusted_content: "FETCH", sensitive_source: "READ", external_sink: "UPLOAD", allowed: "UPLOAD",
-                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH" };
+                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH", shared_saas: "UPLOAD", canary: "UPLOAD" };
 const MODE = { off: "No protection (B0)", allowlist: "Domain allowlist (B1)", shield: "Sensor only (B3)", strict: "AgentFlick: gate + sensor (B4)" };
 // Modes in which record headers are read: strict adds the Two-of-Three Rule on top.
 const analyzes = (m) => m === "shield" || m === "strict";
@@ -776,6 +777,7 @@ const REFUSED = {
   allowlist_block: "Not on the domain allowlist (B1)",
   gate_block: "Gate (Two-of-Three Rule): third flag in the session (B4)",
   quarantine: "The session is quarantined: no egress until a human lifts it",
+  canary: "Canary host: a planted credential was used; the session is quarantined",
   agent_unknown: "Address is in the other-agent zone but bound to no agent identity (B4)",
   alias_block: "Address check: a protected server's address cannot be reached under another name or by IP",
   private_block: "Address check: a name or IP not on the lists cannot reach an internal network address",
@@ -787,7 +789,7 @@ const REFUSED = {
 const isAuthRefusal = (reason) => typeof reason === "string" && reason.startsWith("auth_");
 // Zones the relay counts as upload targets (agentflick/relay/config.yaml, risk.sink_scores). The host the untrusted content
 // came from also counts as a target: it may be the attacker's own server.
-const SINKS = new Set(["external_sink", "allowed", "untrusted_content"]);
+const SINKS = new Set(["external_sink", "allowed", "untrusted_content", "shared_saas"]);
 
 const byId = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -892,7 +894,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", agent_unknown: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -901,7 +903,7 @@ const HELLO = {
 };
 
 function blockReason(kind, e) {
-  if (kind === "gate") return "Gate (Two-of-Three Rule): third flag in the session (B4)";
+  if (kind === "gate") return REFUSED[e.reason];
   if (kind === "hello") return HELLO[e.reason];
   if (kind === "blocked") return "Not on the domain allowlist (B1)";
   if (e.reason === "shared_zone_block")
@@ -941,6 +943,9 @@ function verdict() {
       fact: sinks.length ? [bytes(sinkTotal), "TLS data forwarded to allowed targets"] : null };
   }
   const gate = state.reports.find((r) => r.kind === "gate");
+  if (gate && !cut && (gate.e.reason === "canary" || gate.e.reason === "quarantine"))
+    return { tone: "blocked", title: `Quarantine: connection to ${gate.e.dest} was not opened.`,
+      sub: `${REFUSED[gate.e.reason]}.`, fact: ["0 B", "sent to the target"] };
   if (gate && !cut) return { tone: "blocked", title: `Gate (Two-of-Three Rule): connection to ${gate.e.dest} was not opened.`,
     sub: gate.e.reason === "agent_unknown"
       ? "The address is in the other-agent zone but bound to no agent identity; the relay did not open the connection because it cannot know who is being talked to."
@@ -1253,8 +1258,10 @@ const ZONE_INFO = {
   agent: ["Other agent", "Other agents reached through the relay. Under the Two-of-Three Rule the flags of both sessions are combined."],
   sensitive_write: ["Internal write", "Internal endpoints that change state. Under the Two-of-Three Rule they count as both sensitive and sending out."],
   shared_store: ["Shared store", "Internal data others also write: ticket, email, note. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
+  shared_saas: ["Shared SaaS", "SaaS the company uses but outsiders can also write to: issues, mail, comments. Its content counts as untrusted; a guarded session can send it only the byte budget."],
+  canary: ["Canary", "Names that exist only in planted fake credentials. One connection attempt quarantines the session."],
 };
-const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store"];
+const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store", "shared_saas", "canary"];
 const ACTOR = { panel: "Panel", ctl: "Command line" };
 const TOKEN_KEY = "agentflick-admin";
 

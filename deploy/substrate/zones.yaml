@@ -11,4 +11,6 @@ trusted: []
 agent: []
 sensitive_write: []
 shared_store: []
+shared_saas: []
+canary: []
 default: external_sink

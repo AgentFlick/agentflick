@@ -1,6 +1,6 @@
-"""Event log -> Prometheus (`/metrics`) and OpenTelemetry (OTLP/HTTP logs).
+"""Event log -> Prometheus (`/metrics`), OpenTelemetry (OTLP/HTTP logs) and a chat webhook for what a human must decide.
 
-Both read the relay's event log read-only, like the rest of the panel. They live here and not in the relay on purpose: the
+All read the relay's event log read-only, like the rest of the panel. They live here and not in the relay on purpose: the
 relay is fail-closed and has no business waiting on a collector or a scraper. Events are metadata only (docs/event-schema.md),
 so nothing sensitive is exported; labels are limited to small fixed sets (never host names, so a hostile agent cannot grow
 the series count by connecting to many names).
@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import threading
+import time
 import urllib.request
 from collections import Counter
 from collections.abc import Iterator
@@ -32,6 +33,9 @@ OTLP_INTERVAL_SECONDS = float(os.environ.get("PANEL_OTLP_INTERVAL", "5"))
 OTLP_BATCH = 500
 # Event types worth shipping. `record` is one line per TLS record: too chatty for a log backend (it stays in the panel).
 OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly"})
+
+WEBHOOK_URL = os.environ.get("PANEL_WEBHOOK_URL", "").strip()  # Slack-compatible: receives {"text": ...}. The URL is a secret
+WEBHOOK_REPEAT_SECONDS = 600  # the agent decides how often it is refused: the same line at most this often
 
 
 class Tail:
@@ -177,3 +181,38 @@ async def otlp_loop(path: Path) -> None:
             except Exception as exc:  # noqa: BLE001 - see docstring
                 log.warning("OTLP export failed, %d events dropped: %s", len(events) - i, exc)
                 break
+
+
+def notice(e: dict[str, Any]) -> str | None:
+    """One line for a human, or None if the event needs nobody. Names and reasons only, like the log itself."""
+    who, ev, reason = e.get("agent") or "an agent without identity", e.get("ev"), e.get("reason")
+    if ev == "close" and reason == "gate_block":
+        return f"{who} was refused {e.get('dest')} ({e.get('zone')}): waiting for approval"
+    if ev == "close" and reason == "canary":
+        return f"{who} used a planted credential ({e.get('dest')}): session quarantined"
+    if ev == "decision" and e.get("decision") == "cut":
+        return f"{who} was cut while sending to {e.get('dest')} ({e.get('zone')}, {reason})"
+    if ev == "admin" and reason == "quarantine" and e.get("actor") == "auto":
+        return f"{who} was quarantined after repeated cuts"
+    return None
+
+
+async def webhook_loop(path: Path) -> None:
+    """Tells a chat channel about refusals, cuts and quarantines. Never raises; a message that cannot be sent is dropped."""
+    tail = Tail(path)
+    sent: dict[str, float] = {}
+    log.info("webhook notifications on")
+    while True:
+        await asyncio.sleep(OTLP_INTERVAL_SECONDS)
+        now = time.monotonic()
+        sent = {line: t for line, t in sent.items() if now - t < WEBHOOK_REPEAT_SECONDS}
+        lines = [n for e in await asyncio.to_thread(_new_events, tail) if (n := notice(e)) and n not in sent]
+        lines = list(dict.fromkeys(lines))
+        if not lines:
+            continue
+        sent |= dict.fromkeys(lines, now)
+        more = f"\n... and {len(lines) - 10} more, see the panel" if len(lines) > 10 else ""
+        try:
+            await asyncio.to_thread(_post, WEBHOOK_URL, {"text": "AgentFlick\n" + "\n".join(lines[:10]) + more})
+        except Exception as exc:  # noqa: BLE001 - see docstring; the exception text may hold the URL, so only its type is logged
+            log.warning("webhook failed, %d lines dropped: %s", len(lines), type(exc).__name__)

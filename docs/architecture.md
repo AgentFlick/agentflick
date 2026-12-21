@@ -138,6 +138,11 @@ With these weights, cutting requires both a tainted session and a sensitive read
 highest reachable risk is `0.20 + 0.30 + 0.15 + 0.10 = 0.75`. So a legitimate "read sensitive data, upload a
 report" workflow is not cut; at most it gets a warning.
 
+**Why 0.8.** `python eval/calibrate.py` sweeps the threshold and the size band over generated sessions, all of them tainted: at 0.8
+it cuts 64% of base64 leaks sent 1-90 s after the read (the window ends at 60 s) and 15% of uploads whose size has nothing to do with
+the read; 0.7 cuts 68% and 26%, 0.9 cuts 34% and 4%. gzip is not caught at any usable setting: that is the gate's job. The size
+distributions are assumed; judge your own log with `--legit`.
+
 **Hold condition.** The engine computes the highest risk the flow could reach (if the size matched exactly). If
 that value can reach the cut threshold, records are held. This way benign flows (no sensitive read) get no hold
 latency at all.
@@ -164,8 +169,12 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 | Target | In a guarded session |
 |---|---|
 | Zones that do not send data out (reads) | opened |
-| Zones with only the `egress` flag (`allowed`: allowed SaaS) | up to the budget in bytes per session; handshake, record headers and the name to resolve included |
+| Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session; handshake, record headers and the name to resolve included |
 | Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte |
+
+`allowed` does not taint: poison in a document of an allowed SaaS goes unnoticed. A SaaS where outsiders can write belongs in
+`shared_saas` ([untrusted, egress], budget kept). In the attack matrix that turns "poison from allowed SaaS, data to SaaS" from
+leaked into stopped.
 
 The most data that can leak is the budget, to an allowed target. Not a single byte goes to the attacker's server.
 The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to zones that raise no flag (`trusted`, e.g. the model provider) is not counted: it is unlimited at the classic gate too.
@@ -189,7 +198,17 @@ Otherwise it may be a snapshot restore, so only the per-task reset happens (tain
 compares the actor's creation and activation times with its own start: an actor with a past it did not see gets the
 `untrusted` and `sensitive` flags and counts as tainted (`admin` event `unknown_past`). It can go on reading and can use its
 budget for `allowed` targets; a fresh activation or `ctl end-task <session> --clean` lifts it. How much of the lifetime budget
-was used before is not known and starts over. The Docker relay has no such source of times: there a restart clears the flags.
+was used before is not known and starts over. The Docker relay has no such source of times. It keeps its sessions in a file instead
+(`sessions_state` or `RELAY_SESSIONS_STATE`; on in `deploy/compose.yml`, off in the lab): flags, budgets, links between agents and
+quarantines are written before a connection opens, byte counters every second. A file it cannot read stops the relay rather than
+starting it with clean sessions. Not kept: the reads of the last minute (sensor), approvals and the mode. The file names sessions, so
+for agents without an identity it holds their IP addresses; events still never do.
+
+**Several relays.** Session state belongs to one process: two relays behind a load balancer would each see half of an agent's flags.
+To scale, split the agents, not the traffic: every relay gets its own part of `auth.agents` with `unauthenticated: reject`, and each
+agent's `HTTPS_PROXY` names its relay (an agent on the wrong relay gets 407). Agents that talk to each other belong on the same one.
+There is no hot standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
+400 MiB/s with record parsing and 3,400 new connections per second.
 
 ## Substrate: replacing the gateway or adding to it
 
@@ -260,6 +279,7 @@ Commands:
 | `config` | Summary of the current configuration (no secrets) |
 | `zone <host> <zone\|none>` | Move a host to a zone or remove it from the list |
 | `zones-reset` | Revert to `zones.yaml` |
+| `flag <session> <flag>` | Raise a gate flag from outside (a host monitor saw a secret being opened) |
 | `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
 
 Zone changes apply to new connections; open connections keep being evaluated with the zone they had when they
@@ -283,19 +303,28 @@ docker compose exec relay python -m agentflick.relay.ctl config
 
 - **Audit (`gate.audit`).** The gate runs unchanged but refuses nothing; each would-be refusal is a `would_block` event. The data
   really leaves, so it is for measuring what `strict` would stop on your own traffic (the panel shows "Gate audit ON"). It logs
-  refusals made before a connection opens; budget cuts in the middle of a connection are not simulated.
+  refusals made before a connection opens and, once per connection, the budget cut it did not make.
 - **Approvals.** A refusal is one queue entry per (session, host) with a counter, at most `max_pending_per_session` per session,
   and it expires after `approval_ttl_seconds`; so does an approval nobody used. The entry shows the flags the session carries and
-  the budget left, so the human sees what the approval unlocks. An agent can no longer bury a real request under noise.
+  the budget left, so the human sees what the approval unlocks. An approval is for one connection, or with
+  `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
+  open connection is cut (`approval_limit`). `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
   `trusted` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
 - **Discovery.** Hosts that are in no zone are listed per agent (panel: "Discovered hosts"; classify with one pick). Run audit,
   classify, then enforce.
 - **Rate warnings (`anomaly:`).** Connections, first-contact hosts and bytes per window; only an `anomaly` event, off by default.
+  `relay.replay` suggests limits: twice the busiest window in your log.
 - **Raise-only signal.** `POST http://agentflick.invalid/agentflick/signal` through the proxy, with the agent's identity and body
   `{"flag": "sensitive"}` (or `untrusted`, `egress`), adds that flag to the caller's own session: for what the network cannot see,
   such as a local file read. There is no way to lower a flag this way. `deploy/claude-code-hook.sh` sends it from a Claude Code
   PreToolUse hook. The control socket stays unreachable for agents.
+- **Canary.** A host in the `canary` zone is refused in every mode but `off`, before it is resolved, and quarantines the session.
+- **Replay.** `python -m agentflick.relay.replay` runs a recorded event log through the engine offline and lists what `strict` would
+  have refused or cut, per agent and host; `--config` tries other thresholds on the same traffic. `end_task` events carry the agent's
+  name for this.
+- **Host monitor.** `relay.ctl flag <session> sensitive` raises a flag from the operator's side (Falco, Tetragon); like the signal above
+  it never lowers one.
 - **Metrics.** The panel serves `/metrics` (Prometheus; counts since the panel started; labels are event type, reason and decision,
   never host names) and, with `PANEL_OTLP_ENDPOINT=http://collector:4318`, ships events as OTLP/HTTP logs (`agentflick.*` attributes).
   Neither runs in the relay. For Prometheus add the scrape host name to `PANEL_ALLOWED_HOSTS`.

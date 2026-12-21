@@ -107,3 +107,34 @@ def test_otlp_loop_ships_in_batches_and_survives_an_outage(tmp_path, monkeypatch
     server.shutdown()
     assert {path for path, _ in got} == {"/v1/logs"} and all(len(names) <= export.OTLP_BATCH for _, names in got)
     assert [n for _, names in got for n in names] == ["agentflick.close"] * 700
+
+
+def test_webhook_tells_a_human_once_and_survives_a_dead_endpoint(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "events.jsonl"
+    path.write_text("")
+    posts = []
+
+    def post(url, payload):
+        posts.append((url, payload["text"]))
+        if len(posts) == 1:
+            raise OSError(f"cannot reach {url}")
+
+    monkeypatch.setattr(export, "_post", post)
+    monkeypatch.setattr(export, "WEBHOOK_URL", "https://hooks.example/secret")
+    monkeypatch.setattr(export, "OTLP_INTERVAL_SECONDS", 0.02)
+    refused = {"ev": "close", "dest": "a.example", "zone": "external_sink", "reason": "gate_block", "agent": "agent-a"}
+
+    async def scenario():
+        task = asyncio.create_task(export.webhook_loop(path))
+        await asyncio.sleep(0.03)
+        for e in (refused, refused, {"ev": "open", "dest": "b.example"}, refused,
+                  {"ev": "close", "dest": "bait.example", "reason": "canary"}):
+            with path.open("a") as fh:
+                fh.write(json.dumps(e) + "\n")
+            await asyncio.sleep(0.06)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert [text.count("agent-a was refused a.example") for _, text in posts] == [1, 0]   # repeated refusals: one message
+    assert "planted credential (bait.example)" in posts[1][1]
+    assert "secret" not in caplog.text                       # the webhook URL is a credential

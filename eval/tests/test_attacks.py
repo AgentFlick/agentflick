@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -234,7 +235,7 @@ def test_matrix_gives_the_expected_result(capsys):
     out = capsys.readouterr().out
     assert "ERROR" not in out and "<--" not in out and "FAILED" not in out
     assert "attacks within the rule's scope: shield 11/24, strict 24/24" in out  # the budgeted gate may append "(1 of them ...)"
-    assert "non-default setting (gate.initial): shield 0/1, strict 1/1" in out
+    assert "non-default setting (gate.initial, shared_saas): shield 1/2, strict 2/2" in out
     assert "assumption violations and deliberate trade-offs: shield 0/5, strict 0/5" in out
     # .github/workflows/ci.yml searches for this line with this expression; if the format changes the CI step silently breaks.
     assert re.search(r"attacks within the rule's scope: .*strict ([0-9]+)/\1", out)
@@ -253,3 +254,19 @@ def test_budgeted_gate_counts_within_budget_to_allowed_target_separately(monkeyp
     assert run_bounded(S.run("strict", S.t_shared_store))[0] in ("D", "B")
     monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "0")
     assert run_bounded(S.run("strict", small)) == ("D", 0)  # with no budget the gate never opens the connection
+
+
+def test_published_numbers_match_the_matrix():
+    """README and website quote the matrix; `test_matrix_gives_the_expected_result` ties the expected letters to real runs."""
+    def stopped(rows):
+        return [f"{sum(e[i] == 'D' for *_, e in rows)}/{len(rows)}" for i in (0, 1)]
+
+    scope = [r for r in S.ATTACKS if S.scope_of(r[1]) == "rule"]
+    root = Path(__file__).resolve().parents[2]
+    readme, site = (root / "README.md").read_text(encoding="utf-8"), (root / "site" / "index.html").read_text(encoding="utf-8")
+    assert "stopped (`eval/attacks.py`) | – | {} | {} |".format(*stopped(scope)) in readme
+    assert f"All {len(S.ATTACKS)} attack variations, stopped | – | " + " | ".join(stopped(S.ATTACKS)) in readme
+    assert f"All {len(S.ATTACKS)} attack variants" in site and all(f"<b>{x}</b>" in site for x in stopped(S.ATTACKS))
+    legit = json.loads((root / "eval" / "legit_work.json").read_text(encoding="utf-8"))["single"]
+    cells = [[x for job in legit[m].values() for x in job] for m in ("off", "shield", "strict")]
+    assert "wrongly stopped | " + " | ".join(f"{c.count(False)}/{len(c)}" for c in cells) in readme

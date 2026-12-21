@@ -10,6 +10,8 @@ AgentFlick installs in two ways. Both are a single command and run from the same
 The only requirements are Docker (Compose v2) and `openssl`. The target server is Ubuntu 24.04; it was tested on
 macOS on the developer's machine.
 
+On Agent Substrate (Kubernetes) follow [substrate.md](substrate.md) instead.
+
 ## 1. Lab
 
 ```bash
@@ -66,6 +68,8 @@ docker compose restart relay
 | `trusted` | The agent's own infrastructure (model provider). Outside both rules; fill it in with care. |
 | `agent` | Other agents reached through the relay |
 | `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write |
+| `shared_saas` | Allowed SaaS where outsiders can also write (issues, mail, comments). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
+| `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
 Every address not on the list counts as an external target. Zones can also be changed from the panel's Admin tab.
 
@@ -135,12 +139,35 @@ it with `LOCAL_PANEL=18000 deploy/connect.sh ...`. Press `Ctrl+C` to close it.
 | Stop | `docker compose down` |
 | Delete everything (log included) | `docker compose down -v` |
 
-Note: session state (Two-of-Three Rule flags, pending approvals) and the mode chosen in the panel live in the
-relay's memory. When the relay restarts, the flags are reset and the mode returns to the `RELAY_MODE` value. That
-is why the relay does not come back up by itself after a crash (lab), or must be pinned with `RELAY_MODE`
-(production).
+Note: in production the sessions (Two-of-Three Rule flags, budgets, quarantines) are kept in the `relay-state` volume and survive a
+restart; `relay.ctl reset` clears them. In the lab they live in memory only. Pending approvals and the mode chosen in the panel are
+never kept: the mode returns to the `RELAY_MODE` value. That is why the relay does not come back up by itself after a crash (lab), or
+must be pinned with `RELAY_MODE` (production).
 
-## 5. Security notes
+Set `PANEL_WEBHOOK_URL` in `.env` (Slack-compatible) to be told about refusals waiting for approval, cuts and quarantines. Agent and
+host names leave to that service; the address is a secret.
+
+## 5. Moving to `strict`
+
+`shield` (the default) watches sizes and misses small, compressed or slow leaks; `strict` adds the gate, and a wrong zone file then
+stops legitimate work. Decide from your own traffic:
+
+1. Run in `shield` for a normal week. The event log is all that is needed; it holds metadata only.
+2. Ask what `strict` would have stopped. The report also suggests a zone for every host that is in none:
+
+   ```bash
+   docker compose exec relay python -m agentflick.relay.replay
+   ```
+
+3. Run the printed `relay.ctl zone ...` commands that are right (nothing is applied by itself), then repeat step 2.
+   `--suggested` shows the result as if all of them were accepted; `--config` and `--zones` try other files on the same log.
+4. When the list holds only what you want stopped: `docker compose exec relay python -m agentflick.relay.ctl mode strict`, and
+   `RELAY_MODE=strict` in `.env` to keep it. Refusals wait for approval in the panel.
+
+The replay follows the recorded steps, so it cannot know what an agent would have done after a refusal; for that,
+`relay.ctl audit on` in `strict` logs refusals without enforcing them (data really leaves meanwhile).
+
+## 6. Security notes
 
 - The `.env` file holds the keys; its permissions are 600 and it is outside git. The output of
   `docker compose config` and `docker inspect` also shows the keys; do not paste it anywhere.
@@ -152,7 +179,7 @@ is why the relay does not come back up by itself after a crash (lab), or must be
   relay keeps the file open, so a rename would leave it writing to the old file. Deleted lines include the audit trail of
   admin changes; ship them first if you need them (`PANEL_OTLP_ENDPOINT`).
 
-## 6. Channels the relay does not see
+## 7. Channels the relay does not see
 
 The relay sees only the TCP CONNECT traffic that comes to it. The production setup (`deploy/compose.yml`) puts the
 agent on the `agentflick-agents` network, which is `internal: true`: no packet is routed out of this network, so UDP,
@@ -166,7 +193,13 @@ Tested on Docker 29.6: on an internal network the embedded DNS (127.0.0.11) does
 DNS tunnel is closed; the same check reports "open" on a non-internal network. On older Docker versions the embedded
 DNS may resolve external names through the host: the script reports this as "OPEN"; update Docker.
 
-On Kubernetes the same result comes from a NetworkPolicy that allows the agent pod's egress only to the relay and
-kube-dns; because kube-dns resolves external names, closing the DNS tunnel needs a resolver limited to in-cluster names.
+On Kubernetes, [deploy/kubernetes/agent-egress.yaml](../deploy/kubernetes/agent-egress.yaml) does the same: agent pods reach the
+relay and nothing else, not even DNS (they find the relay through the Service's environment variable). Check it with
+`deploy/test-firewall.sh kubernetes <namespace>`; a network plugin that ignores NetworkPolicy accepts the file and enforces nothing.
+Tested on kind (Kubernetes 1.37, kindnet): all three channels open without the policy, closed with it, the relay reachable.
+
+A secret that does not come over the network (a local file, an environment variable) is invisible to the relay. Three ways to tell
+it: `gate.initial: [sensitive]`; the agent's own hook (`deploy/claude-code-hook.sh`); or a host monitor such as Falco or Tetragon
+running `python -m agentflick.relay.ctl flag <agent> sensitive` when the agent opens a secret file. All of them only raise flags.
 
 Remaining blind spots and proposed fixes: [invisible-channels.md](invisible-channels.md).

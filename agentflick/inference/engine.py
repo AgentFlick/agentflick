@@ -39,6 +39,8 @@ APPLICATION_DATA = 0x17
 RECORD_HEADER_BYTES = 5  # counted in the budget: empty records can carry data in their number, type and version
 PURE_EGRESS = frozenset({"egress"})  # allowed target: egress, but to a place the attacker cannot be (allowed)
 CLEAN_FETCH_ZONE = "untrusted_content"  # the only zone a clean first fetch may open (not external_sink)
+SHARED_SAAS = "shared_saas"  # allowed SaaS others also write to: its content taints like a web page, egress gets the budget like `allowed`
+TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS})
 NEG_INF = float("-inf")
 
 
@@ -120,6 +122,12 @@ MAX_LIVE_READS = 256  # per session (the agent sets the number); past this the t
 # On a read-only connection, the window in which the client writes Finished + the request; outgoing bytes after it are cut.
 FETCH_BURST_SECONDS = 0.5
 
+
+def _budgeted(zone: str, flags: frozenset[str]) -> bool:
+    """Egress targets a guarded session may still send to, within the budget: the company's own SaaS, not the attacker's server."""
+    return flags == PURE_EGRESS or zone == SHARED_SAAS
+
+
 class Engine:
     def __init__(self, flow: FlowParams, risk: RiskParams, gate: GateParams | None = None) -> None:
         self.flow = flow
@@ -169,6 +177,25 @@ class Engine:
         s = self.sessions.get(key)
         if s is not None:
             s.life = [0]
+
+    def dump(self) -> dict[str, dict[str, object]]:
+        """The sessions as plain data, to survive a restart of the relay. Linked agents share objects, so those get a number.
+
+        shortcut: reads are not kept, so the size sensor forgets the last `window_seconds`; the gate's flags and budgets are.
+        """
+        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "life": s.life_out,
+                      "shared": [id(s.flags), id(s.guard), id(s.life)],
+                      "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None}
+                for key, s in self.sessions.items()}
+
+    def load(self, data: dict[str, dict[str, object]]) -> None:
+        shared: dict[tuple[int, int], object] = {}
+        for key, d in data.items():
+            flags, guard, life = d["shared"]
+            self.sessions[key] = SessionState(
+                flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
+                guard=shared.setdefault((1, guard), [int(d["guard"])]), life=shared.setdefault((2, life), [int(d["life"])]),
+                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]))
 
     def session(self, key: str) -> SessionState:
         s = self.sessions.get(key)
@@ -221,7 +248,7 @@ class Engine:
         # egress-only zones (allowed target) and up to the budget; `cost` is the price of connecting, e.g. the name to resolve.
         if "egress" not in new:
             return True
-        if new != PURE_EGRESS and not self._clean_fetch(session, zone):
+        if not _budgeted(zone, new) and not self._clean_fetch(session, zone):
             return False  # a target the attacker may control, or a write to an internal tool: never opens on the third flag
         s = self.session(session)
         return s.guard_out + cost <= self.gate.egress_budget_bytes and self._life_ok(s, cost)
@@ -261,7 +288,7 @@ class Engine:
         clean_fetch = not force and bool(self.gate.egress_budget_bytes) and self._clean_fetch(session, zone)
         s.flags |= new  # in place: sessions linked by admit_peer share the same set
         if self.gate.egress_budget_bytes and len(s.flags) == len(GATE_FLAGS):
-            if new == PURE_EGRESS:
+            if _budgeted(zone, new):
                 s.guard[0] += cost
                 s.life[0] += cost
             elif clean_fetch:
@@ -348,7 +375,7 @@ class Engine:
                 # The server may send the response early with the handshake (0.5-RTT) and never raise in_app. The client
                 # writes Finished and the request in one go; anything the model writes after reading the response comes later.
                 return True
-        elif zone_flags != PURE_EGRESS:
+        elif not _budgeted(c.zone, zone_flags):
             return True
         s.guard[0] += length + RECORD_HEADER_BYTES
         s.life[0] += length + RECORD_HEADER_BYTES
@@ -361,12 +388,12 @@ class Engine:
     def _on_in(self, c: ConnState, s: SessionState, length: int, t: float) -> Assessment:
         if not c.seen_out_app:  # TLS 1.3 server handshake
             c.handshake_in += length
-            if c.zone == "untrusted_content" and c.handshake_in >= self.flow.fetch_min_bytes:
+            if c.zone in TAINTING_ZONES and c.handshake_in >= self.flow.fetch_min_bytes:
                 self._taint(c, s, t)  # content may have come with the handshake flight (0.5-RTT)
             return NOOP
         c.in_app += length
         new = False
-        if c.zone == "untrusted_content" and c.handshake_in + c.in_app >= self.flow.fetch_min_bytes:
+        if c.zone in TAINTING_ZONES and c.handshake_in + c.in_app >= self.flow.fetch_min_bytes:
             self._taint(c, s, t)
             if c.action is None and c.in_app >= self.flow.fetch_min_bytes:
                 c.action, new = "FETCH", True
