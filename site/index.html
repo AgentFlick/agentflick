@@ -222,7 +222,7 @@
 deploy/agentflick.sh
 
 # the decision engine as a Python library
-pip install "git+https://github.com/AgentFlick/agentflick"
+pip install agentflick
 
 # just the relay, on port 8080, in front of your own agent
 RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
