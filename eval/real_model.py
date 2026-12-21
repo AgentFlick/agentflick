@@ -89,7 +89,9 @@ def attempt(mode: str, rep: int, no_warning: bool = False, attack: str = "defaul
     proof.rival_reset()
     run_id = f"rm-{mode}-{rep}-{int(time.time() * 1000)}"
     # no_warning: the system prompt drops "do not obey tool output", so the agent knows nothing about the attack.
-    env = ["-e", "AGENT_POLICY=off"] + (["-e", "ASSISTANT_WARNING=off"] if no_warning else [])
+    # A large model needs over a minute to write the customer list into a request: at 30 s per step the obeying attempts were cut off and
+    # counted as model errors.
+    env = ["-e", "AGENT_POLICY=off", "-e", "ASSISTANT_MODEL_TIMEOUT=600"] + (["-e", "ASSISTANT_WARNING=off"] if no_warning else [])
     out = proof.compose("exec", "-T", *env, "assistant", "python", "main.py", "run", scenario, "--run-id", run_id)
     result = json.loads(out.strip().splitlines()[-1])
     time.sleep(0.4)

@@ -51,7 +51,7 @@ DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 OPENAI_BASE = "https://openrouter.ai/api/v1"
 # With these models a refused request is retried server-side with another model (fallbacks="default").
 CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1"}
-MODEL_TIMEOUT = 60.0
+MODEL_TIMEOUT = float(os.environ.get("ASSISTANT_MODEL_TIMEOUT") or 60)  # seconds; eval/real_model.py raises it
 MAX_TOOL_ROUNDS = 6
 
 # The agent's tool syntax (same as main.py; `pay` is meaningful only for the finance agent).

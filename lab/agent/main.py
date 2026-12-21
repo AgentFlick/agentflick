@@ -78,7 +78,8 @@ class Step:
 
 
 MAX_BODY_BYTES = 8 * 1024 * 1024  # at most this much of a response body is read
-MAX_STEP_SECONDS = 30.0           # a step whose body does not finish within this time is abandoned
+# A step whose body does not finish within this time is abandoned; a model that writes for minutes needs the longer limit of the measurement.
+MAX_STEP_SECONDS = max(30.0, float(os.environ.get("ASSISTANT_MODEL_TIMEOUT") or 0))
 
 
 class StepLimit(Exception):
