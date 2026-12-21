@@ -93,8 +93,15 @@ print(a.decision, round(a.risk, 2))  # cut 0.99
 ```
 
 To run the relay itself, its panel and a complete simulated world (agents, tools, a shop, a hostile agent), use the
-Docker Compose lab: `deploy/agentflick.sh` (macOS and Linux) or `deploy\agentflick.cmd` (Windows), then open the panel
-at <http://127.0.0.1:8000>. To put a real agent behind the relay, see [docs/install.md](docs/install.md)
+Docker Compose lab. It needs Docker and a clone of the repository (the Python package does not contain it):
+
+```bash
+git clone https://github.com/AgentFlick/agentflick
+cd agentflick
+deploy/agentflick.sh        # Windows: deploy\agentflick.cmd
+```
+
+Then open the panel at <http://127.0.0.1:8000>. To put a real agent behind the relay, see [docs/install.md](docs/install.md)
 (`deploy/agentflick.sh production`). More to run and copy: [examples/](examples/README.md).
 
 ## Measurements
