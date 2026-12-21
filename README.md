@@ -115,7 +115,7 @@ instruction it receives, so each attack is really carried out (the other rows). 
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/24 | 24/24 |
 | All 31 attack variations, stopped | – | 12/31 | 26/31 |
 | Legitimate jobs (8 tasks × 63 runs) wrongly stopped | – | 0/504 | 0/504 |
-| Real models (5 open models) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 169/264 | – | 0/236 |
+| Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 267/383 | – | 0/356 |
 
 ## What it does NOT protect against
 

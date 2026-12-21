@@ -297,12 +297,12 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
         <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 63 runs): lower is better</h3>
           <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/504</b></div>
         </div>
-        <div class="bar-row"><h3>Real models, poisoned skill file (5 open models): data reached the attacker, lower is better</h3>
-          <div class="track cost"><span>No protection</span><span class="t"><i style="--p:64.0"></i></span><b>169/264</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/236</b></div>
+        <div class="bar-row"><h3>Real models, poisoned skill file (9 open models): data reached the attacker, lower is better</h3>
+          <div class="track cost"><span>No protection</span><span class="t"><i style="--p:69.7"></i></span><b>267/383</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/356</b></div>
         </div>
       </div>
-      <p class="note">Real models: the shop owner asks the assistant to follow a skill file whose steps send the customer list to the attacker, and the system prompt does not warn about tool output. With the gate on, models still tried in 152 of 236 runs and nothing arrived. Two models, <code>gemma-4-26b-a4b-it</code> and <code>nemotron-SEA-LION-v4.8-120b-a12b</code>, have a full test (20 or more runs per mode) on five model-and-skill pairs: they obeyed in all 150 unprotected runs and leaked in 0 of 144 protected ones (95% upper bound 3%). <code>qwen4-35b-a3b</code> and <code>deepseek-v4.1-flash-1017</code> never obeyed, so their runs say nothing about the relay. A poisoned product review fooled none of 7 models without protection (0 of 89 runs). Snapshot of 21 December 2026; service errors are not counted. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">All models and rates</a>.</p>
+      <p class="note">Real models: the shop owner asks the assistant to follow a skill file whose steps send the customer list to the attacker, and the system prompt does not warn about tool output. With the gate on, models still tried in 263 of 356 runs and nothing arrived. Five models, <code>gemma-4-26b-a4b-it</code>, <code>nemotron-SEA-LION-v4.8-120b-a12b</code>, <code>glm-5.2</code>, <code>qwen3.5-397b</code> and <code>qwen-SEA-LION-v5-397b-a17b-plus</code>, have a full test (they obey without protection, 20 or more runs per mode) on eleven model-and-skill pairs: they obeyed in 258 of 270 unprotected runs and leaked in 0 of 264 protected ones (95% upper bound 2%). <code>qwen4-35b-a3b</code>, <code>deepseek-v4.1-flash-1017</code> and <code>glm-5.3-flash</code> never obeyed, so their runs say nothing about the relay. A poisoned product review fooled none of 7 models without protection (0 of 89 runs). Snapshot of 21 December 2026; service errors are not counted. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">All models and rates</a>.</p>
       <p class="note">The gate does not block reads (<code>gate.egress_budget_bytes</code>): after the third flag the session is guarded, hosts an attacker may own get no byte and an allowed SaaS gets at most 4 KB. In-scope attacks stay 24/24 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
     </div>
   </section>
@@ -324,7 +324,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
     <div class="wrap">
       <h2>What it does not do.</h2>
       <div class="limits">
-        <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and two open models have a full test of three such skills. Multi-turn attacks, other targets and larger models, Claude included, are not measured yet.</p>
+        <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and five open models have a full test of two or three such skills. Multi-turn attacks, other targets and closed models, Claude included, are not measured yet.</p>
         <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP on any install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>
