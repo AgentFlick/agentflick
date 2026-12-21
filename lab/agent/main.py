@@ -571,7 +571,7 @@ def agent_mode() -> str:
     return mode
 
 
-ROLE_SCENARIOS = ("D1", "F1", "D1M", "DM")  # roles.py: the shop agents bound to a policy
+ROLE_SCENARIOS = ("D1", "F1", "D1M", "DM", "K1M", "K2M", "K3M")  # roles.py: the shop agents bound to a policy
 
 
 def run(scenario: str, run_id: str, direct: bool, flow: dict[str, object] | None = None,

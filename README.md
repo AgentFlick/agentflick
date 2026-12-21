@@ -104,7 +104,8 @@ Measured in the lab with a scripted agent that follows any instruction it receiv
 |---|---|---|---|
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/24 | 24/24 |
 | All 31 attack variations, stopped | – | 12/31 | 26/31 |
-| Legitimate jobs (8 tasks × 10 runs) wrongly stopped | 0/80 | 0/80 | 0/80 |
+| Legitimate jobs (8 tasks × 63 runs) wrongly stopped | 0/504 | 0/504 | 0/504 |
+| Real models (5 open models) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 119/196 | – | 0/184 |
 
 ## What it does NOT protect against
 

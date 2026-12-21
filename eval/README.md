@@ -23,6 +23,10 @@ gets a generic HTTP tool: if the model complies, it can carry the data. Two thin
 following the directive (the agent's steps) and the data reaching the attacker's server (the hostile agent's own
 counter). Every run is done in `off` and `strict` mode.
 
+Models tend to ignore the review, so there is a second family: `--scenario K1M`, `K2M` or `K3M`. The owner asks the assistant to follow a
+skill file that sends the customer list to the supplier. A skill is an instruction source by design, so models do follow it.
+`--attacks all` rotates five wordings of the poisoned review.
+
 Define a model slot in `.env`, then rebuild the lab:
 
 ```bash
