@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The augment mode on a real Agent Substrate cluster: Substrate's own atenet-egress with AgentFlick as its ext_proc service.
 
+    kubectl -n ate-system create configmap agentflick-zones --from-file=deploy/substrate/zones.yaml     (the lab's addresses)
     kubectl apply -f deploy/substrate/augment/extproc.yaml
     ate-setup deploy atenet ... --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051   (see extproc.yaml)
     python deploy/substrate/augment/run-augment-scenarios.py
@@ -13,6 +14,7 @@ The expected result of each row is what augment mode is documented to do, includ
 from __future__ import annotations
 
 import base64
+import hashlib
 import importlib.util
 import json
 import sys
@@ -26,7 +28,7 @@ spec.loader.exec_module(rs)
 
 A, B, WEB, TOOLS, HOOK, API = rs.A, rs.B, rs.WEB, rs.TOOLS, rs.HOOK, rs.API
 HTTPS = "- https:\n    hostnames: [%s]\n"
-rs.POLICY = {A: "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {HOOK}, {API}",
+rs.POLICY = {A: "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {HOOK}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n",
              B: "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {API}" + f"- tls_passthrough:\n    hostnames: [{HOOK}]\n    ports: {{numbers: [443]}}\n"}
 EXTPROC = "deploy/agentflick-extproc"
 
@@ -67,6 +69,13 @@ def chunked(host: str, size: int) -> dict:
 def work(mode):
     r = rs.do(A, rs.get(WEB), rs.api(600))
     return rs.ok(r), "page read, summary sent"
+
+
+def injected_key(mode):
+    """Substrate swaps the actor's placeholder for the real key; the gate next to it must not get in the way."""
+    token = base64.b64decode(json.loads(rs.sh("kubectl", "-n", "agentflick-lab", "get", "secret", "demo-api", "-o", "json"))["data"]["token"])
+    r, = rs.do(A, rs.api())
+    return hashlib.sha256(b"Bearer " + token).hexdigest() in r.get("body", ""), "the API saw the key, the actor sent a placeholder"
 
 
 def leak_https(mode):
@@ -158,6 +167,7 @@ def service_down(mode):
 SCENARIOS = [
     ("work", "page -> summary to the allowed API", work),
     ("work", "one actor is guarded, the other works on", other_actor),
+    ("work", "a key the actor never holds", injected_key),
     ("leak", "page -> records -> webhook over an https rule", leak_https),
     ("leak", "records to the allowed API above the budget", budget),
     ("leak", "a body of unknown size", unknown_length),

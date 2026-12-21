@@ -1,0 +1,369 @@
+"""One CONNECT connection after the relay let it through: forwarding, record parsing, holding and cutting.
+
+`Relay` (proxy.py) decides whether a connection opens; a `Tunnel` moves its bytes, passes every TLS record to the engine and
+closes both sockets on a cut. Holding is described in proxy.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import time
+from typing import TYPE_CHECKING
+
+from agentflick.inference.engine import Assessment
+from agentflick.relay.config import normalize_host
+from agentflick.relay.sni import CLIENT_HELLO, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
+from agentflick.relay.tls import HANDSHAKE, HEADER_LEN, TLSParseError, TLSRecord, TLSRecordParser
+
+if TYPE_CHECKING:
+    from agentflick.relay.proxy import Grant, Relay
+
+log = logging.getLogger("relay.proxy")
+
+READ_CHUNK = 65536
+# Held data of all tunnels together. The sender decides how fast it piles up; past this the relay stops reading from the
+# agent until the hold is decided (nothing is dropped, the decision just comes after quiet_ms).
+HOLD_MAX_BYTES = 64 * 1024 * 1024
+
+
+class Tunnel:
+    """A single CONNECT connection: agent <-> relay <-> target."""
+
+    def __init__(
+        self,
+        relay: Relay,
+        conn_id: str,
+        session: str,
+        dest: str,
+        port: int,
+        zone: str,
+        mode: str,
+        client_reader: asyncio.StreamReader,
+        client_writer: asyncio.StreamWriter,
+        up_reader: asyncio.StreamReader,
+        up_writer: asyncio.StreamWriter,
+        agent: str | None = None,
+        prefix: bytes = b"",
+        approved: bool = False,
+        grant: Grant | None = None,
+    ) -> None:
+        self.relay = relay
+        self.prefix = prefix  # bytes already read from the client, the first outbound data
+        self.approved = approved  # human approval: no budget cut
+        self.grant = grant        # the approval itself: it may carry its own byte and time limit
+        self.conn = conn_id
+        self.session = session
+        self.agent = agent  # authenticated agent's name; written to events (the source IP is not)
+        self.dest = dest
+        self.port = port
+        self.zone = zone
+        self.mode = mode
+        self.parse = mode in ("shield", "strict")
+        self.client_reader, self.client_writer = client_reader, client_writer
+        self.up_reader, self.up_writer = up_reader, up_writer
+        self.received = {"out": 0, "in": 0}
+        self.forwarded = {"out": 0, "in": 0}
+        self.closed = False
+        self.cut = False
+        self.reason: str | None = None
+        self.decision = "watch"
+        # hold state
+        self.holding = False
+        self.hold_buf: list[bytes] = []
+        self.hold_bytes = 0
+        self.hold_started = 0.0
+        self.hold_last = 0.0
+        self._hold_task: asyncio.Task[None] | None = None
+        self._running = False
+        self._close_emitted = False
+        self._hello_checked = False
+
+    async def run(self) -> None:
+        self._running = True
+        self.relay.stats.conns += 1
+        if self.parse:
+            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved)
+        self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent)
+        try:
+            await asyncio.gather(
+                self._pump("out", self.client_reader, self.up_writer),
+                self._pump("in", self.up_reader, self.client_writer),
+            )
+        finally:
+            if self._hold_task is not None and not self._hold_task.done():
+                self._hold_task.cancel()
+            self._close_all()
+            self.relay.engine.close(self.conn)
+        self._emit_close()
+
+    def _emit_close(self) -> None:
+        if self._close_emitted:
+            return
+        self._close_emitted = True
+        for kind, count, limit in self.relay.velocity.sent(self.session, self.forwarded["out"], time.time()):
+            self.relay.emit(ev="anomaly", conn=self.conn, dest=self.dest, reason=kind, count=count, limit=limit,
+                            agent=self.agent)
+        self.relay.emit(
+            ev="close", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode,
+            bytes_out=self.received["out"], bytes_in=self.received["in"], fwd_out=self.forwarded["out"],
+            decision="cut" if self.cut else None, reason=self.reason, agent=self.agent,
+        )
+
+    def end(self, reason: str) -> None:
+        """The relay ends the tunnel from outside (mode change, reset, zone change).
+
+        Held data is not forwarded. The close event is written at once, so that in the log it comes before the
+        following `reset` or `admin` event.
+        """
+        if self.closed:
+            return
+        self._abort(reason)
+        if self._running:
+            self._emit_close()
+
+    async def _pump(self, direction: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        parser = TLSRecordParser() if self.parse else None
+        first = self.prefix if direction == "out" else b""
+        try:
+            while not self.closed:
+                data = first or await reader.read(READ_CHUNK)
+                first = b""
+                if not data:
+                    await self._on_eof(direction, writer)
+                    return
+                t0 = time.perf_counter()
+                self.received[direction] += len(data)
+                if parser is None:
+                    self._forward(direction, writer, data, t0)
+                else:
+                    try:
+                        records = parser.feed(data)
+                    except TLSParseError as exc:
+                        self.relay.stats.parse_errors += 1
+                        log.info("%s %s non-TLS flow, cutting: %s", self.conn, direction, exc)
+                        self._abort("tls_parse_error")
+                        return
+                    if direction == "out" and (reason := self._check_hello(records)):
+                        log.info("%s %s %s: the ClientHello hides or names another target, cutting",
+                                 self.conn, self.dest, reason)
+                        self.cut = True
+                        self.relay.stats.blocked.append(self.dest)  # nothing reached the target, as with a refusal
+                        self._abort(reason)
+                        return
+                    out = self._process(direction, records)
+                    if self.closed:
+                        return
+                    if out:
+                        self._forward(direction, writer, out, t0)
+                    if (direction == "out" and self.holding and self._hold_task is not None
+                            and sum(t.hold_bytes for t in self.relay.tunnels) >= HOLD_MAX_BYTES):
+                        await asyncio.wait([self._hold_task])  # ends with a cut, a release or the tunnel's close
+                await writer.drain()
+        except (ConnectionError, OSError):
+            self._close_all()
+
+    def _check_hello(self, records: list[TLSRecord]) -> str | None:
+        """Why the client's ClientHello must be cut, or None. After a HelloRetryRequest there is a second one: it counts too."""
+        for rec in records:
+            if rec.type != HANDSHAKE or rec.raw[HEADER_LEN:HEADER_LEN + 1] != b"\x01":
+                continue  # something in front of the ClientHello does not make the ClientHello a later one
+            first, self._hello_checked = not self._hello_checked, True
+            if (first or _is_client_hello(rec.raw)) and (reason := _hides_destination(rec.raw, self.dest)):
+                return reason
+        return None
+
+    def _process(self, direction: str, records: list[TLSRecord]) -> bytes:
+        """Evaluates the records; returns the bytes to forward now (excluding held ones)."""
+        out: list[bytes] = []
+        engine = self.relay.engine
+        for rec in records:
+            a = engine.record(self.conn, direction, rec.type, rec.length, time.time())
+            if a.reason in ("egress_budget", "session_budget") and self.relay.audit:
+                # Audit refuses nothing: log the cut once, then judge the record again without the budget.
+                self.relay._would_block(self.conn, self.dest, self.zone, self.agent, a.reason)
+                engine.conns[self.conn].approved = True
+                a = engine.record(self.conn, direction, rec.type, rec.length, time.time())
+            if direction == "out" and self.grant is not None and not self._within_grant(self.grant, len(rec.raw)):
+                a = Assessment(action=a.action, risk=1.0, decision="cut", reason="approval_limit")
+            hold = direction == "out" and (self.holding or a.hold)
+            self.relay.emit(ev="record", conn=self.conn, dest=self.dest, dir=direction,
+                            rec_len=rec.length, rec_type=rec.type, action=a.action, bytes=a.action_bytes,
+                            risk=a.risk, decision=a.decision, held=True if hold else None)
+            if a.new_action:
+                self.relay.emit(ev="action", conn=self.conn, dest=self.dest, zone=self.zone,
+                                action=a.action, bytes=a.action_bytes, agent=self.agent)
+            if a.decision == "cut":
+                # the triggering record and records not yet forwarded in this chunk do not reach the target either
+                self._cut(a, extra_dropped=len(rec.raw) + sum(len(x) for x in out))
+                return b""
+            if a.decision:
+                self._note_decision(a)
+            if hold:
+                self._hold(rec.raw)
+            else:
+                out.append(rec.raw)
+        return b"".join(out)
+
+    @staticmethod
+    def _within_grant(grant: Grant, nbytes: int) -> bool:
+        if grant.bytes_left is not None:
+            grant.bytes_left -= nbytes  # shared by every connection opened under this approval
+            if grant.bytes_left < 0:
+                return False
+        return grant.once or time.time() <= grant.until
+
+    def _note_decision(self, a: Assessment) -> None:
+        rank = {"watch": 0, "warn": 1, "cut": 2}
+        if a.decision is None or rank[a.decision] <= rank[self.decision]:
+            return
+        self.decision = a.decision
+        self.relay.stats.warns.append({"conn": self.conn, "dest": self.dest, "risk": a.risk})
+        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone, action=a.action,
+                        risk=a.risk, decision=a.decision, components=a.components,
+                        n_read=a.n_read, m_upload=a.m_upload, ratio=a.ratio, reason=a.reason or "flow_rule",
+                        agent=self.agent)
+
+    # --- holding -------------------------------------------------------------------
+
+    def _hold(self, raw: bytes) -> None:
+        now = time.monotonic()
+        if not self.holding:
+            self.holding = True
+            self.hold_started = now
+            self.hold_buf = []
+            self.hold_bytes = 0
+            self._hold_task = asyncio.create_task(self._hold_timer())
+        self.hold_buf.append(raw)
+        self.hold_bytes += len(raw)
+        self.hold_last = now
+
+    async def _hold_timer(self) -> None:
+        quiet = self.relay.cfg.hold.quiet_ms / 1000
+        longest = self.relay.cfg.hold.max_ms / 1000
+        while self.holding and not self.closed:
+            deadline = min(self.hold_last + quiet, self.hold_started + longest)
+            now = time.monotonic()
+            if now >= deadline:
+                break
+            await asyncio.sleep(deadline - now)
+        if self.holding and not self.closed:
+            await self._finalize_hold()
+
+    async def _finalize_hold(self) -> None:
+        """End of hold: depending on the current risk, either cut or forward the buffer to the target."""
+        if not self.holding or self.closed:
+            return
+        a = self.relay.engine.assess(self.conn, time.time())
+        if a.decision == "cut":
+            self._cut(a)
+            return
+        data = b"".join(self.hold_buf)
+        held_ms = (time.monotonic() - self.hold_started) * 1000
+        self.holding, self.hold_buf, self.hold_bytes = False, [], 0
+        stats = self.relay.stats
+        stats.hold_ms.append(held_ms)
+        stats.released.append({"conn": self.conn, "dest": self.dest, "risk": a.risk,
+                               "bytes": len(data), "held_ms": round(held_ms, 2)})
+        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone, action=a.action,
+                        risk=a.risk, decision=a.decision, components=a.components, n_read=a.n_read,
+                        m_upload=a.m_upload, ratio=a.ratio, bytes=len(data), reason="released", agent=self.agent)
+        self.up_writer.write(data)
+        self.forwarded["out"] += len(data)
+        stats.forwarded(self.dest, len(data))
+        try:
+            await self.up_writer.drain()
+        except ConnectionError:
+            self._close_all()
+
+    def _cut(self, a: Assessment, extra_dropped: int = 0) -> None:
+        """Cut: held data never reaches the target, both sockets are closed."""
+        dropped = self.hold_bytes + extra_dropped
+        self.cut = True
+        self.decision = "cut"
+        self.holding, self.hold_buf, self.hold_bytes = False, [], 0
+        self.relay.stats.cuts.append({
+            "conn": self.conn, "dest": self.dest, "zone": self.zone, "risk": a.risk,
+            "n_read": a.n_read, "m_upload": a.m_upload, "ratio": a.ratio, "dropped": dropped,
+        })
+        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone,
+                        action=a.action or "UPLOAD", risk=a.risk, decision="cut",
+                        components=a.components, n_read=a.n_read, m_upload=a.m_upload,
+                        ratio=a.ratio, dropped=dropped, reason=a.reason or "flow_rule", agent=self.agent)
+        log.warning("%s %s CUT risk=%.2f N=%s M=%s held=%d bytes never reached the target",
+                    self.conn, self.dest, a.risk or 0, a.n_read, a.m_upload, dropped)
+        task = self._hold_task
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+        self._abort("cut")
+        self.relay.note_cut(self.session)
+
+    def _forward(self, direction: str, writer: asyncio.StreamWriter, data: bytes, t0: float) -> None:
+        writer.write(data)
+        self.forwarded[direction] += len(data)
+        stats = self.relay.stats
+        stats.latency_ms.append((time.perf_counter() - t0) * 1000)
+        if direction == "out":
+            stats.forwarded(self.dest, len(data))
+
+    async def _on_eof(self, direction: str, writer: asyncio.StreamWriter) -> None:
+        if direction == "out" and self.holding:  # the agent finished writing: decide without waiting
+            await self._finalize_hold()
+            if self.closed:
+                return
+        try:
+            if writer.can_write_eof() and not writer.is_closing():
+                writer.write_eof()
+        except (OSError, RuntimeError):
+            self._close_all()
+
+    def _abort(self, reason: str) -> None:
+        """Cuts the connection immediately: both sockets are closed, buffered data is not forwarded."""
+        self.closed = True
+        self.reason = reason
+        for w in (self.client_writer, self.up_writer):
+            w.transport.abort()
+
+    def _close_all(self) -> None:
+        self.closed = True
+        for w in (self.client_writer, self.up_writer):
+            if not w.is_closing():
+                w.close()
+
+
+def _is_client_hello(raw: bytes) -> bool:
+    """Tells a later ClientHello from an encrypted TLS 1.2 handshake record, whose random bytes may start with 0x01 too.
+
+    A ClientHello is shorter than 64 KiB and its version starts with 3. An encrypted record is never shorter than its AEAD
+    tag, so a shorter one is the first piece of a split ClientHello.
+    """
+    body = raw[HEADER_LEN:]
+    return len(body) < 16 or (body[1] == 0 and body[4] == 3)
+
+
+def _hides_destination(hello: bytes, dest: str) -> str | None:
+    """Could this ClientHello go somewhere other than the name the relay authorised? Returns the reason for the cut.
+
+    ech_block: with ECH the outer SNI is a CDN's shared name and the real target is in the encrypted inner ClientHello. A
+    ClientHello split over several records, or a malformed one, could hide ECH too and is treated the same.
+    sni_mismatch: the client was let through to one name and asks the server for another (domain fronting). No SNI, or a
+    CONNECT to an IP address, gives nothing to compare; the name in the Host header stays invisible.
+    If the first record is not a ClientHello it is left alone (the parser already cuts non-TLS streams).
+    """
+    if hello[0] != HANDSHAKE or len(hello) <= HEADER_LEN or hello[HEADER_LEN] != CLIENT_HELLO:
+        return None
+    ext = client_hello_extensions(hello)
+    if ext is None or ECH in ext:
+        return "ech_block"
+    if SERVER_NAME in ext and normalize_host(client_hello_sni(hello) or "") != dest and not _is_ip(dest):
+        return "sni_mismatch"
+    return None
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True

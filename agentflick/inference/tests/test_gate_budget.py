@@ -200,3 +200,22 @@ def test_human_approved_connection_is_not_budget_cut():
     assert out(e, "x", 2000).decision != "cut"
     e.open("y", S, "webhook.test", "external_sink")                  # the same target unapproved: cut
     assert out(e, "y", 1).decision == "cut"
+
+
+def test_shared_saas_taints_and_gets_only_the_budget():
+    """A SaaS outsiders can write to: reading it counts as untrusted, a later report still fits the budget."""
+    e = engine()
+    assert e.admit(S, "shared_saas") and e.admit(S, "sensitive_source")
+    assert not e.admit(S, "external_sink")
+    assert e.admit(S, "shared_saas", cost=8) and e.session(S).guard_out == 8
+    e.open("s", S, "issues.test", "shared_saas")
+    assert out(e, "s", 600).decision != "cut"
+    a = out(e, "s", 600)
+    assert a.decision == "cut" and a.reason == "egress_budget"
+
+
+def test_shared_saas_content_taints_for_the_sensor():
+    e = engine()
+    e.open("s", S, "issues.test", "shared_saas")
+    out(e, "s", 60)
+    assert inn(e, "s", 2000).action == "FETCH" and e.session(S).tainted_until > 0

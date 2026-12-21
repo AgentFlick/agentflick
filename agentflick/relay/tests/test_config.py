@@ -287,3 +287,16 @@ def test_zone_without_gate_flags_is_an_error(raw_config):
 def test_substrate_config_loads(monkeypatch):
     path = DEFAULT_CONFIG_PATH.parents[2] / "deploy" / "substrate" / "relay-config.yaml"
     assert load_config(path).address_check.enabled
+
+
+def test_config_older_than_shared_saas_keeps_its_strict_meaning(raw_config):
+    old = copy.deepcopy(raw_config)
+    del old["gate"]["flags"]["shared_saas"], old["risk"]["sink_scores"]["shared_saas"]
+    cfg = parse_config(old)
+    assert cfg.gate.flags["shared_saas"] == {"untrusted", "egress"}
+    assert cfg.risk.sink_scores["shared_saas"] == cfg.risk.sink_scores["allowed"]
+
+
+def test_canary_cannot_be_the_default_zone():
+    with pytest.raises(ConfigError, match="default"):
+        parse_zones({"default": "canary"})

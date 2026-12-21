@@ -247,7 +247,7 @@ def test_every_augment_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 9
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 10
 
 
 def test_the_extproc_manifest_names_what_the_service_reads():
@@ -267,3 +267,15 @@ def test_every_cluster_scenario_is_in_the_table():
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
     assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 17
+
+
+@pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
+def test_substrate_manifests_take_the_zones_from_a_required_config_map(name):
+    """The image carries the lab's zones: a manifest that fell back to them would guard none of the user's hosts, silently."""
+    docs = yaml.safe_load_all((DEPLOY / "substrate" / name).read_text())
+    pod = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    volume = next(v["configMap"] for v in pod["volumes"] if v["name"] == "zones")
+    assert volume == {"name": "agentflick-zones"}  # not optional
+    box = pod["containers"][0]
+    mount = next(m["mountPath"] for m in box["volumeMounts"] if m["name"] == "zones")
+    assert {"name": "RELAY_ZONES", "value": f"{mount}/zones.yaml"} in box["env"]

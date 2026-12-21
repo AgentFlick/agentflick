@@ -57,6 +57,10 @@ address_check:
 # Event log (JSONL). The RELAY_EVENTS_PATH environment variable overrides this.
 events_path: /data/events/events.jsonl
 
+# Keep sessions (flags, budgets, quarantines) in this file across a restart. Unset: a restart forgets them, and an agent that has read
+# secrets starts clean. RELAY_SESSIONS_STATE overrides it (deploy/compose.yml sets it).
+# sessions_state: /var/lib/relay/sessions.json
+
 # Control socket (only from inside the container: docker compose exec relay python -m agentflick.relay.ctl ...).
 ctl_socket: /run/relay/ctl.sock
 
@@ -93,6 +97,7 @@ risk:
     external_sink: 1.0        # unknown external target
     untrusted_content: 1.0    # the host the poisoned content came from (it may be the attacker's own server)
     allowed: 0.5              # allowed SaaS: a domain firewall lets it through, we look at the behaviour
+    shared_saas: 0.5          # allowed SaaS that others also write to
   warn_at: 0.4                # < warn_at: watch
   cut_at: 0.8                 # >= cut_at: cut
 
@@ -105,6 +110,7 @@ risk:
 # accepted, the two sessions share one flag set from then on (agents that talk count as one agent).
 # Trade-off: the `allowed` zone counts only as egress; otherwise a session that read sensitive data could not
 # upload a report to the allowed SaaS. The cost: poisoned content coming from the allowed SaaS does not taint the session.
+# Put a SaaS where outsiders can write (issues, mail, comments) in `shared_saas`: it taints, and in a guarded session gets only the budget.
 gate:
   flags:
     untrusted_content: [untrusted, egress]
@@ -114,13 +120,14 @@ gate:
     agent: []                 # another agent: no flags of its own, the two sessions' flags are combined
     sensitive_write: [sensitive, egress]   # write to an internal tool: both a sensitive system and a state change
     shared_store: [untrusted, sensitive]   # internal data others also write (ticket, email, note)
+    shared_saas: [untrusted, egress]       # allowed SaaS others also write to: taints like a web page, but keeps the budget below
   # Flags every session carries from birth. If the secret does not come over the network (environment variable, local file)
   # the relay cannot see the read; with [sensitive] the agents can never go to untrusted content or unknown targets.
   initial: []
   # What happens on the third flag (RELAY_GATE_EGRESS_BUDGET overrides this):
   #   0  : the connection is not opened (classic Rule of Two; some legitimate work stops too).
   #   >0 : the session becomes "guarded". Connections that do not send data out, such as reads, open. Egress only
-  #        to zones whose only flag is [egress] (allowed: allowed SaaS) and up to this many bytes per session
+  #        to zones whose only flag is [egress] (allowed: allowed SaaS) and to shared_saas, up to this many bytes per session
   #        (handshake and the name to resolve included). Nothing ever goes to targets the attacker may control
   #        (untrusted_content, external_sink) or to internal-tool writes (sensitive_write); connections already
   #        open are cut at the first byte too. The most data that can leak: this budget, to an allowed target.

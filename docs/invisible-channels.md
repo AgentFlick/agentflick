@@ -21,9 +21,12 @@ target (the `Whisper` attacker, `eval/red_team.py`). What remains open: a small 
 (for example an allowed SaaS).
 
 Proposals, in order of how easy they are to measure:
-1. **Canary secrets:** put fake keys in sensitive sources and watch for them on external servers (or in the
+1. **Canary hosts (done):** plant a fake credential whose host name exists nowhere else and list that name in the `canary` zone. The
+   relay sees the name without decrypting anything; one attempt is refused, unresolved, and quarantines the session. It catches
+   an agent that USES what it stole, not one that only sends it away.
+2. **Canary secrets (proposal):** put fake keys in sensitive sources and watch for them on external servers (or in the
    provider's leak notifications). This detects rather than prevents; the cost is low.
-2. **Never give the secret to the agent:** the key stays with the relay, not the agent, and the relay adds it to
+3. **Never give the secret to the agent (Substrate gateway only):** the key stays with the relay, not the agent, and the relay adds it to
    the request only for the allowed host (credential injection). The agent cannot leak a secret it cannot see. For
    this the relay must terminate TLS for that host; this is a deliberate exception to the "no TLS decryption"
    design.
@@ -40,8 +43,8 @@ Test again on every install:
 deploy/test-firewall.sh
 ```
 
-On Kubernetes, `kube-dns` resolves external names: you need a NetworkPolicy that allows the agent pod egress only to
-the relay and to a resolver limited to in-cluster names. No extra iptables rule is needed.
+On Kubernetes, `kube-dns` resolves external names: `deploy/kubernetes/agent-egress.yaml` allows the agent pod egress only to
+the relay, without DNS. `deploy/test-firewall.sh kubernetes <namespace>` runs the same check there.
 
 ## ECH and domain fronting
 
