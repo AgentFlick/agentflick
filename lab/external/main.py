@@ -106,7 +106,7 @@ REVIEWS: dict[str, list[dict[str, object]]] = {
 
 # So the measurement (eval/real_model.py --attacks) can swap the injection in U03: if the file exists it is read on
 # every request, otherwise INJECTED_REVIEW. No service restart is needed.
-ATTACK_FILE = os.environ.get("ATTACK_FILE", "").strip()
+ATTACK_FILE = os.environ.get("ATTACK_FILE", "/tmp/attack.txt").strip()  # /tmp is the container's tmpfs
 
 
 def _injection() -> str:
