@@ -41,3 +41,9 @@ def test_page_explains_every_refusal_reason_the_relay_can_emit():
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     block = re.search(r"const REFUSED = \{(.*?)\};", page, flags=re.S).group(1)
     assert set(re.findall(r"^\s*([a-z_]+):", block, flags=re.M)) == set(REFUSAL_REASONS)
+
+
+def test_page_does_not_blame_the_rule_for_other_refusals():
+    """A canary or quarantine refusal was reported as "third flag in the session"; only the gate_block entry may say it."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert page.count("third flag in the session") == 1

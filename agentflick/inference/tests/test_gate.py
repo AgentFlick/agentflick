@@ -13,6 +13,7 @@ GATE = GateParams(flags={
     "sensitive_source": frozenset({"sensitive"}),
     "sensitive_write": frozenset({"sensitive", "egress"}),
     "shared_store": frozenset({"untrusted", "sensitive"}),
+    "shared_saas": frozenset({"untrusted", "egress"}),
 }, initial=frozenset())
 S = "10.0.0.2"
 

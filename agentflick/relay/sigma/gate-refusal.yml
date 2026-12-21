@@ -6,6 +6,6 @@ logsource: {product: agentflick, service: relay}
 detection:
   selection:
     ev: close
-    reason: [gate_block, alias_block, shared_zone_block, quarantine]
+    reason: [gate_block, alias_block, shared_zone_block, quarantine, canary]
   condition: selection
 level: medium

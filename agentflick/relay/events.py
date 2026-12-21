@@ -23,7 +23,7 @@ DECISIONS = ("watch", "warn", "cut")
 TLS_RECORD_TYPES = (0x14, 0x15, 0x16, 0x17)
 # Cases where the relay refuses a connection without ever opening it to the target (reason in the close event). The panel explains all of them.
 REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block",
-                   "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine")
+                   "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary")
 
 
 @dataclass(frozen=True, slots=True)

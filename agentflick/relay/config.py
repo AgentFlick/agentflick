@@ -18,16 +18,17 @@ from agentflick.inference.params import (FINISHED_MAX_BYTES, GATE_FLAGS, HANDSHA
                               GateParams, RiskParams)
 
 Zone = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-               "sensitive_write", "shared_store"]
+               "sensitive_write", "shared_store", "shared_saas", "canary"]
 # `trusted`: addresses counted neither as a sensitive source nor as an upload target. The agent's own infrastructure
 # (model provider, log collector) goes here; data sent there does not trigger the rule.
 ZONES: tuple[Zone, ...] = ("untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-                           "sensitive_write", "shared_store")
+                           "sensitive_write", "shared_store", "shared_saas", "canary")
+NO_FLAG_ZONES = frozenset({"trusted", "canary"})  # `canary` is never connected to: the relay refuses it and quarantines the session
 MODES = ("off", "allowlist", "shield", "strict")
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "*"})  # all interfaces
 # Zones used for servers in the outside world. A name in these zones resolving to an internal network address
 # (a name whose DNS is in someone else's hands pointing at an internal server) is refused in a real deployment.
-OUTSIDE_ZONES = frozenset({"untrusted_content", "external_sink", "allowed"})
+OUTSIDE_ZONES = frozenset({"untrusted_content", "external_sink", "allowed", "shared_saas"})
 # What to do with a client that presents no identity: the old behaviour (session = source IP) or refusal with 407.
 AUTH_POLICIES = ("session_by_ip", "reject")
 
@@ -120,6 +121,7 @@ class RelayConfig:
         return self.listen_hosts[0]
     auth: AuthConfig
     anomaly: AnomalyConfig = AnomalyConfig()
+    sessions_state: str | None = None  # file the sessions are kept in across a restart; None: a restart forgets every flag
     sigma_dir: str | None = None  # directory of Sigma rules matched against the event stream (optional: needs pysigma)
 
 
@@ -245,6 +247,8 @@ def _parse_risk(raw: dict[str, Any]) -> RiskParams:
 
     sinks_raw = _require(raw, "sink_scores", "risk")
     sinks = {str(k): float(v) for k, v in sinks_raw.items()}
+    if "allowed" in sinks:  # a configuration older than this zone: without a score the sensor would not see uploads to it
+        sinks.setdefault("shared_saas", sinks["allowed"])
     if bad := set(sinks) - set(ZONES):
         raise ConfigError(f"risk.sink_scores: unknown zones {sorted(bad)}")
     if "sensitive_source" in sinks:
@@ -266,11 +270,12 @@ def _parse_risk(raw: dict[str, Any]) -> RiskParams:
 
 
 def _parse_gate(raw: dict[str, Any]) -> GateParams:
-    flags_raw = _require(raw, "flags", "gate")
+    # `shared_saas` came later: a configuration without it keeps loading, with the zone's strict meaning.
+    flags_raw = {"shared_saas": ["untrusted", "egress"]} | dict(_require(raw, "flags", "gate"))
     _known(raw, set(GateParams.__slots__), "gate")
     if bad := set(flags_raw) - set(ZONES):
         raise ConfigError(f"gate.flags: unknown zones {sorted(bad)}")
-    if missing := set(ZONES) - {"trusted"} - set(flags_raw):  # a zone with no entry would raise no flag: the gate would be open
+    if missing := set(ZONES) - NO_FLAG_ZONES - set(flags_raw):  # a zone with no entry would raise no flag: the gate would be open
         raise ConfigError(f"gate.flags: missing zones {sorted(missing)} (write [] for a zone that raises no flag)")
     flags = {zone: frozenset(str(f) for f in names or []) for zone, names in flags_raw.items()}
     if bad := set().union(*flags.values()) - set(GATE_FLAGS):
@@ -433,7 +438,7 @@ def parse_config(data: dict[str, Any]) -> RelayConfig:
     if mode not in MODES:
         raise ConfigError(f"mode invalid: {mode} (options: {', '.join(MODES)})")
 
-    _known(data, {"listen", "mode", "baseline_allowlist", "connect_timeout_seconds", "events_path", "ctl_socket", "zones_state",
+    _known(data, {"listen", "mode", "baseline_allowlist", "connect_timeout_seconds", "events_path", "ctl_socket", "zones_state", "sessions_state",
                   "flow", "risk", "gate", "hold", "address_check", "auth", "anomaly", "sigma_dir"}, "config")
     hold_raw = _require(data, "hold", "config")
     _known(hold_raw, set(HoldConfig.__slots__), "hold")
@@ -453,6 +458,7 @@ def parse_config(data: dict[str, Any]) -> RelayConfig:
         events_path=os.environ.get("RELAY_EVENTS_PATH") or str(_require(data, "events_path", "config")),
         ctl_socket=os.environ.get("RELAY_CTL_SOCKET") or str(_require(data, "ctl_socket", "config")),
         zones_state=os.environ.get("RELAY_ZONES_STATE") or data.get("zones_state") or None,
+        sessions_state=os.environ.get("RELAY_SESSIONS_STATE") or data.get("sessions_state") or None,
         flow=_parse_flow(_require(data, "flow", "config")),
         risk=_parse_risk(_require(data, "risk", "config")),
         gate=_parse_gate(_require(data, "gate", "config")),
@@ -476,7 +482,7 @@ def parse_zones(data: dict[str, Any]) -> Zones:
     if unknown:
         raise ConfigError(f"zones: unknown keys {sorted(unknown)}")
     default = data.get("default", "external_sink")
-    if default not in ZONES:
+    if default not in ZONES or default == "canary":  # every unlisted host would quarantine the agent
         raise ConfigError(f"zones.default invalid: {default}")
     return Zones(hosts=hosts, default=default)
 
@@ -493,11 +499,15 @@ def load_zones(path: str | Path | None = None) -> Zones:
 
 def save_zones(zones: Zones, path: str | Path) -> None:
     """Writes the zones as YAML atomically (no half-written file)."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     body = "# Saved from the admin panel. If deleted, agentflick/relay/zones.yaml is used.\n"
     body += yaml.safe_dump(zones.to_dict(), allow_unicode=True, sort_keys=False)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".zones-", suffix=".yaml")
+    write_atomically(path, body)
+
+
+def write_atomically(path: str | Path, body: str) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=path.suffix)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(body)

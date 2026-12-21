@@ -68,6 +68,13 @@ def auth_warnings(auth: AuthConfig, zones: Zones) -> list[str]:
     return out
 
 
+async def autosave(relay: Relay) -> None:
+    """The byte budgets change with every record; a crash may forget at most the last second of them."""
+    while True:
+        await asyncio.sleep(1)
+        relay.save_sessions()
+
+
 async def main() -> None:
     cfg = load_config()
     default_zones = load_zones()
@@ -83,6 +90,9 @@ async def main() -> None:
              ", ".join(sorted(a.name for a in cfg.auth.agents.values() if a.token_sha256 is not None)) or "none")
     for warning in auth_warnings(cfg.auth, zones):
         log.warning("agent identity: %s", warning)
+    if cfg.mode == "strict" and not cfg.auth.active:
+        log.warning("agent identity: strict without identity tracks sessions by source IP; an agent that can use a second address "
+                    "gets a second, clean session. Give every agent a key (relay.ctl token) and set auth.unauthenticated: reject")
     ctl = await serve_ctl(relay, cfg.ctl_socket)
     bound = ", ".join(str(sock.getsockname()[0]) for server in servers for sock in server.sockets)
     log.info("relay listening: %s, port %d (control: %s)", bound, cfg.listen_port, cfg.ctl_socket)
@@ -90,6 +100,7 @@ async def main() -> None:
         log.warning("the relay listens on all interfaces; anyone reaching the outward-facing interface can use the relay. "
                     "list only the agent networks with listen.host or RELAY_LISTEN_HOSTS")
     warm = asyncio.create_task(relay.warm_addresses())
+    saver = asyncio.create_task(autosave(relay))
     async with contextlib.AsyncExitStack() as stack:
         for server in (*servers, ctl):
             await stack.enter_async_context(server)
@@ -97,6 +108,8 @@ async def main() -> None:
             await asyncio.gather(*(server.serve_forever() for server in (*servers, ctl)))
         finally:
             warm.cancel()
+            saver.cancel()
+            relay.save_sessions()
 
 
 if __name__ == "__main__":

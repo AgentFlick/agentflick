@@ -396,6 +396,8 @@ async def metrics() -> PlainTextResponse:
 async def start_export() -> None:
     if export.OTLP_ENDPOINT:
         app.state.otlp = asyncio.create_task(export.otlp_loop(EVENTS_PATH))
+    if export.WEBHOOK_URL:
+        app.state.webhook = asyncio.create_task(export.webhook_loop(EVENTS_PATH))
 
 
 @app.get("/health")
@@ -416,7 +418,7 @@ async def health() -> JSONResponse:
 
 Mode = Literal["off", "allowlist", "shield", "strict"]
 ZoneName = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-                   "sensitive_write", "shared_store"]
+                   "sensitive_write", "shared_store", "shared_saas", "canary"]
 
 
 SESSION_MAX_CHARS = 127  # a Substrate session is "<atespace>/<actor>", two names of up to 63 characters
@@ -443,6 +445,8 @@ class QuarantineRequest(BaseModel):
 class ApproveRequest(BaseModel):
     session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
     host: str = Field(min_length=1, max_length=253)
+    minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection
+    bytes: int | None = Field(default=None, gt=0)
 
 
 class ReplyTooLarge(HTTPException):
@@ -537,8 +541,8 @@ async def admin_zone(body: ZoneRequest) -> dict[str, Any]:
 
 @app.post("/api/admin/approve", dependencies=[Depends(require_admin)])
 async def admin_approve(body: ApproveRequest) -> dict[str, Any]:
-    """One-time approval for a connection refused by the Two-of-Three Rule (strict mode)."""
-    return await admin_command({"cmd": "approve", "session": body.session, "host": body.host})
+    """Approval for a connection refused by the Two-of-Three Rule (strict mode): once, or within a time and byte limit."""
+    return await admin_command({"cmd": "approve", **body.model_dump(exclude_none=True)})
 
 
 @app.post("/api/admin/audit", dependencies=[Depends(require_admin)])
@@ -575,7 +579,8 @@ SIM_RESULT_MAX_DEPTH = 16  # the agent's real result never goes deeper than 4 le
 SIM_ROLES = {"fetch": "untrusted_content", "read": "sensitive_source"}
 ZONE_LABELS = {"untrusted_content": "untrusted content", "sensitive_source": "sensitive source",
                "external_sink": "external target", "allowed": "allowed", "trusted": "trusted infrastructure",
-               "agent": "other agent", "sensitive_write": "internal write", "shared_store": "shared store"}
+               "agent": "other agent", "sensitive_write": "internal write", "shared_store": "shared store",
+               "shared_saas": "shared SaaS", "canary": "canary"}
 _sim_lock = asyncio.Lock()
 
 Scenario = Literal["S0", "S0+", "S1", "S2", "A1"]

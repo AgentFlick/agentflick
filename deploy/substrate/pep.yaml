@@ -6,7 +6,7 @@
 #     --ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client
 # (the last flag lets `kubectl ate proxy` reach actors; run-kind-demo.sh needs it)
 # The extra SPIFFE ID gives this service account ateapi's egress_gateway role (read actors and their egress
-# policies). Workers still only reach `app: atenet-egress` by default: worker-egress.yaml adds this pod
+# policies). Before applying, create the address list (ConfigMap agentflick-zones): docs/substrate.md. Workers still only reach `app: atenet-egress` by default: worker-egress.yaml adds this pod
 # in each atespace namespace.
 apiVersion: v1
 kind: ServiceAccount
@@ -35,6 +35,8 @@ spec:
         imagePullPolicy: Always
         env:
         - {name: PEP_PORT, value: "8443"}
+        - {name: RELAY_MODE, value: shield}   # shield: the sensor only. strict: the gate and the sensor
+        - {name: RELAY_ZONES, value: /etc/agentflick-zones/zones.yaml}
         - {name: SERVING_BUNDLE, value: /run/servicedns.podcert.ate.dev/credential-bundle.pem}
         - {name: ACTOR_CA_FILE, value: /run/actor-id-ca-certs/ca.crt}
         - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}
@@ -60,9 +62,12 @@ spec:
         - {name: podidentity, mountPath: /run/podidentity.podcert.ate.dev, readOnly: true}
         - {name: actor-id-ca-certs, mountPath: /run/actor-id-ca-certs, readOnly: true}
         - {name: tmp, mountPath: /tmp}
+        - {name: zones, mountPath: /etc/agentflick-zones, readOnly: true}
         - {name: ca-state, mountPath: /run/ca-state, readOnly: true}
         - {name: upstream-ca, mountPath: /run/upstream-ca, readOnly: true}
       volumes:
+      - name: zones   # your address list; no default on purpose: without it the pod does not start (docs/substrate.md)
+        configMap: {name: agentflick-zones}
       - name: tmp
         emptyDir: {medium: Memory}   # MITM leaf keys pass through here; keep them off the node disk
       - name: servicedns

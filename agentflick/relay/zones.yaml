@@ -42,6 +42,14 @@ sensitive_write:
 shared_store:
   - ticket.tools.test
 
+# Allowed SaaS that outsiders can also write to (issues, mail, comments): its content counts as untrusted, and once the session has
+# also read sensitive data only the byte budget can go there.
+shared_saas: []
+
+# Names that exist only inside planted fake credentials (e.g. a fake .env with DB_URL=https://admin:x@db-old.corp.example). Nobody has
+# a reason to connect, so one attempt quarantines the session. The name does not need to resolve.
+canary: []
+
 # The default for targets that fit no zone. `external_sink` is cautious: data going to an unknown address
 # counts as an upload. In deployments where the agent browses the open web, `untrusted_content` can be chosen;
 # then content from an unknown page also taints the session (this can increase false alarms).

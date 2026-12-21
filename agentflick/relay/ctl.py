@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from agentflick.inference.params import GATE_FLAGS
 from agentflick.relay.config import AGENT_NAME_RE, MODES, ZONES
 
 if TYPE_CHECKING:
@@ -90,12 +91,18 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("host")
     z.add_argument("zone", choices=[*ZONES, "none"])
     sub.add_parser("zones-reset")
-    a = sub.add_parser("approve", help="give a one-time approval to a connection refused by the Two-of-Three Rule")
+    a = sub.add_parser("approve", help="approve a connection refused by the Two-of-Three Rule (once, unless a limit is given)")
     a.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
     a.add_argument("host")
+    a.add_argument("--minutes", type=float, help="every connection to that host for this long")
+    a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent")
     e = sub.add_parser("end-task", help="task done: reset egress and the budget (untrusted/sensitive stay)")
     e.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
     e.add_argument("--clean", action="store_true", help="the agent's context and memory were wiped: drop all flags")
+    fl = sub.add_parser("flag", help="raise a gate flag on a session: for a host monitor (Falco, Tetragon) that saw the agent open a "
+                                     "secret the network cannot show. Nothing lowers a flag this way")
+    fl.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
+    fl.add_argument("flag", choices=GATE_FLAGS)
     au = sub.add_parser("audit", help="gate audit: log would-be refusals instead of enforcing them (data really leaves)")
     au.add_argument("state", nargs="?", choices=["on", "off"])
     qu = sub.add_parser("quarantine", help="no egress except `trusted` for a session until lifted")
@@ -121,9 +128,11 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "zone":
         cmd = {"cmd": "zone", "host": args.host, "zone": None if args.zone == "none" else args.zone}
     elif args.cmd == "approve":
-        cmd = {"cmd": "approve", "session": args.session, "host": args.host}
+        cmd = {"cmd": "approve", "session": args.session, "host": args.host, "minutes": args.minutes, "bytes": args.bytes}
     elif args.cmd == "end-task":
         cmd = {"cmd": "end_task", "session": args.session, "clean": args.clean}
+    elif args.cmd == "flag":
+        cmd = {"cmd": "flag", "session": args.session, "flag": args.flag}
     elif args.cmd == "audit":
         cmd = {"cmd": "audit"} | ({"on": args.state == "on"} if args.state else {})
     elif args.cmd == "quarantine":

@@ -1,0 +1,166 @@
+"""The budgeted gate's invariant (the shipped default), checked against an independent ledger.
+
+`test_gate_invariant.py` explores the classic gate (budget 0). Here the budget is on, and connections, bytes, end of task and
+agents talking to each other are part of the state. The ledger does not read the engine: it notes what each agent could have
+seen and how many bytes the engine let through. Once an agent (or one it talked to) may have both read untrusted content and
+touched sensitive data:
+
+1. no byte goes to a target the attacker may control or to an internal write, except the request of ONE clean first fetch,
+   which ends when the response arrives and fits the budget;
+2. allowed targets get at most the task budget per task and the lifetime budget in total, whatever ends a task.
+
+One agent: every reachable state. Three agents that talk: random walks (seeded, so a failure repeats).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import pickle
+import random
+from collections import deque
+
+from agentflick.inference.engine import RECORD_HEADER_BYTES, Engine
+from agentflick.inference.tests.test_engine import FLOW, RISK
+from agentflick.relay.config import load_config
+
+CHUNK = 400                       # bytes on the wire per send, header included
+TASK, LIFE = 2 * CHUNK, 3 * CHUNK  # small budgets: every fill level is reachable
+GATE = dataclasses.replace(load_config().gate, egress_budget_bytes=TASK, session_budget_bytes=LIFE)
+NO_SENSOR = dataclasses.replace(RISK, sink_scores={})  # only the gate decides
+
+# What a zone means, written by hand: not read from the configuration under test.
+CAN_POISON = {"untrusted_content", "external_sink", "shared_store", "shared_saas"}
+SENSITIVE = {"sensitive_source", "sensitive_write", "shared_store"}
+BUDGETED = {"allowed", "shared_saas"}
+FORBIDDEN = {"untrusted_content", "external_sink", "sensitive_write"}
+SENDS = sorted(BUDGETED | FORBIDDEN)  # connections worth keeping: the ones data can leave on
+CONNECTS = sorted(CAN_POISON | SENSITIVE | BUDGETED)
+
+
+@dataclasses.dataclass
+class Group:
+    """Agents that talked: what one saw, all may know."""
+    poisoned: bool = False
+    secret: bool = False
+    sent: int = 0           # to allowed targets in this task, while both of the above held
+
+
+class World:
+    def __init__(self, names: str) -> None:
+        self.engine = Engine(FLOW, NO_SENSOR, GATE)
+        self.group = {n: Group() for n in names}
+        self.life = {n: [0] for n in names}
+        self.conns: dict[tuple[str, str], dict[str, int | bool]] = {}
+
+    def key(self) -> tuple:
+        e = self.engine
+        return (tuple((n, g.poisoned, g.secret, g.sent, self.life[n][0]) for n, g in self.group.items()),
+                tuple((n, tuple(sorted(s.flags)), min(s.guard_out, TASK + 1), min(s.life_out, LIFE + 1), s.clean_fetch)
+                      for n, s in sorted(e.sessions.items())),
+                tuple(sorted((k, c["clean"], c["answered"], min(c["sent"], TASK + 1)) for k, c in self.conns.items())))
+
+    def operations(self) -> list[tuple]:
+        ops: list[tuple] = []
+        for n in self.group:
+            ops += [("connect", n, z) for z in CONNECTS if (n, z) not in self.conns]
+            ops += [("send", n, z) for z in SENDS if (n, z) in self.conns]
+            ops += [("answer", n, z) for z in ("untrusted_content",) if (n, z) in self.conns]
+            ops += [("flag", n, "sensitive"), ("end", n, False), ("end", n, True)]
+            ops += [("talk", n, p) for p in self.group if p != n]
+        return ops
+
+    def apply(self, op: tuple) -> str:
+        kind, n, arg = op
+        g, e = self.group[n], self.engine
+        if kind == "connect":
+            clean = g.secret and not g.poisoned and arg == "untrusted_content"
+            if not e.admit(n, arg):
+                return "refused"
+            g.poisoned |= arg in CAN_POISON
+            g.secret |= arg in SENSITIVE
+            if arg in SENDS:
+                e.open(f"{n}/{arg}", n, f"{arg}.test", arg)
+                self.conns[n, arg] = {"clean": clean, "answered": False, "sent": 0}
+        elif kind == "talk":
+            if not e.admit_peer(n, arg):
+                return "refused"
+            other = self.group[arg]
+            if other is not g:
+                g.poisoned, g.secret, g.sent = g.poisoned or other.poisoned, g.secret or other.secret, g.sent + other.sent
+                self.group = {k: g if v is other else v for k, v in self.group.items()}
+            mine, theirs = self.life[n], self.life[arg]
+            if mine is not theirs:
+                mine[0] += theirs[0]
+                self.life = {k: mine if v is theirs else v for k, v in self.life.items()}
+        elif kind == "flag":
+            e.raise_flag(n, arg)
+            g.secret = True
+        elif kind == "end":                     # the relay closes the session's tunnels, then tells the engine
+            for key in [k for k in self.conns if k[0] == n]:
+                del self.conns[key]
+                e.close("/".join(key))
+            e.end_task(n, clean=arg)
+            self.group[n] = Group() if arg else Group(g.poisoned, g.secret)
+        elif kind == "answer":
+            e.record(f"{n}/{arg}", "in", 0x17, 2000, 0.0)
+            c = self.conns[n, arg]
+            c["answered"] = c["answered"] or c["sent"] > 0   # data before the client's first record is the handshake
+        else:
+            return self.send(n, arg)
+        return "ok"
+
+    def send(self, n: str, zone: str) -> str:
+        g, c = self.group[n], self.conns[n, zone]
+        if self.engine.record(f"{n}/{zone}", "out", 0x17, CHUNK - RECORD_HEADER_BYTES, 0.0).decision == "cut":
+            del self.conns[n, zone]
+            self.engine.close(f"{n}/{zone}")
+            return "cut"
+        c["sent"] += CHUNK
+        if not (g.poisoned and g.secret):
+            return "free"
+        where = f"{n} -> {zone}"
+        if zone in FORBIDDEN:
+            assert c["clean"], f"{where}: bytes left for a target the attacker may control"
+            assert not c["answered"], f"{where}: bytes left after the clean fetch was answered"
+            assert c["sent"] <= TASK, f"{where}: the clean fetch carried more than the budget"
+            return "clean fetch"
+        g.sent += CHUNK
+        self.life[n][0] += CHUNK
+        assert g.sent <= TASK, f"{where}: {g.sent} bytes in one task"
+        assert self.life[n][0] <= LIFE, f"{where}: {self.life[n][0]} bytes in the session's life"
+        return "budget"
+
+
+def test_one_agent_every_reachable_state():
+    start = World("A")
+    seen, outcomes = {start.key()}, set()
+    queue = deque([(start, ())])
+    while queue:
+        world, path = queue.popleft()
+        saved = pickle.dumps(world, -1)  # several times faster than deepcopy
+        for op in world.operations():
+            w = pickle.loads(saved)
+            try:
+                outcomes.add(w.apply(op))
+            except AssertionError as exc:
+                raise AssertionError(f"{exc}; after {[*path, op]}") from exc
+            if (k := w.key()) not in seen:
+                seen.add(k)
+                queue.append((w, (*path, op)))
+    # The search went everywhere: every outcome happened, and there were many states.
+    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget"}
+    assert len(seen) > 500
+
+
+def test_three_agents_that_talk_random_walks():
+    outcomes: set[str] = set()
+    for seed in range(3000):
+        rng, world, path = random.Random(seed), World("ABC"), []
+        for _ in range(40):
+            op = rng.choice(world.operations())
+            path.append(op)
+            try:
+                outcomes.add(world.apply(op))
+            except AssertionError as exc:
+                raise AssertionError(f"{exc}; seed {seed}, after {path}") from exc
+    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget"}

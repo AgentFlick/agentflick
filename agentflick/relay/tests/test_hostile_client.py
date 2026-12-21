@@ -12,7 +12,7 @@ import time
 import pytest
 
 from agentflick.inference.engine import ReadMark
-from agentflick.relay import proxy
+from agentflick.relay import tunnel
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.proxy import Recent, Relay, _split_target
@@ -144,7 +144,7 @@ def test_encrypted_handshake_record_is_not_mistaken_for_a_client_hello(tmp_path)
 
 def test_held_data_is_bounded(tmp_path, monkeypatch):
     """The sender decides how fast held data piles up: reading pauses at the limit, nothing is lost, nothing is reordered."""
-    monkeypatch.setattr(proxy, "HOLD_MAX_BYTES", 200_000)
+    monkeypatch.setattr(tunnel, "HOLD_MAX_BYTES", 200_000)
 
     async def scenario():
         up = Upstream()
@@ -165,7 +165,7 @@ def test_held_data_is_bounded(tmp_path, monkeypatch):
         server.close()
         writer.close()
         assert bytes(up.received) == sent
-        assert 0 < peak <= 200_000 + proxy.READ_CHUNK + 20_000
+        assert 0 < peak <= 200_000 + tunnel.READ_CHUNK + 20_000
     asyncio.run(scenario())
 
 

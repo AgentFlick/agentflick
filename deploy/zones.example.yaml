@@ -10,6 +10,8 @@ trusted: []              # the agent's own infrastructure (model provider); outs
 agent: []                # other agents reached through the relay
 sensitive_write: []      # internal endpoints that change state
 shared_store: []         # internal data that others also write (ticket, email, note)
+shared_saas: []          # allowed SaaS that outsiders can also write to (issues, mail, comments)
+canary: []               # names that exist only in planted fake credentials; one attempt quarantines the session
 
 # Every address not on the list counts as an external target (cautious default).
 default: external_sink

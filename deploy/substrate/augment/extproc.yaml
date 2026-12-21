@@ -2,6 +2,7 @@
 # calls for every request it terminates. Substrate keeps identity, EgressPolicy, MITM and credential injection; this adds the
 # Two-of-Three Rule and the budget. See agentflick/substrate/extproc.py for what it can and cannot see.
 #
+# Create the address list (ConfigMap agentflick-zones) before it: docs/substrate.md has the whole order.
 # Apply this file first, so that the service exists when Envoy starts:  kubectl apply -f deploy/substrate/augment/extproc.yaml
 # Then install (or re-run) Substrate with the service named, and with this service's identity allowed to read actors
 # (ate-api only admits the egress_gateway role to GetActor):
@@ -48,7 +49,7 @@ spec:
         # `strict` enforces the gate. `shield` has no sensor in this mode: it only logs what strict would have refused (would_block).
         - {name: RELAY_MODE, value: strict}
         - {name: RELAY_CONFIG, value: /etc/agentflick/config.yaml}
-        - {name: RELAY_ZONES, value: /etc/agentflick/zones.yaml}
+        - {name: RELAY_ZONES, value: /etc/agentflick-zones/zones.yaml}
         - {name: RELAY_EVENTS_PATH, value: /tmp/agentflick/events.jsonl}
         - {name: RELAY_CTL_SOCKET, value: /tmp/agentflick/ctl.sock}
         - {name: PYTHONUNBUFFERED, value: "1"}
@@ -65,7 +66,10 @@ spec:
         - {name: servicedns, mountPath: /run/servicedns.podcert.ate.dev, readOnly: true}
         - {name: podidentity, mountPath: /run/podidentity.podcert.ate.dev, readOnly: true}
         - {name: tmp, mountPath: /tmp}
+        - {name: zones, mountPath: /etc/agentflick-zones, readOnly: true}
       volumes:
+      - name: zones   # your address list; no default on purpose: without it the pod does not start (docs/substrate.md)
+        configMap: {name: agentflick-zones}
       - name: tmp
         emptyDir: {medium: Memory}
       - name: servicedns

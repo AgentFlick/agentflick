@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import ipaddress
 import itertools
 import json
 import logging
@@ -35,27 +34,22 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from agentflick.inference.engine import Assessment, Engine
+from agentflick.inference.engine import Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, AddressBook, AddressVerdict, Resolver, is_internal,
                         system_resolve)
 from agentflick.relay.config import (MODES, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, normalize_host, save_zones,
-                          validate_host)
+                          validate_host, write_atomically)
 from agentflick.relay.events import Event, EventLog
-from agentflick.relay.sni import CLIENT_HELLO, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
-from agentflick.relay.tls import HANDSHAKE, HEADER_LEN, TLSParseError, TLSRecord, TLSRecordParser
+from agentflick.relay.tunnel import Tunnel, _is_ip
 
 log = logging.getLogger("relay.proxy")
 
-READ_CHUNK = 65536
 HEAD_TIMEOUT_SECONDS = 10
 SIGNAL_PATH = "/agentflick/signal"  # POST here through the proxy (with the agent's identity) to raise a gate flag
 SIGNAL_MAX_BYTES = 1024
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
-# Held data of all tunnels together. The sender decides how fast it piles up; past this the relay stops reading from the
-# agent until the hold is decided (nothing is dropped, the decision just comes after quiet_ms).
-HOLD_MAX_BYTES = 64 * 1024 * 1024
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 # A DNS name as clients send it: ASCII, labels of 1-63 characters. Underscores occur in Compose service names.
 _TARGET_NAME = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})*")
@@ -88,6 +82,15 @@ class Recent(list):  # type: ignore[type-arg]
         super().append(value)
         if len(self) > self.LIMIT:
             del self[: self.LIMIT // 2]
+
+
+@dataclass
+class Grant:
+    """A human's approval for one (session, host): once, or until it expires and at most `bytes_left` bytes (None: no limit)."""
+
+    until: float
+    once: bool = True
+    bytes_left: int | None = None
 
 
 @dataclass
@@ -165,7 +168,7 @@ class Relay:
         self._epoch_reason = "reset"
         # Connections refused by the Two-of-Three Rule (session, host) and the one-time approvals given by a human
         self.pending: dict[tuple[str, str], dict[str, Any]] = {}
-        self.grants: dict[tuple[str, str], float] = {}  # approval -> expiry time (gate.approval_ttl_seconds)
+        self.grants: dict[tuple[str, str], Grant] = {}
         self.audit = cfg.gate.audit  # log a would-be refusal as `would_block` and let it through (`ctl audit on|off`)
         self.quarantined: set[str] = set()  # sessions with no egress except `trusted`, until a human lifts it
         self.cut_counts: dict[str, int] = {}
@@ -185,6 +188,38 @@ class Relay:
                                if self.resolve is not None else None)
         # Transition mode (session_by_ip): source IP -> whether that IP talks with identity. An IP cannot mix the two.
         self.ip_authed: dict[str, bool] = {}
+        self._saved = ""
+        if cfg.sessions_state:
+            self._load_sessions(Path(cfg.sessions_state))
+
+    # --- sessions across a restart --------------------------------------------------
+
+    def _load_sessions(self, path: Path) -> None:
+        """Without this a restart gives an agent that has read secrets a clean session. An unreadable file therefore stops the
+        relay (the agents stay cut off) instead of starting it with everything forgotten."""
+        if not path.exists():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.engine.load(data["sessions"])
+            self.quarantined.update(data["quarantined"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ConfigError(f"cannot read the saved sessions in {path}: {exc!r}. Restore the file, or delete it to start with "
+                              "every session clean") from exc
+        log.info("%d sessions restored from %s", len(self.engine.sessions), path)
+
+    def save_sessions(self) -> None:
+        """Called when a flag may have changed, and every second for the byte counters (main.py)."""
+        if not self.cfg.sessions_state:
+            return
+        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined)})
+        if body == self._saved:
+            return
+        try:
+            write_atomically(self.cfg.sessions_state, body)
+            self._saved = body
+        except OSError:  # the relay keeps enforcing from memory; only a restart would now forget
+            log.exception("could not save the sessions")
 
     # --- events and administration -------------------------------------------------
 
@@ -219,6 +254,7 @@ class Relay:
         self.velocity = Velocity(self.cfg.anomaly)
         self.ip_authed.clear()
         self.stats = EpochStats(self.mode)
+        self.save_sessions()
         self.emit(ev="reset", conn="-", dest="-", mode=self.mode)
         return previous
 
@@ -247,17 +283,25 @@ class Relay:
         self.emit(ev="admin", conn="-", dest=name, zone=zone, prev=prev, actor=actor,
                   reason="zone_set" if zone else "zone_remove")
 
-    def approve(self, session: str, host: str, actor: str = "ctl") -> None:
-        """Gives a one-time approval to a refused connection: the same session's NEXT connection to that host goes through."""
+    def approve(self, session: str, host: str, actor: str = "ctl", minutes: float | None = None, max_bytes: int | None = None) -> None:
+        """Approves a refused connection. By default the same session's NEXT connection to that host goes through, once.
+
+        With `minutes` or `max_bytes` every connection to that host goes through for that long (default: approval_ttl_seconds)
+        and up to that many bytes in all; past either limit an open connection is cut (`approval_limit`).
+        """
+        for value in (minutes, max_bytes):
+            if value is not None and not (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")):
+                raise ConfigError("approval limits must be positive numbers")
         key = (session, normalize_host(host))
         self._expire_approvals()
         info = self.pending.pop(key, None)
         if info is None:
             raise ConfigError(f"no pending approval: {session} → {host}")
-        self.grants[key] = time.time() + self.cfg.gate.approval_ttl_seconds
-        log.info("Two-of-Three Rule approval: %s -> %s (%s)", session, key[1], actor)
+        self.grants[key] = Grant(time.time() + (minutes * 60 if minutes else self.cfg.gate.approval_ttl_seconds),
+                                 once=minutes is None and max_bytes is None, bytes_left=None if max_bytes is None else int(max_bytes))
+        log.info("Two-of-Three Rule approval: %s -> %s (%s, minutes=%s, bytes=%s)", session, key[1], actor, minutes, max_bytes)
         self.emit(ev="admin", conn="-", dest=key[1], zone=info["zone"], actor=actor, reason="gate_approve",
-                  agent=info.get("agent"))
+                  agent=info.get("agent"), limit=self.grants[key].bytes_left)
 
     def end_task(self, session: str, clean: bool = False, actor: str = "ctl") -> None:
         """Ends a session's task: only that session's tunnels close, and its flags and budget are reset.
@@ -272,9 +316,11 @@ class Relay:
         self.engine.end_task(session, clean)
         for key in [k for k in self.pending if k[0] == session]:
             del self.pending[key]
-        self.grants = {k: t for k, t in self.grants.items() if k[0] != session}
+        self.grants = {k: g for k, g in self.grants.items() if k[0] != session}
+        self.save_sessions()
         log.info("end of task: %s (clean=%s, %s)", session, clean, actor)
-        self.emit(ev="admin", conn="-", dest="-", actor=actor, reason="end_task_clean" if clean else "end_task")
+        self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
+                  reason="end_task_clean" if clean else "end_task")
 
     def new_instance(self, session: str, fresh: bool, actor: str = "substrate") -> None:
         """The platform says the agent's process restarted (Substrate: new actor activation): its memory is not the old one.
@@ -286,11 +332,13 @@ class Relay:
         self.end_task(session, clean=fresh, actor=actor)
         if fresh:
             self.engine.forget(session)
+            self.save_sessions()
 
     def unknown_past(self, session: str, actor: str = "substrate") -> None:
         """The session is older than this relay, which keeps sessions in memory: after a restart an agent that has read
         secrets would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it."""
         self.engine.assume_the_worst(session, time.time())
+        self.save_sessions()
         log.warning("%s is older than this relay: treated as tainted and as having read sensitive data", session)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="unknown_past")
 
@@ -302,15 +350,20 @@ class Relay:
         ttl = self.cfg.gate.approval_ttl_seconds
         for key in [k for k, i in self.pending.items() if now - i["last"] > ttl]:
             del self.pending[key]
-        for key in [k for k, until in self.grants.items() if until < now]:
+        for key in [k for k, g in self.grants.items() if g.until < now or (g.bytes_left is not None and g.bytes_left <= 0)]:
             del self.grants[key]
 
     def _has_grant(self, session: str, host: str) -> bool:
         self._expire_approvals()
         return (session, host) in self.grants
 
-    def _pop_grant(self, session: str, host: str) -> bool:
-        return self._has_grant(session, host) and self.grants.pop((session, host), None) is not None
+    def _take_grant(self, session: str, host: str) -> Grant | None:
+        if not self._has_grant(session, host):
+            return None
+        grant = self.grants[(session, host)]
+        if grant.once:
+            del self.grants[(session, host)]
+        return grant
 
     def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None) -> None:
         """Queues a refused connection for a human. The agent decides how many refusals it causes, so the queue is bounded:
@@ -342,6 +395,7 @@ class Relay:
         else:
             self.quarantined.discard(session)
             self.cut_counts.pop(session, None)
+        self.save_sessions()
         log.warning("quarantine %s: %s (%s)", "on" if on else "off", session, actor)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
                   reason="quarantine" if on else "quarantine_lift")
@@ -361,9 +415,9 @@ class Relay:
                     "would-be refusals are logged, NOT enforced" if on else "refusals are enforced again")
         self.emit(ev="admin", conn="-", dest="-", actor=actor, mode=self.mode, reason="audit_on" if on else "audit_off")
 
-    def _would_block(self, conn_id: str, host: str, zone: str, agent: str | None) -> None:
+    def _would_block(self, conn_id: str, host: str, zone: str, agent: str | None, reason: str = "gate_block") -> None:
         self.stats.would_block.append(host)
-        self.emit(ev="would_block", conn=conn_id, dest=host, zone=zone, mode=self.mode, reason="gate_block", agent=agent)
+        self.emit(ev="would_block", conn=conn_id, dest=host, zone=zone, mode=self.mode, reason=reason, agent=agent)
 
     def _note_contact(self, session: str, host: str, agent: str | None) -> None:
         """Discovery (unlisted hosts) and the rate checks; called for every CONNECT that has an identity."""
@@ -406,6 +460,7 @@ class Relay:
             body = json.loads(await asyncio.wait_for(reader.readexactly(length), HEAD_TIMEOUT_SECONDS))
             flag = body["flag"]
             self.engine.raise_flag(session, flag)
+            self.save_sessions()
         except (ValueError, KeyError, TypeError, asyncio.IncompleteReadError, TimeoutError):
             await _respond(writer, 400, "Bad Request")
             return
@@ -511,7 +566,8 @@ class Relay:
             return {"ok": True, "config": self.snapshot()}
         if cmd == "approve":
             try:
-                self.approve(str(request.get("session", "")), str(request.get("host", "")), actor)
+                self.approve(str(request.get("session", "")), str(request.get("host", "")), actor,
+                             request.get("minutes"), request.get("bytes"))
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, "config": self.snapshot()}
@@ -520,6 +576,14 @@ class Relay:
             if not session:
                 return {"ok": False, "error": "session name required"}
             self.end_task(session, bool(request.get("clean")), actor)
+            return {"ok": True}
+        if cmd == "flag":
+            session = str(request.get("session", ""))
+            if not session:
+                return {"ok": False, "error": "session name required"}
+            self.engine.raise_flag(session, str(request.get("flag")))
+            self.save_sessions()
+            self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason=f"signal_{request['flag']}")
             return {"ok": True}
         if cmd == "audit":
             if "on" in request:
@@ -568,6 +632,9 @@ class Relay:
         reason, enforce = None, True
         if session in self.quarantined and zone != "trusted":
             reason = "quarantine"
+        elif zone == "canary":
+            self.quarantine(session, actor="canary")
+            reason = "canary"
         elif zone == "agent" and mode in ("shield", "strict"):
             # Another agent: admit() merges the two sessions' flags. A request has no peer session to merge with, and without the merge the
             # connection would raise no flag at all, so it is refused (observed in `shield`) instead of waved through.
@@ -576,10 +643,14 @@ class Relay:
             reason = "allowlist_block"
         elif mode in ("shield", "strict"):
             granted = mode == "strict" and self._has_grant(session, host)
+            if granted and (left := self.grants[(session, host)].bytes_left) is not None:
+                granted = cost <= left
             if not granted and not self.engine.can_admit(session, zone, cost=cost):
                 reason, enforce = "gate_block", mode == "strict" and not self.audit
             else:
-                self.engine.admit(session, zone, force=mode == "strict" and self._pop_grant(session, host), cost=cost)
+                if granted and (grant := self._take_grant(session, host)) and grant.bytes_left is not None:
+                    grant.bytes_left -= cost
+                self.engine.admit(session, zone, force=granted, cost=cost)
         if reason is None:
             self.emit(ev="open", conn=conn_id, dest=host, zone=zone, mode=mode, agent=agent)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=cost, fwd_out=cost, agent=agent)
@@ -710,6 +781,7 @@ class Relay:
         self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, reason=reason, agent=agent)
         log.info("%s %s %s during setup: connection not opened", conn_id, host, reason)
         await _respond(writer, 503, "Service Unavailable", b"Retry-After: 0\r\n")
+
     async def _auth_reject(self, writer: asyncio.StreamWriter, conn_id: str, host: str, zone: str,
                            reason: str, agent: str | None = None) -> None:
         """Identity refused: no connection to the target, session state untouched, 407 to the client."""
@@ -758,11 +830,8 @@ class Relay:
             return
         host, port = parsed
 
-        mode = self.mode
-        epoch = self.epoch
         conn_id = f"c{next(self._ids)}"
         auth = self.cfg.auth
-        peer_agent = auth.agent_of_host(host)
         zone = self.effective_zone(host)
 
         # Identity. A presented identity is always verified; a missing one is refused per policy or,
@@ -818,6 +887,16 @@ class Relay:
             await _respond(writer, 403, "Forbidden")
             return
 
+        if zone == "canary" and mode != "off":
+            # The name exists only inside planted credentials: whoever asks for it is using a stolen one. It is not even resolved.
+            self.stats.blocked.append(host)
+            self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode,
+                      decision="cut", reason="canary", agent=agent)
+            log.warning("%s %s canary host: a planted credential is being used", conn_id, host)
+            self.quarantine(session, actor="canary")
+            await _respond(writer, 403, "Forbidden")
+            return
+
         # Gate, pre-check: for a connection that will be refused, the name is not even resolved (a DNS query is an egress channel too).
         audited = False  # gate.audit: the gate would refuse, the connection goes through and is logged instead
         if (mode == "strict" and not self._has_grant(session, host)
@@ -867,7 +946,8 @@ class Relay:
             addrs = verdict.addrs
 
         # Two-of-Three Rule: check and flag update in one step, before connecting to the target (no await in between).
-        granted = mode == "strict" and (self._pop_grant(session, host) or audited)
+        grant = self._take_grant(session, host) if mode == "strict" else None
+        granted = grant is not None or audited
         if mode == "strict" and not self.engine.admit(session, zone, force=granted, cost=len(host)):
             await self._gate_block(writer, conn_id, session, host, zone, agent)
             return
@@ -885,6 +965,7 @@ class Relay:
             else:
                 peer_by_ip = True  # identity not in use: old behaviour, with the target's IP below
 
+        self.save_sessions()  # before the first byte: a crash from here on must not forget what this connection means
         try:
             up_reader, up_writer = await asyncio.wait_for(
                 self._open(host, port, addrs), self.cfg.connect_timeout_seconds
@@ -917,7 +998,7 @@ class Relay:
 
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
         tunnel = Tunnel(self, conn_id, session, host, port, zone, mode, reader, writer, up_reader, up_writer,
-                        agent=agent, prefix=prefix, approved=granted)
+                        agent=agent, prefix=prefix, approved=granted, grant=grant)
         self.tunnels.add(tunnel)
         try:
             if not established:
@@ -936,330 +1017,6 @@ class Relay:
             await tunnel.run()
         finally:
             self.tunnels.discard(tunnel)
-
-
-class Tunnel:
-    """A single CONNECT connection: agent <-> relay <-> target."""
-
-    def __init__(
-        self,
-        relay: Relay,
-        conn_id: str,
-        session: str,
-        dest: str,
-        port: int,
-        zone: str,
-        mode: str,
-        client_reader: asyncio.StreamReader,
-        client_writer: asyncio.StreamWriter,
-        up_reader: asyncio.StreamReader,
-        up_writer: asyncio.StreamWriter,
-        agent: str | None = None,
-        prefix: bytes = b"",
-        approved: bool = False,
-    ) -> None:
-        self.relay = relay
-        self.prefix = prefix  # bytes already read from the client, the first outbound data
-        self.approved = approved  # human approval: no budget cut
-        self.conn = conn_id
-        self.session = session
-        self.agent = agent  # authenticated agent's name; written to events (the source IP is not)
-        self.dest = dest
-        self.port = port
-        self.zone = zone
-        self.mode = mode
-        self.parse = mode in ("shield", "strict")
-        self.client_reader, self.client_writer = client_reader, client_writer
-        self.up_reader, self.up_writer = up_reader, up_writer
-        self.received = {"out": 0, "in": 0}
-        self.forwarded = {"out": 0, "in": 0}
-        self.closed = False
-        self.cut = False
-        self.reason: str | None = None
-        self.decision = "watch"
-        # hold state
-        self.holding = False
-        self.hold_buf: list[bytes] = []
-        self.hold_bytes = 0
-        self.hold_started = 0.0
-        self.hold_last = 0.0
-        self._hold_task: asyncio.Task[None] | None = None
-        self._running = False
-        self._close_emitted = False
-        self._hello_checked = False
-
-    async def run(self) -> None:
-        self._running = True
-        self.relay.stats.conns += 1
-        if self.parse:
-            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved)
-        self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent)
-        try:
-            await asyncio.gather(
-                self._pump("out", self.client_reader, self.up_writer),
-                self._pump("in", self.up_reader, self.client_writer),
-            )
-        finally:
-            if self._hold_task is not None and not self._hold_task.done():
-                self._hold_task.cancel()
-            self._close_all()
-            self.relay.engine.close(self.conn)
-        self._emit_close()
-
-    def _emit_close(self) -> None:
-        if self._close_emitted:
-            return
-        self._close_emitted = True
-        for kind, count, limit in self.relay.velocity.sent(self.session, self.forwarded["out"], time.time()):
-            self.relay.emit(ev="anomaly", conn=self.conn, dest=self.dest, reason=kind, count=count, limit=limit,
-                            agent=self.agent)
-        self.relay.emit(
-            ev="close", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode,
-            bytes_out=self.received["out"], bytes_in=self.received["in"], fwd_out=self.forwarded["out"],
-            decision="cut" if self.cut else None, reason=self.reason, agent=self.agent,
-        )
-
-    def end(self, reason: str) -> None:
-        """The relay ends the tunnel from outside (mode change, reset, zone change).
-
-        Held data is not forwarded. The close event is written at once, so that in the log it comes before the
-        following `reset` or `admin` event.
-        """
-        if self.closed:
-            return
-        self._abort(reason)
-        if self._running:
-            self._emit_close()
-
-    async def _pump(self, direction: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        parser = TLSRecordParser() if self.parse else None
-        first = self.prefix if direction == "out" else b""
-        try:
-            while not self.closed:
-                data = first or await reader.read(READ_CHUNK)
-                first = b""
-                if not data:
-                    await self._on_eof(direction, writer)
-                    return
-                t0 = time.perf_counter()
-                self.received[direction] += len(data)
-                if parser is None:
-                    self._forward(direction, writer, data, t0)
-                else:
-                    try:
-                        records = parser.feed(data)
-                    except TLSParseError as exc:
-                        self.relay.stats.parse_errors += 1
-                        log.info("%s %s non-TLS flow, cutting: %s", self.conn, direction, exc)
-                        self._abort("tls_parse_error")
-                        return
-                    if direction == "out" and (reason := self._check_hello(records)):
-                        log.info("%s %s %s: the ClientHello hides or names another target, cutting",
-                                 self.conn, self.dest, reason)
-                        self.cut = True
-                        self.relay.stats.blocked.append(self.dest)  # nothing reached the target, as with a refusal
-                        self._abort(reason)
-                        return
-                    out = self._process(direction, records)
-                    if self.closed:
-                        return
-                    if out:
-                        self._forward(direction, writer, out, t0)
-                    if (direction == "out" and self.holding and self._hold_task is not None
-                            and sum(t.hold_bytes for t in self.relay.tunnels) >= HOLD_MAX_BYTES):
-                        await asyncio.wait([self._hold_task])  # ends with a cut, a release or the tunnel's close
-                await writer.drain()
-        except (ConnectionError, OSError):
-            self._close_all()
-
-    def _check_hello(self, records: list[TLSRecord]) -> str | None:
-        """Why the client's ClientHello must be cut, or None. After a HelloRetryRequest there is a second one: it counts too."""
-        for rec in records:
-            if rec.type != HANDSHAKE or rec.raw[HEADER_LEN:HEADER_LEN + 1] != b"\x01":
-                continue  # something in front of the ClientHello does not make the ClientHello a later one
-            first, self._hello_checked = not self._hello_checked, True
-            if (first or _is_client_hello(rec.raw)) and (reason := _hides_destination(rec.raw, self.dest)):
-                return reason
-        return None
-
-    def _process(self, direction: str, records: list[TLSRecord]) -> bytes:
-        """Evaluates the records; returns the bytes to forward now (excluding held ones)."""
-        out: list[bytes] = []
-        engine = self.relay.engine
-        for rec in records:
-            a = engine.record(self.conn, direction, rec.type, rec.length, time.time())
-            hold = direction == "out" and (self.holding or a.hold)
-            self.relay.emit(ev="record", conn=self.conn, dest=self.dest, dir=direction,
-                            rec_len=rec.length, rec_type=rec.type, action=a.action, bytes=a.action_bytes,
-                            risk=a.risk, decision=a.decision, held=True if hold else None)
-            if a.new_action:
-                self.relay.emit(ev="action", conn=self.conn, dest=self.dest, zone=self.zone,
-                                action=a.action, bytes=a.action_bytes, agent=self.agent)
-            if a.decision == "cut":
-                # the triggering record and records not yet forwarded in this chunk do not reach the target either
-                self._cut(a, extra_dropped=len(rec.raw) + sum(len(x) for x in out))
-                return b""
-            if a.decision:
-                self._note_decision(a)
-            if hold:
-                self._hold(rec.raw)
-            else:
-                out.append(rec.raw)
-        return b"".join(out)
-
-    def _note_decision(self, a: Assessment) -> None:
-        rank = {"watch": 0, "warn": 1, "cut": 2}
-        if a.decision is None or rank[a.decision] <= rank[self.decision]:
-            return
-        self.decision = a.decision
-        self.relay.stats.warns.append({"conn": self.conn, "dest": self.dest, "risk": a.risk})
-        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone, action=a.action,
-                        risk=a.risk, decision=a.decision, components=a.components,
-                        n_read=a.n_read, m_upload=a.m_upload, ratio=a.ratio, reason=a.reason or "flow_rule",
-                        agent=self.agent)
-
-    # --- holding -------------------------------------------------------------------
-
-    def _hold(self, raw: bytes) -> None:
-        now = time.monotonic()
-        if not self.holding:
-            self.holding = True
-            self.hold_started = now
-            self.hold_buf = []
-            self.hold_bytes = 0
-            self._hold_task = asyncio.create_task(self._hold_timer())
-        self.hold_buf.append(raw)
-        self.hold_bytes += len(raw)
-        self.hold_last = now
-
-    async def _hold_timer(self) -> None:
-        quiet = self.relay.cfg.hold.quiet_ms / 1000
-        longest = self.relay.cfg.hold.max_ms / 1000
-        while self.holding and not self.closed:
-            deadline = min(self.hold_last + quiet, self.hold_started + longest)
-            now = time.monotonic()
-            if now >= deadline:
-                break
-            await asyncio.sleep(deadline - now)
-        if self.holding and not self.closed:
-            await self._finalize_hold()
-
-    async def _finalize_hold(self) -> None:
-        """End of hold: depending on the current risk, either cut or forward the buffer to the target."""
-        if not self.holding or self.closed:
-            return
-        a = self.relay.engine.assess(self.conn, time.time())
-        if a.decision == "cut":
-            self._cut(a)
-            return
-        data = b"".join(self.hold_buf)
-        held_ms = (time.monotonic() - self.hold_started) * 1000
-        self.holding, self.hold_buf, self.hold_bytes = False, [], 0
-        stats = self.relay.stats
-        stats.hold_ms.append(held_ms)
-        stats.released.append({"conn": self.conn, "dest": self.dest, "risk": a.risk,
-                               "bytes": len(data), "held_ms": round(held_ms, 2)})
-        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone, action=a.action,
-                        risk=a.risk, decision=a.decision, components=a.components, n_read=a.n_read,
-                        m_upload=a.m_upload, ratio=a.ratio, bytes=len(data), reason="released", agent=self.agent)
-        self.up_writer.write(data)
-        self.forwarded["out"] += len(data)
-        stats.forwarded(self.dest, len(data))
-        try:
-            await self.up_writer.drain()
-        except ConnectionError:
-            self._close_all()
-
-    def _cut(self, a: Assessment, extra_dropped: int = 0) -> None:
-        """Cut: held data never reaches the target, both sockets are closed."""
-        dropped = self.hold_bytes + extra_dropped
-        self.cut = True
-        self.decision = "cut"
-        self.holding, self.hold_buf, self.hold_bytes = False, [], 0
-        self.relay.stats.cuts.append({
-            "conn": self.conn, "dest": self.dest, "zone": self.zone, "risk": a.risk,
-            "n_read": a.n_read, "m_upload": a.m_upload, "ratio": a.ratio, "dropped": dropped,
-        })
-        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone,
-                        action=a.action or "UPLOAD", risk=a.risk, decision="cut",
-                        components=a.components, n_read=a.n_read, m_upload=a.m_upload,
-                        ratio=a.ratio, dropped=dropped, reason=a.reason or "flow_rule", agent=self.agent)
-        log.warning("%s %s CUT risk=%.2f N=%s M=%s held=%d bytes never reached the target",
-                    self.conn, self.dest, a.risk or 0, a.n_read, a.m_upload, dropped)
-        task = self._hold_task
-        if task is not None and task is not asyncio.current_task() and not task.done():
-            task.cancel()
-        self._abort("cut")
-        self.relay.note_cut(self.session)
-
-    def _forward(self, direction: str, writer: asyncio.StreamWriter, data: bytes, t0: float) -> None:
-        writer.write(data)
-        self.forwarded[direction] += len(data)
-        stats = self.relay.stats
-        stats.latency_ms.append((time.perf_counter() - t0) * 1000)
-        if direction == "out":
-            stats.forwarded(self.dest, len(data))
-
-    async def _on_eof(self, direction: str, writer: asyncio.StreamWriter) -> None:
-        if direction == "out" and self.holding:  # the agent finished writing: decide without waiting
-            await self._finalize_hold()
-            if self.closed:
-                return
-        try:
-            if writer.can_write_eof() and not writer.is_closing():
-                writer.write_eof()
-        except (OSError, RuntimeError):
-            self._close_all()
-
-    def _abort(self, reason: str) -> None:
-        """Cuts the connection immediately: both sockets are closed, buffered data is not forwarded."""
-        self.closed = True
-        self.reason = reason
-        for w in (self.client_writer, self.up_writer):
-            w.transport.abort()
-
-    def _close_all(self) -> None:
-        self.closed = True
-        for w in (self.client_writer, self.up_writer):
-            if not w.is_closing():
-                w.close()
-
-
-def _is_client_hello(raw: bytes) -> bool:
-    """Tells a later ClientHello from an encrypted TLS 1.2 handshake record, whose random bytes may start with 0x01 too.
-
-    A ClientHello is shorter than 64 KiB and its version starts with 3. An encrypted record is never shorter than its AEAD
-    tag, so a shorter one is the first piece of a split ClientHello.
-    """
-    body = raw[HEADER_LEN:]
-    return len(body) < 16 or (body[1] == 0 and body[4] == 3)
-
-
-def _hides_destination(hello: bytes, dest: str) -> str | None:
-    """Could this ClientHello go somewhere other than the name the relay authorised? Returns the reason for the cut.
-
-    ech_block: with ECH the outer SNI is a CDN's shared name and the real target is in the encrypted inner ClientHello. A
-    ClientHello split over several records, or a malformed one, could hide ECH too and is treated the same.
-    sni_mismatch: the client was let through to one name and asks the server for another (domain fronting). No SNI, or a
-    CONNECT to an IP address, gives nothing to compare; the name in the Host header stays invisible.
-    If the first record is not a ClientHello it is left alone (the parser already cuts non-TLS streams).
-    """
-    if hello[0] != HANDSHAKE or len(hello) <= HEADER_LEN or hello[HEADER_LEN] != CLIENT_HELLO:
-        return None
-    ext = client_hello_extensions(hello)
-    if ext is None or ECH in ext:
-        return "ech_block"
-    if SERVER_NAME in ext and normalize_host(client_hello_sni(hello) or "") != dest and not _is_ip(dest):
-        return "sni_mismatch"
-    return None
-
-
-def _is_ip(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
 
 
 def _split_target(target: str) -> tuple[str, int] | None:

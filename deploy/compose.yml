@@ -55,6 +55,7 @@ services:
       RELAY_MODE: ${RELAY_MODE:-}   # if empty, the mode in agentflick/relay/config.yaml
       RELAY_CTL_SOCKET: /run/relay/ctl.sock
       RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
+      RELAY_SESSIONS_STATE: /var/lib/relay/sessions.json   # flags and budgets survive a restart
       RELAY_ZONES: /etc/agentflick/zones.yaml
       # The relay listens only on the interface facing the agent network (and on loopback for the health check);
       # nobody on the `egress` network can use it. `relay.agents` is a name defined only on the `agentflick-agents` network.
@@ -92,6 +93,7 @@ services:
       PANEL_CTL_SOCKET: /run/relay/ctl.sock
       PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
       PANEL_SIM_DIR: ""   # no simulator in production
+      PANEL_WEBHOOK_URL: ${PANEL_WEBHOOK_URL:-}   # Slack-compatible; agent and host names leave to that service
     volumes:
       - events:/data/events:ro
       - ctl:/run/relay:ro

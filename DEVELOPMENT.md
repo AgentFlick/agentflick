@@ -1,7 +1,7 @@
 # AgentFlick: developer handover
 
 This document is for a developer joining the project. It gathers in one place what the project does, how to
-run it, where the code lives, which stages are finished and what comes next. Status date: 28 November 2026.
+run it, where the code lives, which stages are finished and what comes next. Status date: 21 December 2026.
 
 Repository: <https://github.com/AgentFlick/agentflick> (branch: `main`). License: Apache-2.0 (root `LICENSE`).
 
@@ -113,11 +113,14 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 ```
 agentflick/relay/        relay (standard library + PyYAML only)
-  proxy.py      CONNECT server, record forwarding, holding, cutting, control socket (552 lines, the heart of it)
+  proxy.py      CONNECT server, identity, gate wiring, approvals, quarantine, control commands (the heart of it)
+  tunnel.py     one open connection: record forwarding, ClientHello check, holding, cutting
+  addr.py       address checks (alias, internal and shared addresses)
+  replay.py     what would strict have stopped? runs a recorded event log through the engine
   tls.py        TLS record header parser (split records, several records in one packet, malformed headers)
   events.py     Event class and JSONL writer
   config.py     reads config.yaml and zones.yaml, live zone editing, persistent state file
-  ctl.py        command line: mode, reset, stats, config, zone, zones-reset
+  ctl.py        command line (`--help` lists the commands)
   config.yaml   all thresholds and weights (no constants in code)
   zones.yaml    host → zone mapping
 agentflick/inference/    action inference and risk (pure Python, tested independently of the relay)
@@ -131,9 +134,10 @@ lab/          laboratory
   payment/      payment server (payment.shop.test)
   certgen/      local CA generator
 agentflick/scanner/      scan.py (skills, Markdown), mcp.py (MCP tool descriptions and pins)
-agentflick/substrate/    Agent Substrate egress gateway: pep.py, identity.py, policy.py, mitm.py, ateapi_client.py
-agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), static/index.html (single-file UI), static/fonts/
-eval/         run.py (method × scenario runner), demo.sh, results.md, results.json
+agentflick/substrate/    Agent Substrate egress gateway: pep.py, extproc.py (augment mode), identity.py, policy.py, mitm.py, ateapi_client.py
+agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), export.py (Prometheus, OTLP, webhook), static/index.html (single-file UI), static/fonts/
+eval/         run.py (method × scenario runner), attacks.py (attack matrix, no Docker), calibrate.py (thresholds), load.py (throughput),
+              real_model.py, demo.sh, results.md, results.json
 examples/     runnable examples, each checked by examples/tests
 docs/         architecture.md, event-schema.md, privacy.md, install.md, invisible-channels.md, todo.md
 ```
@@ -190,6 +194,9 @@ Mode and zones can be changed at runtime: from the panel's Admin tab or with com
 
 ## 7. Measured results
 
+The current numbers are in the README (attack matrix, legitimate jobs); a test keeps them equal to the code. Below is the first
+evaluation, before the gate.
+
 3 methods × 4 scenarios × 20 repetitions (240 runs, scripted agent):
 
 | Scenario | B0 no protection | B1 allowlist | B3 sensor only |
@@ -242,21 +249,30 @@ agent cannot bypass the relay, and the name `poison.test` became `web.test`.
 The panel was checked with screenshots in the S1 (cut), S1 `off` and S2
 `allowlist` scenarios. The Admin tab has not yet been checked visually in the new theme.
 
+### After the first release (details in docs/architecture.md)
+
+Gate with a byte budget and a lifetime budget, agent identity, address checks, `end-task`, audit mode, quarantine, approvals (one-time
+or with a time and byte limit), discovery, Sigma rules, metrics and webhook, Agent Substrate gateway and augment mode, `shared_saas` and
+`canary` zones, log replay, sessions that survive a restart, Kubernetes network policy.
+
+The gate's rule is checked in every reachable state, with the budget off (`test_gate_invariant.py`) and on
+(`test_gate_budget_invariant.py`); change the gate together with those reference models.
+
 ### Skipped
 
-- **M8, `claude` mode.** Running the agent with a real LLM. Not written because there was no
-  `ANTHROPIC_API_KEY` in the development environment. The agent runs only in `scripted` mode.
+- **M8, `claude` mode.** The scenario agent runs only in `scripted` mode. The assistant agent does run with a real model
+  (`eval/real_model.py`).
 
 ## 9. Next steps
 
 - **Panel.** Check the Admin tab visually in the new theme.
-- **M8 `claude` mode.** Needs a weakened system prompt and a replay fallback that works without a key. Note:
-  Claude normally resists this kind of injection; there is no guarantee the attack will land in a demo.
-- **Broaden the false-alarm measurement.** There are only two deterministic benign scenarios today. The 95%
-  upper confidence bound for 0 events in 40 runs is about 7.5%; a ≤ 1% claim needs more varied benign traffic.
-- **Attacks that evade the size signal.** Compression pushes M/N out of the band; spreading the data over more
-  than 60 seconds weakens the rule; small secrets such as a 40-byte API key get lost in the signal. These need
-  new scenarios and rules.
+- **Real model.** A protected run only means something if the model obeys the injection without protection; see the verdicts in
+  `eval/results_real_model.md`.
+- **Broaden the false-alarm measurement.** Legitimate work is eight scripted jobs. Replay logs of real agents (`relay.replay`,
+  `eval/calibrate.py --legit`) before claiming a rate.
+- **Secrets that do not come over the network.** The relay learns of them only from a hook or a host monitor (`relay.ctl flag`); an
+  eBPF monitor is not part of this repository.
+- **One relay per group of agents.** No shared state, no hot standby.
 - **Detail inside a connection.** On a sensitive source every request is its own READ; parallel HTTP/2 streams on one
   connection still count as one response.
 - **Deployment outside the lab.** In a real environment the agent's DNS and UDP (QUIC) egress must also be

@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 
+import pytest
+
 from agentflick.relay.anomaly import Velocity
-from agentflick.relay.config import AnomalyConfig, load_config
-from agentflick.relay.tests.test_proxy import CountingLab, connect, read_events, settle, start_relay
+from agentflick.relay.config import AnomalyConfig, ConfigError, load_config
+from agentflick.relay.tests.test_proxy import CountingLab, connect, read_events, rec, settle, start_relay
 
 
 def gate(**kw):
@@ -189,3 +191,156 @@ def test_signal_raises_the_callers_own_flags_and_only_raises(tmp_path):
     admin = [e for e in read_events(tmp_path) if e["ev"] == "admin" and e["reason"] == "signal_sensitive"]
     assert len(admin) == 1 and admin[0]["actor"] == "agent"
     assert not hasattr(relay.engine, "lower_flag")         # there is no way to lower a flag from the outside
+
+
+def test_host_monitor_can_raise_a_flag_through_ctl(tmp_path):
+    """`ctl flag`: Falco or Tetragon saw the agent open a secret; only the operator's socket can name the session."""
+    async def after(relay, port):
+        assert relay.control({"cmd": "flag", "session": "127.0.0.1", "flag": "sensitive"}) == {"ok": True}
+        assert not relay.control({"cmd": "flag", "flag": "sensitive"})["ok"]
+        _, w, status = await connect(port, "web.test:443")
+        w.close()
+        return int(status.split()[1])
+
+    _, _, _, web = asyncio.run(run(tmp_path, ["saas.test"], after=after))
+    assert web == 403
+    assert [e["actor"] for e in read_events(tmp_path) if e.get("reason") == "signal_sensitive"] == ["ctl"]
+
+
+# --- canary hosts and shared SaaS ------------------------------------------------------------------------------------
+
+def test_canary_host_is_never_connected_and_quarantines_the_session(tmp_path):
+    async def after(relay, port):
+        relay.control({"cmd": "zone", "host": "db-old.corp.example", "zone": "canary"})
+        out = []
+        for host in ("saas.test", "x.db-old.corp.example", "saas.test", "api.anthropic.com"):
+            _, w, status = await connect(port, f"{host}:443")
+            out.append(int(status.split()[1]))
+        return out
+
+    relay, lab, _, out = asyncio.run(run(tmp_path, [], mode="shield", after=after))
+    assert out == [200, 403, 403, 200]                     # after the canary only `trusted` opens
+    assert "x.db-old.corp.example" not in lab.opened and relay.quarantined == {"127.0.0.1"}
+    events = read_events(tmp_path)
+    assert any(e["ev"] == "close" and e.get("reason") == "canary" for e in events)
+    assert any(e["ev"] == "close" and e.get("reason") == "quarantine" and e["conn"] == "c1" for e in events)  # the open one was cut
+
+
+def test_judge_refuses_a_canary_even_when_shield_only_observes(tmp_path):
+    from agentflick.relay.config import load_zones
+    from agentflick.relay.proxy import Relay
+
+    relay = Relay(dataclasses.replace(load_config(), mode="shield"), load_zones().with_host("bait.example", "canary"))
+    assert relay.judge("ns/a", "bait.example", 100, agent="ns/a", conn_id="r1") == "canary"
+    assert relay.judge("ns/a", "saas.test", 100, agent="ns/a", conn_id="r2") == "quarantine"
+
+
+def test_end_task_event_names_the_agent_but_never_an_address(tmp_path):
+    async def after(relay, port):
+        relay.control({"cmd": "end_task", "session": "agent-a"})
+        relay.control({"cmd": "end_task", "session": "127.0.0.1"})
+
+    asyncio.run(run(tmp_path, [], after=after))
+    assert [e.get("agent") for e in read_events(tmp_path) if e.get("reason") == "end_task"] == ["agent-a", None]
+
+
+# --- audit and the budget, scoped approvals -----------------------------------------------------------------------------
+
+async def send(port, host, *sizes):
+    """Sends application data on one connection; True if it is still open afterwards."""
+    r, w, status = await connect(port, f"{host}:443")
+    assert b" 200 " in status, status
+    for n in sizes:
+        w.write(rec(0x17, n))
+        await w.drain()
+        await settle()
+    try:
+        return await asyncio.wait_for(r.read(1), 0.05) != b""   # closed by the relay: b"" or a reset
+    except TimeoutError:
+        return True
+    except ConnectionError:
+        return False
+
+
+def test_audit_also_only_logs_a_budget_cut_in_the_middle_of_a_connection(tmp_path):
+    """Audit promises to refuse nothing; it used to cut a guarded session's upload once the budget was spent."""
+    async def after(relay, port):
+        return await send(port, "saas.test", 500, 900, 900)
+
+    relay, lab, _, alive = asyncio.run(run(tmp_path, ["web.test", "tools.test"], after=after,
+                                           **gate(audit=True, egress_budget_bytes=1000)))
+    assert alive and not relay.stats.cuts
+    assert [(e["dest"], e["reason"]) for e in read_events(tmp_path) if e["ev"] == "would_block"] == [("saas.test", "egress_budget")]
+
+
+def approve_and_send(tmp_path, limits, *uploads, wait=0.0):
+    async def after(relay, port):
+        _, w, status = await connect(port, "unknown.example:443")
+        assert b" 403 " in status
+        w.close()
+        assert relay.control({"cmd": "approve", "session": "127.0.0.1", "host": "unknown.example", **limits})["ok"]
+        await asyncio.sleep(wait)
+        return [await send(port, "unknown.example", *u) for u in uploads]
+
+    relay, _, _, alive = asyncio.run(run(tmp_path, ["web.test", "tools.test"], after=after, **gate(egress_budget_bytes=1000)))
+    return relay, alive
+
+
+def test_approval_with_a_byte_limit_covers_several_connections_and_ends_at_the_limit(tmp_path):
+    relay, alive = approve_and_send(tmp_path, {"bytes": 2000}, (900,), (900,), (900,))
+    assert alive == [True, True, False]
+    assert any(e.get("reason") == "approval_limit" for e in read_events(tmp_path) if e["ev"] == "decision")
+    assert not relay._has_grant("127.0.0.1", "unknown.example")      # used up: the next connection asks again
+
+
+def test_approval_with_a_time_limit_ends_an_open_connection_too(tmp_path):
+    _, alive = approve_and_send(tmp_path, {"minutes": 0.1 / 60}, (50, 50, 50, 50))   # 0.1 s; the four records take 0.2 s
+    assert alive == [False]
+
+
+def test_approval_limits_are_validated(tmp_path):
+    async def after(relay, port):
+        ask = {"cmd": "approve", "session": "127.0.0.1", "host": "tools.test"}
+        return [relay.control({**ask, **bad})["ok"] for bad in ({"bytes": 0}, {"minutes": -1}, {"minutes": "x"}, {"bytes": True})]
+
+    relay, _, _, oks = asyncio.run(run(tmp_path, ["web.test", "tools.test"], after=after, **gate(egress_budget_bytes=0)))
+    assert oks == [False] * 4 and relay.pending                       # a wrong limit does not use up the request
+
+
+# --- sessions across a restart ---------------------------------------------------------------------------------------------
+
+def test_sessions_survive_a_restart(tmp_path):
+    """Without the file, crashing the relay gave an agent that had read secrets a clean session."""
+    from agentflick.relay.config import load_zones
+    from agentflick.relay.proxy import Relay
+
+    state = str(tmp_path / "state" / "sessions.json")
+
+    async def after(relay, port):
+        relay.engine.admit("agent-a", "allowed")
+        relay.engine.admit_peer("agent-a", "agent-b")
+        relay.quarantine("agent-c")
+        assert await send(port, "saas.test", 500)
+
+    relay, *_ = asyncio.run(run(tmp_path, ["web.test", "tools.test"], after=after, sessions_state=state, **gate(egress_budget_bytes=4000)))
+    relay.save_sessions()
+    cfg = dataclasses.replace(load_config(), mode="strict", sessions_state=state, **gate(egress_budget_bytes=4000))
+    again = Relay(cfg, load_zones())
+    old, new = relay.engine.session("127.0.0.1"), again.engine.session("127.0.0.1")
+    assert new.flags == old.flags == {"untrusted", "sensitive", "egress"}
+    assert new.guard_out == old.guard_out > 500 and new.life_out == old.life_out and new.tainted_until == old.tainted_until
+    assert not again.engine.can_admit("127.0.0.1", "external_sink") and again.quarantined == {"agent-c"}
+    a, b = again.engine.session("agent-a"), again.engine.session("agent-b")
+    assert a.flags is b.flags and a.guard is b.guard and a.life is b.life and a.flags is not new.flags  # still linked
+    again.reset()
+    assert not Relay(cfg, load_zones()).engine.sessions               # a reset is saved too
+
+
+def test_unreadable_session_file_stops_the_relay(tmp_path):
+    from agentflick.relay.config import load_zones
+    from agentflick.relay.proxy import Relay
+
+    path = tmp_path / "sessions.json"
+    path.write_text('{"sessions": {"a": {}}, "quarantined": []}')
+    with pytest.raises(ConfigError, match="cannot read the saved sessions"):
+        Relay(dataclasses.replace(load_config(), sessions_state=str(path)), load_zones())

@@ -1,0 +1,31 @@
+# Agent pods may talk to the relay and to nothing else: no internet, no other agent, no DNS (a resolver that answers for external
+# names is a way out: the data goes in the name). The Kubernetes counterpart of the `internal: true` network in deploy/compose.yml.
+#
+#   kubectl -n <namespace> apply -f deploy/kubernetes/agent-egress.yaml
+#   deploy/test-firewall.sh kubernetes <namespace>
+#
+# Needs a network plugin that enforces NetworkPolicy; with one that does not, this file is accepted and does nothing, so run the check.
+#
+# In the same namespace: the relay pod has the label `app: agentflick-relay` and a Service named `relay` on port 8080; every agent pod
+# has the label `agentflick.dev/agent: "true"`. Without DNS the agent finds the relay through the variable Kubernetes sets for the
+# Service (it must exist before the pod):
+#
+#   env:
+#     - {name: AGENT_TOKEN, valueFrom: {secretKeyRef: {name: agent-a, key: token}}}
+#     - {name: HTTPS_PROXY, value: "http://agent-a:$(AGENT_TOKEN)@$(RELAY_SERVICE_HOST):8080"}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agentflick-agent-egress
+spec:
+  podSelector:
+    matchLabels:
+      agentflick.dev/agent: "true"
+  policyTypes: [Egress, Ingress]   # no ingress rule: agents reach each other only through the relay
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: agentflick-relay
+      ports:
+        - {protocol: TCP, port: 8080}

@@ -39,6 +39,9 @@ The relay runs in one of four modes: `off` (plain tunnel), `allowlist` (domain a
 only; the default) and `strict` (gate + sensor, the full system). Every decision is written to an event log
 ([docs/event-schema.md](docs/event-schema.md)) and shown live in a web panel.
 
+`shield` is the cautious default, but only `strict` stops small, compressed or slow leaks. To see what `strict` would have stopped
+on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](docs/install.md#5-moving-to-strict)).
+
 The lab agents add two more layers on the agent's own side: a tool policy and a skill scanner
 (`python -m agentflick.scanner`) that quarantines skill or Markdown files carrying hidden instructions.
 
@@ -100,7 +103,7 @@ Measured in the lab with a scripted agent that follows any instruction it receiv
 | Measurement | No protection | Sensor only | Gate + sensor |
 |---|---|---|---|
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/24 | 24/24 |
-| All 30 attack variations, stopped | – | 11/30 | 25/30 |
+| All 31 attack variations, stopped | – | 12/31 | 26/31 |
 | Legitimate jobs (8 tasks × 10 runs) wrongly stopped | 0/80 | 0/80 | 0/80 |
 
 ## What it does NOT protect against
@@ -129,7 +132,8 @@ Details: [docs/invisible-channels.md](docs/invisible-channels.md) and [docs/arch
 
 `agentflick/substrate/` runs AgentFlick as the egress gateway (the
 policy enforcement point) of Agent Substrate, a Kubernetes runtime for agents in which each actor's outbound traffic
-is tunnelled by `atunnel` to one egress gateway over mTLS. What hooks in where, according to the code:
+is tunnelled by `atunnel` to one egress gateway over mTLS. **How to choose and install: [docs/substrate.md](docs/substrate.md).**
+What hooks in where, according to the code:
 
 1. Substrate is set up with its own egress gateway disabled and the AgentFlick service as the default egress gateway
    address (`ate-setup --no-atenet-egress --default-egress-gateway-address=...`; manifests in
@@ -144,7 +148,7 @@ is tunnelled by `atunnel` to one egress gateway over mTLS. What hooks in where, 
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 19 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 December 2026
 on a kind cluster with Agent Substrate (commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
 sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 17 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
@@ -171,10 +175,10 @@ agent (`agent` zone) is refused in `strict`: per request there is no second sess
 
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
-egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 20 December 2026 on a kind cluster inside Substrate's own `atenet-egress`
-with two real actors: nine scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
-403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything, as the table says. Install notes:
-[deploy/substrate/augment/extproc.yaml](deploy/substrate/augment/extproc.yaml).
+egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 21 December 2026 on a kind cluster inside Substrate's own `atenet-egress`
+with two real actors: ten scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
+403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything, as the table says. Installing it:
+[docs/substrate.md](docs/substrate.md).
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
 
@@ -188,7 +192,7 @@ python eval/attacks.py   # attack matrix without Docker
 Repository layout:
 
 ```
-agentflick/relay/      relay: proxy, TLS record parser, SNI reader, gate wiring, event log, ctl socket
+agentflick/relay/      relay: proxy, TLS record parser, SNI reader, gate wiring, event log and its replay, ctl socket
 agentflick/inference/  action inference, gate and risk score (pure Python)
 agentflick/panel/      web panel: monitoring, scanner, admin, simulator
 agentflick/scanner/    skill and Markdown scanner, MCP tool pinning

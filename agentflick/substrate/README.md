@@ -11,5 +11,7 @@ Runs AgentFlick as the egress gateway (policy enforcement point) of Agent Substr
 - `deploy/substrate/` (repository root): image, manifests, kind demo (`SUBSTRATE=<substrate checkout> deploy/substrate/run-kind-demo.sh`),
   and 17 scenarios on the same cluster: ordinary work, leaks, evasions, restarts (`python deploy/substrate/scenarios/run-scenarios.py`).
 
+How to choose between the two and install: [docs/substrate.md](../../docs/substrate.md).
+
 Image: `docker build -f deploy/substrate/Dockerfile -t agentflick-egress .` (from the repository root).
 Install the extra dependencies with `pip install "agentflick[substrate]"`.
