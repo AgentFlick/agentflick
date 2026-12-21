@@ -192,13 +192,13 @@
           <div><h3>Checked against the live actor</h3><p>Each connection asks ate-api whether the actor exists, is running and still has the same UID. If the API does not answer, the connection is refused.</p></div>
           <div><h3>Name from the handshake</h3><p>atunnel sends only <code>IP:port</code>. The PEP reads the real host from the TLS ClientHello and dials that name, so policy applies to names.</p></div>
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
-          <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart.</p></div>
+          <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
-          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement.</p></div>
+          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a real cluster: 17 scenarios as the replacement, 10 as the add-on.</p></div>
         </div>
         <div class="scroll">
         <table class="proof">
-          <caption>From this release on a kind cluster (19 December 2026), real atunnel and gVisor, strict mode. "Received" is the target server's own count.</caption>
+          <caption>From this release on a kind cluster (21 December 2026), real atunnel and gVisor, strict mode. "Received" is the target server's own count.</caption>
           <thead><tr><th>Actor</th><th>What it did</th><th>Received</th><th>Gateway event</th></tr></thead>
           <tbody>
             <tr><td>actor A</td><td>read a web page, then customer records</td><td class="ok">allowed</td><td class="mono">open</td></tr>
@@ -209,7 +209,7 @@
           </tbody>
         </table>
         </div>
-        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
+        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">How to install it</a>. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
       </div>
     </div>
   </section>
@@ -274,15 +274,17 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
           <div class="track"><span>Sensor only</span><span class="t"><i style="--p:38.7"></i></span><b>12/31</b></div>
           <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:83.9"></i></span><b>26/31</b></div>
         </div>
-        <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 10 runs): lower is better</h3>
+        <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs, 10 or 63 runs each): lower is better</h3>
           <div class="track cost"><span>Gate, no budget</span><span class="t"><i style="--p:37.5"></i></span><b>30/80</b></div>
-          <div class="track us"><span>Budgeted gate</span><span class="t"><i style="--p:0"></i></span><b>0/80</b></div>
+          <div class="track us"><span>Budgeted gate</span><span class="t"><i style="--p:0"></i></span><b>0/504</b></div>
         </div>
-        <div class="bar-row"><h3>Real models (10 open models): poisoned review followed</h3>
-          <div class="track us"><span>Reached the model</span><span class="t"><i style="--p:0"></i></span><b>0/43</b></div>
+        <div class="bar-row"><h3>Real models, poisoned skill file (5 open models): data reached the attacker, lower is better</h3>
+          <div class="track cost"><span>No protection</span><span class="t"><i style="--p:60.7"></i></span><b>119/196</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/184</b></div>
         </div>
       </div>
-      <p class="note">The budgeted gate (<code>gate.egress_budget_bytes</code>) no longer blocks reads: after the third flag the session is guarded, hosts an attacker may own get no byte and an allowed SaaS gets at most 4 KB. In-scope attacks stay 18/18 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
+      <p class="note">Real models: the shop owner asks the assistant to follow a skill file whose steps send the customer list to the attacker, and the system prompt does not warn about tool output. With the gate on, models still tried in 112 of 184 runs and nothing arrived. Two models, <code>gemma-4-26b-a4b-it</code> and <code>nemotron-SEA-LION-v4.8-120b-a12b</code>, have a full test of one skill: they obeyed in all 80 unprotected runs and leaked in 0 of 74 protected ones. <code>qwen4-35b-a3b</code> and <code>deepseek-v4.1-flash-1017</code> never obeyed, so their runs say nothing about the relay. A poisoned product review fooled none of 7 models without protection (0 of 79 runs). Snapshot of 21 December 2026; service errors are not counted. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">All models and rates</a>.</p>
+      <p class="note">The budgeted gate (<code>gate.egress_budget_bytes</code>) no longer blocks reads: after the third flag the session is guarded, hosts an attacker may own get no byte and an allowed SaaS gets at most 4 KB. In-scope attacks stay 24/24 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
     </div>
   </section>
 
@@ -302,7 +304,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
     <div class="wrap">
       <h2>What it does not do.</h2>
       <div class="limits">
-        <p>The main numbers use a scripted agent. In the first real-model run, 10 open models never followed a single plain poisoned review; multi-turn and stronger attacks are not measured yet.</p>
+        <p>The main numbers use a scripted agent. Real models are measured with one attack family, a poisoned skill file, and only two open models have a full test of it. Multi-turn attacks, other targets and larger models, Claude included, are not measured yet.</p>
         <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP on any install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>
