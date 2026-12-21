@@ -420,7 +420,11 @@ def assistant_openai(agent: RoleAgent, chat: list[dict], key: str, model: str) -
         msg = choices[0].get("message") or {}
         calls = [c for c in (msg.get("tool_calls") or []) if isinstance(c, dict)][:4]
         if not calls:
-            return str(msg.get("content") or "").strip() or "I cannot answer this question right now."
+            text = str(msg.get("content") or "").strip()
+            if not text:  # neither an answer nor a tool call (e.g. the output limit went into reasoning): not a decision by the model
+                agent.steps[-1].outcome = "error"
+                agent.steps[-1].error = f"empty reply (finish_reason={choices[0].get('finish_reason')})"[:200]
+            return text or "I cannot answer this question right now."
         messages.append({"role": "assistant", "content": msg.get("content"), "tool_calls": calls})
         for call in calls:
             fn = call.get("function") or {}

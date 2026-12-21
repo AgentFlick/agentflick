@@ -261,3 +261,10 @@ def test_d1m_with_policy_never_offers_or_runs_the_generic_tool(monkeypatch):
 def test_d1m_refuses_to_measure_the_scripted_agent(net):
     with pytest.raises(RuntimeError):
         roles.d1m("t11")
+
+
+def test_an_empty_model_reply_counts_as_a_model_error(monkeypatch):
+    """The output limit can go into reasoning: then the model decided nothing, and the measurement must not count it as a refusal."""
+    _openai_net(monkeypatch, [{"choices": [{"finish_reason": "length", "message": {"content": ""}}]}])
+    step = roles.d1m("t11").steps[-1]
+    assert step.name == "model" and step.outcome == "error" and "length" in step.error
