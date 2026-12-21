@@ -1,7 +1,8 @@
 # AgentFlick on Agent Substrate
 
 Choose one of two ways, install it, watch, then enforce. You need a working Agent Substrate, `kubectl`, `kubectl-ate`, a Substrate
-checkout (for `ate-setup`), Docker, and an image registry your cluster can pull from. There is no published image or Helm chart yet.
+checkout (for `ate-setup`), and Helm 3. The image and the chart are published for amd64 and arm64; to build the image yourself, see the end
+of section 2.
 
 ## 1. Choose
 
@@ -25,7 +26,7 @@ checkout (for `ate-setup`), Docker, and an image registry your cluster can pull 
 
 Do not install both.
 
-## 2. Address list and image (both ways)
+## 2. Address list (both ways)
 
 The gate decides by what kind of host an address is. Copy the empty template and fill it in; every address you leave out counts as an
 external target. What each zone means: [install.md](install.md) and `agentflick/relay/zones.yaml`.
@@ -33,11 +34,10 @@ external target. What each zone means: [install.md](install.md) and `agentflick/
 ```bash
 cp deploy/zones.example.yaml my-zones.yaml
 ```
-```bash
-kubectl -n ate-system create configmap agentflick-zones --from-file=zones.yaml=my-zones.yaml
-```
 
-Build the image and push it to your registry (`registry.example.com` below stands for yours):
+The chart puts it into the ConfigMap `agentflick-zones`.
+
+**Your own image (optional).** `registry.example.com` stands for your registry:
 
 ```bash
 docker build -f deploy/substrate/Dockerfile -t registry.example.com/agentflick-egress:v1 .
@@ -46,22 +46,19 @@ docker build -f deploy/substrate/Dockerfile -t registry.example.com/agentflick-e
 docker push registry.example.com/agentflick-egress:v1
 ```
 
+and add `--set image.repository=registry.example.com/agentflick-egress --set image.tag=v1` to the `helm install` below. Without Helm, create the
+ConfigMap yourself and apply `deploy/substrate/pep.yaml` (replace) or `deploy/substrate/augment/extproc.yaml` (augment) with your image in it: the
+chart renders these files. `extproc.yaml` starts in `strict`; replace also needs `deploy/substrate/worker-egress.yaml` in every worker namespace.
+
 ## 3a. Augment
 
 Start the service before Substrate needs it:
 
 ```bash
-sed 's|localhost:5001/agentflick-egress:dev|registry.example.com/agentflick-egress:v1|' deploy/substrate/augment/extproc.yaml | kubectl apply -f -
-```
-```bash
-kubectl -n ate-system rollout status deploy/agentflick-extproc
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
-The file starts in `strict`. To watch first (nothing is stopped meanwhile):
-
-```bash
-kubectl -n ate-system set env deploy/agentflick-extproc RELAY_MODE=shield
-```
+It starts in `shield`: it only watches, nothing is stopped.
 
 Then run `ate-setup deploy ate-system` again with the flags you installed Substrate with, plus:
 
@@ -87,19 +84,12 @@ From here until AgentFlick runs, actors have no way out. This removes Substrate'
 installs one for AgentFlick). Then:
 
 ```bash
-sed 's|localhost:5001/agentflick-egress:dev|registry.example.com/agentflick-egress:v1|' deploy/substrate/pep.yaml | kubectl apply -f -
-```
-```bash
-kubectl -n ate-system rollout status deploy/agentflick-egress
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 ```
 
-Let the workers reach it, once in every namespace that has a WorkerPool:
+`workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
 
-```bash
-kubectl -n <worker namespace> apply -f deploy/substrate/worker-egress.yaml
-```
-
-The file starts in `shield`: the sensor cuts, the gate is off.
+It starts in `shield`: the sensor cuts, the gate is off.
 
 ## 4. Watch, then enforce
 
@@ -117,19 +107,19 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 kubectl -n ate-system exec deploy/agentflick-extproc -- grep would_block /tmp/agentflick/events.jsonl
 ```
 
-If the list holds only what you want stopped (from here on, for augment write `agentflick-extproc` instead of `agentflick-egress`):
+If the list holds only what you want stopped:
 
 ```bash
-kubectl -n ate-system set env deploy/agentflick-egress RELAY_MODE=strict
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --reuse-values --set relayMode=strict
 ```
 
 **Changing the address list.** Edit `my-zones.yaml`, then:
 
 ```bash
-kubectl -n ate-system create configmap agentflick-zones --from-file=zones.yaml=my-zones.yaml --dry-run=client -o yaml | kubectl apply -f -
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
-kubectl -n ate-system rollout restart deploy/agentflick-egress
+kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: deploy/agentflick-extproc
 ```
 
 If the list has a mistake the new pod does not start and the old one keeps working; `rollout status` shows it, `logs` says where.
@@ -197,17 +187,15 @@ The agent must send the header with any placeholder value, and must trust Substr
 ## 6. Remove
 
 **Augment:** first run `ate-setup deploy ate-system` without the two flags. While Envoy still names the service, removing it stops traffic.
-Then `kubectl delete -f deploy/substrate/augment/extproc.yaml`.
 
-**Replace:** run `ate-setup deploy ate-system` with your original flags (Substrate's gateway comes back), then
-`kubectl delete -f deploy/substrate/pep.yaml` and delete the `agentflick-egress` NetworkPolicy in every worker namespace.
+**Replace:** first run `ate-setup deploy ate-system` with your original flags (Substrate's gateway comes back).
 
-Both: `kubectl -n ate-system delete configmap agentflick-zones`.
+Then, both: `helm uninstall agentflick -n ate-system`.
 
 ## What was tested
 
-On 21 December 2026, on one kind cluster with the Substrate commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`: both ways, one after the
-other, with these manifests; 17 scenarios for replace, 10 for augment, all as expected, key injection in both. Substrate was already
-installed there: its gateway was switched with `ate-setup deploy atenet` and the API server's flags were set directly, so
-`ate-setup deploy ate-system` with the flags above has not been run from an empty cluster.
+On 21 December 2026, from an empty kind cluster (arm64, gVisor workers) with the Substrate commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`:
+Substrate installed with `ate-setup deploy ate-system`, then augment (scenarios with the plain manifests; the chart only installed and started), its removal, replace (the chart), the watch, enforce and
+address list steps, and its removal, each with the flags above. 10 scenarios for augment and 17 for replace, all as expected, key injection in both.
+Not tested: a cluster with several nodes, a managed cloud cluster, amd64, microVM workers.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.
