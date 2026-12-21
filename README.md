@@ -1,8 +1,11 @@
 # AgentFlick
 
-AgentFlick is a network shield that limits data exfiltration by AI agents **without decrypting their TLS
-traffic**. It sits on the agent's only way out to the network and decides from metadata alone (the target host
-name, the 5-byte TLS record headers, byte counts and timing) whether a connection may open and whether it must be cut.
+AgentFlick sits between an agent and the network and limits data leaks caused by prompt injection. On its own it
+does **not decrypt TLS**: it decides from the destination host, how much the agent sends and when (the 5-byte TLS
+record headers, byte counts and timing), and from what the session has already touched (untrusted content, sensitive
+reads). With Agent Substrate the gateway can terminate TLS for hosts you choose, for example to inject an API key the
+agent never sees; for those hosts the gateway sees the content. It reduces leaks; it does not guarantee that none get
+through.
 
 Website: <https://agentflick.dev> · Status: early (0.0.2).
 
@@ -106,7 +109,7 @@ instruction it receives, so each attack is really carried out (the other rows). 
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/24 | 24/24 |
 | All 31 attack variations, stopped | – | 12/31 | 26/31 |
 | Legitimate jobs (8 tasks × 63 runs) wrongly stopped | – | 0/504 | 0/504 |
-| Real models (5 open models) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 119/196 | – | 0/184 |
+| Real models (5 open models) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 159/243 | – | 0/232 |
 
 ## What it does NOT protect against
 
