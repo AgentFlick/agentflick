@@ -32,12 +32,22 @@ The gate decides by what kind of host an address is. Copy the empty template and
 external target. What each zone means: [install.md](install.md) and `agentflick/relay/zones.yaml`.
 
 ```bash
-cp deploy/zones.example.yaml my-zones.yaml
+curl -fsSL -o my-zones.yaml https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/zones.example.yaml
+```
+
+A filled-in list looks like this (one zone per host; subdomains are included):
+
+```yaml
+untrusted_content: [wikipedia.org, news.example.com]     # pages anyone can write
+sensitive_source: [crm.example.com]                      # your data
+trusted: [api.anthropic.com]                             # the model provider
+allowed: [api.example-saas.com]                          # services you use
+default: external_sink                                   # everything else
 ```
 
 The chart puts it into the ConfigMap `agentflick-zones`.
 
-**Your own image (optional).** `registry.example.com` stands for your registry:
+**Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
 
 ```bash
 docker build -f deploy/substrate/Dockerfile -t registry.example.com/agentflick-egress:v1 .
@@ -77,7 +87,7 @@ Run `ate-setup deploy ate-system` with the flags you installed Substrate with, p
 --no-atenet-egress
 --default-egress-gateway-address=agentflick-egress.ate-system.svc:443
 --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-egress
---credential-provider={"enabled":false}
+--credential-provider='{"enabled":false}'
 ```
 
 From here until AgentFlick runs, actors have no way out. This removes Substrate's gateway and its credential provider (section 5
@@ -90,6 +100,17 @@ helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --v
 `workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
 
 It starts in `shield`: the sensor cuts, the gate is off.
+
+**Is it working?** The pod is `Running`, and after an agent has made a request its host is in the log (augment: write `agentflick-extproc`):
+
+```bash
+kubectl -n ate-system get pods -l app=agentflick-egress
+```
+```bash
+kubectl -n ate-system exec deploy/agentflick-egress -- tail -n 5 /tmp/agentflick/events.jsonl
+```
+
+An empty or missing log means no traffic has come through yet: check the `ate-setup` flags above.
 
 ## 4. Watch, then enforce
 
