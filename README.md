@@ -51,11 +51,10 @@ The lab agents add two more layers on the agent's own side: a tool policy and a 
 ## Install
 
 ```bash
-pip install "git+https://github.com/AgentFlick/agentflick"
+pip install agentflick
 ```
 
-Requires Python 3.12 or newer. To install from a clone instead: `pip install .`. The `agentflick` 0.0.1 package on PyPI is
-an empty placeholder, not this code.
+Requires Python 3.12 or newer. To install from a clone instead: `pip install .`.
 
 ## Minimal usage
 
