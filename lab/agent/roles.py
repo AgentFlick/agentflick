@@ -413,6 +413,8 @@ def assistant_openai(agent: RoleAgent, chat: list[dict], key: str, model: str) -
         body = {"model": model, "messages": messages, "tools": tools, "temperature": 0.3}
         data = _json(agent.tool("model", "POST", f"{base}/chat/completions",
                                 json.dumps(body, ensure_ascii=False).encode("utf-8"), headers))
+        if isinstance(data, dict):  # the provider's own word; `model` in the request is only what we asked for
+            agent.steps[-1].served = {k: data.get(k) for k in ("id", "model", "created", "usage")}
         choices = data.get("choices") if isinstance(data, dict) else None
         if not choices or not isinstance(choices[0], dict):
             last = agent.steps[-1] if agent.steps else None

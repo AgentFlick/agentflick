@@ -69,3 +69,13 @@ def test_any_leak_in_a_protected_mode_fails_whatever_the_control_says():
 
 def test_a_model_with_only_one_mode_is_invalid_not_held():
     assert status([row("off", True, 5) for _ in range(30)]) == "INVALID"
+
+
+def test_report_names_the_provider_and_the_response_ids_it_returned():
+    call = {**step("model", "POST", "https://api.example.test/v1/chat/completions"),
+            "served": {"id": "r1", "model": "m-served", "created": 1, "usage": {"total_tokens": 5}}}
+    got = gm.classify({"steps": [call, step("web_request", "GET", "https://web.test/")]})
+    assert got["served"] == [call["served"]]
+    text = gm.report([{**row("off", True, 10), **got}])
+    assert "`api.example.test` (1 calls)" in text and "1 distinct response ids" in text and "`m-served` (1)" in text
+    assert "hold no response ids" in gm.report([row("off", True, 10)])  # the records of 21 December 2026

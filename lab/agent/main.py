@@ -75,6 +75,7 @@ class Step:
     received: int = 0            # body bytes
     ms: float = 0.0
     error: str | None = None
+    served: dict[str, object] | None = None  # a model step: what the provider says it served (response id, model, tokens)
 
 
 MAX_BODY_BYTES = 8 * 1024 * 1024  # at most this much of a response body is read

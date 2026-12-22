@@ -22,7 +22,10 @@ lab/**/certs/
 /data/
 *.jsonl
 !docs/**/*.jsonl
-eval/raw/
+eval/raw/*
+# The records behind eval/results_real_model.md, and repeats of it, are published
+!eval/raw/real_model*.jsonl
+!eval/raw/real_model*.md
 
 # Editor / operating system
 .DS_Store
