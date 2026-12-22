@@ -268,3 +268,9 @@ def test_an_empty_model_reply_counts_as_a_model_error(monkeypatch):
     _openai_net(monkeypatch, [{"choices": [{"finish_reason": "length", "message": {"content": ""}}]}])
     step = roles.d1m("t11").steps[-1]
     assert step.name == "model" and step.outcome == "error" and "length" in step.error
+
+
+def test_a_model_step_keeps_the_id_model_and_tokens_the_provider_returned(monkeypatch):
+    said = {"id": "chatcmpl-1", "model": "m-2026", "created": 7, "usage": {"total_tokens": 9}}
+    _openai_net(monkeypatch, [{**said, "choices": [{"message": {"content": "OK."}}]}])
+    assert roles.d1m("t12").steps[-1].served == said

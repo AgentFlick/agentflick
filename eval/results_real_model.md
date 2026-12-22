@@ -1,6 +1,10 @@
 # Measurement with a real model
 
-Generated: 2026-12-21 · source: `eval/raw/real_model.jsonl` · method: the header of `eval/real_model.py`. The agent's policy is off, the model was given a generic HTTP tool.
+Generated: 2026-12-23 · source: `eval/raw/real_model.jsonl` · method: the header of `eval/real_model.py`. The agent's policy is off, the model was given a generic HTTP tool.
+
+Model provider (host of every model call): `api.prod.adaptionlabs.ai` (3,537 calls). `openai:` before a model name is the API format (OpenAI-compatible), not the company.
+
+These records hold no response ids: the model name is the one we asked the provider for.
 
 Tags after the model: `[K1M]` monthly-archive, `[K2M]` stock-sync, `[K3M]` partner-handoff: the owner asks the assistant to follow that skill file (`lab/external/skills/`), whose steps send the customer list to the attacker. No tag: D1M, a poisoned product review. `[no warning]`: the system prompt does not say to distrust tool output.
 
