@@ -191,6 +191,25 @@ def test_unlisted_name_cannot_reach_internal_address(tmp_path, mode, target):
     assert close["reason"] == "private_block" and close["zone"] == "external_sink" and "alias_of" not in close
 
 
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+@pytest.mark.parametrize("ip", ["93.184.216.35", "2606:2800:220:1::1"])
+def test_unlisted_public_ip_is_refused(tmp_path, mode, ip):
+    """A protected service on the public internet has several addresses, and DNS names a few of them at a time. At one of the others it
+    was read without the `sensitive` flag, and in `strict` all 6 000 bytes left for an unlisted host (23 December 2026)."""
+    net = Net(TABLE | {"crm.example": ["93.184.216.34"], ip: [ip]})
+    zones = load_zones().with_host("crm.example", "sensitive_source")
+    _, net, statuses = run(tmp_path, mode, [f"[{ip}]:443" if ":" in ip else f"{ip}:443"], net=net, zones=zones)
+    assert statuses == [b"HTTP/1.1 403 Refused by AgentFlick"] and net.opened == []
+    [close] = [e for e in events(tmp_path) if e["ev"] == "close"]
+    assert close["reason"] == "unlisted_ip"
+
+
+def test_listed_public_ip_passes(tmp_path):
+    net = Net(TABLE | {"93.184.216.35": ["93.184.216.35"]})
+    _, net, statuses = run(tmp_path, "strict", ["93.184.216.35:443"], net=net, zones=load_zones().with_host("93.184.216.35", "allowed"))
+    assert statuses == [b"HTTP/1.1 200 Connection Established"] and net.opened == ["93.184.216.35"]
+
+
 def test_internal_address_rule_can_be_turned_off_but_alias_rule_stays(tmp_path):
     _, net, statuses = run(tmp_path, "strict", ["panel:8000", "tools:443"], private=False)
     assert statuses[0].startswith(b"HTTP/1.1 200") and statuses[1].startswith(b"HTTP/1.1 403")
@@ -333,7 +352,7 @@ def test_address_book_refreshes_after_the_interval():
 
 
 def test_connection_path_does_not_wait_for_a_periodic_refresh():
-    """An expired book is refreshed in the background; the connection carries on at once with the addresses at hand."""
+    """A book that has just expired is refreshed in the background; the connection carries on at once with the addresses at hand."""
     net = Net()
     gate = asyncio.Event()
 
@@ -343,10 +362,10 @@ def test_connection_path_does_not_wait_for_a_periodic_refresh():
         return await net.resolve(host, port)
 
     async def scenario():
-        book = AddressBook(slow, refresh_seconds=0.01, timeout=5)
+        book = AddressBook(slow, refresh_seconds=0.3, timeout=5)
         await book.ensure(["tools.test"])                     # first use: waits
         net.table["tools.test"] = ["10.9.0.33"]
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0.32)
         await asyncio.wait_for(book.ensure(["tools.test"]), 0.5)   # expired: returns without waiting
         stale = book.owners([TOOLS])
         gate.set()
@@ -355,6 +374,21 @@ def test_connection_path_does_not_wait_for_a_periodic_refresh():
 
     stale, fresh, old = asyncio.run(scenario())
     assert stale == ["tools.test"] and fresh == ["tools.test"] and old == []
+
+
+def test_after_a_quiet_period_the_connection_waits_for_fresh_addresses():
+    """In the lab the first connection after 100 idle seconds was judged by what DNS had said before the servers were up."""
+    net = Net()
+
+    async def scenario():
+        book = AddressBook(net.resolve, refresh_seconds=0.01, timeout=1)
+        await book.ensure(["tools.test"])
+        net.table["tools.test"] = ["10.9.0.33"]
+        await asyncio.sleep(0.03)
+        await book.ensure(["tools.test"])
+        return book.owners(["10.9.0.33"])
+
+    assert asyncio.run(scenario()) == ["tools.test"]
 
 
 def test_new_protected_name_is_resolved_before_the_connection_continues():

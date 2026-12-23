@@ -27,10 +27,9 @@ from pathlib import Path
 from typing import Any
 
 from agentflick.inference.engine import APPLICATION_DATA, FIXED_PAGE, Engine
-from agentflick.relay.addr import is_internal
+from agentflick.relay.addr import is_internal, is_ip
 from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, RelayConfig, Zones, load_config, load_zones
 from agentflick.relay.main import initial_zones
-from agentflick.relay.tunnel import _is_ip
 
 NO_IDENTITY = "(no identity)"
 # Only a starting point for a human: `trusted` is outside both rules, so nothing is ever applied from here.
@@ -71,7 +70,7 @@ def suggest(host: str, seen: Host) -> str:
     for zone, names in KNOWN_HOSTS.items():
         if any(host == n or host.endswith("." + n) for n in names):
             return zone
-    if ("." not in host and ":" not in host) or host.endswith(INTERNAL_SUFFIXES) or (_is_ip(host) and is_internal(host)):
+    if ("." not in host and ":" not in host) or host.endswith(INTERNAL_SUFFIXES) or (is_ip(host) and is_internal(host)):
         return "sensitive_source"
     return "untrusted_content" if seen.into >= PAGE_MIN_BYTES * seen.conns else "external_sink"
 
@@ -207,7 +206,7 @@ def with_suggestions(report: Report, cfg: RelayConfig, zones: Zones) -> tuple[Zo
     found = {h: suggest(h, seen) for h, seen in sorted(report.hosts.items())
              if zones.match(h) is None and h not in cfg.auth.hosts}
     # An address cannot be written into the zone lists; it stays an external target.
-    return Zones(zones.hosts | {h: z for h, z in found.items() if not _is_ip(h)}, zones.default), found  # type: ignore[dict-item]
+    return Zones(zones.hosts | {h: z for h, z in found.items() if not is_ip(h)}, zones.default), found  # type: ignore[dict-item]
 
 
 def text(report: Report, found: dict[str, str]) -> str:
@@ -225,7 +224,7 @@ def text(report: Report, found: dict[str, str]) -> str:
         for host, zone in found.items():
             h = report.hosts[host]
             size = f"# {h.conns} connections, {h.out} B out, {h.into} B in, by {', '.join(sorted(h.agents))}"
-            out.append(f"  {size}\n  " + (f"# {host} is an address: give the service a name" if _is_ip(host)
+            out.append(f"  {size}\n  " + (f"# {host} is an address: give the service a name" if is_ip(host)
                                          else f"python -m agentflick.relay.ctl zone {host} {zone}"))
         if "trusted" in found.values():
             out.append("  `trusted` is outside both rules: only for the agent's own model provider or log collector.")

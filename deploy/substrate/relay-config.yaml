@@ -34,7 +34,7 @@ baseline_allowlist:
 connect_timeout_seconds: 5
 
 # Address check (shield and strict; details in agentflick/relay/addr.py). The zone is read from the name on the CONNECT line;
-# the two rules below stop a zone from being evaded by going to the same server under another name or
+# the rules below stop a zone from being evaded by going to the same server under another name or
 # directly by IP. The relay resolves the name itself and connects to the address it resolved.
 #   alias_block   : a protected name's address (zones carrying sensitive data, and `agent`) cannot be reached under
 #                   a name that is not itself in a protected zone, or by IP.
@@ -43,6 +43,7 @@ connect_timeout_seconds: 5
 #                   If deny_private_outside is on, a name in an outside-world zone (untrusted_content,
 #                   external_sink, allowed) cannot resolve to an internal network address either: a name whose DNS is
 #                   in someone else's hands cannot be pointed at an unlisted internal service.
+#   unlisted_ip   : an IP address that is in no zone list is refused, on the public internet too. If an agent needs one, list it.
 #   shared_zone_block : a connection whose address is shared with a name configured in another zone is not opened.
 #                   Since the Host header inside TLS is invisible, a client could connect with an allowed name and
 #                   name a poisoned site inside (domain fronting). Different zones must be on
