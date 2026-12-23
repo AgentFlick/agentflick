@@ -22,9 +22,9 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import multiprocessing
 import pickle
 import random
-from collections import deque
 
 from agentflick.inference.engine import RECORD_HEADER_BYTES, UNDECLARED, Engine
 from agentflick.inference.tests.test_engine import FLOW, RISK
@@ -216,32 +216,61 @@ class Requests:
         return "budget"
 
 
+FIXED: dict[str, object] = {}  # parameters, which never change: the copies of a state share them
+NAMES: dict[int, str] = {}     # where one of them is in this process -> its name
+SENT: set[tuple] = set()       # in each worker: the states it has handed over already
+
+
+def _start(fixed: dict[str, object]) -> None:
+    FIXED.update(fixed)
+    NAMES.update({id(p): name for name, p in fixed.items()})
+
+
+class Save(pickle.Pickler):
+    def persistent_id(self, obj):
+        return NAMES.get(id(obj))
+
+
+class Load(pickle.Unpickler):
+    def persistent_load(self, pid):
+        return FIXED[pid]
+
+
+def _save(state) -> bytes:
+    Save(out := io.BytesIO(), -1).dump(state)  # several times faster than deepcopy
+    return out.getvalue()
+
+
+def _steps(state: tuple[bytes, tuple]) -> tuple[set[str], list[tuple]]:
+    """Every operation in one state: the outcomes, and the states this worker has not seen before."""
+    saved, path = state
+    outcomes, found = set(), []
+    for op in Load(io.BytesIO(saved)).load().operations():
+        w = Load(io.BytesIO(saved)).load()
+        try:
+            outcomes.add(w.apply(op))
+        except AssertionError as exc:
+            raise AssertionError(f"{exc}; after {[*path, op]}") from exc
+        if (k := w.key()) not in SENT:
+            SENT.add(k)
+            found.append((k, _save(w), (*path, op)))
+    return outcomes, found
+
+
 def explore(start) -> tuple[set[tuple], set[str]]:
-    fixed = {id(p): p for p in (start.engine.flow, start.engine.risk, start.engine.gate)}  # never change: the copies share them
-
-    class Save(pickle.Pickler):
-        def persistent_id(self, obj):
-            return id(obj) if id(obj) in fixed else None
-
-    class Load(pickle.Unpickler):
-        def persistent_load(self, pid):
-            return fixed[pid]
-
-    seen, outcomes = {start.key()}, set()
-    queue = deque([(start, ())])
-    while queue:
-        world, path = queue.popleft()
-        Save(saved := io.BytesIO(), -1).dump(world)  # several times faster than deepcopy
-        for op in world.operations():
-            saved.seek(0)
-            w = Load(saved).load()
-            try:
-                outcomes.add(w.apply(op))
-            except AssertionError as exc:
-                raise AssertionError(f"{exc}; after {[*path, op]}") from exc
-            if (k := w.key()) not in seen:
-                seen.add(k)
-                queue.append((w, (*path, op)))
+    """Breadth first, so a failure names a shortest way to it; the states of one level are shared out among the processors."""
+    _start(fixed := {"flow": start.engine.flow, "risk": start.engine.risk, "gate": start.engine.gate})
+    seen, outcomes, level = {start.key()}, set(), [(_save(start), ())]
+    with multiprocessing.get_context("spawn").Pool(initializer=_start, initargs=(fixed,)) as pool:  # a fork may copy a held lock of another test's thread
+        while level:
+            following = []
+            for some, found in pool.imap(_steps, level, chunksize=32):
+                outcomes |= some
+                for k, saved, path in found:
+                    if k not in seen:
+                        seen.add(k)
+                        following.append((saved, path))
+            level = following
     return seen, outcomes
 
 
