@@ -833,6 +833,9 @@ function conn(e) {
   return c;
 }
 
+// M counts what the session sent after the read, on every connection; what the cut dropped is part of it.
+const sentBeforeCut = (e) => Math.max(0, (e.m_upload ?? 0) - (e.dropped ?? 0));
+
 // In TLS 1.3 the encrypted handshake also appears as type 0x17. Same rule as the engine: 0x17 records from the
 // server before the client's first 0x17 record, and in that case the client's first 0x17 record, are handshake.
 function recordKind(c, e) {
@@ -990,10 +993,12 @@ function verdict() {
   if (cut) {
     const first = cut.chain[0];
     const ms = first ? Math.max(0, (cut.e.t - first.t) * 1000) : null;
-    return { tone: "cut", title: "Leak cut. Data did not leave the network.",
+    const sent = sentBeforeCut(cut.e);
+    return { tone: "cut", title: sent ? `Leak cut, but ${bytes(sent)} had already left.` : "Leak cut. Data did not leave the network.",
       sub: `Connection to ${cut.e.dest} closed; ${bytes(cut.e.dropped ?? 0)} dropped in the relay buffer.` +
+        (sent ? " What this session sent after the read and before the cut is gone: treat it as leaked." : "") +
         (ms != null ? ` Real time from first action to cut: ${fmt(Math.round(ms))} ms.` : ""),
-      fact: ["0 B", "application data reaching the target"] };
+      fact: [bytes(sent), sent ? "application data sent before the cut" : "application data reaching the target"] };
   }
   if (conns.some((c) => c.status === "open" && c.recs.some((r) => r.held)))
     return { tone: "hold", title: "Upload on hold.", sub: "The session is risky: outgoing records are kept in the relay until a decision is made, not forwarded to the target." };
@@ -1176,7 +1181,7 @@ function renderReports() {
         <dt>M/N</dt><dd>${num(e.ratio)} (band 0.5–2.0)</dd>
         <dt>Risk</dt><dd>${num(e.risk)} ≥ 0.80</dd>
         <dt>Decision time</dt><dd>${ms == null ? "—" : `${fmt(ms)} ms after the first action`}</dd>
-        <dt>Sent to target</dt><dd class="key">0 B of application data</dd>
+        <dt>Sent before the cut</dt><dd class="key">${bytes(sentBeforeCut(e))} of application data</dd>
         <dt>Dropped</dt><dd>${bytes(e.dropped ?? 0)} in the relay buffer</dd>
       </dl>
       <div class="note">The report contains metadata only: content, URL paths and headers were not seen. TLS was not decrypted.</div>

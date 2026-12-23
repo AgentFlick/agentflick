@@ -56,3 +56,10 @@ def test_page_explains_every_limit_a_connection_can_be_cut_at():
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     block = re.search(r"const LIMIT = \{(.*?)\};", page, flags=re.S).group(1)
     assert set(re.findall(r"^\s*([a-z_]+):", block, flags=re.M)) == set(LIMIT_REASONS)
+
+
+def test_page_measures_what_left_before_a_cut():
+    """A cut can come after a part was released: "0 B" must be a result there, not a constant."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "0 B of application data" not in page
+    assert page.count("sentBeforeCut(") == 2  # the headline and the report
