@@ -6,7 +6,9 @@
     .venv/bin/python deploy/run_agent.py --zones my-zones.yaml --kb 16 --listen 8790 --task-path /v1/chat -- node src/index.js
 
 The command runs in a macOS sandbox whose only network exit is the relay started here: a program that ignores HTTPS_PROXY gets no
-connection instead of a direct one. Name lookups, UDP, other local servers, Docker and the relay's control socket are closed too.
+connection instead of a direct one. Name lookups, UDP, other local servers, Docker and the relay's control socket are closed too, and so are
+the macOS services that would go out in its place. One of them checks certificates: programs that rely on it (gh, others written in Go)
+cannot open a TLS connection in here.
 
 --model: the agent does not get the API key named by --key but a door that holds it (deploy/model_door.py), and the provider is no `trusted`
 host any more. Without it a program in the sandbox can send data to a `trusted` provider with somebody else's key. For agents that read
@@ -14,7 +16,8 @@ ANTHROPIC_BASE_URL, OPENAI_BASE_URL or GOOGLE_GEMINI_BASE_URL; one that signs in
 files and the environment of your other programs: set the key for this one command, not with `export` and not in `.env` or `.zshrc`.
 
 For an agent that is itself a server: --listen is the port people use (this computer only). The agent gets another port in PORT, and every
-POST to --task-path that comes in starts a new task, with a fresh budget. The agent cannot send one: it does not reach that port.
+POST to --task-path that comes in starts a new task, with a fresh budget. The agent cannot send one: it does not reach that port. Nor can a web
+page open in your browser: with --task-path, requests that name another host or come from another site are refused.
 
 For an agent in several parts that talk over a port of this computer: --local-port opens that one port to them. It must be free at the
 start, so nothing outside the sandbox answers there. OpenCode needs it (docs/install.md, "On a Mac, without a container").
@@ -30,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import secrets
@@ -53,7 +57,13 @@ sys.path.insert(0, str(ROOT))
 from agentflick.relay.config import ConfigError, Zones, normalize_host, parse_zones  # noqa: E402
 from agentflick.relay.ctl import request  # noqa: E402
 
-SESSION = "127.0.0.1"  # the relay has one client here and knows it by its address
+SESSION = "agent"  # known by a key, not by its address: from another address of this computer it would get a second budget
+LOCAL = {"127.0.0.1", "localhost"}
+HEAD_MAX_BYTES = 65536
+# The macOS services a program may ask for: users and groups, logging, its temporary folder, the keychain (Copilot keeps its login there).
+# No others: nsurlsessiond downloads and trustd fetches the address written in a certificate, both outside the sandbox (measured).
+SERVICES = ("com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership", "com.apple.system.notification_center",
+            "com.apple.system.logger", "com.apple.logd", "com.apple.bsd.dirhelper", "com.apple.SecurityServer")
 
 
 def free_port() -> int:
@@ -94,6 +104,7 @@ def profile(relay_port: int, own_port: int | None, local_port: int | None, prote
     parents = sorted({a for p in paths for a in p.parents})
     rules = ["(version 1)", "(allow default)", "(deny network*)",
              "(deny lsopen)", "(deny appleevent-send)", "(deny job-creation)",  # other programs that would go out in its place
+             "(deny mach-lookup)", *(f'(allow mach-lookup (global-name "{name}"))' for name in SERVICES),
              f'(allow network-outbound (remote ip "localhost:{relay_port}"))',
              *(f"(deny file-write* (subpath {json.dumps(str(p), ensure_ascii=False)}))" for p in paths),
              *(f"(deny file-write-unlink (literal {json.dumps(str(a), ensure_ascii=False)}))" for a in parents)]
@@ -104,33 +115,67 @@ def profile(relay_port: int, own_port: int | None, local_port: int | None, prote
     return "\n".join(rules)
 
 
+def read_head(client: socket.socket) -> tuple[bytes, bytes] | None:
+    """The first request's head and what came after it; None if there is no whole one."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        more = client.recv(65536) if len(data) <= HEAD_MAX_BYTES else b""
+        if not more:
+            return None
+        data += more
+    head, _, rest = data.partition(b"\r\n\r\n")
+    return head, rest
+
+
+def from_here(fields: list[tuple[bytes, bytes]]) -> bool:
+    """False for what a web page of another site makes the browser send: a foreign Origin, or a foreign name that resolves to 127.0.0.1."""
+    try:
+        hosts = [urlsplit(b"//" + v).hostname for k, v in fields if k == b"host"]
+        origins = [urlsplit(v).hostname for k, v in fields if k == b"origin"]
+        return bool(hosts) and all(h is not None and h.decode("latin-1") in LOCAL for h in hosts + origins)
+    except ValueError:
+        return False
+
+
 def serve(listener: socket.socket, port: int, task_path: str | None) -> None:
     """Hands every connection on to the agent's own port, and ends the relay's task when a new one is asked for."""
     start = f"POST {task_path} ".encode() if task_path else None
 
-    def pump(src: socket.socket, dst: socket.socket, watch: bool) -> None:
+    def pump(src: socket.socket, dst: socket.socket) -> None:
         with contextlib.suppress(OSError):
             while data := src.recv(65536):
-                # shortcut: a request line split over two packets is missed and keeps the old budget (never a larger one); parse HTTP if it happens
-                if watch and start and data.startswith(start):
-                    try:
-                        request({"cmd": "end_task", "session": SESSION})
-                    except (OSError, ValueError) as exc:
-                        print(f"AgentFlick: the task was not ended, the old budget goes on: {exc}", file=sys.stderr)
                 dst.sendall(data)
         with contextlib.suppress(OSError):
             dst.shutdown(socket.SHUT_WR)
 
-    def handle(client: socket.socket) -> None:
-        with client:
+    def first_request(client: socket.socket) -> bytes | None:
+        """What to hand on of the first request. The agent is told to close after it, so no later one passes unseen."""
+        if (read := read_head(client)) is None:
+            return None
+        line, *lines = read[0].split(b"\r\n")
+        fields = [(k.strip().lower(), v.strip()) for k, _, v in (x.partition(b":") for x in lines)]
+        if not from_here(fields):
+            client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return None
+        if line.startswith(start):
             try:
-                agent = socket.create_connection(("127.0.0.1", port))
-            except OSError:
-                return  # not up yet, or gone
-            with agent:
-                back = threading.Thread(target=pump, args=(agent, client, False), daemon=True)
+                request({"cmd": "end_task", "session": SESSION})
+            except (OSError, ValueError) as exc:
+                print(f"AgentFlick: the task was not ended, the old budget goes on: {exc}", file=sys.stderr)
+        if not any(k == b"upgrade" for k, _ in fields):  # a WebSocket needs its Connection header
+            lines = [x for x, (k, _) in zip(lines, fields, strict=True) if k != b"connection"] + [b"Connection: close"]
+        return b"\r\n".join([line, *lines]) + b"\r\n\r\n" + read[1]
+
+    def handle(client: socket.socket) -> None:
+        with client, contextlib.suppress(OSError):
+            first = first_request(client) if start else b""
+            if first is None:
+                return
+            with socket.create_connection(("127.0.0.1", port)) as agent:  # refused: not up yet, or gone
+                agent.sendall(first)
+                back = threading.Thread(target=pump, args=(agent, client), daemon=True)
                 back.start()
-                pump(client, agent, True)
+                pump(client, agent)
                 back.join()
 
     while True:
@@ -212,6 +257,8 @@ def main() -> int:
 
     cfg = yaml.safe_load((ROOT / "agentflick/relay/config.yaml").read_text(encoding="utf-8"))
     cfg["listen"] = {"host": "127.0.0.1", "port": port}
+    session_key = secrets.token_hex(24)
+    cfg["auth"] = {"unauthenticated": "reject", "agents": {SESSION: {"token_sha256": hashlib.sha256(session_key.encode()).hexdigest()}}}
     # What is on this computer is private, and what the agent reads through its model provider the relay never sees.
     cfg["gate"]["initial"] = ["untrusted", "sensitive"]
     cfg["gate"]["egress_budget_bytes"] = args.kb * 1024
@@ -229,7 +276,7 @@ def main() -> int:
         "PYTHONPATH": str(ROOT), "RELAY_CONFIG": str(folder / "config.yaml"), "RELAY_ZONES": str(folder / "zones.yaml"),
         "RELAY_EVENTS_PATH": str(folder / "events.jsonl"), "RELAY_CTL_SOCKET": str(short / "ctl.sock"), "RELAY_MODE": "strict",
         "RELAY_LISTEN_HOSTS": "127.0.0.1"}
-    proxy = f"http://127.0.0.1:{port}"
+    proxy = f"http://{SESSION}:{session_key}@127.0.0.1:{port}"
     env = clean | {k: proxy for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")} \
         | {"NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1",
            "NODE_USE_ENV_PROXY": "1"} | model  # Node's own fetch reads HTTPS_PROXY only with this
