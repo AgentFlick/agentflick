@@ -18,6 +18,7 @@ One agent: every reachable state. Three agents that talk: random walks (seeded, 
 from __future__ import annotations
 
 import dataclasses
+import io
 import pickle
 import random
 from collections import deque
@@ -155,13 +156,24 @@ class World:
 
 def test_one_agent_every_reachable_state():
     start = World("A")
+    fixed = {id(p): p for p in (start.engine.flow, start.engine.risk, start.engine.gate)}  # never change: the copies share them
+
+    class Save(pickle.Pickler):
+        def persistent_id(self, obj):
+            return id(obj) if id(obj) in fixed else None
+
+    class Load(pickle.Unpickler):
+        def persistent_load(self, pid):
+            return fixed[pid]
+
     seen, outcomes = {start.key()}, set()
     queue = deque([(start, ())])
     while queue:
         world, path = queue.popleft()
-        saved = pickle.dumps(world, -1)  # several times faster than deepcopy
+        Save(saved := io.BytesIO(), -1).dump(world)  # several times faster than deepcopy
         for op in world.operations():
-            w = pickle.loads(saved)
+            saved.seek(0)
+            w = Load(saved).load()
             try:
                 outcomes.add(w.apply(op))
             except AssertionError as exc:

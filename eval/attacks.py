@@ -717,4 +717,5 @@ async def main(attacks=None, env_cls=Env) -> int:
 
 
 if __name__ == "__main__":
+    logging.getLogger("relay").setLevel(logging.ERROR)  # a relay per cell: the table is the result, not their warnings
     sys.exit(asyncio.run(asyncio.wait_for(main(), TOTAL_TIMEOUT)))
