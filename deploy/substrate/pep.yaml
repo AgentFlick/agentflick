@@ -37,6 +37,16 @@ spec:
         - {name: PEP_PORT, value: "8443"}
         - {name: RELAY_MODE, value: shield}   # shield: the sensor only. strict: the gate and the sensor
         - {name: RELAY_ZONES, value: /etc/agentflick-zones/zones.yaml}
+        # Actors started from a tag count as having read untrusted and private data, unless the tag is listed here: "atespace/tag", `*` allowed.
+        - {name: CLEAN_SOURCE_TAGS, value: ""}
+        # Pages every actor may read whatever it carries, in strict: whole https addresses, separated by spaces (docs/substrate.md).
+        - {name: FIXED_PAGES, value: ""}
+        # Hosts where only these addresses may be written to: whole https addresses, separated by spaces (docs/substrate.md).
+        - {name: WRITE_PATHS, value: ""}
+        # A name in a zone for outside hosts may not lead to a private address. "false" only if yours do on purpose (docs/substrate.md).
+        - {name: RELAY_DENY_PRIVATE_OUTSIDE, value: "true"}
+        # "true": strict trusts no actor's past (docs/substrate.md).
+        - {name: RELAY_HARDENED, value: "false"}
         - {name: SERVING_BUNDLE, value: /run/servicedns.podcert.ate.dev/credential-bundle.pem}
         - {name: ACTOR_CA_FILE, value: /run/actor-id-ca-certs/ca.crt}
         - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}
@@ -50,6 +60,8 @@ spec:
         - {name: UPSTREAM_CA_FILE, value: /run/upstream-ca/ca.crt}
         ports:
         - {name: https, containerPort: 8443}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}   # the sessions are in memory: without a request a full node throws this pod out first
         readinessProbe:
           tcpSocket: {port: https}
         securityContext:
@@ -69,7 +81,7 @@ spec:
       - name: zones   # your address list; no default on purpose: without it the pod does not start (docs/substrate.md)
         configMap: {name: agentflick-zones}
       - name: tmp
-        emptyDir: {medium: Memory}   # MITM leaf keys pass through here; keep them off the node disk
+        emptyDir: {medium: Memory, sizeLimit: 512Mi}   # MITM leaf keys pass through here; keep them off the node disk. The event log keeps to events_max_bytes, twice
       - name: servicedns
         projected:
           sources:

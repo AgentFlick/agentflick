@@ -57,6 +57,9 @@ services:
       RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
       RELAY_SESSIONS_STATE: /var/lib/relay/sessions.json   # flags and budgets survive a restart
       RELAY_ZONES: /etc/agentflick/zones.yaml
+      # A name in a zone for outside hosts may not lead to a private address (address_check in agentflick/relay/config.yaml).
+      RELAY_DENY_PRIVATE_OUTSIDE: ${RELAY_DENY_PRIVATE_OUTSIDE:-true}
+      RELAY_HARDENED: ${RELAY_HARDENED:-false}   # true: strict trusts no session's past (docs/install.md, section 5)
       # The relay listens only on the interface facing the agent network (and on loopback for the health check);
       # nobody on the `egress` network can use it. `relay.agents` is a name defined only on the `agentflick-agents` network.
       RELAY_LISTEN_HOSTS: relay.agents,127.0.0.1
@@ -94,6 +97,9 @@ services:
       PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
       PANEL_SIM_DIR: ""   # no simulator in production
       PANEL_WEBHOOK_URL: ${PANEL_WEBHOOK_URL:-}   # Slack-compatible; agent and host names leave to that service
+      PANEL_OTLP_ENDPOINT: ${PANEL_OTLP_ENDPOINT:-}   # e.g. http://collector:4318 ; the same names leave to it
+      PANEL_ALLOWED_HOSTS: ${PANEL_ALLOWED_HOSTS:-}   # other names the panel answers to (reverse proxy, Prometheus)
+      PANEL_VIEW_AUTH: ${PANEL_VIEW_AUTH:-}   # 1: reading needs the admin key too
     volumes:
       - events:/data/events:ro
       - ctl:/run/relay:ro

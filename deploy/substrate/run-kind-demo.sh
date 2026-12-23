@@ -37,6 +37,7 @@ echo "== AgentFlick PEP"
 kubectl -n ate-system create configmap agentflick-zones --from-file=zones.yaml="$here/zones.yaml" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl apply -f "$here/pep.yaml" >/dev/null
+kubectl -n ate-system set env deploy/agentflick-egress RELAY_DENY_PRIVATE_OUTSIDE=false >/dev/null   # the lab's outside world is in the cluster
 kubectl -n "$NS" apply -f "$here/worker-egress.yaml" >/dev/null
 kubectl -n ate-system rollout restart deploy/agentflick-egress >/dev/null
 kubectl -n ate-system rollout status deploy/agentflick-egress --timeout=180s
@@ -44,7 +45,7 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 
 echo "== probe actor (Substrate's e2e probe: can send a placeholder header, trusts the egress trust bundle)"
 mkdir -p "$tmp/img/ko-app"
-( cd "$SUB" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -mod=vendor -o "$tmp/img/ko-app/probe" \
+( cd "$SUB" && GOOS=linux CGO_ENABLED=0 go build -mod=vendor -o "$tmp/img/ko-app/probe" \
     ./internal/e2e/fixtures/probe )
 printf 'FROM busybox:latest\nCOPY ko-app /ko-app\n' > "$tmp/img/Dockerfile"
 docker build -q -t "$REG/agentflick-probe:dev" "$tmp/img" >/dev/null && docker push -q "$REG/agentflick-probe:dev" >/dev/null

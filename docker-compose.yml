@@ -166,6 +166,8 @@ services:
       ASSISTANT_TOKEN: ${ASSISTANT_TOKEN:-}
       RELAY_AUTH_UNAUTHENTICATED: ${RELAY_AUTH_UNAUTHENTICATED:-}
       RELAY_GATE_EGRESS_BUDGET: ${RELAY_GATE_EGRESS_BUDGET:-}
+      RELAY_GATE_CLEAN_FETCH: ${RELAY_GATE_CLEAN_FETCH:-}
+      RELAY_HARDENED: ${RELAY_HARDENED:-false}
     volumes:
       - events:/data/events
       - ctl:/run/relay
@@ -488,6 +490,9 @@ services:
       PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
       PANEL_SIM_DIR: /run/sim
       PANEL_OTLP_ENDPOINT: ${PANEL_OTLP_ENDPOINT:-}   # e.g. http://collector:4318 ; empty = no OTLP export
+      PANEL_WEBHOOK_URL: ${PANEL_WEBHOOK_URL:-}
+      PANEL_ALLOWED_HOSTS: ${PANEL_ALLOWED_HOSTS:-}
+      PANEL_VIEW_AUTH: ${PANEL_VIEW_AUTH:-}
     volumes:
       - events:/data/events:ro
       - ctl:/run/relay:ro

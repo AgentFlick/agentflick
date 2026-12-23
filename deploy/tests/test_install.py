@@ -7,6 +7,7 @@ never reach the screen or the arguments, and that re-running does not change an 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -173,6 +174,9 @@ def test_tunnel_production_forwards_only_the_panel_and_ports_can_move(repo_copy)
                    env={**env, "LOCAL_PANEL": "18000"}, capture_output=True, text=True, timeout=30, check=True)
     line = log.read_text()
     assert "-L 18000:127.0.0.1:8000" in line and "8081" not in line and "8082" not in line
+    subprocess.run(["bash", str(repo / "deploy" / "connect.sh"), "server", "production"],
+                   env={**env, "PANEL_PORT": "9000"}, capture_output=True, text=True, timeout=30, check=True)
+    assert "-L 9000:127.0.0.1:9000" in log.read_text()   # the port .env gives the panel on the server
 
 
 @pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
@@ -266,7 +270,7 @@ def test_every_cluster_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 17
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 18
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
@@ -279,3 +283,43 @@ def test_substrate_manifests_take_the_zones_from_a_required_config_map(name):
     box = pod["containers"][0]
     mount = next(m["mountPath"] for m in box["volumeMounts"] if m["name"] == "zones")
     assert {"name": "RELAY_ZONES", "value": f"{mount}/zones.yaml"} in box["env"]
+
+
+def container(name: str) -> tuple[dict, dict]:
+    """(pod spec, its container) of a Substrate manifest."""
+    docs = yaml.safe_load_all((DEPLOY / "substrate" / name).read_text(encoding="utf-8"))
+    spec = next(d for d in docs if d and d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    return spec, spec["containers"][0]
+
+
+def test_an_install_checks_the_addresses_of_outside_names():
+    """The configuration in the images has the lab's setting, because the lab's outside world has private addresses too. Left like that, whoever
+    owns the DNS of a listed outside name could point it at an internal service."""
+    assert PROD["services"]["relay"]["environment"]["RELAY_DENY_PRIVATE_OUTSIDE"] == "${RELAY_DENY_PRIVATE_OUTSIDE:-true}"
+    env = {e["name"]: e.get("value") for e in container("pep.yaml")[1]["env"]}
+    assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true"
+    assert "RELAY_DENY_PRIVATE_OUTSIDE=false" in (DEPLOY / "substrate" / "run-kind-demo.sh").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
+def test_the_event_log_fits_into_the_memory_of_the_pod(name):
+    spec, box = container(name)
+    size = next(v for v in spec["volumes"] if v["name"] == "tmp")["emptyDir"]["sizeLimit"]
+    log = yaml.safe_load((DEPLOY / "substrate" / "relay-config.yaml").read_text(encoding="utf-8"))["events_max_bytes"]
+    assert 2 * log < int(size.removesuffix("Mi")) * 2**20   # the current file and the one before it
+    assert box["resources"]["requests"]["memory"]           # without a request it is the first pod a full node throws out
+
+
+@pytest.mark.parametrize("file", ["deploy/compose.yml", "docker-compose.yml"])
+def test_a_panel_setting_from_the_docs_reaches_the_panel(file):
+    """`.env` only fills in what the Compose file passes on. A setting that is missing there is ignored without a word."""
+    docs = "".join((ROOT / "docs" / name).read_text(encoding="utf-8") for name in ("install.md", "architecture.md"))
+    env = yaml.safe_load((ROOT / file).read_text(encoding="utf-8"))["services"]["panel"]["environment"]
+    named = set(re.findall(r"\bPANEL_[A-Z_]+\b", docs)) - {"PANEL_PORT"}   # the published port; not for the container
+    assert "PANEL_VIEW_AUTH" in named and named <= set(env)
+
+
+@pytest.mark.parametrize("file", ["deploy/compose.yml", "docker-compose.yml"])
+def test_hardened_reaches_the_relay(file):
+    env = yaml.safe_load((ROOT / file).read_text(encoding="utf-8"))["services"]["relay"]["environment"]
+    assert env["RELAY_HARDENED"] == "${RELAY_HARDENED:-false}"

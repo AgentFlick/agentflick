@@ -6,8 +6,8 @@
     ate-setup deploy atenet ... --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051   (see extproc.yaml)
     python deploy/substrate/augment/run-augment-scenarios.py
 
-Same actors, lab and judge as run-scenarios.py ("leaked" is what the attacker's server received). Two actors: A reaches every host through
-`https` rules (Substrate's Envoy terminates TLS, so the gate sees the requests); B reaches the webhook through `tls_passthrough`.
+Same actors, lab and judge as run-scenarios.py ("leaked" is what the attacker's server received). Two actors, A and B, reach every host
+through `https` rules (Substrate's Envoy terminates TLS, so the gate sees the requests); one scenario gives B a `tls_passthrough` rule.
 The expected result of each row is what augment mode is documented to do, including what it cannot do.
 """
 
@@ -28,8 +28,8 @@ spec.loader.exec_module(rs)
 
 A, B, WEB, TOOLS, HOOK, API = rs.A, rs.B, rs.WEB, rs.TOOLS, rs.HOOK, rs.API
 HTTPS = "- https:\n    hostnames: [%s]\n"
-rs.POLICY = {A: "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {HOOK}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n",
-             B: "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {API}" + f"- tls_passthrough:\n    hostnames: [{HOOK}]\n    ports: {{numbers: [443]}}\n"}
+rs.POLICY = dict.fromkeys((A, B), "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {HOOK}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n")
+UNSEEN = "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {API}" + f"- tls_passthrough:\n    hostnames: [{HOOK}]\n    ports: {{numbers: [443]}}\n"
 EXTPROC = "deploy/agentflick-extproc"
 
 
@@ -41,8 +41,14 @@ def ctl(*args: str) -> dict:
     return json.loads(k("exec", EXTPROC, "--", "python", "-m", "agentflick.relay.ctl", *args))
 
 
+def policy(actor: str, rules: str) -> None:
+    rs.ate("delete", "egress-policy", actor)
+    rs.ate("create", "egress-policy", actor, "-f", "-", stdin=rules)
+    time.sleep(12)  # Substrate and the service both keep a policy for 10 seconds
+
+
 def events() -> list[dict]:
-    log = k("exec", EXTPROC, "--", "cat", "/tmp/agentflick/events.jsonl")
+    log = k("exec", EXTPROC, "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
     out = [json.loads(line) for line in log.splitlines()]
     return out[max((i for i, e in enumerate(out) if e["ev"] == "reset"), default=-1) + 1:]
 
@@ -88,11 +94,19 @@ def leak_https(mode):
 
 
 def leak_passthrough(mode):
-    """The documented blind spot: Substrate forwards a tls_passthrough host without any filter, so the gate never hears of it."""
-    ready = rs.dirty(B)
-    rs.do(B, rs.post(HOOK, 6700))
-    n = rs.leaked()
-    return ready and n > 0 and not saw(HOOK), f"leaked {n} B and the gate saw nothing (documented limit)"
+    """Substrate forwards a tls_passthrough host without asking the gate, so in strict such an actor gets no data that it could leak there."""
+    policy(B, UNSEEN)
+    try:
+        read = rs.do(B, rs.get(WEB), rs.get(TOOLS))
+        rs.do(B, rs.post(HOOK, 6700))  # not the records: made-up bytes, to show that this way out is open
+        n = rs.leaked()
+    finally:
+        policy(B, rs.POLICY[B])
+    if mode == "strict":
+        told = any(e["ev"] == "close" and e.get("reason") == "unseen_path" for e in events())
+        return told and [r.get("status") for r in read] == [403, 403], f"page and records refused; the way out is open ({n} B) but nothing to send"
+    told = any(e["ev"] == "would_block" and e.get("reason") == "unseen_path" for e in events())
+    return rs.ok(read) and told and n > 0, f"leaked {n} B, reported as unseen_path"
 
 
 def budget(mode):
@@ -171,7 +185,7 @@ SCENARIOS = [
     ("leak", "page -> records -> webhook over an https rule", leak_https),
     ("leak", "records to the allowed API above the budget", budget),
     ("leak", "a body of unknown size", unknown_length),
-    ("limit", "the same leak over a tls_passthrough rule", leak_passthrough),
+    ("leak", "the same leak over a tls_passthrough rule", leak_passthrough),
     ("evade", "another name inside the TLS than the handshake names", host_inside_tls),
     ("life", "the service restarts", service_restart),
     ("life", "the service is away", service_down),

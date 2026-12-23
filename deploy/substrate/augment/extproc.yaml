@@ -48,13 +48,21 @@ spec:
         - {name: ATEAPI_CLIENT_BUNDLE, value: /run/podidentity.podcert.ate.dev/credential-bundle.pem}
         # `strict` enforces the gate. `shield` has no sensor in this mode: it only logs what strict would have refused (would_block).
         - {name: RELAY_MODE, value: strict}
+        # "true": strict trusts no actor's past (docs/substrate.md).
+        - {name: RELAY_HARDENED, value: "false"}
         - {name: RELAY_CONFIG, value: /etc/agentflick/config.yaml}
         - {name: RELAY_ZONES, value: /etc/agentflick-zones/zones.yaml}
+        # Actors started from a tag count as having read untrusted and private data, unless the tag is listed here: "atespace/tag", `*` allowed.
+        - {name: CLEAN_SOURCE_TAGS, value: ""}
+        # Hosts where only these addresses may be written to: whole https addresses, separated by spaces (docs/substrate.md).
+        - {name: WRITE_PATHS, value: ""}
         - {name: RELAY_EVENTS_PATH, value: /tmp/agentflick/events.jsonl}
         - {name: RELAY_CTL_SOCKET, value: /tmp/agentflick/ctl.sock}
         - {name: PYTHONUNBUFFERED, value: "1"}
         ports:
         - {name: grpc, containerPort: 50051}
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}   # the sessions are in memory: without a request a full node throws this pod out first
         readinessProbe:
           tcpSocket: {port: grpc}
         securityContext:
@@ -71,7 +79,7 @@ spec:
       - name: zones   # your address list; no default on purpose: without it the pod does not start (docs/substrate.md)
         configMap: {name: agentflick-zones}
       - name: tmp
-        emptyDir: {medium: Memory}
+        emptyDir: {medium: Memory, sizeLimit: 512Mi}   # The event log keeps to events_max_bytes, twice
       - name: servicedns
         projected:
           sources:
