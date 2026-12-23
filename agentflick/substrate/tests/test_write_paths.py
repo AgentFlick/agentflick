@@ -130,7 +130,8 @@ def test_a_push_to_an_unlisted_git_server_is_refused_and_reported_once(tmp_path)
     "/api;a=b/v1/repos/ops/any/issues", "/api\\v1\\repos\\ops\\any\\issues",
     # a server that takes these characters literally sees the repository; one that does not sees /x
     "/api/v1/repos/ops/any/contents/" + "..\\" * 7 + "x", "/api/v1/repos/ops/any/contents/" + "%252e%252e%252f" * 7 + "x",
-    "/api/v1/repos/ops/any/contents/" + "..;/" * 7 + "x"])
+    "/api/v1/repos/ops/any/contents/" + "..;/" * 7 + "x", "/api/./v1/repos/ops/any/contents/" + "..%5c" * 7 + "x",
+    "/api/./v1/repos/ops/any/contents/" + "..;/" * 7 + "x"])
 def test_a_git_server_is_known_by_its_api_from_the_first_write(tmp_path, path):
     assert unlisted(tmp_path, asks=[("POST", path), ("POST", "/api/graphql"), ("GET", path)]) == ([True, True, False], [WARNED, REFUSED, REFUSED])
 

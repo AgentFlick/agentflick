@@ -26,7 +26,6 @@ import contextvars
 import itertools
 import json
 import logging
-import posixpath
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -734,9 +733,10 @@ class Relay:
             return False
         if request is not None:
             forms = readings(request[1].partition("?")[0]) or ["/gists"]  # one that cannot be read counts as a git address
-            # Servers differ in what they decode and resolve: any reading that is a git address counts.
-            forms += [posixpath.normpath("/" + re.sub(r";[^/]*", "", p.replace("\\", "/")).lstrip("/")) for p in forms]
-            if any(GIT_PATH.search(re.sub("/+", "/", p)) for p in forms):
+            # Servers differ in what they decode and resolve: any reading that is a git address counts, and so does every path with `..`,
+            # `.` or a backslash, which no honest client sends.
+            forms += [re.sub(r";[^/]*", "", p) for p in forms]
+            if any(GIT_PATH.search(re.sub("/+", "/", p)) or re.search(r"\\|/\.\.|/\.(/|$)", p) for p in forms):
                 self.git_hosts.add((session, host))  # not for the others: an agent could stop their work by asking a CRM for `/gists`
             if may_write((), *request):
                 return False
