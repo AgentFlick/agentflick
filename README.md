@@ -122,11 +122,12 @@ instruction it receives, so each attack is really carried out (the other rows). 
 
 - **Traffic that bypasses the relay.** AgentFlick only sees what goes through it. A process on the same machine that
   ignores `HTTPS_PROXY` reaches the internet directly unless the network itself forbids it (the lab and the
-  `production` profile use an internal-only Docker network; check yours with `deploy/test-firewall.sh`). DNS and UDP
+  `production` profile use an internal-only Docker network; check yours with `deploy/test-firewall.sh`; on a Mac
+  `deploy/run_agent.py` runs the agent in a sandbox that can reach nothing but the relay). DNS and UDP
   must be closed separately.
 - **Small secrets sent to an allowed host.** The size sensor cannot see a few-byte secret (an API key), and the gate
-  allows egress to `allowed` hosts within its budget. Whoever runs such a host's TLS server could also receive about 2 KB per
-  connection hidden in TLS handshakes, which the budget does not count.
+  allows egress to `allowed` hosts within its budget. Whoever runs such a host's TLS server could also receive
+  about 16 KB per task hidden in TLS handshakes, on top of the budget.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
 - **Assumptions the 7 remaining attacks break**: poison in data listed as internal, a secret that never crossed the network, a backdoored

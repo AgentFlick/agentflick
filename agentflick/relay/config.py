@@ -381,6 +381,9 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
     connection = raw.get("connection_cost_bytes", 64)
     if not isinstance(connection, int) or isinstance(connection, bool) or connection < 0:
         raise ConfigError("gate.connection_cost_bytes: must be 0 or a positive integer")
+    openings = raw.get("opening_budget_bytes", 16384)
+    if not isinstance(openings, int) or isinstance(openings, bool) or openings < 0:
+        raise ConfigError("gate.opening_budget_bytes: must be 0 or a positive integer")
     life = raw.get("session_budget_bytes", 0)
     if not isinstance(life, int) or isinstance(life, bool) or life < 0:
         raise ConfigError("gate.session_budget_bytes: must be 0 or a positive integer")
@@ -417,7 +420,7 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
             raise ConfigError(f"gate.{name}: must be 0 or a positive integer")
     if cap == 0:
         raise ConfigError("gate.max_pending_per_session: must be a positive integer")
-    return GateParams(flags=flags, initial=initial, egress_budget_bytes=budget, connection_cost_bytes=connection,
+    return GateParams(flags=flags, initial=initial, egress_budget_bytes=budget, connection_cost_bytes=connection, opening_budget_bytes=openings,
                       session_budget_bytes=life, clean_fetch_bytes=fetch, audit=audit,
                       dest_budget_bytes=dest, dest_budget_seconds=float(dest_seconds), dest_budget_enforce=dest_enforce,
                       approval_ttl_seconds=float(ttl), max_pending_per_session=cap, quarantine_after_cuts=quarantine)

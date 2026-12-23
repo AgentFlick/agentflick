@@ -47,6 +47,8 @@ class GateParams:
     # What a new connection takes from the budget, besides the name to resolve: stands for what a host may show of a TLS
     # opening to its users. The opening itself is not counted, up to flow.handshake_budget_bytes (Engine._opening).
     connection_cost_bytes: int = 64
+    # What all TLS openings of one guarded task together may carry uncounted; past it they take from the budget. 0: every one does.
+    opening_budget_bytes: int = 16384
     # >0: a second budget over the session's whole life. end_task never resets it (not even clean=True: that is only
     # the orchestrator's claim); only a real restart of the agent does (Engine.forget). 0: off.
     session_budget_bytes: int = 0

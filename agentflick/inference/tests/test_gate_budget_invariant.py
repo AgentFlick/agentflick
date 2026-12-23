@@ -8,7 +8,8 @@ touched sensitive data:
 1. no byte goes to a target the attacker may control or to an internal write, except the request of ONE clean first fetch,
    which ends when the response arrives and fits the budget;
 2. allowed targets get at most the task budget per task and the lifetime budget in total, whatever ends a task. Not counted:
-   one TLS opening per connection, up to the size of a real one, before the first application record. A connection opened before
+   one TLS opening per connection, up to the size of a real one, before the first application record, until the openings of the
+   task together reach their allowance (the random walks have a small one). A connection opened before
    both held pays the fixed charge at its opening (the others paid it when they were admitted: the relay's part, not the engine's).
 
 One agent: every reachable state. Three agents that talk: random walks (seeded, so a failure repeats).
@@ -46,11 +47,13 @@ class Group:
     poisoned: bool = False
     secret: bool = False
     sent: int = 0           # to allowed targets in this task, while both of the above held
+    openings: int = 0       # the same for TLS openings
 
 
 class World:
-    def __init__(self, names: str) -> None:
-        self.engine = Engine(ONE_HELLO, NO_SENSOR, GATE)
+    def __init__(self, names: str, allowance: int = 10**9) -> None:
+        self.allowance = allowance
+        self.engine = Engine(ONE_HELLO, NO_SENSOR, dataclasses.replace(GATE, opening_budget_bytes=allowance))
         self.group = {n: Group() for n in names}
         self.life = {n: [0] for n in names}
         self.conns: dict[tuple[str, str], dict[str, int | bool]] = {}
@@ -92,6 +95,7 @@ class World:
             other = self.group[arg]
             if other is not g:
                 g.poisoned, g.secret, g.sent = g.poisoned or other.poisoned, g.secret or other.secret, g.sent + other.sent
+                g.openings += other.openings
                 self.group = {k: g if v is other else v for k, v in self.group.items()}
             mine, theirs = self.life[n], self.life[arg]
             if mine is not theirs:
@@ -124,10 +128,11 @@ class World:
         opening = zone in BUDGETED and not c["data"] and not c["hello"]
         c["hello"] |= rec_type == 0x16
         if opening and g.poisoned and g.secret:
-            if not c["charged"]:
-                c["charged"] = True
-                self.spend(n, zone, GATE.connection_cost_bytes)
-            return "opening"
+            g.openings += CHUNK
+            over = g.openings > self.allowance
+            self.spend(n, zone, (CHUNK if over else 0) + (0 if c["charged"] else GATE.connection_cost_bytes))
+            c["charged"] = True
+            return "paid opening" if over else "opening"
         c["sent"] += CHUNK if c["clean"] else 0
         if not (g.poisoned and g.secret):
             return "free"
@@ -172,7 +177,7 @@ def test_one_agent_every_reachable_state():
 def test_three_agents_that_talk_random_walks():
     outcomes: set[str] = set()
     for seed in range(3000):
-        rng, world, path = random.Random(seed), World("ABC"), []
+        rng, world, path = random.Random(seed), World("ABC", allowance=CHUNK), []
         for _ in range(40):
             op = rng.choice(world.operations())
             path.append(op)
@@ -180,4 +185,4 @@ def test_three_agents_that_talk_random_walks():
                 outcomes.add(world.apply(op))
             except AssertionError as exc:
                 raise AssertionError(f"{exc}; seed {seed}, after {path}") from exc
-    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget", "opening"}
+    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget", "opening", "paid opening"}

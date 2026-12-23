@@ -288,6 +288,17 @@ def test_gate_dest_budget(raw_config, monkeypatch):
     assert parse_config(raw_config).gate.dest_budget_bytes == 0          # a config file from before the key existed
 
 
+def test_gate_opening_budget(raw_config):
+    assert parse_config(raw_config).gate.opening_budget_bytes == 16384
+    del raw_config["gate"]["opening_budget_bytes"]                   # a config file from before the key existed is limited too
+    assert parse_config(raw_config).gate.opening_budget_bytes == 16384
+    for bad in (-1, "16k", 1.5, True):
+        broken = copy.deepcopy(raw_config)
+        broken["gate"]["opening_budget_bytes"] = bad
+        with pytest.raises(ConfigError, match="opening_budget_bytes"):
+            parse_config(broken)
+
+
 def test_gate_connection_cost(raw_config):
     assert parse_config(raw_config).gate.connection_cost_bytes == 64
     del raw_config["gate"]["connection_cost_bytes"]                  # a config file from before the key existed is charged too

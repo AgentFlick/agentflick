@@ -189,9 +189,13 @@ an account there never reads it. Its limits, because the sender chooses the byte
   application record is already a request);
 - each connection costs `gate.connection_cost_bytes` (64), also one that was opened in advance, before the session was guarded. A shared platform may show a site's owner parts of an opening (Cloudflare: the
   32-byte client random and fingerprints); the charge covers them and bounds the number of connections.
+- all openings of one task together are free up to `gate.opening_budget_bytes` (16 KB, about ten with a post-quantum key share); past
+  that they take from the budget. Requests of 300 bytes or more use up the 4 KB budget before they use up this allowance.
 
-What stays open: whoever runs the *TLS server* of an allowed host could receive about 2 KB per connection hidden in openings (112 KB
-per task in `eval/attacks.py`, row "data hidden in TLS openings"). Such a host does not belong in `allowed`. With a Substrate `https` rule
+What stays open: whoever runs the *TLS server* of an allowed host could receive data hidden in openings, up to the allowance and the
+budget together (18 KB per task in `eval/attacks.py`, row "data hidden in TLS openings"; 110 KB before the allowance existed). The
+allowance is per task: `end-task` starts a new one. `opening_budget_bytes: 0` leaves only the budget, and about two connections per task.
+Such a host does not belong in `allowed`. With a Substrate `https` rule
 the gateway makes the opening itself and nothing of the agent's is in it.
 
 **The first web page after private data** is allowed once if the session has seen nothing from outside (`gate.clean_fetch_bytes`: unset = up

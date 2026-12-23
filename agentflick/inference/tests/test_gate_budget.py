@@ -338,3 +338,50 @@ def test_shared_saas_content_taints_for_the_sensor():
     e.open("s", S, "issues.test", "shared_saas")
     out(e, "s", 60)
     assert inn(e, "s", 2000).action == "FETCH" and e.session(S).tainted_until > 0
+
+
+def hellos(e: Engine, session: str = S) -> int:
+    """Opens connections that send only a post-quantum ClientHello, until one is cut: how many got through."""
+    n = 0
+    while True:
+        e.open(f"{session}/{n}", session, "saas.test", "allowed", paid=True)
+        if out(e, f"{session}/{n}", 1581, rec_type=0x16).decision == "cut":
+            return n
+        n += 1
+        assert n < 100, "the openings of a task have no limit"
+
+
+def test_the_openings_of_one_task_have_a_limit_together():
+    """The sender chooses the bytes of a ClientHello: 56 connections carried 110 KB past a budget of 4 KB."""
+    e = guarded()
+    assert hellos(e) * 1586 <= e.gate.opening_budget_bytes + BUDGET
+    e.end_task(S)
+    e.admit(S, "allowed")
+    assert hellos(e) > 0                                           # a new task starts with a new allowance
+
+
+def test_past_the_allowance_an_opening_is_paid_from_the_budget():
+    e = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, opening_budget_bytes=500))
+    e.admit(S, "untrusted_content"), e.admit(S, "sensitive_source")
+    e.open("c", S, "saas.test", "allowed", paid=True)
+    assert out(e, "c", 595, rec_type=0x16).decision != "cut"
+    assert e.session(S).guard_out == 100 == e.session(S).life_out   # 600 on the wire, 500 of them free
+    e.open("late", S, "saas.test", "allowed")                       # not paid at admit(): the charge comes on top
+    out(e, "late", 95, rec_type=0x16)
+    assert e.session(S).guard_out == 100 + 100 + e.gate.connection_cost_bytes
+
+
+def test_agents_that_talk_and_a_restart_of_the_relay_do_not_refill_the_allowance():
+    e = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, opening_budget_bytes=500))
+    for who in (S, "peer"):
+        e.assume_the_worst(who, 0.0), e.admit(who, "allowed")
+        e.open(who, who, "saas.test", "allowed", paid=True)
+        out(e, who, 295, rec_type=0x16)
+        assert e.session(who).guard_out == 0
+    e.admit_peer(S, "peer", force=True)
+    again = Engine(FLOW, RISK, e.gate)
+    again.load(e.dump())
+    for each in (e, again):
+        each.open("n", "peer", "saas.test", "allowed", paid=True)
+        out(each, "n", 95, rec_type=0x16)
+        assert each.session(S).guard_out == 100                    # 600 of 500 were used: all of the next one counts
