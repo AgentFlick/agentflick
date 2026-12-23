@@ -32,13 +32,15 @@ from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, RelayConfig,
 from agentflick.relay.main import initial_zones
 
 NO_IDENTITY = "(no identity)"
-# Only a starting point for a human: `trusted` is outside both rules, so nothing is ever applied from here.
+# Only a starting point for a human: nothing is ever applied from here. A model provider is counted as `trusted`, which is what a door in
+# front of it comes to, but the report never advises that zone: no limit applies there.
 KNOWN_HOSTS = {
     "trusted": ("api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "openrouter.ai", "api.groq.com",
                 "api.mistral.ai"),
     "shared_saas": ("github.com", "gitlab.com", "slack.com", "notion.com", "notion.so", "atlassian.net", "zendesk.com",
                     "linear.app", "gmail.googleapis.com", "graph.microsoft.com"),
 }
+DOOR = "let a door hold its key (docs/install.md, \"The model provider without `trusted`\"). Counted above as if it had one"
 INTERNAL_SUFFIXES = (".local", ".internal", ".svc", ".corp", ".lan", ".intranet")
 PAGE_MIN_BYTES = 16 * 1024  # per connection; well above a TLS handshake, whose certificates count as incoming bytes too
 REFUSED = ("gate_block", "quarantine", "canary", "allowlist_block")  # the log has a `close` for these but no `open`
@@ -225,9 +227,8 @@ def text(report: Report, found: dict[str, str]) -> str:
             h = report.hosts[host]
             size = f"# {h.conns} connections, {h.out} B out, {h.into} B in, by {', '.join(sorted(h.agents))}"
             out.append(f"  {size}\n  " + (f"# {host} is an address: give the service a name" if is_ip(host)
+                                         else f"# {host} is a model provider: {DOOR}" if zone == "trusted"
                                          else f"python -m agentflick.relay.ctl zone {host} {zone}"))
-        if "trusted" in found.values():
-            out.append("  `trusted` is outside both rules: only for the agent's own model provider or log collector.")
     if report.peaks:
         out += ["", "Rate warnings: twice the busiest window in this log, for `anomaly:` in config.yaml (warns only, off by default)"]
         out += [f"  {limit}: {2 * n}" for limit, n in report.peaks.items() if n]

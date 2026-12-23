@@ -105,17 +105,18 @@ identity for each agent.
 ## Inside the provider's cloud (Anthropic, Google)
 
 The model's server-side tools (web search, web fetch, code execution, MCP connectors) go out from the provider's
-network; the relay sees only the agent's request to the model (zone: `trusted`). If a model that follows an injection
+network; the relay sees at most the agent's request to the model. If a model that follows an injection
 carries data out with a server-side tool, the relay cannot see it.
 
 Proposals:
 1. **Turn off server-side tools:** the tools the agent gives the model should only be tools that run locally and
    pass through the relay (the lab's assistant agent works this way). This is a configuration rule you can apply
    today.
-2. **Measure the model request too:** the context sent to the model provider is also an upload. In a tainted
-   session the size of the request to the model goes into the sensor; the `trusted` zone deliberately leaves this
-   out. In strict environments, treating the model host as `allowed` instead of `trusted` brings this channel under
-   the gate too (the price: a model call in a tainted session may be cut).
+2. **Put the model door in front of the provider** ([install.md](install.md#the-model-provider-without-trusted)): it holds the key and
+   refuses the requests that make the provider go to an address (remote MCP servers, web search and fetch, files by address).
+3. **Without the door:** the context sent to the provider is an upload like any other, and the `trusted` zone deliberately does not count
+   it. Listed as `allowed` instead, the provider comes under the gate (the price: once a session is guarded, only the byte budget can go
+   to the model, so most questions are cut).
 
 ## Real-model measurement
 
