@@ -3,7 +3,7 @@
 The zone is read from the name on the CONNECT line (`Zones.zone_of`). That alone is not enough: a client that connects
 to a protected server under another name that is not in the zone lists (a Compose service name, a second DNS record) or
 directly by IP falls into the default zone; neither the gate nor the sensor treats that connection as sensitive. So the
-relay resolves the name itself and, in `shield` and `strict` modes, applies two rules:
+relay resolves the name itself and, in `shield` and `strict` modes, applies these rules:
 
 1. Alias (`alias_block`): a protected name's address cannot be reached under a name that is not itself in a protected
    zone, or by IP. Protected zones: those raising the `sensitive` flag, `sensitive_source` and `agent`.
@@ -14,7 +14,12 @@ relay resolves the name itself and, in `shield` and `strict` modes, applies two 
 
 The relay connects to the address it resolved; the DNS answer cannot change between the check and the connection.
 
-3. Shared address (`shared_zone_block`): the relay sees only the name and address on the CONNECT line; the Host header
+3. Unlisted IP (`unlisted_ip`): an IP that is in no zone list is refused on the public internet too. The alias rule knows only the
+   addresses that DNS named last, and a service behind a CDN or a load balancer answers at others as well. What stays open: a name
+   somebody points at such another address. Without decryption the relay cannot tell; an agent that holds no credential for the
+   service gets nothing there.
+
+4. Shared address (`shared_zone_block`): the relay sees only the name and address on the CONNECT line; the Host header
    inside TLS is invisible. If two names configured in different zones share an address (one server, the same CDN edge),
    a client can open the connection with one name and name the other inside (domain fronting): it connects as an
    allowed SaaS and asks for the poisoned page, and the session is never tainted. So if a connection's address is
@@ -39,8 +44,9 @@ Resolver = Callable[[str, int], Awaitable[list[str]]]
 
 ALIAS_BLOCK = "alias_block"
 PRIVATE_BLOCK = "private_block"
+UNLISTED_IP = "unlisted_ip"
 SHARED_ZONE_BLOCK = "shared_zone_block"
-ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK)
+ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, UNLISTED_IP, SHARED_ZONE_BLOCK)
 
 
 async def system_resolve(host: str, port: int) -> list[str]:
@@ -71,6 +77,14 @@ def canonical(addr: str) -> str:
     return str(ip)
 
 
+def is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def is_internal(addr: str) -> bool:
     """True if the address is not routed on the public internet: private, loopback, link-local, shared, reserved.
 
@@ -86,7 +100,7 @@ def is_internal(addr: str) -> bool:
 @dataclass(frozen=True, slots=True)
 class AddressVerdict:
     addrs: tuple[str, ...]        # addresses to connect to (in resolution order)
-    reason: str | None = None     # None: passes; ALIAS_BLOCK, PRIVATE_BLOCK or SHARED_ZONE_BLOCK
+    reason: str | None = None     # None: passes; else one of ADDRESS_BLOCKS
     alias_of: str | None = None   # ALIAS_BLOCK, SHARED_ZONE_BLOCK: the other name sharing the address
     zone: str | None = None       # ALIAS_BLOCK, SHARED_ZONE_BLOCK: that name's zone
 
@@ -119,11 +133,11 @@ class AddressBook:
         """Called on the connection path.
 
         If the name list changed (first use, a new zone from administration) it waits for the refresh: a new protected name
-        must take effect at once. If the entries only expired, it carries on with the addresses at hand and starts the refresh
-        in the background; connections do not wait for slow DNS.
+        must take effect at once. If the entries have just expired, it carries on with the addresses at hand and starts the refresh
+        in the background; connections do not wait for slow DNS. After a quiet period it waits: the addresses may be hours old.
         """
         wanted = frozenset(hosts)
-        if wanted != self._fresh_for:
+        if wanted != self._fresh_for or time.monotonic() - self._refreshed >= 2 * self.refresh_seconds:
             await self.refresh(wanted)
         elif self._stale() and (self._background is None or self._background.done()):
             self._background = asyncio.create_task(self.refresh(wanted))

@@ -7,12 +7,12 @@ closes both sockets on a cut. Holding is described in proxy.py.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import time
 from typing import TYPE_CHECKING
 
 from agentflick.inference.engine import GOODBYE, NOOP, Assessment
+from agentflick.relay.addr import is_ip
 from agentflick.relay.config import normalize_host
 from agentflick.relay.events import LIMIT_REASONS
 from agentflick.relay.sni import CLIENT_HELLO, EARLY_DATA, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
@@ -376,14 +376,6 @@ def _hides_destination(hello: bytes, dest: str) -> str | None:
     ext = client_hello_extensions(hello)
     if ext is None or ECH in ext:
         return "ech_block"
-    if SERVER_NAME in ext and normalize_host(client_hello_sni(hello) or "") != dest and not _is_ip(dest):
+    if SERVER_NAME in ext and normalize_host(client_hello_sni(hello) or "") != dest and not is_ip(dest):
         return "sni_mismatch"
     return None
-
-
-def _is_ip(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True

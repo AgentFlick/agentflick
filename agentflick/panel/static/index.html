@@ -785,6 +785,7 @@ const REFUSED = {
   agent_unknown: "Address is in the other-agent zone but bound to no agent identity (B4)",
   alias_block: "Address check: a protected server's address cannot be reached under another name or by IP",
   private_block: "Address check: only a name listed as internal may lead to an internal network address",
+  unlisted_ip: "Address check: an IP address that is in no zone. If the agent needs it, list the address in a zone",
   write_path: "This host may be read, but only the listed addresses may be written to",
   write_paths_unset: "A git server without WRITE_PATHS: the session carries outside content and private data",
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
@@ -909,7 +910,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -925,7 +926,7 @@ function blockReason(kind, e) {
     return `Address check: the address is shared with ${esc(e.alias_of ?? "a name in another zone")}; the zone could be evaded via the Host header`;
   return e.reason === "alias_block"
     ? `Address check: the address of protected ${esc(e.alias_of ?? "server")} cannot be reached under another name or by IP`
-    : REFUSED.private_block;
+    : REFUSED[e.reason];
 }
 
 function verdict() {

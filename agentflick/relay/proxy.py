@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from agentflick.inference.engine import FIXED_PAGE, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Velocity
-from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, AddressBook, AddressVerdict, Resolver, is_internal,
+from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, is_internal, is_ip,
                         system_resolve)
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, readings, save_zones,
                           target_name, validate_host, write_atomically)
@@ -871,6 +871,8 @@ class Relay:
                 return AddressVerdict(addrs, PRIVATE_BLOCK)
             if entry is not None and check.deny_private_outside and zones.hosts[entry] in OUTSIDE_ZONES:
                 return AddressVerdict(addrs, PRIVATE_BLOCK)
+        elif entry is None and is_ip(host):
+            return AddressVerdict(addrs, UNLISTED_IP)
         return AddressVerdict(addrs)
 
     async def _shared_zone_verdict(self, entry: str, addrs: tuple[str, ...]) -> AddressVerdict | None:
@@ -903,7 +905,8 @@ class Relay:
             log.info("%s %s address check: address of protected server %s, connection refused",
                      conn_id, host, verdict.alias_of)
         else:
-            log.info("%s %s address check: unlisted internal address, connection refused", conn_id, host)
+            log.info("%s %s address check: unlisted %s, connection refused", conn_id, host,
+                     "IP address" if verdict.reason == UNLISTED_IP else "internal address")
         await self._refuse(writer, agent or "", host, zone, verdict.reason or "")
 
     async def _open(self, host: str, port: int,

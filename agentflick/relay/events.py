@@ -22,7 +22,7 @@ ACTIONS = ("FETCH", "READ", "UPLOAD")
 DECISIONS = ("watch", "warn", "cut")
 TLS_RECORD_TYPES = (0x14, 0x15, 0x16, 0x17)
 # Cases where the relay refuses a connection without ever opening it to the target (reason in the close event). The panel explains all of them.
-REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block",
+REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block", "unlisted_ip",
                    "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary", "write_path",
                    "write_paths_unset", "unseen_path")
 # Reasons of a cut at a limit: what was sent up to it did leave, and a human may allow more. The panel explains all of them.
