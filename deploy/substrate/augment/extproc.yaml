@@ -72,6 +72,7 @@ spec:
           readOnlyRootFilesystem: true
           runAsNonRoot: true
           capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
         volumeMounts:
         - {name: servicedns, mountPath: /run/servicedns.podcert.ate.dev, readOnly: true}
         - {name: podidentity, mountPath: /run/podidentity.podcert.ate.dev, readOnly: true}

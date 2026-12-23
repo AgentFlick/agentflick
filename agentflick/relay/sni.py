@@ -44,9 +44,9 @@ def client_hello_extensions(record: bytes) -> dict[int, bytes] | None:
             ext_type = int.from_bytes(record[i:i + 2])
             ext_len = int.from_bytes(record[i + 2:i + 4])
             i += 4
-            if i + ext_len > ext_end:
+            if i + ext_len > ext_end or ext_type in out:  # twice is forbidden, and a server may read the other one
                 return None
-            out.setdefault(ext_type, record[i:i + ext_len])
+            out[ext_type] = record[i:i + ext_len]
             i += ext_len
         return out
     except IndexError:
@@ -65,7 +65,7 @@ def client_hello_sni(record: bytes) -> str | None:
             j += 3
             if name_type == HOST_NAME:
                 name = ext[j:j + name_len]
-                if len(name) != name_len or not name:
+                if len(name) != name_len or not name or j + name_len != list_end:  # a second name is forbidden too
                     return None
                 return name.decode("ascii").lower()
             j += name_len
