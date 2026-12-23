@@ -162,7 +162,7 @@ class PanelGuard:
             await self.reject(scope, receive, send, 400, "This name is not allowed for the panel. Reach the panel via 127.0.0.1 or "
                               "localhost; to use another name, set PANEL_ALLOWED_HOSTS.")
             return
-        write = scope["method"] not in ("GET", "HEAD", "OPTIONS") and scope["path"].startswith("/api/")
+        write = scope["method"] not in ("GET", "HEAD", "OPTIONS") and scope["path"].startswith(("/api/admin/", "/api/sim/"))
         if view_auth_enabled() and not write and scope["path"] != "/health":
             # Change calls go through their own check; Basic credentials do not authorise them (CSRF).
             problem = admin_error(headers.get("x-admin-token") or basic_password(headers.get("authorization")))
@@ -518,10 +518,13 @@ async def admin_command(command: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/admin/config")
-async def admin_config() -> dict[str, Any]:
-    """The current configuration. Reading is open; the configuration contains no secrets."""
-    response = await relay_ctl({"cmd": "config"})
-    return config_of(response) | {"writable": admin_token() is not None}
+async def admin_config(x_admin_token: str | None = Header(default=None), authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """The current configuration. Reading is open; only the names of the canary hosts need the admin key: whoever knows them avoids them."""
+    config = config_of(await relay_ctl({"cmd": "config"}))
+    planted = (config.get("zones") or {}).get("canary")
+    if planted and admin_error(x_admin_token or basic_password(authorization)):
+        config = config | {"zones": config["zones"] | {"canary": [f"{len(planted)} planted, shown with the admin key"]}}
+    return config | {"writable": admin_token() is not None}
 
 
 @app.post("/api/admin/login", dependencies=[Depends(require_admin)])

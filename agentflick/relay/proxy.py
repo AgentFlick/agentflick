@@ -55,6 +55,7 @@ GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|
                       r"|/api/v3/(repos/|user/repos|orgs/[^/]+/repos|gists)|^/repos/[^/]+/[^/]+|^/(user|orgs/[^/]+)/repos|^/gists\b"
                       r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
+MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
@@ -182,6 +183,7 @@ class Relay:
         self.quarantined: set[str] = set()  # sessions with no egress except `trusted`, until a human lifts it
         self.cut_counts: dict[str, int] = {}
         self.discovered: dict[str, dict[str, Any]] = {}  # unlisted hosts the agents contacted (panel: classify them)
+        self.discovered_by: dict[str, str] = {}  # the session that contacted each of them first
         self.velocity = Velocity(cfg.anomaly)
         self.task_gen: dict[str, int] = {}  # session -> end_task counter; if it changes while connecting, the connection is stale
         # Address check: name resolver and the address book of protected names
@@ -275,6 +277,8 @@ class Relay:
         self.cut_counts.clear()
         self.task_pages.clear()
         self.git_hosts.clear()
+        self.discovered.clear()
+        self.discovered_by.clear()
         self.velocity = Velocity(self.cfg.anomaly)
         self.ip_authed.clear()
         self.stats = EpochStats(self.mode)
@@ -467,7 +471,9 @@ class Relay:
         now = time.time()
         if self.zones.match(host) is None and self.cfg.auth.agent_of_host(host) is None:
             info = self.discovered.get(host)
-            if info is None and len(self.discovered) < MAX_DISCOVERED:
+            if (info is None and len(self.discovered) < MAX_DISCOVERED
+                    and sum(who == session for who in self.discovered_by.values()) < MAX_DISCOVERED_EACH):
+                self.discovered_by[host] = session
                 info = self.discovered[host] = {"host": host, "count": 0, "first": now, "agents": []}
             if info is not None:
                 info["count"] += 1
@@ -542,12 +548,13 @@ class Relay:
         cfg = self.cfg
         self._expire_approvals()
         self.discovered = {h: i for h, i in self.discovered.items() if self.zones.match(h) is None}
+        self.discovered_by = {h: s for h, s in self.discovered_by.items() if h in self.discovered}
         return {
             "mode": self.mode,
             "modes": list(MODES),
             "audit": self.audit,
             "quarantined": sorted(self.quarantined),
-            "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"])[:100],
+            "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"]),
             "pending": sorted(self.pending.values(), key=lambda p: p["t"]),
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
@@ -587,6 +594,13 @@ class Relay:
             },
         }
 
+    def _no_such_session(self, session: str) -> str | None:
+        """An error for a name nobody can have. With agent keys the names are known; "ok" for a misspelt one would look like an agent stopped."""
+        if not session:
+            return "session name required"
+        auth = self.cfg.auth
+        return f"no agent is named {session}" if auth.active and session not in auth.agents and session not in self.engine.sessions else None
+
     def control(self, request: dict[str, Any]) -> dict[str, Any]:
         cmd = request.get("cmd")
         actor = request.get("actor") if request.get("actor") in ("ctl", "panel") else "ctl"
@@ -618,14 +632,14 @@ class Relay:
             return {"ok": True, "config": self.snapshot()}
         if cmd == "end_task":
             session = str(request.get("session", ""))
-            if not session:
-                return {"ok": False, "error": "session name required"}
+            if error := self._no_such_session(session):
+                return {"ok": False, "error": error}
             self.end_task(session, bool(request.get("clean")), actor)
             return {"ok": True}
         if cmd == "page":
             session = str(request.get("session", ""))
-            if not session:
-                return {"ok": False, "error": "session name required"}
+            if error := self._no_such_session(session):
+                return {"ok": False, "error": error}
             try:
                 self.allow_page(session, str(request.get("url", "")), actor)
             except ConfigError as exc:
@@ -633,8 +647,8 @@ class Relay:
             return {"ok": True}
         if cmd == "flag":
             session = str(request.get("session", ""))
-            if not session:
-                return {"ok": False, "error": "session name required"}
+            if error := self._no_such_session(session):
+                return {"ok": False, "error": error}
             self.engine.raise_flag(session, str(request.get("flag")))
             self.save_sessions()
             self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason=f"signal_{request['flag']}")
@@ -645,10 +659,11 @@ class Relay:
             return {"ok": True, "audit": self.audit}
         if cmd == "quarantine":
             session = str(request.get("session", ""))
-            if not session:
-                return {"ok": False, "error": "session name required"}
+            if error := self._no_such_session(session):
+                return {"ok": False, "error": error}
             self.quarantine(session, bool(request.get("on", True)), actor)
-            return {"ok": True, "config": self.snapshot()}
+            unseen = {} if session in self.engine.sessions else {"note": f"{session} has not connected yet: check the spelling"}
+            return {"ok": True, "config": self.snapshot()} | unseen
         if cmd == "zones_reset":
             self.reset_zones(actor)
             return {"ok": True, "config": self.snapshot()}

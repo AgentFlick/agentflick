@@ -144,6 +144,41 @@ def test_webhook_tells_a_human_once_and_survives_a_dead_endpoint(tmp_path, monke
         task.cancel()
 
     asyncio.run(scenario())
-    assert [text.count("agent-a was refused a.example") for _, text in posts] == [1, 0]   # repeated refusals: one message
-    assert "planted credential (bait.example)" in posts[1][1]
+    assert [text.count("agent-a was refused a[.]example") for _, text in posts] == [1, 0]   # repeated refusals: one message
+    assert "planted credential (bait[.]example)" in posts[1][1]
     assert "secret" not in caplog.text                       # the webhook URL is a credential
+
+
+def test_one_agent_cannot_push_the_others_out_of_the_chat(tmp_path, monkeypatch):
+    """Ten refusals of one agent filled the message; another agent's request and the canary were dropped, and marked as told for ten minutes."""
+    path = tmp_path / "events.jsonl"
+    path.write_text("")
+    posts = []
+    monkeypatch.setattr(export, "_post", lambda url, payload: posts.append(payload["text"]))
+    monkeypatch.setattr(export, "OTLP_INTERVAL_SECONDS", 0.05)
+
+    def refused(agent, dest, reason="gate_block"):
+        return json.dumps({"ev": "close", "dest": dest, "zone": "external_sink", "reason": reason, "agent": agent}) + "\n"
+
+    async def scenario():
+        task = asyncio.create_task(export.webhook_loop(path))
+        await asyncio.sleep(0.02)
+        flood = "".join(refused("agent-a", f"h{i}.example") for i in range(30))
+        with path.open("a") as fh:
+            fh.write(flood + refused("agent-b", "partner.example") + refused("agent-a", "bait.example", "canary"))
+        await asyncio.sleep(0.12)
+        with path.open("a") as fh:
+            fh.write(refused("agent-a", "h29.example"))  # not told the first time: it still can be
+        await asyncio.sleep(0.12)
+        task.cancel()
+
+    asyncio.run(scenario())
+    first = posts[0].splitlines()
+    assert "bait[.]example" in first[1] and any("agent-b was refused partner[.]example" in line for line in first)
+    assert len(first) == 1 + export.WEBHOOK_LINES + 1 and first[-1] == "... and 22 more, see the panel"
+    assert "h29[.]example" in posts[1]
+
+
+def test_a_host_name_in_the_chat_is_short_and_no_link():
+    _, line = export.notice({"ev": "close", "reason": "gate_block", "agent": "agent-a", "zone": "external_sink", "dest": "a" * 63 + "." + "b" * 63 + ".evil.example"})
+    assert "evil[.]example" in line and ".evil." not in line and len(line) < 160
