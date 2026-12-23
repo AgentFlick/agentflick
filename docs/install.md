@@ -71,7 +71,26 @@ docker compose restart relay
 | `shared_saas` | Allowed SaaS where outsiders can also write (issues, mail, comments). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
 | `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
-Every address not on the list counts as an external target. Zones can also be changed from the panel's Admin tab.
+**Name at least one host that holds private data** (`sensitive_source`, `sensitive_write` or `shared_store`). The template is empty, and
+without such a host neither `shield` nor `strict` can stop a leak. (The sensor watches `sensitive_source` only; the other two count in
+`strict`.) The relay's log, the panel and the replay report say `NOT PROTECTING`
+until there is one. They cannot tell whether the list is complete: a CRM you forgot is treated like any other external address.
+
+Every address not on the list counts as an external target. Zones can also be changed from the panel's Admin tab. The first change there saves
+the whole list in the `relay-state` volume, and from then on that list is used: the relay's log names the entries of `zones.yaml` that are not. To
+use the file again (the saved changes are dropped):
+
+```bash
+docker compose exec relay python -m agentflick.relay.ctl zones-reset
+```
+
+Write plain host names or IP addresses: `crm.company.example` also covers everything below it. An entry that could never match (a wildcard, a port,
+`https://`, a network such as `10.0.0.0/8`) is an error: the relay does not start and its log names the entry.
+
+**Internal services need a zone for internal services** (`sensitive_source`, `sensitive_write`, `shared_store`, `agent`, `trusted`). A name that is in no zone, or
+in one for outside hosts (`untrusted_content`, `external_sink`, `allowed`, `shared_saas`), is refused when it leads to a private address
+(`private_block`): whoever controls the DNS of such a name could otherwise point it at a service in your network. If an outside host has a private
+address on purpose, like a cloud provider's private endpoint, put `RELAY_DENY_PRIVATE_OUTSIDE=false` in `.env`; that is for all of them.
 
 **Different zones must be on different addresses.** The relay cannot see the `Host` header inside the encrypted
 request. If two names on the zone list resolve to the same IP address (same server, same load balancer or CDN
@@ -125,7 +144,8 @@ deploy/connect.sh user@server production
 ```
 
 While the tunnel is open, <http://127.0.0.1:8000> is the panel on the server. If the local port is taken, change
-it with `LOCAL_PANEL=18000 deploy/connect.sh ...`. Press `Ctrl+C` to close it.
+it with `LOCAL_PANEL=18000 deploy/connect.sh ...`. If the server's `.env` has another `PANEL_PORT`, name it:
+`PANEL_PORT=9000 deploy/connect.sh ...`. Press `Ctrl+C` to close it.
 
 ## 4. Operations
 
@@ -163,21 +183,40 @@ stops legitimate work. Decide from your own traffic:
    `--suggested` shows the result as if all of them were accepted; `--config` and `--zones` try other files on the same log.
 4. When the list holds only what you want stopped: `docker compose exec relay python -m agentflick.relay.ctl mode strict`, and
    `RELAY_MODE=strict` in `.env` to keep it. Refusals wait for approval in the panel.
+5. An agent that has been running keeps what it did in `shield`: if it read private data and outside content, it is guarded at once. Restart such
+   agents with an empty context, then tell the relay: `docker compose exec relay python -m agentflick.relay.ctl end-task <agent> --clean`.
 
 The replay follows the recorded steps, so it cannot know what an agent would have done after a refusal; for that,
 `relay.ctl audit on` in `strict` logs refusals without enforcing them (data really leaves meanwhile).
+
+**If an agent's past cannot be trusted: `RELAY_HARDENED=true` in `.env`** (with `RELAY_MODE=strict`; it changes nothing in `shield`). `strict` relies on
+what it saw: which hosts hold private data, which one a page came from. Poison in an internal note, a key in an environment variable, a
+backdoored model or agents that talk past the relay break that. Hardened, every session counts from birth as fooled and as knowing a
+secret, and TLS openings count against the budget. In `eval/attacks.py`, `strict` then stops all 34 attacks (27 without it); data can still go to
+an `allowed` host, up to the budget. The price: every web page, every unlisted host and every internal write needs an approval, and an
+allowed host gets at most 4 KB per task and 64 KB in a session's life. `trusted` hosts, such as the model's API, are not limited. See
+first what it would stop, on your own log:
+
+```bash
+docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.replay
+```
 
 ## 6. Security notes
 
 - The `.env` file holds the keys; its permissions are 600 and it is outside git. The output of
   `docker compose config` and `docker inspect` also shows the keys; do not paste it anywhere.
+- Changes need the admin key; reading does not: anyone with an account on this machine can open the panel and see agent and host
+  names. `PANEL_VIEW_AUTH=1` in `.env` asks for the admin key there too (browser: any user name, the key as password).
+- The panel answers only as `127.0.0.1` or `localhost`. Behind your own TLS proxy or for a Prometheus scrape, list the other names in
+  `PANEL_ALLOWED_HOSTS` (comma-separated).
 - The CONNECT request between the agent and the relay is unencrypted. The agent and the relay must be on the same
   machine, on the `agentflick-agents` network.
 - Every container runs with capabilities dropped, a read-only root file system and a memory limit.
 - Known gap: the images have not yet moved to a non-root user.
-- The relay does not rotate the event log (one line per TLS record). Rotate it with `logrotate` and **`copytruncate`**: the
-  relay keeps the file open, so a rename would leave it writing to the old file. Deleted lines include the audit trail of
-  admin changes; ship them first if you need them (`PANEL_OTLP_ENDPOINT`).
+- The event log grows by one line per TLS record. Set `events_max_bytes` in `agentflick/relay/config.yaml`: a file of that size becomes
+  `events.jsonl.1`, replacing the one before. Or use `logrotate` with **`copytruncate`**: the relay keeps the file open, so a rename would
+  leave it writing to the old file. Deleted lines include the audit trail of admin changes; ship them first if you need them
+  (`PANEL_OTLP_ENDPOINT`).
 
 ## 7. Channels the relay does not see
 

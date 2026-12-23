@@ -20,8 +20,8 @@ of section 2.
 | Identity, EgressPolicy, credentials | AgentFlick does them | Substrate keeps doing them |
 | Two-of-Three Rule and budget | yes | yes, with the size a request declares |
 | Size sensor | yes | no |
-| `tls_passthrough` hosts | guarded | **not seen at all** |
-| Actor to actor (`agent` zone) in `strict` | the flags of both are merged | refused |
+| `tls_passthrough` hosts | guarded | **not seen**: in `strict` an actor with such a rule reaches only its model through AgentFlick |
+| Actor to actor (`agent` zone) in `strict` | refused | refused |
 | `shield` mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse; nothing is stopped |
 
 Do not install both.
@@ -47,6 +47,11 @@ default: external_sink                                   # everything else
 
 The chart puts it into the ConfigMap `agentflick-zones`.
 
+**Replace: a service in your own network belongs in a zone for internal ones** (`sensitive_source`, `sensitive_write`, `shared_store`, `trusted`). A name that is in
+no zone, or in one for outside hosts (`untrusted_content`, `external_sink`, `allowed`, `shared_saas`), is refused when it leads to a private
+address (`private_block`): whoever controls the DNS of such a name could otherwise point it at a service in your cluster. If an outside host has
+a private address on purpose, like a cloud provider's private endpoint: `--set denyPrivateOutside=false`, which is for all of them.
+
 **Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
 
 ```bash
@@ -65,7 +70,7 @@ chart renders these files. `extproc.yaml` starts in `strict`; replace also needs
 Start the service before Substrate needs it:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
 It starts in `shield`: it only watches, nothing is stopped.
@@ -77,7 +82,14 @@ Then run `ate-setup deploy ate-system` again with the flags you installed Substr
 --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
 ```
 
-Use `https` rules in your EgressPolicies: a `tls_passthrough` host goes around AgentFlick.
+Use `https` rules in your EgressPolicies: Substrate forwards a `tls_passthrough` host without asking AgentFlick. An actor that has such a rule
+for a host outside `trusted` could read data where AgentFlick watches and send it where it does not. So in `strict` it gets a 403 for
+everything but `trusted` hosts, with reason `unseen_path` (`would_block` in `shield`), until the rule is an `https` rule. What is left: an actor
+that reads *and* sends only through `tls_passthrough` never comes past AgentFlick, so nothing reports it. Check the policies you write:
+
+```bash
+kubectl ate get egress-policy <actor> -a <atespace> -o yaml | grep -A2 tls_passthrough
+```
 
 ## 3b. Replace
 
@@ -94,7 +106,7 @@ From here until AgentFlick runs, actors have no way out. This removes Substrate'
 installs one for AgentFlick). Then:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 ```
 
 `workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
@@ -119,25 +131,27 @@ Let the agents do their normal work in `shield`, then ask what `strict` would ha
 **Replace** (replays the log through the gate, and suggests a zone for hosts that are in none):
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.replay /tmp/agentflick/events.jsonl
+kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.replay
 ```
 
 **Augment** (the service logs it as it happens):
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-extproc -- grep would_block /tmp/agentflick/events.jsonl
+kubectl -n ate-system exec deploy/agentflick-extproc -- grep -rh would_block /tmp/agentflick
 ```
+
+An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zones.yaml` names no host with private data.
 
 If the list holds only what you want stopped:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --reuse-values --set relayMode=strict
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --reuse-values --set relayMode=strict
 ```
 
 **Changing the address list.** Edit `my-zones.yaml`, then:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.2 -n ate-system --reuse-values --set-file zones=my-zones.yaml
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
 kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: deploy/agentflick-extproc
@@ -145,12 +159,70 @@ kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: depl
 
 If the list has a mistake the new pod does not start and the old one keeps working; `rollout status` shows it, `logs` says where.
 
-**Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors older than the restart
-count as having read both untrusted and sensitive data until they start fresh, so in `strict` they are refused more. Read the log before
-you restart.
+**Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
+30 seconds after it, when the old pod still served them, count as having read both untrusted and sensitive data until they start fresh, so in
+`strict` they are refused more. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
+full it becomes `events.jsonl.1`, and the one before is gone.
+
+**Trust no actor's past** (`strict` only): `--set hardened=true` (plain manifests: `RELAY_HARDENED`). Every actor counts from birth as fooled and as
+knowing a secret, so poison in internal data, a key in its environment or a backdoored model no longer matter. The price: web pages, unlisted
+hosts and internal writes are always refused (fixed pages, write paths and approvals still open them), and an allowed host gets only the budget.
+
+**What a refused agent sees.** An HTTP 403 that says that AgentFlick refused the request, that nothing was sent, why, and what to do
+instead. For a `tls_passthrough` host the gateway answers with its own certificate from the egress MITM CA; the host is not decrypted.
+Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
+rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
+
+**Pages everybody may read** (release notes, status pages, documentation) count as `untrusted_content`: closed to a session that has read
+private data and outside content. If you know the site and its owner is not the attacker, list it as `shared_saas`: it still taints, and
+the addresses the agent asks for come out of the 4 KB budget.
+
+**Pages with a fixed address** (replace only, `strict`) stay readable whatever the session carries. The gateway sends the request itself, with
+nothing from the agent in it but the choice of the page, and without the key of a `replaceHeaders` rule: only pages that need no login. The host
+needs an `https` rule. For all actors:
+`--set 'fixedPages={https://status.example.com/today}'` (plain manifests: `FIXED_PAGES`, separated by spaces). For one task, until its `end-task`:
+
+```bash
+kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl page <atespace>/<actor> https://status.example.com/today
+```
+
+Whoever *writes* the address decides whether this is safe: a person, or the orchestrator from the text of the task. Never pass on one
+that the agent wrote; it would carry what the agent knows.
+
+**One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
+your private repository could push the same code to a public one on that server. Name the addresses it may write to:
+`--set 'writePaths={https://git.example.com/team/shop.git}'` (plain manifests: `WRITE_PATHS`, separated by spaces; both ways). In `strict`
+every other write to that host is refused, whatever the session has read; reading, `git clone` and `git fetch` stay open. The host needs an
+`https` rule, because the gateway has to see the request: a listed host under `tls_passthrough` is refused. List the `.git` address, not the
+one without it, which also covers the repository's settings pages. In `shield` it only logs `would_block`.
+
+If you leave it empty, AgentFlick recognises a git server by its traffic. A session that has read outside content and private data may then
+not write to one in `sensitive_source` or `shared_store` (reason `write_paths_unset`); clones, and the pushes of other sessions, go through. An
+`anomaly` event with the same reason names the host once. Under `tls_passthrough` the gateway cannot tell a git server from any other
+private host: there it only sends that event, and **the write goes through**. A server used only through its API, never with `git`, is not recognised.
+
+**All agents together** may send one approved service 256 KB a day once they are guarded (`gate.dest_budget_bytes`). Then it is refused with reason
+`dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.
+
+**Pages nobody knows in advance:** a throwaway reader. One fresh actor per page (`kubectl ate create actor`), with an EgressPolicy for that host
+and the model only and no secrets; it answers one question from a closed list (yes/no, a number, a choice), your program checks the answer,
+and the actor is suspended and deleted. [`examples/reader.py`](../examples/reader.py) shows the pattern without a cluster. The page's
+author can still choose which allowed answer comes back.
+
+**Actors started from a tag** (`source_tag` in `CreateActor`; Agent Executor prepares workspaces this way) wake up with what another actor
+left on disk or in memory. The gateway cannot know what that was, so such an actor starts as if it had read outside content and private
+data: approved services get the 4 KB budget, everything else outside is closed, and a restart does not clear it. If you know what is in
+a tag, say so with `--set 'cleanSourceTags={team-a/base,team-b/*}'` (plain manifests: `CLEAN_SOURCE_TAGS`). That trusts the *name*: whoever may
+create a tag with such a name can start clean actors from it. Actors made from a template without a tag are not affected.
 
 **Tasks.** A new activation of an actor resets its session by itself: completely if it starts from nothing, and only the task budget if
-it may be a restored snapshot. An actor that does many tasks without a restart keeps its flags. One fresh actor per task avoids this.
+it may be a restored snapshot. An actor that does many tasks without a restart keeps its flags. One fresh actor per task avoids this. If the actor stays and every task
+starts with an empty context, tell the gateway after each one (`--clean` is your word that nothing was carried over; the gateway cannot
+check it):
+
+```bash
+kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl end-task <atespace>/<actor> --clean
+```
 
 ## 5. Keys the agent never holds (optional, recommended if agents use API keys)
 
@@ -218,5 +290,6 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 On 21 December 2026, from an empty kind cluster (arm64, gVisor workers) with the Substrate commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`:
 Substrate installed with `ate-setup deploy ate-system`, then augment (scenarios with the plain manifests; the chart only installed and started), its removal, replace (the chart), the watch, enforce and
 address list steps, and its removal, each with the flags above. 10 scenarios for augment and 17 for replace, all as expected, key injection in both.
-Not tested: a cluster with several nodes, a managed cloud cluster, amd64, microVM workers.
+On 23 December 2026 again on three nodes, agents on two of them: 10 for augment, 18 for replace (the chart), and the 18 with the amd64 image under emulation.
+Not tested: a managed cloud cluster, amd64 hardware, microVM workers.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.

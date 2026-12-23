@@ -34,3 +34,6 @@ eval/raw/*
 
 # The operator's files for the production installation (created by deploy/agentflick.sh production)
 /deploy/production/
+
+# Private notes; never published
+/docs/superpowers/

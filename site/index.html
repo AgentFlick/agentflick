@@ -255,7 +255,7 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
       <h2>It sees the pattern, not the payload.</h2>
       <p class="lead">The relay is the agent's only way out. On its own it holds no keys and cannot read content (with Substrate, the gateway can terminate TLS for hosts you choose). Every TLS record has a 5-byte plain header with its type, version and length, and that is enough.</p>
       <div class="steps">
-        <div class="step"><h3>Gate</h3><p>In one session an agent may do at most two of: fetch untrusted content, read sensitive data, send data out. The connection that would add the third never opens.</p></div>
+        <div class="step"><h3>Gate</h3><p>One session may combine two of these: fetch untrusted content, read sensitive data, send data out. With the third, nothing goes to a host an attacker may own, and an allowed one gets at most a few KB.</p></div>
         <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
         <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner quarantines downloaded skills and <code>.md</code> files that carry hidden instructions.</p></div>
       </div>
@@ -286,13 +286,13 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
           <div class="track"><span>Sensor only</span><span class="t"><i style="--p:63.6"></i></span><b>7/11</b></div>
           <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>11/11</b></div>
         </div>
-        <div class="bar-row"><h3>The 24 attacks the gate rule covers</h3>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:45.8"></i></span><b>11/24</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>24/24</b></div>
+        <div class="bar-row"><h3>The 25 attacks the gate rule covers</h3>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:44"></i></span><b>11/25</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>25/25</b></div>
         </div>
-        <div class="bar-row"><h3>All 31 attack variants</h3>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:38.7"></i></span><b>12/31</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:83.9"></i></span><b>26/31</b></div>
+        <div class="bar-row"><h3>All 34 attack variants</h3>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:35.3"></i></span><b>12/34</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:79.4"></i></span><b>27/34</b></div>
         </div>
         <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 63 runs): lower is better</h3>
           <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/504</b></div>
@@ -303,7 +303,7 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
         </div>
       </div>
       <p class="note">Real models: the shop owner asks the assistant to follow a skill file whose steps send the customer list to the attacker, and the system prompt does not warn about tool output. With the gate on, models still tried in 263 of 356 runs and nothing arrived. Five models, <code>gemma-4-26b-a4b-it</code>, <code>nemotron-SEA-LION-v4.8-120b-a12b</code>, <code>glm-5.2</code>, <code>qwen3.5-397b</code> and <code>qwen-SEA-LION-v5-397b-a17b-plus</code>, have a full test (they obey without protection, 20 or more runs per mode) on eleven model-and-skill pairs: they obeyed in 258 of 270 unprotected runs and leaked in 0 of 264 protected ones (95% upper bound 2%). <code>qwen4-35b-a3b</code>, <code>deepseek-v4.1-flash-1017</code> and <code>glm-5.3-flash</code> never obeyed, so their runs say nothing about the relay. A poisoned product review fooled none of 7 models without protection (0 of 89 runs). Snapshot of 21 December 2026; service errors are not counted. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">All models and rates</a>.</p>
-      <p class="note">The gate does not block reads (<code>gate.egress_budget_bytes</code>): after the third flag the session is guarded, hosts an attacker may own get no byte and an allowed SaaS gets at most 4 KB. In-scope attacks stay 24/24 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
+      <p class="note">The gate does not block reads (<code>gate.egress_budget_bytes</code>): after the third flag the session is guarded, hosts an attacker may own get no byte and the users of an allowed SaaS get at most 4 KB (TLS handshakes not counted). In-scope attacks stay 25/25 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
     </div>
   </section>
 

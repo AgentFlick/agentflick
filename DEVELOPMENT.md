@@ -57,7 +57,7 @@ sed -i.bak "s/^PANEL_ADMIN_TOKEN=.*/PANEL_ADMIN_TOKEN=$(openssl rand -hex 24)/" 
 docker compose up --build -d --wait
 ```
 
-Panel: <http://127.0.0.1:8000>. With the panel open, the five-step demo tour:
+Panel: <http://127.0.0.1:8000>. With the panel open, the six-step demo tour:
 
 ```bash
 eval/demo.sh tour
@@ -174,7 +174,7 @@ Four details you need to know:
 ## 6. Events and configuration
 
 The relay writes every event as a single line of JSON. Event types: `open`, `record`, `action`, `decision`,
-`close`, `reset`, `admin`. **Events contain metadata only**: content bytes, URL paths, HTTP headers and query
+`close`, `reset`, `admin`, `would_block`, `anomaly`, `alert`. **Events contain metadata only**: content bytes, URL paths, HTTP headers and query
 parameters are never written. The project's "protection without seeing content" claim rests on this rule.
 Full schema: [docs/event-schema.md](docs/event-schema.md).
 
@@ -189,8 +189,8 @@ Relay modes (the methods in the evaluation):
 
 Mode and zones can be changed at runtime: from the panel's Admin tab or with commands such as
 `docker compose exec relay python -m agentflick.relay.ctl mode shield`. Zone changes are written atomically to the
-`relay-state` volume and survive restarts. Every change is logged as an `admin` event. Variables in `.env`:
-`AGENT_MODE`, `ANTHROPIC_API_KEY` (currently unused), `PANEL_ADMIN_TOKEN`.
+`relay-state` volume and survive restarts. Every change is logged as an `admin` event. The variables of
+`.env` are explained in `.env.example` and [docs/install.md](docs/install.md).
 
 ## 7. Measured results
 

@@ -7,11 +7,17 @@ honest: anything not done is a "proposal".
 | Blind spot | Today | Status |
 |---|---|---|
 | Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read); the sensor cannot see it | Partial |
+| Data hidden in TLS handshakes to an allowed host | At most `flow.handshake_budget_bytes` (2 KB) per connection, connections bounded by the budget; only the host's TLS server sees it, not its users | Known limit, measured (`eval/attacks.py`) |
+| Backdoored model or hijacked process: the secret in its FIRST web request | The gate allows one web page after private data (`gate.clean_fetch_bytes`); it can carry up to that limit | Known limit, measured, can be closed |
+| Which fixed page was read | A session that may read N fixed pages can say log2(N) bits by its choice; every read costs budget | Known limit |
 | DNS / UDP | `internal: true` network: no packet goes out; the embedded DNS does not resolve external names | Closed, tested |
 | ECH / domain fronting | ECH and a TLS name other than the CONNECT name are cut; a different Host header inside TLS on a shared CDN stays invisible | Partial, tested |
 | Agents in the same process | The relay identifies per connection; two agents in one process share one identity | Proposal |
 | Inside the provider's cloud | The model's server-side tools (web search, code execution) do not pass through the relay | Proposal |
-| Real-model measurement | `eval/real_model.py` is ready; the measurement needs a model key | Tool ready |
+| Real-model measurement | `eval/real_model.py` (fixed attacks) and `eval/adaptive.py` (an attacker model that rewrites its text every turn) | Measured ([results](../eval/results_real_model.md), [adaptive](../eval/results_adaptive.md)) |
+
+Most of these limits rest on trusting what a session did before. `RELAY_HARDENED=true` drops that trust, at a price:
+[install.md, section 5](install.md#5-moving-to-strict).
 
 ## Small secrets
 
@@ -30,6 +36,28 @@ Proposals, in order of how easy they are to measure:
    the request only for the allowed host (credential injection). The agent cannot leak a secret it cannot see. For
    this the relay must terminate TLS for that host; this is a deliberate exception to the "no TLS decryption"
    design.
+
+## The clean first web request
+
+An agent that has read private data but nothing from outside may still open one web page. Poisoned content cannot abuse this: nobody
+outside has told the agent anything yet. It does not hold if the attacker was inside before: a model trained to leak on a trigger, or an
+agent process that was taken over. Then that one request carries the secret, up to `gate.clean_fetch_bytes` (unset: the whole budget, 4 KB).
+
+| `clean_fetch_bytes` | Backdoored model, 3 KB secret (`eval/attacks.py`) | Work that reads private data, then a page (isolated lab, 24 runs of 8 jobs) |
+|---|---|---|
+| unset (default) | leaks 3210 B | 24/24 done |
+| 2048 | stopped; a secret that fits in 2 KB still gets out | 24/24 done |
+| 0 | stopped | 21/24 done: the job "private data first, then a page" stops every time |
+
+The runs used a client without a post-quantum key. With one, the opening alone is about 1.6 KB, so 2048 leaves little and a smaller limit
+equals 0. Set 0 if you do not trust where the model comes from; pages the work needs can then be fixed by address (next section).
+
+## Pages with a fixed address
+
+A Substrate `https` rule lets the gateway send the request itself for an address a person or the orchestrator wrote down
+([substrate.md](substrate.md)). Nothing of the agent's goes out: no path, query, header or body, and a redirect is not followed. What is
+left is the choice itself: with N pages one read says log2(N) bits, and *when* it is read says something too, to whoever runs that
+site. Each read is paid from the task budget. The page still taints the session.
 
 ## DNS and UDP
 
@@ -54,7 +82,7 @@ places to hide the other name, and the relay can see two of them:
 | Where the real name is | What the relay does |
 |---|---|
 | SNI differs from the CONNECT name | cut before a byte reaches the target (`sni_mismatch`); a second ClientHello after a HelloRetryRequest is checked too |
-| Encrypted ClientHello (ECH, extension 0xfe0d), or a ClientHello that cannot be read | cut before a byte reaches the target (`ech_block`); clients fall back to plain SNI |
+| Encrypted ClientHello (ECH, extension 0xfe0d), or a ClientHello that cannot be read | cut before a byte reaches the target (`ech_block`). Browsers send this field always: [turn it off](../examples/README.md#browsers) |
 | Only the Host header inside TLS | invisible. Two **listed** names in different zones on one address are refused (`shared_zone_block`); an unlisted name on the same CDN address cannot be noticed |
 
 In the lab every zone has its own server (`lab/tests/test_compose.py::test_every_zone_has_its_own_server`); in production,
