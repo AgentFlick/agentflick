@@ -281,7 +281,7 @@ for agents without an identity it holds their IP addresses; events still never d
 To scale, split the agents, not the traffic: every relay gets its own part of `auth.agents` with `unauthenticated: reject`, and each
 agent's `HTTPS_PROXY` names its relay (an agent on the wrong relay gets 407). Agents that talk to each other belong on the same one.
 There is no hot standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
-400 MiB/s with record parsing and 3,400 new connections per second.
+600 MiB/s with record parsing and 3,200 new connections per second.
 
 ## One agent's share of the relay
 

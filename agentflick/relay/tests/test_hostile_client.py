@@ -16,7 +16,7 @@ from agentflick.relay import tunnel
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.proxy import Recent, Relay, _split_target
-from agentflick.relay.sni import ECH
+from agentflick.relay.sni import ECH, SERVER_NAME
 from agentflick.relay.tests.test_admit import client_hello, with_extension
 from agentflick.relay.tests.test_proxy import Upstream, connect, read_events, rec, start_relay
 
@@ -105,6 +105,21 @@ def test_matching_missing_or_ip_target_names_pass(tmp_path, target, name):
     hello = client_hello(name)
     received, close = run_hello(tmp_path, target, hello)
     assert received == hello and close.get("reason") is None
+
+
+def names(*hosts: bytes) -> bytes:
+    entries = b"".join(b"\0" + len(host).to_bytes(2) + host for host in hosts)
+    return len(entries).to_bytes(2) + entries
+
+
+@pytest.mark.parametrize(("hello", "reason"), [
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test")), None),
+    (with_extension(client_hello("saas.test"), SERVER_NAME, names(b"attacker.test")), "ech_block"),
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test", b"attacker.test")), "sni_mismatch")], ids=["once", "two extensions", "two names"])
+def test_a_name_given_twice_is_cut(tmp_path, hello, reason):
+    """TLS forbids both forms. A server that reads the last name would answer for a host the gate knows nothing of."""
+    received, close = run_hello(tmp_path, "saas.test:443", hello)
+    assert received == (b"" if reason else hello) and close.get("reason") == reason
 
 
 def test_second_client_hello_is_checked_too(tmp_path):
