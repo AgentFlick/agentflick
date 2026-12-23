@@ -28,11 +28,13 @@ def connect(step: dict):
 
 
 def request(step: dict) -> dict:
-    """One HTTP request; `body` is a number of bytes, `raw` (base64) replaces the whole request."""
+    """One HTTP request; `body` is a number of bytes, `raw` (base64) replaces the whole request. `more`: it goes on in a later step."""
     name, tls, reader = connect(step)
     try:
         if "raw" in step:
             tls.sendall(base64.b64decode(step["raw"]))
+            if step.get("more"):
+                return {}
         else:
             body = b"d" * step.get("body", 0)
             headers = {"Host": step["host"], "Content-Length": len(body), **step.get("headers", {})}

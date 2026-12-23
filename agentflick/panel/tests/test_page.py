@@ -53,3 +53,9 @@ def test_a_steady_stream_of_events_does_not_keep_the_page_from_refreshing():
 def test_a_refusal_the_gate_did_not_cause_is_not_blamed_on_it(reason):
     said = page({"ev": "close", "conn": "c1", "dest": "h.example", "zone": "allowed", "decision": "cut", "reason": reason})
     assert said["title"] == "Refused: connection to h.example was not opened." and "two of three" not in said["sub"]
+
+
+def test_whoever_approves_a_read_sees_what_could_carry_it_out():
+    waiting = {"session": "ns/a", "agent": "ns/a", "host": "crm.example", "zone": "sensitive_source", "count": 1, "flags": ["egress", "untrusted"]}
+    said = page({"config": {"pending": [{**waiting, "bytes": 210, "open_requests": ["*", "saas.example"]}, {**waiting, "bytes": 2**40 + 210}]}})["pending"]
+    assert "at least 210 B" in said and "may still be open: hosts on no list, saas.example" in said and "does not say how much" in said and str(2**40) not in said

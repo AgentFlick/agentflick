@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from agentflick.inference.engine import FIXED_PAGE, Engine
+from agentflick.inference.engine import FIXED_PAGE, UNDECLARED, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
@@ -58,7 +58,6 @@ ALLOW = b"Allow: CONNECT\r\n"
 GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|/info/lfs/|/api/v1/(repos/|user/repos|orgs?/[^/]+/repos)|/api/v4/(projects|snippets)\b"
                       r"|/api/v3/(repos/|user/repos|orgs/[^/]+/repos|gists)|^/repos/[^/]+/[^/]+|^/(user|orgs/[^/]+)/repos|^/gists\b"
                       r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
-UNDECLARED = 1 << 40               # cost of a request that does not say how long it is: no budget covers it
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
@@ -443,6 +442,7 @@ class Relay:
         injection or the secret may still be in memory): per-task reset only, taint and the lifetime budget stay.
         """
         pages = self.task_pages.get(session)
+        self.engine.session(session).open_requests.clear()  # they went with the old process
         self.end_task(session, clean=fresh, actor=actor)
         if pages:
             self.task_pages[session] = pages  # they belong to the task, which goes on
@@ -450,10 +450,11 @@ class Relay:
             self.engine.forget(session)
             self.save_sessions()
 
-    def unknown_past(self, session: str, actor: str = "substrate") -> None:
+    def unknown_past(self, session: str, actor: str = "substrate", open_requests: bool = False) -> None:
         """The session may have a past this relay did not see: it is older than the relay, which keeps sessions in memory, or it was
-        started from another actor's snapshot. It would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it."""
-        self.engine.assume_the_worst(session, time.time())
+        started from another actor's snapshot. It would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it.
+        `open_requests`: it may also have requests open that were let through before this relay started; any new activation lifts that."""
+        self.engine.assume_the_worst(session, time.time(), open_requests)
         self.save_sessions()
         log.warning("%s has a past this relay did not see: treated as tainted and as having read sensitive data", session)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="unknown_past")
@@ -847,17 +848,17 @@ class Relay:
             return "agent"
         return (zones or self.zones).zone_of(host)
 
-    def judge(self, session: str, host: str, cost: int, *, agent: str | None, conn_id: str) -> str | None:
+    def judge(self, session: str, host: str, cost: int, *, agent: str | None, conn_id: str, late: int = 0) -> str | None:
         """The gate for a front end that sees requests, not connections (Substrate's ext_proc). Returns the reason to refuse, or None.
 
         What admit() does before it connects, without a socket: quarantine, allowlist, the Two-of-Three Rule with its budget (`cost`
         is what the request declares it will send), approvals and audit. `shield` has no sensor here, so it observes: the gate runs and
-        a would-be refusal is logged (`would_block`) but not enforced, like `gate.audit`.
+        a would-be refusal is logged (`would_block`) but not enforced, like `gate.audit`. `late`: what of `cost` this front end will not see.
         """
         mode, zone = self.mode, self.effective_zone(host)
         self._note_contact(session, host, agent)
         if mode == "off":
-            self.engine.admit(session, zone, force=True, dest=host)  # as in admit(): `strict` must know what came before it
+            self.engine.admit(session, zone, force=True, dest=host, late=late)  # as in admit(): `strict` must know what came before it
             return None
         reason, enforce = None, True
         if session in self.quarantined and zone != "trusted":
@@ -871,7 +872,7 @@ class Relay:
             reason, enforce = "agent_unknown", mode == "strict"
         elif mode == "allowlist":
             if self.allowlisted(host):
-                self.engine.admit(session, zone, force=True, dest=host)
+                self.engine.admit(session, zone, force=True, dest=host, late=late)
             else:
                 reason = "allowlist_block"
         else:
@@ -879,23 +880,25 @@ class Relay:
             if granted and (left := self.grants[(session, host)].bytes_left) is not None:
                 granted = cost <= left
             now = time.time()
-            if not granted and not self.engine.can_admit(session, zone, cost=cost, dest=host, t=now):
-                reason, enforce = "gate_block", mode == "strict" and not self.audit
+            if not granted and not self.engine.can_admit(session, zone, cost=cost, dest=host, t=now, late=late):
+                without = self.engine.can_admit(session, zone, cost=cost, dest=host, t=now, late=late, open_requests=False)
+                reason, enforce = "open_requests" if without else "gate_block", mode == "strict" and not self.audit
             else:
                 if granted and (grant := self._take_grant(session, host)) and grant.bytes_left is not None:
                     grant.bytes_left -= cost
-                self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now)
+                # What a person approved may go out, late or not: only what nobody approved is remembered.
+                self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now, late=0 if granted else late)
         if reason is None:
             self.emit(ev="open", conn=conn_id, dest=host, zone=zone, mode=mode, agent=agent)
             sent = cost if cost < UNDECLARED else None  # logged as a size, one chunked request was a terabyte in the metrics
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=sent, fwd_out=sent, agent=agent)
             return None
-        if reason == "gate_block":
+        if reason in ("gate_block", "open_requests"):
             self._remember_refusal(session, host, zone, agent, cost)
             if not enforce:
-                self.engine.admit(session, zone, force=True, cost=cost, dest=host)  # as audit does: the flags are raised, the request goes
+                self.engine.admit(session, zone, force=True, cost=cost, dest=host, late=late)  # as audit does: the flags are raised, the request goes
         if not enforce:
-            self._would_block(conn_id, host, zone, agent)
+            self._would_block(conn_id, host, zone, agent, reason)
             return None
         self.stats.blocked.append(host)
         self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason=reason, agent=agent)

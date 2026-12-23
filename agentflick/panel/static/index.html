@@ -789,6 +789,7 @@ const REFUSED = {
   write_path: "This host may be read, but only the listed addresses may be written to",
   write_paths_unset: "A git server without WRITE_PATHS: the session carries outside content and private data",
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
+  open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
   plain_http: "An http:// address: only https passes the relay",
   state_unsaved: "The relay cannot save what the sessions have read: is its disk full? Until it can, only trusted hosts are reached",
   shared_zone_block: "Address check: the address is shared with a name in another zone; the zone could be evaded via the Host header",
@@ -923,7 +924,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", open_requests: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -1479,7 +1480,7 @@ function renderPending() {
   $("pending").innerHTML = items.length ? items.map((p, i) =>
     `<div class="row"><span>${p.agent ? `<span class="chip"><span>${esc(p.agent)}</span></span>`
         : `<code>${esc(p.session)}</code> <span class="hint">unauthenticated, source IP</span>`} → <code>${esc(p.host)}</code>
-       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? ` · at least ${p.bytes} B would go out` : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}</span></span>
+       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${p.bytes} B would go out` : " · it does not say how much would go out" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
      <button type="button" data-approve="${i}" data-admin>Allow once</button></div>`).join("")
     : '<span class="hint">No pending approvals.</span>';
   for (const btn of $("pending").querySelectorAll("[data-approve]")) {

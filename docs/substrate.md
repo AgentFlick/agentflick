@@ -19,6 +19,7 @@ of section 2.
 | Path | actor → atunnel → **AgentFlick** → host | actor → atunnel → Substrate's Envoy → host; Envoy asks **AgentFlick** per request |
 | Identity, EgressPolicy, credentials | AgentFlick does them | Substrate keeps doing them |
 | Two-of-Three Rule and budget | yes | yes, with the size a request declares |
+| A request that is still open when the session becomes guarded | cut | cannot be cut: counted as if it still sends ([below](#requests-that-may-still-be-open)) |
 | Size sensor | yes | no |
 | `tls_passthrough` hosts | guarded | **not seen**: in `strict` an actor with such a rule reaches only its model through AgentFlick |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
@@ -95,6 +96,24 @@ that reads *and* sends only through `tls_passthrough` never comes past AgentFlic
 kubectl ate get egress-policy <actor> -a <atespace> -o yaml | grep -A2 tls_passthrough
 ```
 
+#### Requests that may still be open
+
+Substrate asks AgentFlick about the headers of a request. It never says when the request ended, and AgentFlick cannot end it. An agent could
+open an upload, read private data, and send that through the upload. So in `strict` an actor may read private data only if everything its
+earlier requests could still send fits in the 4 KB budget, and it is taken from there. Otherwise the read is refused with reason
+`open_requests`:
+
+- A request without a body (every page an agent reads) is over at once and does not count. Neither does anything sent to a `trusted` host.
+- A body sent to an approved service (`allowed`, `shared_saas`) counts with its declared length, or without limit if it declares none.
+- A body sent to any other outside host counts without limit: that server may wait for the rest, which HTTP/2 can add to any body.
+
+The same holds for the first outside page after private data was read. To go on, suspend and resume the actor, which ends all its requests
+(`end-task` does not), or approve the read. If your agents post to many hosts and then need private data, choose **replace**, which cuts
+the open request instead. Look for `open_requests` in the log before you enforce ([section 4](#4-watch-then-enforce)).
+
+What is left: up to 60 KB of HTTP/2 trailers per request to an *approved* service are not seen. Such services show them to nobody we know of;
+if one of yours does, use replace.
+
 ## 3b. Replace
 
 Run `ate-setup deploy ate-system` with the flags you installed Substrate with, plus:
@@ -165,7 +184,8 @@ If the list has a mistake the new pod does not start and the old one keeps worki
 
 **Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
 30 seconds after it, when the old pod still served them, count as having read both untrusted and sensitive data until they start fresh, so in
-`strict` they are refused more. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
+`strict` they are refused more. Augment: such an actor may also have requests open that the new pod knows nothing of, so in `strict` it
+cannot read private data (`open_requests`) until it is suspended and resumed. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
 full it becomes `events.jsonl.1`, and the one before is gone. One actor that does nothing but fill it needs about half an hour for 100 MB
 ([limits per actor](architecture.md#one-agents-share-of-the-relay)); collect the log elsewhere if you need more of the past.
 

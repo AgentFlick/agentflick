@@ -13,6 +13,9 @@ touched sensitive data:
    both held pays the fixed charge at its opening (the others paid it when they were admitted: the relay's part, not the engine's).
 
 One agent: every reachable state. Three agents that talk: random walks (seeded, so a failure repeats).
+
+A front end that sees only the headers of requests (Substrate's ext_proc) cannot cut one: what its body still brings may leave at any later
+time. `Requests` holds every such body open and sends it whenever that is worst. There the same two rules hold over the agent's whole life.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import pickle
 import random
 from collections import deque
 
-from agentflick.inference.engine import RECORD_HEADER_BYTES, Engine
+from agentflick.inference.engine import RECORD_HEADER_BYTES, UNDECLARED, Engine
 from agentflick.inference.tests.test_engine import FLOW, RISK
 from agentflick.relay.config import load_config
 
@@ -154,8 +157,66 @@ class World:
         assert self.life[n][0] <= LIFE, f"{n} -> {zone}: {self.life[n][0]} bytes in the session's life"
 
 
-def test_one_agent_every_reachable_state():
-    start = World("A")
+class Requests:
+    """One agent whose requests are judged by their headers alone."""
+
+    def __init__(self) -> None:
+        self.engine = Engine(ONE_HELLO, NO_SENSOR, GATE)
+        self.poisoned = self.secret = False
+        self.sent = 0                                 # to approved services while both of the above held
+        self.open: list[tuple[str, bool]] = []        # bodies held back, two at most: (zone, whether it can bring any number of bytes)
+
+    def key(self) -> tuple:
+        s = self.engine.session("A")
+        return (self.poisoned, self.secret, self.sent, tuple(sorted(self.open)), tuple(sorted(s.flags)),
+                min(s.guard_out, TASK + 1), min(s.life_out, LIFE + 1), tuple(sorted((k, min(n, LIFE + 1)) for k, n in s.open_requests.items())))
+
+    def operations(self) -> list[tuple]:
+        hows = ("whole", "body", "endless") if len(self.open) < 2 else ("whole",)
+        return [("ask", z, how) for z in CONNECTS for how in hows] + [("late", *k) for k in {*self.open}] + [("end", False), ("end", True), ("restart",)]
+
+    def apply(self, op: tuple) -> str:
+        kind, e = op[0], self.engine
+        if kind == "ask":
+            _, zone, how = op
+            clean = self.secret and not self.poisoned and zone == "untrusted_content"
+            late = {"whole": 0, "body": CHUNK, "endless": UNDECLARED}[how]
+            if not e.admit("A", zone, cost=late or CHUNK, dest=f"{zone}.test", late=late):
+                return "refused"
+            self.poisoned |= zone in CAN_POISON
+            self.secret |= zone in SENSITIVE
+            if zone not in SENDS:
+                return "ok"
+            if late:
+                self.open.append((zone, how == "endless" or zone in FORBIDDEN))  # trailers can follow a body, and the attacker reads them
+                return "open"
+            return "clean fetch" if clean else self.leaves(zone)
+        if kind == "late":
+            _, zone, endless = op
+            if not endless:
+                self.open.remove((zone, False))
+            return "late " + self.leaves(zone)
+        if kind == "end":
+            e.end_task("A", clean=op[1])
+            if op[1]:
+                self.poisoned = self.secret = False
+            return "ok"
+        e.session("A").open_requests.clear()          # as Relay.new_instance does for a fresh activation
+        e.forget("A")
+        self.poisoned = self.secret = False
+        self.open, self.sent = [], 0
+        return "ok"
+
+    def leaves(self, zone: str) -> str:
+        if not (self.poisoned and self.secret):
+            return "free"
+        assert zone not in FORBIDDEN, f"bytes left for {zone}, a target the attacker may control"
+        self.sent += CHUNK
+        assert self.sent <= LIFE, f"{self.sent} bytes to {zone} in the agent's life"
+        return "budget"
+
+
+def explore(start) -> tuple[set[tuple], set[str]]:
     fixed = {id(p): p for p in (start.engine.flow, start.engine.risk, start.engine.gate)}  # never change: the copies share them
 
     class Save(pickle.Pickler):
@@ -181,9 +242,19 @@ def test_one_agent_every_reachable_state():
             if (k := w.key()) not in seen:
                 seen.add(k)
                 queue.append((w, (*path, op)))
+    return seen, outcomes
+
+
+def test_one_agent_every_reachable_state():
+    seen, outcomes = explore(World("A"))
     # The search went everywhere: every outcome happened, and there were many states.
     assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget", "opening"}
     assert len(seen) > 500
+
+
+def test_requests_that_nobody_can_cut_every_reachable_state():
+    seen, outcomes = explore(Requests())
+    assert outcomes == {"ok", "refused", "open", "free", "clean fetch", "budget", "late free", "late budget"} and len(seen) > 500
 
 
 def test_three_agents_that_talk_random_walks():

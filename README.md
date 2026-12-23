@@ -197,6 +197,7 @@ Two-of-Three Rule and the egress budget, per actor. What it cannot do is decided
 | | Replace the gateway | Augment it |
 |---|---|---|
 | Two-of-Three Rule, budget, approvals, quarantine | yes | yes, with the size a request declares (`Content-Length`); a body of unknown length counts as unbounded |
+| A request that is open before private data is read | cut | cannot be cut, so the private data [stays closed](docs/substrate.md#requests-that-may-still-be-open) if that request could carry it out |
 | Size and timing sensor (the leak that looks like what was just read) | **yes** | **no**: it sees headers only, no bodies and no responses |
 | Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter. In `strict` an actor with such a rule reaches only its model through AgentFlick |
 | Needs the gateway to terminate TLS | only for `https` rules | for every host the gate should see |

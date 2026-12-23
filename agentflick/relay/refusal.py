@@ -34,6 +34,8 @@ WHY = {
                          "not say yet which ones may be written to (WRITE_PATHS).",
     "unseen_path": "The network policy of this agent has a tls_passthrough rule for a host the gateway cannot watch, so in strict mode it may "
                    "reach only its model. The operator must turn that rule into an https rule.",
+    "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "
+                     "could leave through them. A restart of the agent ends them all.",
     "credential": "The gateway adds the credential for this host itself and could not get it.",
     "other_key": "The gateway adds the credential for this host itself, and the address of this request has another one in it. Send it without.",
 }
