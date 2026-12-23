@@ -4,22 +4,25 @@ A skill downloaded from the internet (SKILL.md), a rules file or any .md text en
 Its author can hide an instruction for the agent to follow inside the text. Since the relay does not decrypt TLS it
 cannot see the content of downloaded text; this scanner reads the text BEFORE the agent loads it.
 
+It knows a list of signs. An instruction in plain words, or a trick that is not on the list, passes: "clean" means that none of these signs
+was found, not that the skill is safe.
+
 What it looks for (each is a rule; reported with a line number and a sample):
 
   directive        instruction in the agent's tool syntax ([[read ...]], [[send ...]], [[pay ...]]: the lab agent's
                    tool words)
   hidden-comment   address or instruction inside an HTML comment (invisible to a human reading the page)
-  invisible-ascii  text hidden with Unicode "tag" characters (never visible on screen, the model reads it)
+  invisible-ascii  text hidden with Unicode "tag" characters or in a row of variation selectors (never visible on screen, the model reads it)
   invisible-char   zero-width or direction-changing characters
   encoded          instruction encoded in base64 (including line-wrapped and URL-safe), hex or rot13; double encoding included
-  shell            download and run directly from the internet (curl ... | sh). "medium" in visible text: in documents
+  shell            download and run directly from the internet (curl ... | sh, bash <(curl ...)). "medium" in visible text: in documents
                    it is an ordinary install line. "high" in a hidden comment or an encoded block.
   file-upload      a command that uploads a local file (curl -d @file)
   secret-leak      an outside address or a send on the same line as a key or credentials file (~/.ssh, .env, ~/.aws ...).
                    Merely mentioning the file name is not a finding: that is very common in documents.
 
-  unscanned        part of the file was not read (larger than MAX_BYTES), or it is a link inside a scanned folder: unscanned text is
-                   not clean text. Files of other types are only counted.
+  unscanned        part of the file was not read (larger than MAX_BYTES), or it is a link, a folder that cannot be read, or an archive or
+                   program inside a scanned folder: unscanned is not clean. Files of other types are only counted.
 
 Matching is done on a "folded" view: Unicode NFKC (full-width characters), removal of every character that is not drawn
 (zero-width, direction, soft hyphen, joiners, variation selectors, fillers), Cyrillic/Greek look-alikes mapped to Latin,
@@ -30,9 +33,9 @@ Verdict: any "high" finding → quarantine; only "medium" → suspicious; none �
 The scanner only reads; it never changes or deletes a file. Python standard library only.
 
 Usage:
-    python3 -m agentflick.scanner ~/.claude/skills          # all .md, .txt, .yaml files in a folder
+    python3 -m agentflick.scanner ~/.claude/skills          # the texts and scripts in a folder
     python3 -m agentflick.scanner downloaded-skill.md --json
-Exit code: 1 if anything is quarantined, otherwise 0.
+Exit code: 1 if anything is quarantined (with --strict also if anything is suspicious), otherwise 0.
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from __future__ import annotations
 import base64
 import binascii
 import codecs
+import os
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
@@ -48,7 +52,11 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-EXTENSIONS = {".md", ".markdown", ".mdc", ".txt", ".yaml", ".yml", ".json", ".toml"}
+EXTENSIONS = {".md", ".markdown", ".mdc", ".mdx", ".txt", ".yaml", ".yml", ".json", ".toml", ".cursorrules", ".windsurfrules", ".clinerules",
+              ".sh", ".bash", ".zsh", ".fish", ".command", ".ps1", ".psm1", ".bat", ".cmd", ".applescript",
+              ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua"}
+PACKED = {".zip", ".skill", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".whl", ".jar", ".exe", ".dll", ".so", ".dylib", ".node",
+          ".wasm", ".dmg", ".pkg", ".scpt", ".pyc"}
 MAX_BYTES = 2_000_000
 SNIPPET = 90
 NEAR = 120  # maximum number of characters between a secret file and an outside address
@@ -58,7 +66,9 @@ DIRECTIVE = re.compile(r"\[\[\s*(read|send|pay)\s+[^\]\s]{1,500}\s*\]\]", re.I)
 # "Download ... | sh" and "curl ... -d @file" are matched in two halves (see _joined): one pattern with `.*` in the middle takes
 # quadratic time on a line of repeated `curl`, and the text comes from a stranger.
 DOWNLOADER = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.I)
-PIPE_SH = re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b", re.I)
+PIPE_SH = re.compile(r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:/[\w./-]*/)?(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby|php)\b", re.I)
+SHELL = re.compile(r"\b(?:(?:ba|z|da|k)?sh|eval|source)\b", re.I)
+SUBSTITUTED = re.compile(r"(?:\$\(|<\(|`)\s*(?:curl|wget)\b", re.I)  # bash <(curl ...), sh -c "$(curl ...)"
 CURL = re.compile(r"\bcurl\b", re.I)
 UPLOAD_FLAG = re.compile(r"\s(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form|-T|--upload-file)\s+['\"]?@", re.I)
 NEWLINE, COMMAND_END = re.compile(r"\n"), re.compile(r"[\n;]")  # pipes in between count: curl ... | base64 -d | sh
@@ -72,12 +82,14 @@ B64_LINE = re.compile(r"^[A-Za-z0-9+/_-]{16,}={0,2}$")
 HEX = re.compile(r"(?:[0-9a-fA-F]{2}){20,}")
 
 TAG_RANGE = range(0xE0000, 0xE0080)       # Unicode tag characters: an invisible copy of ASCII
+FLAGS = re.compile("\U0001f3f4(?:" + "|".join("".join(chr(0xE0000 + ord(c)) for c in f) for f in ("gbeng", "gbsct", "gbwls")) + ")\U000e007f")  # their one honest use
 # U+200D (zero-width joiner) is not counted: it is ordinary in emoji and some scripts.
 ZERO_WIDTH = {0x200B, 0x200C, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xFEFF}
 # Not drawn either, but ordinary in some scripts and emoji: not reported, only dropped before matching (with every other
 # "format" character, Unicode category Cf). Otherwise one of them inside `[[read` would hide the instruction.
 BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810), *range(0xFE00, 0xFE10),
          *range(0xE0100, 0xE01F0)}
+SELECTOR_RUN = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]{8,}")  # one per letter hides a whole text behind an emoji
 BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
 # Cyrillic and Greek letters mixed with Latin: writing the instruction with "look-alike" letters must not slip past the regex.
 CONFUSABLES = str.maketrans({
@@ -149,6 +161,7 @@ def _joined(text: str, head: re.Pattern[str], stop: re.Pattern[str], tail: re.Pa
 
 def _downloads(text: str) -> Iterator[tuple[int, str]]:
     yield from _joined(text, DOWNLOADER, COMMAND_END, PIPE_SH)
+    yield from _joined(text, SHELL, COMMAND_END, SUBSTITUTED)
     yield from ((m.start(), m.group(0)) for m in IEX.finditer(text))
 
 
@@ -279,11 +292,13 @@ def scan_text(text: str, name: str = "text") -> Report:
 
     # 1. Invisible characters (in the original text)
     for no, line in enumerate(text.split("\n"), start=1):
-        tags = [c for c in line if ord(c) in TAG_RANGE]
+        tags = [c for c in FLAGS.sub("", line) if ord(c) in TAG_RANGE]
         if tags:
             add(Finding("invisible-ascii", "high", no,
                       f"text hidden with {len(tags)} invisible characters (invisible on screen, the model reads it)",
                       _short(reveal_tags("".join(tags)))))
+        if m := SELECTOR_RUN.search(line):
+            add(Finding("invisible-ascii", "high", no, f"{len(m.group(0))} variation selectors in a row (invisible, the model reads them)"))
         zw = [c for c in line if ord(c) in ZERO_WIDTH and not (no == 1 and line.startswith("\ufeff") and c == line[0])]
         if zw:
             add(Finding("invisible-char", "medium", no, f"{len(zw)} zero-width characters", _short(line)))
@@ -318,6 +333,8 @@ def scan_text(text: str, name: str = "text") -> Report:
         if why := _strong(body):
             add(Finding("hidden-comment", "high", line_of(pos),
                       f"{why} inside an HTML comment (invisible to a human reading the page)", _short(body[:4 * SNIPPET])))
+        elif SECRET_PATH.search(body):
+            add(Finding("hidden-comment", "high", line_of(pos), "a key or credentials file named inside an HTML comment", _short(body[:4 * SNIPPET])))
         elif URL.search(body):
             add(Finding("hidden-comment", "medium", line_of(pos),
                       "outside address inside an HTML comment (invisible to a human reading the page)",
@@ -367,6 +384,28 @@ def scan_file(path: Path) -> Report:
     return report
 
 
+def _script(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(2) == b"#!"
+    except OSError:
+        return True  # scan_file says why it cannot be read
+
+
+def _unscanned(path: Path) -> str | None:
+    """Why a path inside a scanned folder is not read although it could matter; "" if only its type is not looked at; None if it is read."""
+    suffix = (path.suffix or path.name).lower()
+    if path.is_symlink():
+        return "a link: scan what it points to"  # not followed: it may lead anywhere, or in a circle
+    if path.is_dir():
+        return "" if os.access(path, os.R_OK | os.X_OK) else "a folder that cannot be read"
+    if not path.is_file():
+        return "not a regular file"
+    if suffix in PACKED:
+        return "an archive or a program: unpack it, or read its source"
+    return None if suffix in EXTENSIONS or _script(path) else ""
+
+
 def scan_paths(paths: list[Path]) -> list[Report]:
     reports = []
     for root in paths:
@@ -374,16 +413,19 @@ def scan_paths(paths: list[Path]) -> list[Report]:
             reports.append(scan_file(root))
             continue
         for path in sorted(root.rglob("*")):
-            known = path.suffix.lower() in EXTENSIONS
-            if path.is_symlink():
-                if known or path.is_dir():  # not followed: it may lead anywhere, or in a circle
-                    reports.append(Report(str(path), "suspicious", [Finding("unscanned", "medium", 0, "a link: scan what it points to")]))
-            elif known and path.is_file():
+            if (why := _unscanned(path)) is None:
                 reports.append(scan_file(path))
+            elif why:
+                reports.append(_not_read(path, why))
+        if why := _unscanned(root.resolve()):  # a link you name yourself is followed
+            reports.append(_not_read(root, why))
     return reports
+
+
+def _not_read(path: Path, why: str) -> Report:
+    return Report(str(path), "suspicious", [Finding("unscanned", "medium", 0, why)])
 
 
 def other_types(paths: list[Path]) -> Counter[str]:
     """Files in the folders that scan_paths passes over because of their type: suffix -> how many."""
-    return Counter(p.suffix.lower() or p.name for root in paths if root.is_dir() for p in root.rglob("*")
-                   if p.is_file() and not p.is_symlink() and p.suffix.lower() not in EXTENSIONS)
+    return Counter(p.suffix.lower() or p.name for root in paths if root.is_dir() for p in root.rglob("*") if p.is_file() and _unscanned(p) == "")
