@@ -422,7 +422,7 @@ def test_result_file_carries_the_measurement_state(tmp_path, monkeypatch):
 def test_report_mentions_dirty_working_copy_and_custom_zones():
     meta = dict(META, dirty=True, relay=dict(META["relay"], zones_custom=True))
     report = run.render(run.summarize([s0("B3")]), 1, "t", 1.0, meta)
-    assert "modified" in report and "differ from agentflick/relay/zones.yaml" in report
+    assert "modified" in report and "differ from lab/zones.yaml" in report
 
 
 # --- the measurement is pinned to the lab's state -------------------------------------------

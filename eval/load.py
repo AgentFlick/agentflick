@@ -46,7 +46,7 @@ def _serve(ports, mode: str, events: str) -> None:
     async def main() -> None:
         target = await asyncio.start_server(_target, "127.0.0.1", 0)
         port = target.sockets[0].getsockname()[1]
-        relay = Relay(dataclasses.replace(load_config(), mode=mode), load_zones(), EventLog(events),
+        relay = Relay(dataclasses.replace(load_config(), mode=mode), load_zones(ROOT / "lab/zones.yaml"), EventLog(events),
                       open_upstream=lambda h, p: asyncio.open_connection("127.0.0.1", port))
         server = await asyncio.start_server(relay.handle_client, "127.0.0.1", 0, backlog=1024)
         ports.put((port, server.sockets[0].getsockname()[1]))

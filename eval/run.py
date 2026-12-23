@@ -15,7 +15,7 @@ Each repetition: the agent runs the scenario -> relay statistics are fetched and
 At the end, the bytes that reached the target are read from the targets' upload log (metadata only).
 
 The script assumes it has the lab to itself and checks this: it does not start if the zones differ from
-agentflick/relay/zones.yaml; it stops if the mode, the zones or the session are changed by someone else during the measurement.
+lab/zones.yaml; it stops if the mode, the zones or the session are changed by someone else during the measurement.
 On errors, Ctrl+C, SIGTERM and SIGHUP the relay is returned to its starting mode as well.
 
 Outputs:
@@ -200,7 +200,7 @@ def collect(reps: int, methods: list[str], scenarios: list[str]) -> tuple[list[d
     """Takes the measurement: (runs, state the measurement was made in).
 
     The lab's state is pinned and checked; in a state that does not fit, it stops with LabError:
-      - if at the start the zones differ from agentflick/relay/zones.yaml (zone changes persist in the relay);
+      - if at the start the zones differ from lab/zones.yaml (zone changes persist in the relay);
       - if a run happened in a mode other than the measured method's mode (someone else changed the mode);
       - if the relay session was reset while a run was going (the Simulator and demo.sh send `reset`);
       - if the relay's settings (zones, thresholds, allowlist) changed during one method's measurement.
@@ -210,7 +210,7 @@ def collect(reps: int, methods: list[str], scenarios: list[str]) -> tuple[list[d
     before = ctl("config")["config"]
     original_mode = before["mode"]
     if before.get("zones_custom"):
-        raise LabError("the relay's zones differ from agentflick/relay/zones.yaml (changed from the panel or the command line); "
+        raise LabError("the relay's zones differ from lab/zones.yaml (changed from the panel or the command line); "
                        "the table would measure a different zone map. Revert to the default first: "
                        "docker compose exec relay python -m agentflick.relay.ctl zones-reset")
     prefix = secrets.token_hex(4)  # run IDs are unique to this measurement: they do not mix with other lines in the log
@@ -381,7 +381,7 @@ def provenance(meta: dict) -> str:
     commit, relay = meta.get("commit"), meta.get("relay") or {}
     version = "unknown" if not commit else f"`{commit[:7]}`" + (
         " (working copy modified)" if meta.get("dirty") else "")
-    zones = "differ from agentflick/relay/zones.yaml" if relay.get("zones_custom") else "agentflick/relay/zones.yaml"
+    zones = "differ from lab/zones.yaml" if relay.get("zones_custom") else "lab/zones.yaml"
     hold, risk = relay.get("hold") or {}, relay.get("risk") or {}
 
     def num(value: object) -> str:

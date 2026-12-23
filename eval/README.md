@@ -47,7 +47,7 @@ prompt). `--check` makes the script exit 1 on a `FAIL`. Model errors are exclude
 
 Every run is appended to `raw/real_model.jsonl`; `results_real_model.md` is rewritten from all records, so
 different models collect in the same table (change the model and run again). Another model host must be added to
-the `trusted` zone in `agentflick/relay/zones.yaml` and to `lab/agent/policy.json`.
+the `trusted` zone in `lab/zones.yaml` and to `lab/agent/policy.json`.
 
 The records are published: [raw/real_model.jsonl](raw/real_model.jsonl). `--record raw-file.jsonl` keeps a repeat apart from them, with its
 own report next to it. Records made after 21 December 2026 also hold what the provider returned for each model call (`served`: response

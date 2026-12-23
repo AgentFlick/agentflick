@@ -122,7 +122,7 @@ agentflick/relay/        relay (standard library + PyYAML only)
   config.py     reads config.yaml and zones.yaml, live zone editing, persistent state file
   ctl.py        command line (`--help` lists the commands)
   config.yaml   all thresholds and weights (no constants in code)
-  zones.yaml    host → zone mapping
+  zones.yaml    host → zone mapping: the empty template (the lab's list is lab/zones.yaml)
 agentflick/inference/    action inference and risk (pure Python, tested independently of the relay)
   engine.py     session state, FETCH/READ/UPLOAD labelling, hold decision
   risk.py       weighted risk score

@@ -103,7 +103,7 @@ def test_payment_endpoint_is_its_own_server():
 
 
 def _zone_of_alias() -> dict[str, str]:
-    zones = yaml.safe_load((ROOT / "agentflick" / "relay" / "zones.yaml").read_text(encoding="utf-8"))
+    zones = yaml.safe_load((ROOT / "lab" / "zones.yaml").read_text(encoding="utf-8"))
     return {host: zone for zone, hosts in zones.items() if isinstance(hosts, list) for host in hosts}
 
 
