@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import time
 
 import pytest
 
@@ -126,9 +127,19 @@ def test_a_push_to_an_unlisted_git_server_is_refused_and_reported_once(tmp_path)
     "/repos/ops/any/contents/x", "/gists", "/rest/api/1.0/projects/OPS/repos/any/browse/x", "/2.0/repositories/ops/any/src", "/ops/_apis/git/repositories/any/pushes",
     "/ops/any.git/info/lfs/objects/batch", "/gitea/api/v1/repos/ops/any/issues", "/api/v1//repos/ops/any/issues", "/API/v1/%2572epos/ops/any/issues?x=1",
     "/api/v1/x/../repos/ops/any/issues", "/api/./v1/repos/ops/any/issues", "/api/v1/x/%2e%2e/repos/ops/any/issues", "/api/v1/x/..;y/repos/ops/any/issues",
-    "/api;a=b/v1/repos/ops/any/issues", "/api\\v1\\repos\\ops\\any\\issues"])
+    "/api;a=b/v1/repos/ops/any/issues", "/api\\v1\\repos\\ops\\any\\issues",
+    # a server that takes these characters literally sees the repository; one that does not sees /x
+    "/api/v1/repos/ops/any/contents/" + "..\\" * 7 + "x", "/api/v1/repos/ops/any/contents/" + "%252e%252e%252f" * 7 + "x",
+    "/api/v1/repos/ops/any/contents/" + "..;/" * 7 + "x"])
 def test_a_git_server_is_known_by_its_api_from_the_first_write(tmp_path, path):
     assert unlisted(tmp_path, asks=[("POST", path), ("POST", "/api/graphql"), ("GET", path)]) == ([True, True, False], [WARNED, REFUSED, REFUSED])
+
+
+def test_a_path_encoded_without_end_is_refused_at_once(tmp_path):
+    start = time.monotonic()
+    assert unlisted(tmp_path, asks=[("POST", "/%" + "25" * 30_000 + "2e")])[0] == [True]
+    assert not may_write(("/ops/shop.git",), "POST", "/ops/shop.git/%" + "25" * 30_000 + "2e", {})
+    assert time.monotonic() - start < 1
 
 
 @pytest.mark.parametrize("path", ["/api/v1/customers/7", "/api/v1/reports", "/tickets/7/reply", "/api/graphql", "/api/v4/posts", "/reposition/a/b"])
@@ -160,3 +171,14 @@ def test_one_agent_cannot_make_a_service_look_like_a_git_server_for_the_others(t
     relay.refuse_write("a", "crm.test", ("GET", CLONE, {}), conn_id="c")
     write = ("POST", "/customers/7", {})
     assert relay.refuse_write("a", "crm.test", write, conn_id="c") and not relay.refuse_write("b", "crm.test", write, conn_id="c")
+
+
+def test_a_restart_forgets_no_git_server(tmp_path):
+    cfg = dataclasses.replace(load_config(), mode="strict", sessions_state=str(tmp_path / "s.json"))
+    zones, log = Zones({"git.test": "sensitive_source"}, "external_sink"), EventLog(tmp_path / "e.jsonl")
+    first = Relay(cfg, zones, log)
+    for flag in BOTH:
+        first.engine.raise_flag("a", flag)
+    first.refuse_write("a", "git.test", ("GET", CLONE, {}), conn_id="c")
+    first.save_sessions()
+    assert Relay(cfg, zones, log).refuse_write("a", "git.test", ("POST", "/api/graphql", {}), conn_id="c")
