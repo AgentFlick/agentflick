@@ -129,6 +129,30 @@ digest (`token_sha256`), never the key itself. To generate a digest:
 docker compose exec relay python -m agentflick.relay.ctl token <agent-name>
 ```
 
+### On a Mac, without a container
+
+`deploy/run_agent.py` starts a relay of its own and runs any command in a macOS sandbox whose only network exit is that relay. A
+program that ignores `HTTPS_PROXY` gets no connection. It needs neither Docker nor the installation above, only the `.venv`:
+
+```bash
+.venv/bin/python deploy/run_agent.py --zones my-zones.yaml -- copilot
+```
+
+`--kb 16` raises what one task may send to the approved services (4 KB otherwise). For an agent that is a server, `--listen 8790
+--task-path /v1/chat` makes every chat message that comes in a new task; the agent must listen on
+`$HOST:$PORT` (127.0.0.1), or other devices on your network can reach it past the relay. The sandbox closes the network, not the disk: for hostile
+code use a container.
+
+OpenCode hands its work to a background service outside the sandbox, which cannot be reached from inside, and its `--standalone`
+server takes a random port, which is closed too. Give it one port:
+
+```bash
+export OPENCODE_SERVER_PASSWORD=$(openssl rand -hex 16)
+.venv/bin/python deploy/run_agent.py --zones my-zones.yaml --local-port 4096 -- sh -c '
+  opencode serve --port 4096 >/dev/null 2>&1 & s=$!; until curl -so /dev/null http://127.0.0.1:4096/; do sleep 0.3; done
+  opencode run --server http://127.0.0.1:4096 "fix the failing test"; kill $s'
+```
+
 ## 3. Connecting remotely
 
 No new port is opened on the server. You connect from your own computer through an SSH tunnel:

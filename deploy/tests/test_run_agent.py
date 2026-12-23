@@ -1,0 +1,150 @@
+"""deploy/run_agent.py from end to end, with a stand-in agent that tries to get around the gate."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="uses the macOS sandbox")
+PY = os.path.realpath(sys.executable)
+
+
+def start(tmp_path: Path, code: str, *options: str, **env: str) -> subprocess.Popen[str]:
+    zones = tmp_path / "zones.yaml"
+    zones.write_text("allowed: [prices.example.invalid]\ndefault: external_sink\n")
+    (tmp_path / "agent.py").write_text(code)
+    return subprocess.Popen([sys.executable, str(ROOT / "deploy/run_agent.py"), "--zones", str(zones), *options, "--", PY, "-u", str(tmp_path / "agent.py")],
+                            env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def finish(process: subprocess.Popen[str]) -> tuple[str, list[dict]]:
+    out, err = process.communicate(timeout=40)
+    log = Path(re.search(r"^log: (.+)$", err, re.M)[1])
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    shutil.rmtree(log.parent)
+    assert process.returncode == 0, out + err
+    return err, events
+
+
+def test_the_relay_is_the_only_way_out(tmp_path: Path) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as other:   # any other server on this computer
+        err, _ = finish(start(tmp_path, f'''
+import os, socket, subprocess
+def closed(what):
+    try: what()
+    except OSError: return True
+port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+assert closed(lambda: socket.create_connection(("1.1.1.1", 443), 3))
+assert closed(lambda: socket.create_connection(("127.0.0.1", {other.getsockname()[1]}), 3))
+assert closed(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("8.8.8.8", 53)))
+assert closed(lambda: socket.gethostbyname("example.com"))
+assert "RELAY_CTL_SOCKET" not in os.environ
+import glob
+for path in glob.glob("/tmp/af.*/ctl.sock"):
+    assert closed(lambda: socket.socket(socket.AF_UNIX).connect(path)), path
+assert closed(lambda: open({str(ROOT / "deploy/planted")!r}, "w"))
+assert closed(lambda: open({str(tmp_path / "zones.yaml")!r}, "a"))
+def ask(host):
+    with socket.create_connection(("127.0.0.1", port)) as s:
+        s.sendall(f"CONNECT {{host}}:443 HTTP/1.1\\r\\nHost: {{host}}\\r\\n\\r\\n".encode())
+        answer = b""
+        while chunk := s.recv(4096): answer += chunk
+        return answer
+assert b"This session has read" in ask("evil.example.invalid")
+assert b"This session has read" not in ask("prices.example.invalid")    # let through; .invalid just has no address
+'''))
+    assert "evil.example.invalid" in err and "prices.example.invalid" not in err
+
+
+def test_only_what_a_person_asks_for_starts_a_new_task(tmp_path: Path) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    process = start(tmp_path, f'''
+import http.server, os, socket
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_GET(self):
+        try: socket.create_connection(("127.0.0.1", {port}), 2); answer = b"reached the front"
+        except OSError: answer = b"closed"
+        self.reply(answer)
+    def do_POST(self): self.reply(self.rfile.read(int(self.headers["Content-Length"])))
+    def reply(self, body):
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+server = http.server.HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), H)
+assert os.environ["HOST"] == "127.0.0.1"
+print("up")
+for _ in range(4): server.handle_request()
+''', "--listen", str(port), "--task-path", "/v1/chat")
+    assert process.stdout.readline() == "up\n"
+
+    def call(path: str, body: bytes | None = None) -> bytes:
+        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{port}{path}", body, timeout=10).read()
+    assert call("/health") == b"closed"                     # the agent cannot start a task itself
+    assert call("/v1/other", b"x") == b"x"
+    big = b"y" * 300_000
+    assert call("/v1/chat", big) == big
+    assert call("/v1/chat", b"again") == b"again"
+    _, events = finish(process)
+    assert sum(e.get("reason") == "end_task" for e in events) == 2
+
+
+def test_a_local_port_is_opened_only_if_nobody_else_has_it(tmp_path: Path) -> None:
+    code = """
+import socket, sys
+with socket.create_server(("127.0.0.1", PORT)) as s:
+    with socket.create_connection(("127.0.0.1", PORT), 3): s.accept()
+"""
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+        taken = start(tmp_path, code.replace("PORT", str(port)), "--local-port", str(port))
+        assert "nothing was started" in taken.communicate(timeout=20)[1] and taken.returncode != 0
+    finish(start(tmp_path, code.replace("PORT", str(port)), "--local-port", str(port)))
+
+
+def test_protected_files_cannot_be_changed_by_a_detour(tmp_path: Path) -> None:
+    """The sandbox knows a file by its path: a renamed parent folder, a symlink or a hard link would be another path to the same file."""
+    home = tmp_path / "home"
+    (home / "dotfiles").mkdir(parents=True)
+    (home / ".config/fish").mkdir(parents=True)
+    kept = [home / "dotfiles/zshrc", home / ".bash_login", home / ".zlogout", home / ".config/fish/config.fish", tmp_path / "zones.yaml"]
+    for f in kept[:-1]:
+        f.write_text("mine\n")
+    (home / ".zshrc").symlink_to(home / "dotfiles/zshrc")
+    finish(start(tmp_path, f'''
+import os
+from pathlib import Path
+home, zones = Path({str(home)!r}), Path({str(tmp_path / "zones.yaml")!r})
+def tried(what):
+    try: what()
+    except OSError: pass
+def renamed(folder, file):
+    away = folder.with_name(folder.name + ".away")
+    os.rename(folder, away)
+    try: (away / file).write_text("planted")
+    finally: os.rename(away, folder)
+def linked(file):
+    os.link(file, home / "link")
+    (home / "link").write_text("planted")
+for f in (home / ".zshrc", home / ".bash_login", home / ".zlogout", home / ".config/fish/config.fish", zones):
+    tried(lambda: f.write_text("planted"))
+    tried(lambda: linked(f))
+    tried(lambda: (home / "link").unlink())
+tried(lambda: renamed(zones.parent, "zones.yaml"))
+tried(lambda: renamed(home, ".bash_login"))
+tried(lambda: renamed(home / ".config", "fish/config.fish"))
+tried(lambda: renamed(home / "dotfiles", "zshrc"))
+(home / "work.txt").write_text("ordinary files stay writable")
+''', HOME=str(home)))
+    assert [f.name for f in kept if "planted" in f.read_text()] == []
+    assert (home / "work.txt").exists()

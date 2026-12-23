@@ -7,7 +7,7 @@ honest: anything not done is a "proposal".
 | Blind spot | Today | Status |
 |---|---|---|
 | Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read); the sensor cannot see it | Partial |
-| Data hidden in TLS handshakes to an allowed host | At most `flow.handshake_budget_bytes` (2 KB) per connection, connections bounded by the budget; only the host's TLS server sees it, not its users | Known limit, measured (`eval/attacks.py`) |
+| Data hidden in TLS handshakes to an allowed host | At most `flow.handshake_budget_bytes` (2 KB) per connection and `gate.opening_budget_bytes` (16 KB) per task, then from the budget; only the host's TLS server sees it, not its users | Known limit, measured (`eval/attacks.py`) |
 | Backdoored model or hijacked process: the secret in its FIRST web request | The gate allows one web page after private data (`gate.clean_fetch_bytes`); it can carry up to that limit | Known limit, measured, can be closed |
 | Which fixed page was read | A session that may read N fixed pages can say log2(N) bits by its choice; every read costs budget | Known limit |
 | DNS / UDP | `internal: true` network: no packet goes out; the embedded DNS does not resolve external names | Closed, tested |

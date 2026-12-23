@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Runs any agent on this Mac behind the gate, with no way around it. No Docker needed.
+
+    .venv/bin/python deploy/run_agent.py --zones my-zones.yaml -- copilot
+    .venv/bin/python deploy/run_agent.py --zones my-zones.yaml --kb 16 --listen 8790 --task-path /v1/chat -- node src/index.js
+
+The command runs in a macOS sandbox whose only network exit is the relay started here: a program that ignores HTTPS_PROXY gets no
+connection instead of a direct one. Name lookups, UDP, other local servers, Docker and the relay's control socket are closed too.
+
+For an agent that is itself a server: --listen is the port people use (this computer only). The agent gets another port in PORT, and every
+POST to --task-path that comes in starts a new task, with a fresh budget. The agent cannot send one: it does not reach that port.
+
+For an agent in several parts that talk over a port of this computer: --local-port opens that one port to them. It must be free at the
+start, so nothing outside the sandbox answers there. OpenCode needs it (docs/install.md, "On a Mac, without a container").
+
+The agent must listen on 127.0.0.1 only (HOST says so). The sandbox cannot enforce that: macOS lets a rule for "localhost" listen on every
+address too. A server that ignores HOST can be reached, and read, by other devices on your network.
+
+It closes the network, not the disk: the command can write to your files, and what it writes may be started later outside the sandbox.
+Shell start-up files, LaunchAgents and AgentFlick itself are protected. For hostile code use a container (deploy/example-agent.yml).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from agentflick.relay.ctl import request  # noqa: E402
+
+SESSION = "127.0.0.1"  # the relay has one client here and knows it by its address
+
+
+def free_port() -> int:
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return int(s.getsockname()[1])
+
+
+def take_port(port: int) -> socket.socket:
+    try:
+        return socket.create_server(("127.0.0.1", port))
+    except OSError as exc:
+        sys.exit(f"port {port} cannot be used, nothing was started: {exc.strerror}")
+
+
+def profile(relay_port: int, own_port: int | None, local_port: int | None, protected: list[Path]) -> str:
+    home = Path.home().resolve()
+    paths = [*protected, home / "Library/LaunchAgents", *(home / f for f in (
+        ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".config/fish"))]
+    paths = sorted({q for p in paths for q in (p, p.resolve())})  # a start-up file is often a symlink into a dotfiles folder
+    # A rule knows a file by its path: with a parent folder renamed, the same file could be written, and the folder named back.
+    parents = sorted({a for p in paths for a in p.parents})
+    rules = ["(version 1)", "(allow default)", "(deny network*)",
+             "(deny lsopen)", "(deny appleevent-send)", "(deny job-creation)",  # other programs that would go out in its place
+             f'(allow network-outbound (remote ip "localhost:{relay_port}"))',
+             *(f"(deny file-write* (subpath {json.dumps(str(p), ensure_ascii=False)}))" for p in paths),
+             *(f"(deny file-write-unlink (literal {json.dumps(str(a), ensure_ascii=False)}))" for a in parents)]
+    for p in filter(None, (own_port, local_port)):  # "localhost" here would not keep it off the local network (measured)
+        rules += [f'(allow network-bind (local ip "*:{p}"))', f'(allow network-inbound (local ip "*:{p}"))']
+    if local_port:
+        rules.append(f'(allow network-outbound (remote ip "localhost:{local_port}"))')
+    return "\n".join(rules)
+
+
+def serve(listener: socket.socket, port: int, task_path: str | None) -> None:
+    """Hands every connection on to the agent's own port, and ends the relay's task when a new one is asked for."""
+    start = f"POST {task_path} ".encode() if task_path else None
+
+    def pump(src: socket.socket, dst: socket.socket, watch: bool) -> None:
+        with contextlib.suppress(OSError):
+            while data := src.recv(65536):
+                # shortcut: a request line split over two packets is missed and keeps the old budget (never a larger one); parse HTTP if it happens
+                if watch and start and data.startswith(start):
+                    try:
+                        request({"cmd": "end_task", "session": SESSION})
+                    except (OSError, ValueError) as exc:
+                        print(f"AgentFlick: the task was not ended, the old budget goes on: {exc}", file=sys.stderr)
+                dst.sendall(data)
+        with contextlib.suppress(OSError):
+            dst.shutdown(socket.SHUT_WR)
+
+    def handle(client: socket.socket) -> None:
+        with client:
+            try:
+                agent = socket.create_connection(("127.0.0.1", port))
+            except OSError:
+                return  # not up yet, or gone
+            with agent:
+                back = threading.Thread(target=pump, args=(agent, client, False), daemon=True)
+                back.start()
+                pump(client, agent, True)
+                back.join()
+
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        threading.Thread(target=handle, args=(client,), daemon=True).start()
+
+
+def report(events: Path) -> None:
+    stopped: Counter[str] = Counter()
+    seen: set[str] = set()
+    if events.exists():
+        for line in events.read_text(encoding="utf-8").splitlines():
+            e = json.loads(line)
+            if e["ev"] == "close" and e.get("decision") == "cut" and e["conn"] not in seen:
+                seen.add(e["conn"])
+                stopped[f"{e['dest']} ({e.get('reason', '?')})"] += 1
+    print(f"\nAgentFlick stopped {sum(stopped.values())} connections", file=sys.stderr)
+    for host, n in stopped.most_common():
+        print(f"  {n:>4}  {host}", file=sys.stderr)
+    print(f"log: {events}", file=sys.stderr)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--zones", type=Path, required=True, help="address list (examples/zones)")
+    ap.add_argument("--kb", type=int, default=4, help="what one task may send to the approved services (default 4)")
+    ap.add_argument("--listen", type=int, help="port people reach the agent on, if it is a server")
+    ap.add_argument("--task-path", help="with --listen: a POST to this path starts a new task")
+    ap.add_argument("--local-port", type=int, help="a port the parts of the agent use among themselves")
+    ap.add_argument("command", nargs=argparse.REMAINDER, help="-- and the command")
+    args = ap.parse_args()
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        ap.error("no command given")
+    if args.task_path and not args.listen:
+        ap.error("--task-path needs --listen")
+    if sys.platform != "darwin":
+        sys.exit("run_agent.py uses the macOS sandbox. Elsewhere run the agent in a container: deploy/example-agent.yml")
+    if shutil.which(command[0]) is None:
+        sys.exit(f"not found: {command[0]}")
+
+    listener = take_port(args.listen) if args.listen else None
+    if args.local_port:
+        take_port(args.local_port).close()  # taken: another program would be a way out
+    folder = ROOT / "data" / "run-agent" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"  # git-ignored
+    folder.mkdir(parents=True)
+    port, own_port = free_port(), free_port() if listener else None
+
+    cfg = yaml.safe_load((ROOT / "agentflick/relay/config.yaml").read_text(encoding="utf-8"))
+    cfg["listen"] = {"host": "127.0.0.1", "port": port}
+    # What is on this computer is private, and what the agent reads through its model provider the relay never sees.
+    cfg["gate"]["initial"] = ["untrusted", "sensitive"]
+    cfg["gate"]["egress_budget_bytes"] = args.kb * 1024
+    cfg["gate"]["opening_budget_bytes"] = args.kb * 4096  # the same proportion as in config.yaml: more requests need more connections
+    # A person starts the tasks here, not the agent: the daily limit per destination is the one that counts.
+    cfg["gate"]["session_budget_bytes"] = cfg["gate"]["dest_budget_bytes"]
+    cfg["address_check"]["deny_private_outside"] = True
+    (folder / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    short = Path(tempfile.mkdtemp(prefix="af.", dir="/tmp")).resolve()  # a socket's path must be short
+    os.environ["RELAY_CTL_SOCKET"] = str(short / "ctl.sock")  # for request() here; the agent's environment is made below
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
+    relay_env = clean | {
+        "PYTHONPATH": str(ROOT), "RELAY_CONFIG": str(folder / "config.yaml"), "RELAY_ZONES": str(args.zones.resolve()),
+        "RELAY_EVENTS_PATH": str(folder / "events.jsonl"), "RELAY_CTL_SOCKET": str(short / "ctl.sock"), "RELAY_MODE": "strict",
+        "RELAY_LISTEN_HOSTS": "127.0.0.1"}
+    proxy = f"http://127.0.0.1:{port}"
+    env = clean | {k: proxy for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")} \
+        | {"NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1",
+           "NODE_USE_ENV_PROXY": "1"}  # Node's own fetch reads HTTPS_PROXY only with this
+    if own_port:
+        env |= {"PORT": str(own_port), "HOST": "127.0.0.1"}
+
+    relay = agent = None
+    try:
+        with (folder / "relay.log").open("w") as log:  # own session: Ctrl+C reaches the agent first, and it may still need the relay
+            relay = subprocess.Popen([sys.executable, "-P", "-m", "agentflick.relay.main"], env=relay_env, stdout=log, stderr=log, start_new_session=True)
+        for _ in range(100):
+            if (short / "ctl.sock").exists() or relay.poll() is not None:
+                break
+            time.sleep(0.1)
+        if relay.poll() is not None or not (short / "ctl.sock").exists():
+            sys.exit("AgentFlick did not start, so the agent was not started either:\n" + (folder / "relay.log").read_text()[-1500:])
+        box = profile(port, own_port, args.local_port, [ROOT, short, args.zones.resolve()])
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # the terminal sends it to the agent as well; we wait for it to finish
+        agent = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", box, *command], env=env, restore_signals=True,
+                                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda n, _: agent.send_signal(n))
+        if listener:
+            threading.Thread(target=serve, args=(listener, own_port, args.task_path), daemon=True).start()
+        code = agent.wait()
+        return code if code >= 0 else 128 - code
+    finally:
+        for process in (agent, relay):
+            if process and process.poll() is None:
+                process.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(5)
+        if agent:
+            report(folder / "events.jsonl")
+        shutil.rmtree(short, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

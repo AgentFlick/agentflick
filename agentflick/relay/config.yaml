@@ -140,6 +140,9 @@ gate:
   # host may show of it (Cloudflare gives a site's owner the 32-byte client random and two fingerprints) is covered by this
   # charge per connection, which also bounds their number. An opening with 0-RTT data gets no exemption for its first data record.
   connection_cost_bytes: 64
+  # The sender chooses the bytes of an opening, so many of them can carry data to whoever runs the host's TLS server. All openings of
+  # one guarded task together are free up to this many bytes (about ten with post-quantum keys); past it they take from the budget. 0 = all do.
+  opening_budget_bytes: 16384
   # The per-task budget above resets at every end_task, so a malicious agent could leak that much per task. This one
   # never resets (end_task --clean included) until the agent really restarts: the most that can leak in the session's
   # whole life. Exhausted → the connection is refused and waits in the approval queue (relay.ctl approve). 0 = off.

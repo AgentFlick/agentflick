@@ -66,8 +66,9 @@ class SessionState:
     taint_source: str | None = None
     reads: list[ReadMark] = field(default_factory=list)
     flags: set[str] = field(default_factory=set)  # Two-of-Three Rule flags; only reset() lowers them
-    # bytes sent to allowed targets in a guarded session (gate.egress_budget_bytes); shared via admit_peer like flags
-    guard: list[int] = field(default_factory=lambda: [0])
+    # bytes sent to allowed targets in a guarded session (gate.egress_budget_bytes), and those of its TLS openings
+    # (gate.opening_budget_bytes); shared via admit_peer like flags
+    guard: list[int] = field(default_factory=lambda: [0, 0])
     # guarded bytes over the session's whole life (gate.session_budget_bytes); survives end_task, shared like guard
     life: list[int] = field(default_factory=lambda: [0])
     sources: dict[str, str] = field(default_factory=dict)  # flag -> the host that last raised it: for the human who approves
@@ -207,7 +208,7 @@ class Engine:
 
         shortcut: reads are not kept, so the size sensor forgets the last `window_seconds`; the gate's flags and budgets are.
         """
-        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "life": s.life_out,
+        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "life": s.life_out,
                       "shared": [id(s.flags), id(s.guard), id(s.life)],
                       "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None}
                 for key, s in self.sessions.items()}
@@ -218,7 +219,7 @@ class Engine:
             flags, guard, life = d["shared"]
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
-                guard=shared.setdefault((1, guard), [int(d["guard"])]), life=shared.setdefault((2, life), [int(d["life"])]),
+                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0))]), life=shared.setdefault((2, life), [int(d["life"])]),
                 tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]))
 
     def session(self, key: str) -> SessionState:
@@ -380,6 +381,7 @@ class Engine:
         a.flags |= old
         if old_guard is not a.guard:  # one budget too: two agents together cannot send twice the budget
             a.guard[0] += old_guard[0]
+            a.guard[1] += old_guard[1]
         if old_life is not a.life:
             a.life[0] += old_life[0]
         for s in self.sessions.values():
@@ -457,11 +459,14 @@ class Engine:
             return nothing
         cost = length + RECORD_HEADER_BYTES
         if self._opening(c, length, rec_type):
-            if c.paid:
+            s.guard[1] += cost
+            cost = min(cost, max(0, s.guard[1] - gate.opening_budget_bytes))  # only what is past the task's allowance
+            if not c.paid:
+                # Admitted while the session was still clean (agents connect to several hosts at once): it pays now. Free, a
+                # thousand connections opened in advance would carry a thousand client randoms.
+                c.paid, cost = True, cost + gate.connection_cost_bytes
+            if not cost:
                 return None
-            # Admitted while the session was still clean (agents connect to several hosts at once): it pays now. Free, a thousand
-            # connections opened in advance would carry a thousand client randoms.
-            c.paid, cost = True, gate.connection_cost_bytes
         s.guard[0] += cost
         s.life[0] += cost
         if s.guard[0] > gate.egress_budget_bytes or not self._life_ok(s):
@@ -473,8 +478,8 @@ class Engine:
 
         The opening ends in the host's TLS server; the people who use the SaaS, the attacker among them, never read it. What a
         host may show of it (the client random, a fingerprint) is paid for by `gate.connection_cost_bytes`. A post-quantum
-        ClientHello is 1.6 KB: counted, two connections used up the whole budget. A larger opening, and everything
-        after the client's first 0x17 record, counts.
+        ClientHello is 1.6 KB: counted, two connections used up the whole budget. A larger opening, everything after the
+        client's first 0x17 record, and what a task's openings carry past `gate.opening_budget_bytes`, counts.
         """
         if c.seen_out_app or c.fetch_only:
             return False
