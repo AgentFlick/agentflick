@@ -51,6 +51,7 @@ class ActorStatus:
     created: float = math.inf  # when the actor was created (Unix time; 0: the API server does not say)
     changed: float = math.inf  # when its record last changed: the current activation is at least this old
     source: str = ""  # "atespace/tag" if the actor was started from a tag, i.e. from what another actor left behind
+    version: int = 0  # of its record: grows with every change
 
 
 class ActorDirectory(Protocol):
@@ -136,6 +137,13 @@ async def reload_on_change(ctx: ssl.SSLContext, cert: str, key: str | None, acto
             log.exception("serving cert reload failed, keeping the old one")
 
 
+@dataclass(slots=True)
+class _Past:
+    activations: dict[str, None]  # ids seen, oldest first; the last is current
+    starting: bool = False  # a process runs whose activation has no id yet; the session was reset for it already
+    newest: tuple[float, int] = (0.0, 0)  # (created, version) of the newest record seen
+
+
 class ActivationTracker:
     """What the gateway knows about each actor's past, from ate-api: shared by every front end that decides for actors."""
 
@@ -145,10 +153,7 @@ class ActivationTracker:
         self._since = time.time() + OVERLAP  # actors and activations older than this have a past this gateway did not see
         # shortcut: about 1 KB per actor (here and in the engine) stays until a restart; when a pod sees a million actors, drop those ate-api no
         # longer knows.
-        self._instances: dict[str, dict[str, None]] = {}  # agent -> activations seen, oldest first; the last is current
-
-    def known(self, agent: str) -> bool:
-        return agent in self._instances
+        self._actors: dict[str, _Past] = {}
 
     def track(self, agent: str, status: ActorStatus) -> None:
         """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session.
@@ -158,26 +163,38 @@ class ActivationTracker:
         """
         inherited = bool(status.source) and not any(fnmatchcase(status.source, p) for p in self.clean_tags)
         fresh = status.fresh and not inherited
-        if agent not in self._instances:
-            self._instances[agent] = {}
+        past = self._actors.get(agent)
+        if past is None:
+            past = self._actors[agent] = _Past({})
             # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
             # ate-api reports the activation's own start time.
-            if inherited or not (status.created > self._since or (fresh and status.changed > self._since)):
+            if inherited or not (status.created > self._since or (fresh and status.instance and status.changed > self._since)):
                 self.relay.unknown_past(agent)
+        if (status.created, status.version) < past.newest:
+            return  # answers can arrive out of order: this one is about an older record
+        past.newest = (status.created, status.version)
+        seen = past.activations
         if not status.instance:
+            # The process of a new activation reaches the network before ate-api names the activation (that comes with RUNNING). What it
+            # reads until then is its own, so the reset comes now. Never for a server that names no activation: it does not say when one ends.
+            if status.state == "ACTOR_STATE_RESUMING" and seen and not past.starting:
+                past.starting = True
+                self._restarted(agent, status, inherited, fresh)
             return
-        seen = self._instances[agent]
         if status.instance in seen:
-            return  # an activation id is never reused: a status for one we already saw is stale (answers can arrive out of order)
-        prev = next(reversed(seen), None)
+            return  # an activation id is never reused
+        known, past.starting = past.starting or not seen, False
         seen[status.instance] = None
         while len(seen) > 32:
             del seen[next(iter(seen))]
-        if prev:
-            log.info("actor %s: new activation, resetting its session (fresh=%s)", agent, fresh)
-            self.relay.new_instance(agent, fresh)
-            if inherited and status.fresh:  # started from the tag again: whatever was cleared since is back
-                self.relay.unknown_past(agent)
+        if not known:
+            self._restarted(agent, status, inherited, fresh)
+
+    def _restarted(self, agent: str, status: ActorStatus, inherited: bool, fresh: bool) -> None:
+        log.info("actor %s: new activation, resetting its session (fresh=%s)", agent, fresh)
+        self.relay.new_instance(agent, fresh)
+        if inherited and status.fresh:  # started from the tag again: whatever was cleared since is back
+            self.relay.unknown_past(agent)
 
 
 def clean_source_tags(env: Mapping[str, str]) -> list[str]:

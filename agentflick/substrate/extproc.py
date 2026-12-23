@@ -21,7 +21,6 @@ import asyncio
 import itertools
 import logging
 import os
-import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -38,14 +37,13 @@ from agentflick.relay.refusal import explain
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
-from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, ActorStatus, clean_source_tags
+from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, clean_source_tags
 from agentflick.substrate.policy import host_matches, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.extproc")
 
 IDENTITY_ATTRIBUTE = "filter_state['dev.ate.actor.identity']"  # what ate-setup asks Envoy to send (request_attributes)
 CALLER = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"  # the only client: Substrate's egress Envoy
-STATUS_TTL = 5.0  # seconds an actor's status from ate-api is reused (like the gateway's policy cache)
 UNBOUNDED = 1 << 40  # cost of a body whose length is not declared: no budget covers it
 
 
@@ -74,11 +72,15 @@ def declared_cost(headers: Any, end_of_stream: bool) -> int:
 
     A request that ends with its headers has no body. One with a Content-Length has that much. Anything else (chunked, or a body with
     no length, with any method) has an unknown amount: it counts as unbounded, so a guarded session cannot spend its budget on it.
+    So does a WebSocket: what it carries comes after the request, whatever length that declares.
+    shortcut: HTTP/2 trailers (up to 60 KB each) are neither announced nor seen; upgrade when Substrate sends them to this service.
     """
     sent = sum(len(h.key) + len(h.raw_value or h.value.encode()) + 4 for h in headers.headers)
+    h = header_map(headers)
+    if "upgrade" in h or ":protocol" in h or h.get(":method") == "CONNECT":
+        return UNBOUNDED
     if end_of_stream:
         return sent
-    h = header_map(headers)
     length = h.get("content-length", "")
     if length.isascii() and length.isdigit() and len(length) <= 15 and "transfer-encoding" not in h:
         return sent + int(length)
@@ -102,7 +104,6 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
                  clean_tags: Iterable[str] = ()) -> None:
         self.relay, self.directory, self.caller = relay, directory, caller
         self.activations = ActivationTracker(relay, clean_tags)
-        self._status: dict[str, tuple[float, ActorStatus | None]] = {}
         self._reported: set[tuple[str, str]] = set()  # (actor, unseen pattern) already logged in `shield`
         self._ids = itertools.count(1)
 
@@ -121,14 +122,11 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         """Tells the activation tracker what ate-api says about this actor; a reason to refuse if that cannot be known."""
         if self.directory is None:
             return None
-        cached = self._status.get(session)
-        if cached is None or time.monotonic() - cached[0] > STATUS_TTL:
-            try:
-                cached = self._status[session] = (time.monotonic(), await self.directory.status(atespace, name))
-            except Exception as exc:  # no answer: nobody is let through, and the log says why
-                log.error("ate-api did not answer for %s: %s", session, type(exc).__name__)
-                return "control_plane_error"
-        status = cached[1]
+        try:  # for every request: with a reused answer, what a restarted process read first was wiped with the old one's past
+            status = await self.directory.status(atespace, name)
+        except Exception as exc:  # no answer: nobody is let through, and the log says why
+            log.error("ate-api did not answer for %s: %s", session, type(exc).__name__)
+            return "control_plane_error"
         if status is None or status.state not in LIVE_STATES:
             return "actor_not_live"
         self.activations.track(session, status)

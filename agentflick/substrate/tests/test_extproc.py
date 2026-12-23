@@ -142,6 +142,17 @@ def test_a_body_of_unknown_size_cannot_spend_the_budget(tmp_path, kind):
     assert refused_with(answer) == "agentflick_gate_block"
 
 
+@pytest.mark.parametrize("extra", [{"upgrade": "websocket", "connection": "Upgrade"}, {"upgrade": "websocket"}, {":protocol": "websocket"}])
+@pytest.mark.parametrize("end", [True, False])
+def test_a_websocket_has_no_size_whatever_it_declares(tmp_path, extra, end):
+    """`Content-Length: 0` on the handshake: 1 MB went out on it for the price of its headers."""
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return await svc.ask("saas.test", "CONNECT" if ":protocol" in extra else "GET", 0, end, extra=extra)
+    _, answer = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert refused_with(answer) == "agentflick_gate_block"
+
+
 def test_headers_count_and_a_get_has_no_body(tmp_path):
     async def scenario(svc):
         await svc.ask("web.test"), await svc.ask("tools.test")
@@ -250,10 +261,22 @@ def test_a_new_activation_starts_clean(tmp_path):
         await svc.ask("web.test"), await svc.ask("tools.test")
         refused = await svc.ask("webhook.test", "POST", 10)
         svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", True, FUTURE, FUTURE), None)
-        svc.gate._status.clear()
         return refused, await svc.ask("webhook.test", "POST", 10)
     _, (before, after) = run(tmp_path, scenario)
     assert not allowed(before) and allowed(after)
+
+
+def test_what_a_restarted_process_reads_at_once_is_not_forgotten(tmp_path):
+    """The actor's status was reused for five seconds: what the new process read in that time was wiped with the old one's past."""
+    async def scenario(svc):
+        await svc.ask("saas.test")
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", True, FUTURE, FUTURE), None)
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return await svc.ask("webhook.test", "POST", 10)
+    svc, leak = run(tmp_path, scenario)
+    assert refused_with(leak) == "agentflick_gate_block"
+    told = [(e["ev"], e.get("reason") or e["dest"]) for e in svc.events() if e["ev"] in ("open", "admin")]
+    assert told == [("open", "saas.test"), ("admin", "end_task_clean"), ("open", "web.test"), ("open", "tools.test")]  # the reset first
 
 
 def test_modes_shield_observes_and_off_lets_everything_through(tmp_path):
