@@ -188,23 +188,16 @@ def _comments(text: str) -> Iterator[tuple[int, str]]:
         pos = end + 3
 
 
-def _stream_safe(text: str) -> str:
-    """At most 30 combining marks in a row, Unicode's own limit (UAX #15): sorting a longer run takes quadratic time in one C call, and
-    a text of 300,000 characters stopped the panel for 16 seconds."""
-    if text.isascii():
-        return text
-    run, out = 0, []
-    for c in text:
-        run = run + 1 if unicodedata.combining(c) else 0
-        if run <= 30:
-            out.append(c)
-    return "".join(out)
+def _nfkc(text: str) -> str:
+    """In pieces: sorting a long run of combining marks takes quadratic time in one C call, and 300,000 characters stopped the panel for
+    16 seconds. At a seam a letter and its accent can stay two characters; no pattern here has accents."""
+    return text if text.isascii() else "".join(unicodedata.normalize("NFKC", text[i:i + 500]) for i in range(0, len(text), 500))
 
 
 def fold(text: str) -> str:
     """Folded view for matching: tag characters decoded, NFKC applied, invisible and direction characters removed,
     look-alike letters mapped to Latin. The number of lines does not change."""
-    out = unicodedata.normalize("NFKC", _stream_safe(reveal_tags(text)))
+    out = _nfkc(reveal_tags(text))
     out = "".join(c for c in out if c.isascii() or not (unicodedata.category(c) == "Cf" or ord(c) in BLANK))
     return out.translate(CONFUSABLES)
 

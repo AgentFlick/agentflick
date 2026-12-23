@@ -37,8 +37,8 @@ agent ──▶ Relay ──▶ target
   One exception: an agent that has read private data but nothing from outside may still open one page of an `untrusted_content` host, and
   that request can carry up to 4 KB ([why, and how to close it](docs/invisible-channels.md#the-clean-first-web-request)).
   A refused agent is told so in plain words: who refused, that nothing was sent, and what to do instead.
-- **Sensor: the size rule.** In a session that has read untrusted content, an upload whose size is similar to data
-  read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
+- **Sensor: the size rule.** In a session that has read untrusted content (any page from a host you did not list counts), an upload whose
+  size is similar to private data read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
   upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
 
 The relay runs in one of four modes: `off` (plain tunnel), `allowlist` (domain allowlist only), `shield` (sensor

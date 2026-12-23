@@ -113,9 +113,13 @@ agent ──CONNECT host:443──▶ relay ── TCP ──▶ target
 
 | Action | Condition | Effect |
 |---|---|---|
-| FETCH (`FETCH`) | Target is `untrusted_content` and incoming application data ≥ `fetch_min_bytes` | The session counts as tainted for `session_ttl_seconds`. |
+| FETCH (`FETCH`) | Target is `untrusted_content`, `shared_saas` or a host on no list (`external_sink`), and incoming application data ≥ `fetch_min_bytes` | The session counts as tainted for `session_ttl_seconds`. |
 | READ (`READ`) | Target is `sensitive_source` and incoming application data ≥ `read_min_bytes` | N (bytes read) and the time are recorded. |
 | UPLOAD (`UPLOAD`) | Target is an upload zone (`risk.sink_scores`) and outgoing application data ≥ `upload_min_bytes` | M is the total bytes sent to all upload targets after the read. |
+
+**A host on no list** is an attacker's page, because nobody lists those, or a partner who gets a report. So that the partner's certificate and
+session tickets do not turn the first report into a leak, there it takes 1 KB more, and what such a host answers to an upload does not count.
+A list that names only the CRM is therefore enough for the sensor to work; before December 2026 only listed pages counted.
 
 **TLS 1.3 correction.** In TLS 1.3 the server's encrypted handshake (certificate and so on) and the client's
 Finished message also appear as Application Data (0x17). 0x17 records from the server before the client's first
@@ -419,4 +423,5 @@ docker compose exec relay python -m agentflick.relay.ctl config
   never host names) and, with `PANEL_OTLP_ENDPOINT=http://collector:4318`, ships events as OTLP/HTTP logs (`agentflick.*` attributes).
   Neither runs in the relay. For Prometheus add the scrape host name to `PANEL_ALLOWED_HOSTS`.
 - **MCP tools.** `python -m agentflick.scanner mcp tools.json --pins pins.json [--update]` scans tool names, descriptions and parameter
-  descriptions and pins each tool's SHA-256; a later difference is reported even when the new text is plain (rug pull).
+  descriptions and pins each tool's SHA-256; a later difference is reported even when the new text is plain (rug pull). A list that the server
+  sends in pages (`nextCursor`) has to be put together first; a part of one is an error.

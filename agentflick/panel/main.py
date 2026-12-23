@@ -639,6 +639,9 @@ def scan_sample_list() -> dict[str, list[str]]:
     return {"examples": list(scan_samples())}
 
 
+_SCANNING = threading.Lock()
+
+
 @app.post("/api/scan")
 def scan_text(body: ScanRequest) -> dict[str, Any]:
     if body.example is not None:
@@ -648,7 +651,12 @@ def scan_text(body: ScanRequest) -> dict[str, Any]:
         text, name = path.read_text(encoding="utf-8", errors="replace")[:SCAN_MAX_CHARS], f"{body.example}.md"
     else:
         text, name = body.text or "", body.name
-    report = _scanner().scan_text(text, name)
+    if not _SCANNING.acquire(blocking=False):  # nobody needs a key for this, and one text can take seconds: a dozen at once stopped the panel
+        raise HTTPException(429, "Another scan is running. Try again in a moment.")
+    try:
+        report = _scanner().scan_text(text, name)
+    finally:
+        _SCANNING.release()
     return report.as_dict() | {"text": text if body.example is not None else None, "chars": len(text),
                                "lines": text.count("\n") + 1}
 

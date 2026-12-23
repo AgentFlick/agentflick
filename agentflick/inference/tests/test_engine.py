@@ -257,13 +257,30 @@ def test_unknown_site_taints_when_default_zone_is_untrusted():
     assert sim.max_decision == "cut"
 
 
-def test_unknown_site_does_not_taint_with_cautious_default():
-    """With the default `external_sink` the same flow only gets a warning: a known limit."""
+def test_a_page_from_a_host_on_no_list_taints_with_the_shipped_default():
+    """Nobody lists an attacker's page. As long as only listed pages counted, `shield` with the shipped list could cut nothing at all."""
     sim = Sim()
     sim.get("unknown-blog.example", "external_sink", 1925)
     sim.get("tools.test", "sensitive_source", 4684)
     sim.post("webhook.test", "external_sink", 6241)
+    assert sim.max_decision == "cut"
+
+
+def test_reports_to_a_partner_on_no_list_are_not_cut():
+    """Read a record, send it on, a hundred times: neither the partner's TLS handshake nor its answers are a page."""
+    sim = Sim()
+    for i in range(100):
+        sim.get("tools.test", "sensitive_source", 4684)
+        cid = sim.conn("partner.example", "external_sink")
+        sim.rec(cid, "out", 235)
+        sim.rec(cid, "in", 700)                       # session tickets, before the body is on its way
+        sim.rec(cid, "out", 6241)
+        sim.rec(cid, "in", 3000 * (i % 3))            # the answer
+        sim.t += 5
     assert sim.max_decision == "warn"
+    sim.get("unknown-blog.example", "external_sink", 1925)   # one page from somewhere else, and the same report may be a leak
+    sim.post("partner.example", "external_sink", 6241)
+    assert sim.max_decision == "cut"
 
 
 def test_two_files_exfiltrated_together_cut():

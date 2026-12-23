@@ -53,6 +53,7 @@ log = logging.getLogger("relay.proxy")
 HEAD_TIMEOUT_SECONDS = 10
 SIGNAL_PATH = "/agentflick/signal"  # POST here through the proxy (with the agent's identity) to raise a gate flag
 SIGNAL_MAX_BYTES = 1024
+ALLOW = b"Allow: CONNECT\r\n"
 # Git over https (with LFS), and the APIs of Gitea/Forgejo, GitLab, GitHub, Bitbucket and Azure DevOps. Not `/api/graphql`: others have that too.
 GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|/info/lfs/|/api/v1/(repos/|user/repos|orgs?/[^/]+/repos)|/api/v4/(projects|snippets)\b"
                       r"|/api/v3/(repos/|user/repos|orgs/[^/]+/repos|gists)|^/repos/[^/]+/[^/]+|^/(user|orgs/[^/]+)/repos|^/gists\b"
@@ -1089,12 +1090,10 @@ class Relay:
         if method.upper() == "POST" and _url_path(target) == SIGNAL_PATH:
             await self._signal(head, reader, writer, source)
             return None
-        if method.upper() != "CONNECT":
-            await _respond(writer, 405, "Method Not Allowed", b"Allow: CONNECT\r\n")
-            return None
-        parsed = _split_target(target)
+        plain = method.upper() != "CONNECT"  # `GET http://host/`: what a client sends to its proxy for an address without https
+        parsed = _split_url(target) if plain else _split_target(target)
         if parsed is None:
-            await _respond(writer, 400, "Bad Request")
+            await (_respond(writer, 405, "Method Not Allowed", ALLOW) if plain else _respond(writer, 400, "Bad Request"))
             return None
         host, port = parsed
 
@@ -1122,6 +1121,11 @@ class Relay:
                          "authenticated" if self.ip_authed[source] else "unauthenticated")
                 await self._auth_reject(writer, conn_id, host, zone, "auth_conflict", agent)
                 return None
+        if plain and (zone != "canary" or self.mode == "off"):  # a planted name is an alarm in this form too: admit() raises it
+            self.stats.blocked.append(host)
+            self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=self.mode, decision="cut", reason="plain_http", agent=agent)
+            await _respond(writer, 405, "Method Not Allowed", ALLOW, explain("plain_http", host))
+            return None
         return host, port, agent, conn_id
 
     async def admit(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int, *,
@@ -1332,11 +1336,22 @@ def _split_target(target: str) -> tuple[str, int] | None:
     return None if name is None else (name, int(port_s))
 
 
-async def _respond(writer: asyncio.StreamWriter, code: int, reason: str, extra: bytes = b"") -> None:
+def _split_url(url: str) -> tuple[str, int] | None:
+    """Host and port of an `http://` address. None if it is anything else, such as a path on the relay itself."""
+    try:
+        parts = urlsplit(url)
+        return _split_target(f"{parts.hostname}:{parts.port or 80}") if parts.scheme == "http" and parts.hostname else None
+    except ValueError:
+        return None
+
+
+async def _respond(writer: asyncio.StreamWriter, code: int, reason: str, extra: bytes = b"", text: str = "") -> None:
     if _ESTABLISHED.get():  # no HTTP response inside the tunnel (the client now speaks TLS)
         writer.close()
         return
-    writer.write(f"HTTP/1.1 {code} {reason}\r\n".encode() + extra + b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+    body = text.encode()
+    kind = b"Content-Type: text/plain; charset=utf-8\r\n" if body else b""
+    writer.write(f"HTTP/1.1 {code} {reason}\r\n".encode() + extra + kind + b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
     try:
         await writer.drain()
     except ConnectionError:
