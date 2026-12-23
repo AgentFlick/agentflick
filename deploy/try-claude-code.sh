@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Runs Claude Code on this computer behind AgentFlick and says afterwards what the gate stopped.
 #
-#   deploy/try-claude-code.sh                  watch: nothing is refused, the report says what `strict` would have refused
-#   deploy/try-claude-code.sh --enforce        `strict`: the gate really refuses
+#   deploy/try-claude-code.sh                  `strict`: the gate refuses
+#   deploy/try-claude-code.sh --watch          nothing is refused, your data can leave; the report says what `strict` would have refused
 #   deploy/try-claude-code.sh -- -p "..."      everything after -- goes to claude
 #
 # Only the claude started here goes through the relay; nothing on the computer is changed. Its shell commands, and with them the code of
 # the packages it installs, run in Claude Code's own sandbox: they reach the internet only through the relay, not the relay's control
 # socket, and see of Desktop, Documents and Downloads only the folder you start in. Claude Code calls that sandbox no security boundary,
 # and Claude itself, its MCP servers and what you type after `!` run outside it: for a hostile project use a container.
+# Only Claude itself reaches the model provider (`trusted` in the address list), through a door of its own (deploy/provider_door.py):
+# its shell commands and MCP servers could send your data there with somebody else's API key.
 # ZONES=<file> takes another address list, RELAY_PORT a fixed port.
 #
 # A guarded session may send 4 KB per task to the approved services, 64 KB in its life. Every message you type starts a new task here
@@ -22,8 +24,8 @@
 set -euo pipefail
 {  # read to the end before it starts: bash would otherwise stumble over an edit made while Claude is open
 root="$(cd "$(dirname "$0")/.." && pwd)"
-audit=1
-if [ "${1:-}" = --enforce ]; then audit=0; shift; fi
+audit=0
+case "${1:-}" in --watch) audit=1; shift ;; --enforce) shift ;; esac  # --enforce: from when watching was the default
 if [ "${1:-}" = -- ]; then shift; fi
 py="${PYTHON:-$root/.venv/bin/python}"
 [ -x "$py" ] || py=python3
@@ -41,7 +43,7 @@ touch "$sites"
 # From the first moment the code on this computer is private and the session may have read outside text: a web search runs at the model
 # provider, so the relay never sees that it happened. And no real internal address is an outside one.
 "$py" -P - "$root/agentflick/relay/config.yaml" "$dir/config.yaml" "$port" \
-  "${ZONES:-$root/examples/zones/claude-code.yaml}" "$sites" "$dir/zones.yaml" <<'PY'
+  "${ZONES:-$root/examples/zones/claude-code.yaml}" "$sites" "$dir/zones.yaml" "$dir/provider.txt" <<'PY'
 import sys, yaml
 cfg = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
 cfg["listen"] = {"host": "127.0.0.1", "port": int(sys.argv[3])}
@@ -51,25 +53,33 @@ yaml.safe_dump(cfg, open(sys.argv[2], "w", encoding="utf-8"))
 zones = yaml.safe_load(open(sys.argv[4], encoding="utf-8"))
 listed = {h for hosts in zones.values() if isinstance(hosts, list) for h in hosts}
 zones["shared_saas"] = (zones.get("shared_saas") or []) + sorted(set(open(sys.argv[5], encoding="utf-8").read().split()) - listed)
+provider = zones.pop("trusted", None) or []  # for the relay an outside host: Claude goes there through the door
+zones["external_sink"] = (zones.get("external_sink") or []) + provider
 yaml.safe_dump(zones, open(sys.argv[6], "w", encoding="utf-8"))
+open(sys.argv[7], "w", encoding="utf-8").write(" ".join(provider))
 PY
+provider="$(cat "$dir/provider.txt")"
 settings=(RELAY_CONFIG="$dir/config.yaml" RELAY_ZONES="$dir/zones.yaml" RELAY_EVENTS_PATH="$dir/events.jsonl"
           RELAY_CTL_SOCKET="$sock/ctl.sock" RELAY_MODE=strict RELAY_GATE_AUDIT="$audit" RELAY_LISTEN_HOSTS=127.0.0.1)
 env "${settings[@]}" "$py" -P -m agentflick.relay.main > "$dir/relay.log" 2>&1 &
 relay=$!
 "$py" -P "$root/deploy/package_mirror.py" "$dir/mirror.port" 2> "$dir/mirror.log" &
 mirror=$!
-trap 'kill "$relay" "$mirror" 2>/dev/null || true; wait "$relay" "$mirror" 2>/dev/null || true; rm -rf "$sock"' EXIT
+password="$("$py" -P -c 'import secrets; print(secrets.token_hex(32))')"  # only in the environment: a file or an argument can be read from the sandbox
+PROVIDER="$provider" DOOR_PASSWORD="$password" "$py" -P "$root/deploy/provider_door.py" "$dir/door.port" "$port" 2> "$dir/door.log" &
+door=$!
+trap 'kill "$relay" "$mirror" "$door" 2>/dev/null || true; wait "$relay" "$mirror" "$door" 2>/dev/null || true; rm -rf "$sock"' EXIT
 for _ in $(seq 50); do
-  [ -S "$sock/ctl.sock" ] && [ -s "$dir/mirror.port" ] && break
+  [ -S "$sock/ctl.sock" ] && [ -s "$dir/mirror.port" ] && [ -s "$dir/door.port" ] && break
   kill -0 "$relay" 2>/dev/null || { cat "$dir/relay.log" >&2; exit 1; }
   sleep 0.1
 done
 [ -s "$dir/mirror.port" ] || { echo "The package mirror did not start, so claude was not started either:" >&2; tail -n 3 "$dir/mirror.log" >&2; exit 1; }
+[ -s "$dir/door.port" ] || { echo "The way to the model provider did not start, so claude was not started either:" >&2; tail -n 3 "$dir/door.log" >&2; exit 1; }
 [ -S "$sock/ctl.sock" ] || { echo "AgentFlick did not start, so claude was not started either:" >&2; tail -n 3 "$dir/relay.log" >&2; exit 1; }
 mkdir "$sock/cache"
 hook="$("$py" -P - "$port" "$PWD" "$sock/cache" "$root" "${ZONES:-$root/examples/zones/claude-code.yaml}" \
-  PYTHONPATH="$dir/lib" RELAY_CONFIG="$dir/config.yaml" RELAY_CTL_SOCKET="$sock/ctl.sock" \
+  PYTHONPATH="$dir/lib" RELAY_CONFIG="$dir/config.yaml" RELAY_CTL_SOCKET="$sock/ctl.sock" PROVIDER="$provider" \
   "$py" "$root/deploy/claude_code_prompt.py" "$sites" "$dir/suggested.txt" <<'PY'
 import json, os, shlex, sys
 port, here, cache, root, zones, *command = sys.argv[1:]
@@ -95,7 +105,7 @@ print(json.dumps({
 }))
 PY
 )"
-proxy="http://127.0.0.1:$port"
+proxy="http://claude:$password@127.0.0.1:$(cat "$dir/door.port")"
 packages="http://127.0.0.1:$(cat "$dir/mirror.port")"
 aged="$("$py" -P -c 'import datetime as d; print((d.datetime.now(d.UTC) - d.timedelta(days=3, hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 export npm_config_registry="$packages/" YARN_REGISTRY="$packages/" PIP_INDEX_URL="$packages/-pypi/simple/" UV_DEFAULT_INDEX="$packages/-pypi/simple/"

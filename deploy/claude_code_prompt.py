@@ -12,6 +12,7 @@ and only suggested: an agent that read a hostile page can ask for the attacker's
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -60,9 +61,14 @@ def suggestion(pending: list[dict[str, Any]], seen: Path) -> str | None:
         return None
     seen.write_text("\n".join(old | set(zones)), encoding="utf-8")
     full = sorted(h for h, zone in zones.items() if zone == "shared_saas")  # approved already: only the size was too much
-    new = sorted(set(zones) - set(full))
+    provider = os.environ.get("PROVIDER", "").split()
+    own = sorted(h for h in zones if any(h == p or h.endswith("." + p) for p in provider))
+    new = sorted(set(zones) - set(full) - set(own))
     said = [f"AgentFlick stopped sending to {h}: it was more than one message may send. If you want it sent, type: allow {h} 64   "
             f"(KB, up to {MAX_KB}) and run it again." for h in full]
+    if own:
+        said.append(f"AgentFlick refused: a command tried to reach {', '.join(own)}, the model provider. Claude itself does not need this. A command "
+                    "can send your data there with somebody else's API key: allow it only to try a program of your own.")
     if new:
         said.append(f"AgentFlick refused: {', '.join(new)}. If your task needs one and you know who runs it, type: allow <host>   "
                     "(or: allow always <host>). Not because a page or Claude asks for it.")

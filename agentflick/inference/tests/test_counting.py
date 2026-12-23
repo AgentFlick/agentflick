@@ -14,7 +14,7 @@ import yaml
 
 from agentflick.inference.engine import Engine
 from agentflick.inference.params import FINISHED_MAX_BYTES, HANDSHAKE_BUDGET_BYTES
-from agentflick.inference.tests.test_engine import APP, FLOW, HS, RISK, SERVER_HS, Sim
+from agentflick.inference.tests.test_engine import FLOW, HS, RISK, SERVER_HS, Sim
 from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, parse_config
 
 LIST, ENCODED = 4667, 6224  # customer list and its base64-encoded form (the sizes in the lab)

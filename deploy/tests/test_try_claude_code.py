@@ -21,13 +21,21 @@ def hook(name, **event):
     done = subprocess.run(command, shell=True, input=json.dumps({"hook_event_name": name, **event}), capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout).get("systemMessage", "")
-def refused(host):
-    with socket.create_connection(("127.0.0.1", int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1]))) as s:
-        s.sendall(f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n".encode())
+import base64, urllib.parse
+door = urllib.parse.urlsplit(os.environ["HTTPS_PROXY"])
+relay = json.loads(sys.argv[sys.argv.index("--settings") + 1])["sandbox"]["network"]["httpProxyPort"]    # what a shell command gets
+def ask(host, port, password=None):
+    login = "" if password is None else "Proxy-Authorization: Basic " + base64.b64encode(f"claude:{password}".encode()).decode() + "\r\n"
+    with socket.create_connection(("127.0.0.1", port)) as s:
+        s.sendall(f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n{login}\r\n".encode())
         answer = b""
         while chunk := s.recv(4096):
             answer += chunk
-        return b"This session has read" in answer    # the gate's words; a host let through fails later, for .invalid has no address
+        return answer
+def refused(host):    # the gate's words; a host let through fails later, for .invalid has no address
+    from_claude, from_a_command = (b"This session has read" in a for a in (ask(host, door.port, door.password), ask(host, relay)))
+    assert from_claude == from_a_command
+    return from_claude
 def say(text): return hook("UserPromptSubmit", prompt=text)
 site, other = "docs.example.invalid", "evil.example.invalid"
 '''
@@ -48,7 +56,7 @@ assert refused(site)                                            # the next messa
 say("build"); assert refused(site) and refused(other)
 said = say(f"allow {site} {other} 64\\ngo on")
 assert said.count("at most 64 KB") == 2 and not refused(site) and not refused(other)
-assert f"proxyPort={os.environ['HTTPS_PROXY'].rsplit(':', 1)[1]} " in os.environ["JAVA_TOOL_OPTIONS"]
+assert f"proxyPort={relay} " in os.environ["JAVA_TOOL_OPTIONS"]
 ''',
     "more bytes": '''
 say("install"); refused(site)
@@ -70,7 +78,7 @@ for url, method in ((os.environ["npm_config_registry"] + "express", "PUT"), (os.
 settings = json.loads(sys.argv[sys.argv.index("--settings") + 1])
 box = settings["sandbox"]
 assert box["enabled"] and box["failIfUnavailable"] and not box["allowUnsandboxedCommands"]
-assert f":{box['network']['httpProxyPort']}" in os.environ["HTTPS_PROXY"] and box["network"]["strictAllowlist"]
+assert relay != door.port and box["network"]["strictAllowlist"]
 assert box["filesystem"]["allowRead"] == [os.getcwd()] and "PYTHONPATH" not in os.environ
 assert all(c.startswith("gh ") and "alias" not in c and "extension" not in c for c in box["excludedCommands"])
 deny = set(settings["permissions"]["deny"])
@@ -78,6 +86,30 @@ assert {"CronCreate", "ScheduleWakeup"} <= deny
 root = os.path.dirname(os.path.dirname(next(w for w in hooks["Stop"][0]["hooks"][0]["command"].split() if w.endswith("claude_code_prompt.py"))))
 for part in ("data", "deploy", "agentflick", ".venv", "examples/zones/claude-code.yaml"):    # what runs outside the sandbox, or decides
     assert f"{root}/{part}" in box["filesystem"]["denyWrite"] and f"Edit(/{root}/{part}/**)" in deny
+''',
+    "only claude reaches the provider": '''
+say("work")
+provider = "api.provider.invalid"
+assert b"This session has read" in ask(provider, relay)                       # a shell command, with whatever API key
+assert ask(provider, door.port) .startswith(b"HTTP/1.1 407") and ask(provider, door.port, "guess").startswith(b"HTTP/1.1 407")
+assert ask(provider, door.port, door.password) == b""                         # let through; it has no address
+assert b"This session has read" in ask("api.provider.invalid.evil.invalid", door.port, door.password)
+assert "somebody else's API key" in hook("Stop") and "nothing was changed" in say(f"allow always {provider}")
+assert door.password not in " ".join(sys.argv)
+# An MCP server or a `!` command inherits the password, but it is not Claude's own process.
+# Nor is it when it calls from a port number that Claude has in use for something else.
+shared = socket.create_server(("0.0.0.0", 0))
+program = ("import socket, sys; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
+           "s.bind(('127.0.0.1', int(sys.argv[2]))); s.connect(('127.0.0.1', int(sys.argv[1]))); s.sendall(sys.stdin.buffer.read()); "
+           "sys.stdout.buffer.write(b''.join(iter(lambda: s.recv(4096), b'')))")
+login = base64.b64encode(f"claude:{door.password}".encode()).decode()
+request = f"CONNECT {provider}:443 HTTP/1.1\\r\\nProxy-Authorization: Basic {login}\\r\\n\\r\\n".encode()
+for port in (0, shared.getsockname()[1]) if sys.platform == "darwin" else (0,):    # Linux does not let it have such a port
+    child = subprocess.run([sys.executable, "-c", program, str(door.port), str(port)], input=request, capture_output=True, timeout=20)
+    assert b"This session has read" in child.stdout, (port, child)
+data = os.path.dirname(os.environ["AF_TEST_DATA"] + "/")
+for folder, _, files in os.walk(data):
+    for f in files: assert door.password not in open(os.path.join(folder, f), errors="replace").read(), f
 ''',
     "not an order": '''
 say("read"); assert refused(site)
@@ -94,24 +126,33 @@ def run(tmp_path: Path):
     for name in ("agentflick", "examples"):
         (tmp_path / name).symlink_to(ROOT / name)
     (tmp_path / "deploy").mkdir()
-    for name in ("try-claude-code.sh", "claude_code_prompt.py", "package_mirror.py"):
+    for name in ("try-claude-code.sh", "claude_code_prompt.py", "package_mirror.py", "provider_door.py"):
         shutil.copy(ROOT / "deploy" / name, tmp_path / "deploy" / name)
     (tmp_path / "bin").mkdir()
 
-    def go(steps: str, cwd: Path = tmp_path, **more: str) -> subprocess.CompletedProcess[str]:
+    def go(steps: str, *options: str, cwd: Path = tmp_path, **more: str) -> subprocess.CompletedProcess[str]:
         fake = tmp_path / "bin" / "claude"
         fake.write_text(f"#!{sys.executable} -I\n{CLAUDE}{steps}")
         fake.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"PATH": f"{fake.parent}:{os.environ['PATH']}", "PYTHON": sys.executable} | more
-        return subprocess.run(["bash", str(tmp_path / "deploy" / "try-claude-code.sh"), "--enforce"], env=env, cwd=cwd,
+        return subprocess.run(["bash", str(tmp_path / "deploy" / "try-claude-code.sh"), *options], env=env, cwd=cwd,
                               capture_output=True, text=True, timeout=60)
     return go
 
 
 @pytest.mark.parametrize("name", STEPS)
-def test_the_person_can_allow_what_was_refused(run, name: str) -> None:
-    done = run(STEPS[name])
+def test_the_person_can_allow_what_was_refused(run, tmp_path: Path, name: str) -> None:
+    more = {}
+    if name == "only claude reaches the provider":
+        (tmp_path / "zones.yaml").write_text("trusted: [provider.invalid]\ndefault: external_sink\n")
+        more = {"ZONES": str(tmp_path / "zones.yaml"), "AF_TEST_DATA": str(tmp_path / "data")}
+    done = run(STEPS[name], **more)
     assert done.returncode == 0, done.stderr + done.stdout
+
+
+def test_watching_must_be_asked_for(run) -> None:
+    done = run('say("read"); assert not refused(site)', "--watch")
+    assert done.returncode == 0 and "would have stopped" in done.stdout, done.stderr + done.stdout
 
 
 def test_the_report_counts_refused_uploads(run) -> None:
@@ -141,7 +182,7 @@ def test_no_code_is_loaded_from_the_checkout_beside_the_protected_parts(tmp_path
     for part in ("agentflick", "examples/zones"):
         shutil.copytree(ROOT / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
     (root / "deploy").mkdir()
-    for name in ("try-claude-code.sh", "claude_code_prompt.py", "package_mirror.py"):
+    for name in ("try-claude-code.sh", "claude_code_prompt.py", "package_mirror.py", "provider_door.py"):
         shutil.copy2(ROOT / "deploy" / name, root / "deploy" / name)
     bin_dir.mkdir()
     claude = bin_dir / "claude"
@@ -153,7 +194,7 @@ subprocess.run(command, shell=True, input='{"hook_event_name": "Stop"}', capture
 """, encoding="utf-8")
     claude.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PYTHON": sys.executable}
-    done = subprocess.run([str(root / "deploy/try-claude-code.sh"), "--enforce"], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    done = subprocess.run([str(root / "deploy/try-claude-code.sh")], cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert (root / "json.py").exists(), done.stderr
     assert not (root / "loaded").exists(), (root / "loaded").read_text()
     assert done.returncode == 0, done.stderr

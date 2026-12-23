@@ -39,7 +39,7 @@ def test_twenty_agents_with_fifty_tasks_each(enforce, low, high):
     """Each stays within its own budgets; together they take 1.2 MB to one host unless the destination has a budget too."""
     e, told = engine(enforce)
     total = 0
-    for task in range(50):
+    for _task in range(50):
         for agent in range(20):
             total += send(e, f"a{agent}", "saas.test", TASK)
             e.end_task(f"a{agent}")

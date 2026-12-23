@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from agentflick.inference.params import GATE_FLAGS, FlowParams, GateParams, RiskParams
 from agentflick.inference.risk import combine, decide, size_similarity, time_proximity
@@ -213,8 +214,8 @@ class Engine:
                       "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None}
                 for key, s in self.sessions.items()}
 
-    def load(self, data: dict[str, dict[str, object]]) -> None:
-        shared: dict[tuple[int, int], object] = {}
+    def load(self, data: dict[str, dict[str, Any]]) -> None:
+        shared: dict[tuple[int, int], Any] = {}
         for key, d in data.items():
             flags, guard, life = d["shared"]
             self.sessions[key] = SessionState(

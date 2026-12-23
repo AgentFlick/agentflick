@@ -19,11 +19,11 @@ pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="uses the macOS
 PY = os.path.realpath(sys.executable)
 
 
-def start(tmp_path: Path, code: str, *options: str, **env: str) -> subprocess.Popen[str]:
-    zones = tmp_path / "zones.yaml"
-    zones.write_text("allowed: [prices.example.invalid]\ndefault: external_sink\n")
+def start(tmp_path: Path, code: str, *options: str, zones: str = "allowed: [prices.example.invalid]\n", **env: str) -> subprocess.Popen[str]:
+    path = tmp_path / "zones.yaml"
+    path.write_text(zones + "default: external_sink\n")
     (tmp_path / "agent.py").write_text(code)
-    return subprocess.Popen([sys.executable, str(ROOT / "deploy/run_agent.py"), "--zones", str(zones), *options, "--", PY, "-u", str(tmp_path / "agent.py")],
+    return subprocess.Popen([sys.executable, str(ROOT / "deploy/run_agent.py"), "--zones", str(path), *options, "--", PY, "-u", str(tmp_path / "agent.py")],
                             env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
@@ -148,3 +148,22 @@ tried(lambda: renamed(home / "dotfiles", "zshrc"))
 ''', HOME=str(home)))
     assert [f.name for f in kept if "planted" in f.read_text()] == []
     assert (home / "work.txt").exists()
+
+
+def test_the_agent_uses_the_model_without_holding_the_key(tmp_path: Path) -> None:
+    zones = tmp_path / "zones.yaml"
+    process = start(tmp_path, """
+import os, socket, urllib.error, urllib.request
+assert "real-secret" not in str(os.environ)
+base = os.environ["OPENAI_BASE_URL"]
+assert base.endswith("/v1") and os.environ["MY_KEY"]
+try: urllib.request.urlopen(urllib.request.Request(base + "/chat", b"{}"), timeout=20); raise SystemExit("answered")
+except urllib.error.HTTPError as e: assert e.code == 502, e.code        # the door took it; .invalid has no address
+port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+with socket.create_connection(("127.0.0.1", port)) as s:                 # with another key, past the door
+    s.sendall(b"CONNECT api.provider.invalid:443 HTTP/1.1\\r\\nHost: api.provider.invalid\\r\\n\\r\\n")
+    assert b"This session has read" in b"".join(iter(lambda: s.recv(4096), b""))
+""", "--model", "https://api.provider.invalid/v1", "--key", "MY_KEY", zones="trusted: [provider.invalid, other.invalid]\n", MY_KEY="real-secret")
+    err, _ = finish(process)
+    assert "no limit applies to other.invalid (" in err
+    assert zones.read_text().startswith("trusted: [provider.invalid")     # the person's own file stays as it was
