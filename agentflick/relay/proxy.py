@@ -26,6 +26,7 @@ import contextvars
 import itertools
 import json
 import logging
+import posixpath
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -203,7 +204,7 @@ class Relay:
         self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
-        self.git_hosts: set[str] = set()  # asked for something only a git server has
+        self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
         self._warned_writes: set[str] = set()
         self._saved = ""
         if cfg.sessions_state:
@@ -221,7 +222,6 @@ class Relay:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             self.engine.load(data["sessions"])
-            self.git_hosts.update(map(str, data.get("git_hosts", ())))
             self.quarantined.update(data["quarantined"])
             self.engine.dests.update({str(k): [float(x), float(t), float(r)] for k, (x, t, r) in data.get("dests", {}).items()})
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -233,8 +233,7 @@ class Relay:
         """Called when a flag may have changed, and every second for the byte counters (main.py)."""
         if not self.cfg.sessions_state:
             return
-        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
-                           "git_hosts": sorted(self.git_hosts)})
+        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests})
         if body == self._saved:
             return
         try:
@@ -274,6 +273,7 @@ class Relay:
         self.quarantined.clear()
         self.cut_counts.clear()
         self.task_pages.clear()
+        self.git_hosts.clear()
         self.velocity = Velocity(self.cfg.anomaly)
         self.ip_authed.clear()
         self.stats = EpochStats(self.mode)
@@ -734,11 +734,12 @@ class Relay:
             path = request[1].partition("?")[0]
             while (decoded := unquote(path)) != path:
                 path = decoded
+            path = posixpath.normpath("/" + re.sub(r";[^/]*", "", path.replace("\\", "/")).lstrip("/"))  # as a lenient server may read it
             if GIT_PATH.search(re.sub("/+", "/", path)):
-                self.git_hosts.add(host)
+                self.git_hosts.add((session, host))  # not for the others: an agent could stop their work by asking a CRM for `/gists`
             if may_write((), *request):
                 return False
-        known = host in self.git_hosts and request is not None
+        known = (session, host) in self.git_hosts and request is not None
         if not {"untrusted", "sensitive"} <= self.engine.session(session).flags | flags:
             return False
         if host not in self._warned_writes:

@@ -124,7 +124,9 @@ def test_a_push_to_an_unlisted_git_server_is_refused_and_reported_once(tmp_path)
 @pytest.mark.parametrize("path", [
     API, "/api/v1/user/repos", "/api/v1/orgs/ops/repos", "/api/v4/projects/7/issues", "/api/v4/snippets", "/api/v3/repos/ops/any/issues", "/api/v3/gists",
     "/repos/ops/any/contents/x", "/gists", "/rest/api/1.0/projects/OPS/repos/any/browse/x", "/2.0/repositories/ops/any/src", "/ops/_apis/git/repositories/any/pushes",
-    "/ops/any.git/info/lfs/objects/batch", "/gitea/api/v1/repos/ops/any/issues", "/api/v1//repos/ops/any/issues", "/API/v1/%2572epos/ops/any/issues?x=1"])
+    "/ops/any.git/info/lfs/objects/batch", "/gitea/api/v1/repos/ops/any/issues", "/api/v1//repos/ops/any/issues", "/API/v1/%2572epos/ops/any/issues?x=1",
+    "/api/v1/x/../repos/ops/any/issues", "/api/./v1/repos/ops/any/issues", "/api/v1/x/%2e%2e/repos/ops/any/issues", "/api/v1/x/..;y/repos/ops/any/issues",
+    "/api;a=b/v1/repos/ops/any/issues", "/api\\v1\\repos\\ops\\any\\issues"])
 def test_a_git_server_is_known_by_its_api_from_the_first_write(tmp_path, path):
     assert unlisted(tmp_path, asks=[("POST", path), ("POST", "/api/graphql"), ("GET", path)]) == ([True, True, False], [WARNED, REFUSED, REFUSED])
 
@@ -150,10 +152,11 @@ def test_an_encrypted_private_host_gives_one_warning(tmp_path):
     assert unlisted(tmp_path, asks=[("", None), ("", None)]) == ([False, False], [WARNED])
 
 
-def test_a_known_git_server_is_still_known_after_a_restart(tmp_path):
-    cfg = dataclasses.replace(load_config(), mode="strict", sessions_state=str(tmp_path / "s.json"))
-    zones, log = Zones({"git.test": "sensitive_source"}, "external_sink"), EventLog(tmp_path / "e.jsonl")
-    first = Relay(cfg, zones, log)
-    first.refuse_write("a", "git.test", ("GET", CLONE, {}), conn_id="c")
-    first.save_sessions()
-    assert Relay(cfg, zones, log).git_hosts == {"git.test"}
+def test_one_agent_cannot_make_a_service_look_like_a_git_server_for_the_others(tmp_path):
+    relay = Relay(dataclasses.replace(load_config(), mode="strict"), Zones({"crm.test": "sensitive_source"}, "external_sink"), EventLog(tmp_path / "e.jsonl"))
+    for session in "ab":
+        for flag in BOTH:
+            relay.engine.raise_flag(session, flag)
+    relay.refuse_write("a", "crm.test", ("GET", CLONE, {}), conn_id="c")
+    write = ("POST", "/customers/7", {})
+    assert relay.refuse_write("a", "crm.test", write, conn_id="c") and not relay.refuse_write("b", "crm.test", write, conn_id="c")
