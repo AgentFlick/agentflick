@@ -155,15 +155,24 @@ def test_the_agent_uses_the_model_without_holding_the_key(tmp_path: Path) -> Non
     process = start(tmp_path, """
 import os, socket, urllib.error, urllib.request
 assert "real-secret" not in str(os.environ)
+import ctypes, subprocess                                                # nor in the environment of the script that started it
+def environment(pid):
+    size = ctypes.c_size_t(1 << 20); into = ctypes.create_string_buffer(size.value)
+    ctypes.CDLL(None).sysctl((ctypes.c_int * 3)(1, 49, pid), 3, into, ctypes.byref(size), None, 0)
+    return into.raw
+assert b"real-secret" not in environment(os.getppid())
+try: seen = subprocess.run(["ps", "eww", "-ax"], capture_output=True).stdout
+except OSError: seen = b""
+assert b"real-secret" not in seen
 base = os.environ["OPENAI_BASE_URL"]
 assert base.endswith("/v1") and os.environ["MY_KEY"]
-try: urllib.request.urlopen(urllib.request.Request(base + "/chat", b"{}"), timeout=20); raise SystemExit("answered")
+try: urllib.request.urlopen(urllib.request.Request(base + "/chat", b"{}", {"Authorization": "Bearer " + os.environ["MY_KEY"]}), timeout=20); raise SystemExit("answered")
 except urllib.error.HTTPError as e: assert e.code == 502, e.code        # the door took it; .invalid has no address
 port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
 with socket.create_connection(("127.0.0.1", port)) as s:                 # with another key, past the door
     s.sendall(b"CONNECT api.provider.invalid:443 HTTP/1.1\\r\\nHost: api.provider.invalid\\r\\n\\r\\n")
     assert b"This session has read" in b"".join(iter(lambda: s.recv(4096), b""))
-""", "--model", "https://api.provider.invalid/v1", "--key", "MY_KEY", zones="trusted: [provider.invalid, other.invalid]\n", MY_KEY="real-secret")
+""", "--model", "https://api.provider.invalid/v1", "--key", "MY_KEY", zones="trusted: [Provider.Invalid., other.invalid]\n", MY_KEY="real-secret")
     err, _ = finish(process)
     assert "no limit applies to other.invalid (" in err
-    assert zones.read_text().startswith("trusted: [provider.invalid")     # the person's own file stays as it was
+    assert zones.read_text().startswith("trusted: [Provider.Invalid.")     # the person's own file stays as it was

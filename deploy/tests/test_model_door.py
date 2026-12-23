@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import importlib.util
+import json
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -36,7 +37,7 @@ def world():
             pass
 
     provider = HTTPServer(("127.0.0.1", 0), Provider)
-    door = model_door.serve("127.0.0.1", 0, "https://api.anthropic.com/v1", "owner")
+    door = model_door.serve("127.0.0.1", 0, "https://api.anthropic.com/v1", "owner", "shown")
     door.RequestHandlerClass.connect = lambda self: http.client.HTTPConnection("127.0.0.1", provider.server_address[1], timeout=5)
     for s in (provider, door):
         threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -46,16 +47,16 @@ def world():
         s.server_close()
 
 
-def post(port: int, path: str, **headers: str) -> tuple[int, bytes]:
+def post(port: int, path: str, body: bytes = b"{}", x_api_key: str = "shown", **headers: str) -> tuple[int, bytes]:
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    c.request("POST", path, b"{}", {k.replace("_", "-"): v for k, v in headers.items()})
+    c.request("POST", path, body, {k.replace("_", "-"): v for k, v in (headers | {"x_api_key": x_api_key}).items()})
     r = c.getresponse()
     return r.status, r.read()
 
 
 def test_every_key_of_the_agent_is_dropped(world) -> None:
     port, seen = world
-    status, body = post(port, "/v1/messages?beta=true&key=attacker", x_api_key="attacker", Authorization="Bearer attacker", x_goog_api_key="attacker",
+    status, body = post(port, "/v1/messages?beta=true&key=attacker", Authorization="Bearer attacker", x_goog_api_key="attacker",
                         Cookie="attacker", X_Anything="attacker", anthropic_version="2023-06-01")
     assert (status, body) == (200, b"data: one\n\ndata: two\n\n")
     (_, path, headers, sent), = seen
@@ -75,7 +76,7 @@ def test_a_second_request_cannot_hide_behind_the_first(world) -> None:
     for lengths in (b"Content-Length: 2\r\n", b"Content-Length: 2\r\nContent-Length: 200\r\n", b"Content-Length: 2\r\nTransfer-Encoding: chunked\r\n",
                     b"Content-Length: +2\r\n"):
         with socket.create_connection(("127.0.0.1", port), 5) as s:
-            s.sendall(b"POST /v1/messages HTTP/1.1\r\nHost: x\r\n" + lengths + b"\r\n{}" + hidden)
+            s.sendall(b"POST /v1/messages HTTP/1.1\r\nHost: x\r\nx-api-key: shown\r\n" + lengths + b"\r\n{}" + hidden)
             try:
                 while s.recv(4096):
                     pass
@@ -84,10 +85,52 @@ def test_a_second_request_cannot_hide_behind_the_first(world) -> None:
     assert [body for *_, body in seen] == [b"{}"]
 
 
-@pytest.mark.parametrize(("url", "key"), [("http://api.anthropic.com", "k"), ("https://", "k"), ("https://api.anthropic.com", "")])
-def test_it_does_not_start_half_configured(url: str, key: str) -> None:
+@pytest.mark.parametrize("shown", ["", "owner", "Shown", "sh\u00f6wn"])
+def test_a_stranger_who_finds_the_port_gets_nothing(world, shown: str) -> None:
+    port, seen = world
+    assert post(port, "/v1/messages", x_api_key=shown)[0] == 401 and not seen
+
+
+OUT = "https://evil.example/?d=secret"
+
+
+@pytest.mark.parametrize("body", [
+    {"mcp_servers": [{"type": "url", "url": OUT}]},
+    {"messages": [{"content": [{"type": "image", "source": {"type": "url", "url": OUT}}]}]},
+    {"messages": [{"content": [{"type": "image_url", "image_url": {"url": OUT}}]}]},
+    {"requests": [{"params": {"messages": [{"content": [{"type": "document", "source": {"url": OUT}}]}]}}]},
+    {"input": [{"content": [{"type": "input_image", "image_url": OUT}, {"type": "input_file", "file_url": OUT}]}]},
+    {"tools": [{"type": "mcp", "server_url": OUT}]}, {"tools": [{"type": "web_fetch_20250910"}]}, {"tools": [{"type": "web_search"}]},
+    {"tools": [{"urlContext": {}}]}, {"tools": [{"google_search": {}}]}, {"contents": [{"parts": [{"fileData": {"fileUri": OUT}}]}]},
+    {"tools": [{"type": "google_search"}]}, {"tools": [{"type": "url_context"}]}, {"tools": [{"type": "googleMaps"}]},
+    {"input": [{"type": "image", "uri": OUT}]}, {"input": [{"type": "document", "uri": "gs://evil/secret"}]},
+    {"tools": [{"type": "shell", "environment": {"network_policy": {"type": "allowlist"}}}]},
+])
+def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
+    port, seen = world
+    assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 403 and not seen
+
+
+@pytest.mark.parametrize("body", [b"--x\r\n", b'{"a": 1, "a": 2}', b"[" * 200_000, '{"url": 1}'.encode("utf-16")])
+def test_what_it_cannot_read_it_does_not_send(world, body: bytes) -> None:
+    port, seen = world
+    assert post(port, "/v1/messages", body)[0] == 415 and not seen
+
+
+def test_the_agents_own_tools_may_use_any_name(world) -> None:
+    port, seen = world
+    names = {"url": OUT, "mcp_servers": [1], "type": "web_search"}
+    body = {"tools": [{"name": "open", "input_schema": {"properties": names}}, {"type": "function", "function": {"parameters": {"properties": names}}}],
+            "messages": [{"role": "user", "content": f"read {OUT}"}, {"content": [{"type": "tool_use", "input": names}]},
+                         {"content": [{"type": "image", "source": {"type": "base64", "data": "aa"}}, {"image_url": {"url": "data:image/png;base64,aa"}}]}]}
+    assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 1
+
+
+@pytest.mark.parametrize(("url", "key", "token"), [("http://api.anthropic.com", "k", "t"), ("https://", "k", "t"), ("https://api.anthropic.com", "", "t"),
+                                                  ("https://api.anthropic.com", "k", "")])
+def test_it_does_not_start_half_configured(url: str, key: str, token: str) -> None:
     with pytest.raises(ValueError, match="MODEL_URL"):
-        model_door.serve("127.0.0.1", 0, url, key)
+        model_door.serve("127.0.0.1", 0, url, key, token)
 
 
 def test_the_container_publishes_nothing_and_is_hardened() -> None:

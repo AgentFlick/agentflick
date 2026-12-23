@@ -3,25 +3,34 @@
 A `trusted` host has no limit, and the relay cannot see whose API key a request carries: with a key of the attacker's own, the provider is a
 place to send data to like any other. Behind this door the provider need not be `trusted`. The agent talks to the door in plain HTTP; the
 door sends the request to one host only, with the owner's key, and drops every key, cookie and unknown header or parameter the agent sent.
+The agent shows MODEL_TOKEN as its API key: a web page or another program that finds the port gets nothing.
 
-    MODEL_URL=https://api.anthropic.com MODEL_KEY=... python deploy/model_door.py <address> <port>        (port 0: any; it is printed)
+    MODEL_URL=https://api.anthropic.com MODEL_KEY=... MODEL_TOKEN=... python deploy/model_door.py <address> <port>
 
-deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml. What stays open: the provider's own tools (web search,
-code execution) act for the owner's account and leave from the provider's network.
+deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml. A request that makes the provider itself go to an
+address (MCP servers, web search and fetch, pictures and files by address) is refused: it would carry data out from the provider's network.
+That is a list of the fields known today; a provider can add one, and a model that searches by itself is not seen.
 """
 
 from __future__ import annotations
 
+import hmac
 import http.client
+import json
 import os
 import ssl
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-PASSED = ("content-type", "accept", "anthropic-version", "anthropic-beta")  # of the request; the answer's headers all go back but HOP
+PASSED = ("accept", "anthropic-version", "anthropic-beta")  # of the request; the answer's headers all go back but HOP
 PARAMETERS = {"alt", "beta", "limit", "after_id", "before_id", "pageSize", "pageToken"}  # not `key`: Gemini takes an API key there
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "set-cookie"}
+ADDRESS = {"url", "uri", "imageurl", "fileurl", "fileuri", "serverurl"}  # names without `_` and in lower case: Gemini takes both spellings
+GOES_OUT = {"mcpservers", "connectorid", "networkpolicy", "websearchoptions", "googlesearch", "googlesearchretrieval", "enterprisewebsearch",
+            "googlemaps", "urlcontext"}
+AGENTS_OWN = {"inputschema", "parameters", "parametersjsonschema", "schema", "responseschema", "responsejsonschema", "args", "response"}  # any name
 MAX_BODY = 64 * 1024 * 1024
 TLS = ssl.create_default_context()
 
@@ -34,12 +43,45 @@ def key_header(host: str, key: str) -> tuple[str, str]:
     return "Authorization", f"Bearer {key}"  # OpenAI and everything that speaks its format
 
 
+def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    if len(found := dict(pairs)) != len(pairs):
+        raise ValueError("a name twice in one object")  # the provider might read the other one
+    return found
+
+
+def plain(name: str) -> str:
+    return name.replace("_", "").lower()
+
+
+def goes_out(x: Any, host: str) -> str | None:
+    """The field that makes the provider connect to somewhere, if there is one."""
+    if isinstance(x, list):
+        return next((f for v in x if (f := goes_out(v, host))), None)
+    if not isinstance(x, dict):
+        return None
+    kind = x.get("type")
+    if isinstance(kind, str) and ((name := plain(kind)) in GOES_OUT or name.startswith(("mcp", "websearch", "webfetch"))):
+        return kind  # a tool is named by its type or by its field, depending on the provider
+    for k, v in x.items():
+        name = plain(k)
+        if name in GOES_OUT or name in ADDRESS and isinstance(v, str) and "://" in v and not v.startswith(f"https://{host}/"):
+            return k
+        if name in AGENTS_OWN or name == "input" and kind == "tool_use":
+            continue  # what the agent's own tools take and give: the provider only shows it to the model
+        if found := goes_out(v, host):
+            return found
+    return None
+
+
 class Door(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    host, port, base, key = "", 443, "", ""
+    host, port, base, key, token = "", 443, "", "", ""
 
     def forward(self) -> None:
         self.close_connection = True  # one request per connection: nothing can hide behind the first one
+        shown = (self.headers.get("x-api-key"), self.headers.get("x-goog-api-key"), self.headers.get("Authorization", "").removeprefix("Bearer "))
+        if not any(hmac.compare_digest((s or "").encode(), self.token.encode()) for s in shown):
+            return self.refuse(401, "the API key of this door is MODEL_TOKEN")
         path, _, query = self.path.partition("?")
         length = self.headers.get("Content-Length", "0")
         # One reading of the request only: the provider must not see another one in the same bytes.
@@ -50,8 +92,15 @@ class Door(BaseHTTPRequestHandler):
         if not (path == self.base or path.startswith(self.base + "/")) or "/.." in path or "%2e" in path.lower() or not path.isascii():
             return self.refuse(403, f"only addresses under {self.base or '/'}")
         body = self.rfile.read(int(length))
+        if self.command == "POST":
+            try:
+                field = goes_out(json.loads(body.decode("utf-8"), object_pairs_hook=once), self.host)
+            except (ValueError, RecursionError):
+                return self.refuse(415, "only JSON")  # uploads too: a batch file is a list of requests nobody looked at
+            if field:
+                return self.refuse(403, f"`{field}` makes the provider connect to another address, and your data could leave that way")
         kept = urlencode([(k, v) for k, v in parse_qsl(query) if k in PARAMETERS])
-        headers = {k: self.headers[k] for k in PASSED if k in self.headers} | dict([key_header(self.host, self.key)])
+        headers = {k: self.headers[k] for k in PASSED if k in self.headers} | dict([key_header(self.host, self.key), ("Content-Type", "application/json")])
         up = self.connect()
         started = False
         try:
@@ -89,11 +138,11 @@ class Door(BaseHTTPRequestHandler):
         pass
 
 
-def serve(address: str, port: int, url: str, key: str) -> ThreadingHTTPServer:
+def serve(address: str, port: int, url: str, key: str, token: str) -> ThreadingHTTPServer:
     at = urlsplit(url)
-    if at.scheme != "https" or not at.hostname or at.query or at.username or not key:
-        raise ValueError("MODEL_URL must be https://<host>[/path] and MODEL_KEY must be set")
-    door = type("Door", (Door,), {"host": at.hostname, "port": at.port or 443, "base": at.path.rstrip("/"), "key": key})
+    if at.scheme != "https" or not at.hostname or at.query or at.username or not key or not token:
+        raise ValueError("MODEL_URL must be https://<host>[/path], and MODEL_KEY and MODEL_TOKEN must be set")
+    door = type("Door", (Door,), {"host": at.hostname, "port": at.port or 443, "base": at.path.rstrip("/"), "key": key, "token": token})
     server = ThreadingHTTPServer((address, port), door)
     server.daemon_threads = True
     return server
@@ -101,7 +150,7 @@ def serve(address: str, port: int, url: str, key: str) -> ThreadingHTTPServer:
 
 if __name__ == "__main__":
     try:
-        server = serve(sys.argv[1], int(sys.argv[2]), os.environ.get("MODEL_URL", ""), os.environ.get("MODEL_KEY", ""))
+        server = serve(sys.argv[1], int(sys.argv[2]), os.environ.get("MODEL_URL", ""), os.environ.get("MODEL_KEY", ""), os.environ.get("MODEL_TOKEN", ""))
     except ValueError as exc:
         sys.exit(str(exc))
     print(server.server_address[1], flush=True)

@@ -133,15 +133,16 @@ docker compose exec relay python -m agentflick.relay.ctl token <agent-name>
 
 A `trusted` host has no limit, and with an API key of the attacker's own the provider is a place to send data to like any other. Let
 `deploy/model_door.py` hold the key instead: it sends requests to that one provider only, with your key, and drops any key the agent sends.
-Set `MODEL_URL` and `MODEL_KEY` as `.env.example` shows, then:
+Set `MODEL_URL`, `MODEL_KEY` and `MODEL_TOKEN` as `.env.example` shows, then:
 
 ```bash
 docker compose --env-file .env -f deploy/model-door.yml up -d --wait
 ```
 
 In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an OpenAI-compatible provider `OPENAI_BASE_URL`, with the path of
-`MODEL_URL`, such as `/v1`), any text as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file. An agent that signs in
-with an account instead of a key cannot use the door. The provider's own tools (web search, code execution) still leave from its network.
+`MODEL_URL`, such as `/v1`), `MODEL_TOKEN` as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file. An agent that signs in
+with an account instead of a key cannot use the door. The door refuses what makes the provider itself go to an address: remote MCP servers, web search
+and fetch, pictures and files by address. It takes JSON only, so no file uploads.
 
 ### On a Mac, without a container
 
@@ -153,7 +154,8 @@ program that ignores `HTTPS_PROXY` gets no connection. It needs neither Docker n
 ```
 
 `--model https://api.anthropic.com --key ANTHROPIC_API_KEY` puts the same door in front of the model provider: the agent gets its address
-instead of the key. `--kb 16` raises what one task may send to the approved services (4 KB otherwise). For an agent that is a server, `--listen 8790
+instead of the key. The sandbox can still read your files and the environment of your other programs: set the key for that one
+command, not with `export` and not in `.env` or `.zshrc`. `--kb 16` raises what one task may send to the approved services (4 KB otherwise). For an agent that is a server, `--listen 8790
 --task-path /v1/chat` makes every chat message that comes in a new task; the agent must listen on
 `$HOST:$PORT` (127.0.0.1), or other devices on your network can reach it past the relay. The sandbox closes the network, not the disk: for hostile
 code use a container.
