@@ -1,11 +1,11 @@
 """python3 -m agentflick.scanner mcp <tools.json> [--pins pins.json] [--update] [--json]
 
 MCP tool poisoning and rug pulls. The model reads each tool's name, description and parameter descriptions as instructions,
-so they are scanned like a skill (hidden characters, tool directives, uploads). A tool that was fine when you approved it can
+so they are scanned like a skill (hidden characters, tool directives, uploads; an instruction in plain words passes). A tool that was fine when you approved it can
 change later ("rug pull"); each tool's SHA-256 is pinned, and a later difference is reported even if the new text is plain.
 
 Input: the JSON a server returns for `tools/list` (`{"tools": [...]}`) or just the list. Exit code 1: a quarantined tool or a
-changed pin. The pin file is yours to keep (git is fine); `--update` pins what is clean and never pins a quarantined tool.
+changed pin. The pin file is yours to keep (git is fine). `--update` pins every tool that is not quarantined: read the new ones first.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .scan import Report, printable, scan_text
+from .scan import SECRET_PATH, Report, fold, printable, scan_text
 
 MAX_TOOLS = 500
 MAX_NODES = 20_000  # per tool; past this the tool is quarantined, never silently cut short
@@ -60,6 +60,9 @@ def check_tools(tools: list[dict[str, Any]], pins: dict[str, str]) -> dict[str, 
         report: Report = scan_text("\n".join(texts), name=name)
         findings = [f"line {b.line}: {b.rule}: {b.description}" for b in report.findings]
         verdict = report.verdict
+        if verdict == "clean" and SECRET_PATH.search(fold("\n".join(texts))):
+            verdict = "suspicious"
+            findings.append("names a key or credentials file")
         if not complete:  # unscanned text is not clean text
             verdict = "quarantine"
             findings.append(f"schema larger than {MAX_NODES} nodes: not fully scanned")
@@ -117,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
     else:
         for r in result["tools"]:
-            mark = "✗" if r["verdict"] == "quarantine" or r["pin"] == "CHANGED" else "?" if r["verdict"] != "clean" else "✓"
+            mark = "✗" if r["verdict"] == "quarantine" or r["pin"] == "CHANGED" else "?" if r["verdict"] != "clean" or r["pin"] == "new" else "✓"
             print(f"{mark} {printable(r['name']):30} pin: {r['pin']:7} scan: {r['verdict']}")
             for f in r["findings"]:
                 print(f"      {printable(f)}")
