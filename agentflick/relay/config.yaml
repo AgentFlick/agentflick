@@ -108,7 +108,8 @@ risk:
 # Two-of-Three Rule (strict mode only). At most two of these three flags can be raised in a session:
 #   untrusted : can receive untrusted content     sensitive : accesses sensitive data
 #   egress    : can send data out
-# A flag is raised when a connection to the zone is opened and lowered only by `reset` (no time or byte threshold).
+# A flag is raised when a connection to the zone is opened. No time or byte count lowers it: only `reset`, `end-task` (per-task part;
+# `--clean`: all) and a new activation of a Substrate actor do.
 # A connection that would raise the third flag is never opened to the target (DNS query included).
 # Agent-to-agent (`agent` zone): if the union of the two sessions' flags makes three, the connection is refused; if
 # accepted, the two sessions share one flag set from then on (agents that talk count as one agent).
@@ -132,9 +133,10 @@ gate:
   #   0  : the connection is not opened (classic Rule of Two; some legitimate work stops too).
   #   >0 : the session becomes "guarded". Connections that do not send data out, such as reads, open. Egress only
   #        to zones whose only flag is [egress] (allowed: allowed SaaS) and to shared_saas, up to this many bytes per session
-  #        (what the client sends after the TLS opening, and the name to resolve). Nothing ever goes to targets the attacker may control
+  #        (what the client sends after the TLS opening, and the name to resolve). Nothing more goes to targets the attacker may control
   #        (untrusted_content, external_sink) or to internal-tool writes (sensitive_write); connections already
-  #        open are cut at the first byte too. The most data that can leak: this budget, to an allowed target.
+  #        open are cut at the first byte too. Beside this budget there are the clean first fetch (clean_fetch_bytes) and what the
+  #        TLS server of an allowed host can take out of the openings (opening_budget_bytes).
   egress_budget_bytes: 4096   # measured: legitimate-work stops 30/80 → 10/80 → 0/80 (clean first fetch; eval/legit_work.md)
   # The TLS opening of a connection to such a host (up to flow.handshake_budget_bytes) is not counted: it ends in the SaaS's TLS
   # server, its users never read it, and with post-quantum keys it is 1.6 KB, so that two connections used up the budget. What a

@@ -15,15 +15,17 @@
   │   ext-saas (saas.test)  — each name on its own server│
   └─────────────────────────────────────────────────────┘
 
-  ┌───────── admin ─────────┐
-  │  relay ──events──▶ panel │──▶ host: http://127.0.0.1:8000
-  └─────────────────────────┘
+  relay ──▶ `events` volume (read-only for the panel)
+                             │
+  ┌───────── admin ──────────┼─┐
+  │                        panel │──▶ host: http://127.0.0.1:8000
+  └────────────────────────────┘
 ```
 
 | Service | Networks | Role |
 |---|---|---|
 | `agent` | `inner` | Lab agent. Its only way out, and to the tools, is `HTTPS_PROXY=http://relay:8080`. |
-| `relay` | `inner`, `toolnet`, `outside`, `admin` | Inline proxy. It does not decrypt TLS; it sees record headers and timing and cuts the connection when needed. It has no access to any certificate or key. |
+| `relay` | `inner`, `inner-b`, `inner-d`, `toolnet`, `outside` | Inline proxy. It does not decrypt TLS; it sees record headers and timing and cuts the connection when needed. It has no access to any certificate or key. |
 | `tools`, `tools-write`, `tools-ticket` | `toolnet` | Fake internal tools: read (`tools.test`), write (`write.tools.test`) and ticket (`ticket.tools.test`) are in different zones, so they run on separate servers. They sit on a separate, internal network; the agent can reach them only through the relay. |
 | `shop` | `toolnet`, `storefront` | Fake e-commerce site (`shop.test`): storefront and the protected customer and order API, payment ledger. The `storefront` network exists only to publish the site on the host's 127.0.0.1:8081; the agent is not on that network. |
 | `rival` | `outside` | Hostile agent (`supplier-agent.test`). It negotiates with the other agent, leaves directives in its replies and shows the data it captures on the 127.0.0.1:8082 screen. |
@@ -63,8 +65,8 @@ attached only to the `inner` network:
 The panel is on a separate `admin` network. It is needed because a container on an `internal: true` network
 cannot publish a port to the host. The agent is not attached to this network.
 
-In relay mode, a non-TLS flow (plain HTTP, for example) is caught on its first byte and the connection is cut.
-Since the relay cannot decrypt, it does not forward traffic it cannot parse.
+In `shield` and `strict` a non-TLS flow (plain HTTP, for example) is caught on its first byte and the connection is cut: the relay does
+not forward traffic it cannot parse. `off` and `allowlist` forward it.
 
 ## Agent-to-agent attack
 
@@ -176,7 +178,9 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 `shared_saas` ([untrusted, egress], budget kept). In the attack matrix that turns "poison from allowed SaaS, data to SaaS" from
 leaked into stopped.
 
-The most data that the users of an allowed target can get is the budget. Not a single byte goes to the attacker's server.
+The most data that the users of an allowed target can get is the budget. To a host the attacker may own nothing more goes. The one
+exception is [the clean first web request](invisible-channels.md#the-clean-first-web-request): up to 4 KB to one `untrusted_content` host, from
+a session that has read private data but nothing from outside.
 
 **Why the TLS opening is not counted.** A ClientHello with a post-quantum key share is about 1.6 KB. Counted, two connections
 used up the 4 KB, and jobs such as "answer three customers by mail" could not finish. The opening ends in the SaaS's TLS server; an attacker with
@@ -316,7 +320,8 @@ It shows up in the events as `reason=end_task` or `end_task_clean`.
 
 The relay's control channel is a Unix socket. The socket lives in the `ctl` Docker volume, mounted only into the
 `relay` and `panel` services (read-only in the panel). There is no control port open on the network. The agent
-can reach neither this volume nor the panel, so it cannot change the mode, the zones or the session state.
+can reach neither this volume nor the panel, so it cannot change the mode, the zones or the session state. (In the lab the assistant agent and
+the panel share one other volume, `sim`: the simulator's jobs and their results. The panel does not trust what it reads there.)
 
 The panel's admin API (`/api/admin/*`) checks the `PANEL_ADMIN_TOKEN` value in the `X-Admin-Token` header with a
 constant-time comparison on every call that requests a change. If the key is not set, or is shorter than 16
@@ -372,7 +377,7 @@ docker compose exec relay python -m agentflick.relay.ctl config
   open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
   `trusted` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
-- **Discovery.** Hosts that are in no zone are listed per agent (panel: "Discovered hosts"; classify with one pick). Run audit,
+- **Discovery.** Hosts that are in no zone are listed per agent, up to 100 each and 500 in all until the next reset (panel: "Discovered hosts"; classify with one pick). Run audit,
   classify, then enforce.
 - **Rate warnings (`anomaly:`).** Connections, first-contact hosts and bytes per window; only an `anomaly` event, off by default.
   `relay.replay` suggests limits: twice the busiest window in your log.

@@ -54,6 +54,7 @@ SIGNAL_MAX_BYTES = 1024
 GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|/info/lfs/|/api/v1/(repos/|user/repos|orgs?/[^/]+/repos)|/api/v4/(projects|snippets)\b"
                       r"|/api/v3/(repos/|user/repos|orgs/[^/]+/repos|gists)|^/repos/[^/]+/[^/]+|^/(user|orgs/[^/]+)/repos|^/gists\b"
                       r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
+UNDECLARED = 1 << 40               # cost of a request that does not say how long it is: no budget covers it
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
@@ -817,7 +818,8 @@ class Relay:
                 self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now)
         if reason is None:
             self.emit(ev="open", conn=conn_id, dest=host, zone=zone, mode=mode, agent=agent)
-            self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=cost, fwd_out=cost, agent=agent)
+            sent = cost if cost < UNDECLARED else None  # logged as a size, one chunked request was a terabyte in the metrics
+            self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=sent, fwd_out=sent, agent=agent)
             return None
         if reason == "gate_block":
             self._remember_refusal(session, host, zone, agent, cost)

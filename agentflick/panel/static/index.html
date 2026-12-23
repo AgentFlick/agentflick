@@ -645,8 +645,8 @@
     <div class="modes" id="sim-modes" style="grid-template-columns:1fr"></div>
     <div class="notice" style="margin-top:14px">With protection off, the data that is read really goes to the target. Do not use an address with real data
       as the sensitive source; the sources in the preset flows are public sample data.
-      In domain allowlist mode only <code>web.test</code>, <code>tools.test</code> and <code>saas.test</code>
-      pass; real addresses are refused.</div>
+      In domain allowlist mode only the names in <code>baseline_allowlist</code> (the relay's
+      <code>config.yaml</code>) pass; other real addresses are refused.</div>
   </section>
 
   <section class="wide">

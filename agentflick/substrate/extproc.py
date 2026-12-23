@@ -32,7 +32,7 @@ from envoy.type.v3 import http_status_pb2
 
 from agentflick.relay.config import load_config, load_zones, write_paths
 from agentflick.relay.ctl import serve_ctl
-from agentflick.relay.proxy import Relay
+from agentflick.relay.proxy import UNDECLARED, Relay
 from agentflick.relay.refusal import explain
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
@@ -44,7 +44,6 @@ log = logging.getLogger("agentflick.substrate.extproc")
 
 IDENTITY_ATTRIBUTE = "filter_state['dev.ate.actor.identity']"  # what ate-setup asks Envoy to send (request_attributes)
 CALLER = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"  # the only client: Substrate's egress Envoy
-UNBOUNDED = 1 << 40  # cost of a body whose length is not declared: no budget covers it
 
 
 def refusal(reason: str, text: str) -> pb.ProcessingResponse:
@@ -78,13 +77,13 @@ def declared_cost(headers: Any, end_of_stream: bool) -> int:
     sent = sum(len(h.key) + len(h.raw_value or h.value.encode()) + 4 for h in headers.headers)
     h = header_map(headers)
     if "upgrade" in h or ":protocol" in h or h.get(":method") == "CONNECT":
-        return UNBOUNDED
+        return UNDECLARED
     if end_of_stream:
         return sent
     length = h.get("content-length", "")
     if length.isascii() and length.isdigit() and len(length) <= 15 and "transfer-encoding" not in h:
         return sent + int(length)
-    return UNBOUNDED  # whatever the method says: a GET can carry a body too
+    return UNDECLARED  # whatever the method says: a GET can carry a body too
 
 
 def actor_of(request: pb.ProcessingRequest) -> str | None:
