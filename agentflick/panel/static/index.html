@@ -1289,7 +1289,7 @@ const ZONE_INFO = {
   trusted: ["Trusted infrastructure", "The agent's own infrastructure: model provider, log collector. Data sent here does not count as an upload."],
   agent: ["Other agent", "Other agents reached through the relay. Under the Two-of-Three Rule the flags of both sessions are combined."],
   sensitive_write: ["Internal write", "Internal endpoints that change state. Under the Two-of-Three Rule they count as both sensitive and sending out."],
-  shared_store: ["Shared store", "Internal data others also write: ticket, email, note. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
+  shared_store: ["Shared store", "Internal data others also write and outsiders cannot read: notes, internal tickets. What outsiders can read belongs in Shared SaaS. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
   shared_saas: ["Shared SaaS", "SaaS the company uses but outsiders can also write to: issues, mail, comments. Its content counts as untrusted; a guarded session can send it only the byte budget."],
   canary: ["Canary", "Names that exist only in planted fake credentials. One connection attempt quarantines the session."],
 };

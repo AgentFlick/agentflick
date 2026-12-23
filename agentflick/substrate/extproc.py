@@ -38,7 +38,7 @@ from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
 from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, clean_source_tags
-from agentflick.substrate.policy import host_matches, normalize_hostname
+from agentflick.substrate.policy import agents_keys, host_matches, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.extproc")
 
@@ -132,14 +132,12 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         self.activations.track(session, status)
         return None
 
-    async def unseen(self, session: str, atespace: str, name: str) -> str | None:
+    def unseen(self, rules: list[dict[str, Any]]) -> str | None:
         """A hostname pattern of the actor's `tls_passthrough` rules that can lead to a host which is not `trusted`, or None.
 
         Substrate forwards those connections without asking this service, so whatever the actor reads through it could leave there.
         shortcut: an actor that uses only such rules never asks here and is not noticed; upgrade when Substrate filters that chain too."""
-        if self.directory is None:
-            return None
-        for rule in await self.directory.egress_policy(atespace, name) or ():
+        for rule in rules:
             for pattern in (rule.get("tls_passthrough") or {}).get("hostnames", ()):
                 pattern = pattern.lower()
                 known = [h for h in self.relay.zones.hosts if host_matches(pattern, h)]
@@ -158,28 +156,38 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         if (why := await self.known_past(session, atespace, name)) is not None:
             relay.emit(ev="close", conn=conn, dest=host, decision="cut", reason=why, agent=session)
             return refusal(why, explain(why, host))
-        if relay.mode in ("shield", "strict") and (zone := relay.effective_zone(host)) != "trusted":
+        rules: list[dict[str, Any]] = []
+        zone, enforcing = relay.effective_zone(host), relay.mode == "strict" and not relay.audit
+        if relay.mode in ("shield", "strict") and self.directory is not None:
             try:
-                pattern = await self.unseen(session, atespace, name)
+                rules = await self.directory.egress_policy(atespace, name) or []
             except Exception as exc:
                 log.error("ate-api did not give the policy of %s: %s", session, type(exc).__name__)
                 relay.emit(ev="close", conn=conn, dest=host, decision="cut", reason="control_plane_error", agent=session)
                 return refusal("control_plane_error", explain("control_plane_error", host))
-            if pattern is not None:
+            if zone != "trusted" and (pattern := self.unseen(rules)) is not None:
                 if (session, pattern) not in self._reported:
                     self._reported.add((session, pattern))
                     log.warning("%s has a tls_passthrough rule for %s, which AgentFlick cannot watch: make it an https rule", session, pattern)
                     if relay.mode == "shield" or relay.audit:
                         relay.emit(ev="would_block", conn=conn, dest=host, zone=zone, mode=relay.mode, reason="unseen_path", agent=session)
-                if relay.mode == "strict" and not relay.audit:
+                if enforcing:
                     relay.stats.blocked.append(host)
                     relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="unseen_path", agent=session)
                     return refusal("unseen_path", explain("unseen_path", host))
         if text := relay.refuse_write(session, host, (headers.get(":method", ""), headers.get(":path", ""), headers), conn_id=conn):
             return refusal("write_path", text)
+        web = [rule.get("http") or rule.get("https") or {} for rule in rules]
+        here = [r for r in web if any(host_matches(p, host) for p in r.get("hostnames", ()))]  # whichever port: this service is not told
+        dropped, in_address = agents_keys(here, headers, headers.get(":path", "")) if enforcing else ([], False)
+        if in_address:
+            log.info("%s: a key in the address of a request to %s, where a rule sets the key: refused", session, host)
+            return refusal("other_key", explain("other_key", host))
         cost = declared_cost(request.request_headers.headers, request.request_headers.end_of_stream)
-        reason = relay.judge(session, host, cost, agent=session, conn_id=conn)
-        return refusal(reason, relay.explain(session, host, relay.effective_zone(host), reason)) if reason else pb.ProcessingResponse(request_headers=pb.HeadersResponse())
+        if reason := relay.judge(session, host, cost, agent=session, conn_id=conn):
+            return refusal(reason, relay.explain(session, host, zone, reason))
+        return pb.ProcessingResponse(request_headers=pb.HeadersResponse(response=pb.CommonResponse(
+            header_mutation=pb.HeaderMutation(remove_headers=dropped))))
 
 
 def credentials(bundle: str, client_ca: str):

@@ -3,5 +3,6 @@
 # the day it reaches one, the session is guarded.
 sensitive_source: [intranet.example.com, files.example.com]
 allowed: [notes.example.com]
-trusted: [api.anthropic.com]
-default: untrusted_content                   # every page counts as untrusted, not as an upload target only
+default: external_sink                       # every page taints the session, and after an internal read no page opens: its address can carry data out
+# The model provider is missing on purpose: `trusted` has no limit, and with an API key of the attacker's own the provider is a place to
+# send data to like any other. Let a door hold the key: docs/install.md, "The model provider without `trusted`".

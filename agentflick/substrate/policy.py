@@ -9,10 +9,15 @@ Precedence picks MITM (https) or passthrough; an https connection is terminated 
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from typing import Any
+from urllib.parse import parse_qsl
 
 TLS_KINDS = ("https", "tls_passthrough")
 DEFAULT_PORT = {"https": 443}  # tls_passthrough has no default: a rule without ports is invalid
+OTHER_KEY = re.compile(r"(?!:).*(?:auth|cookie|token|secret|credential|(?<!idempotency-)key)")  # not `:authority`
+KEY_PARAMETERS = {"key", "api_key", "apikey", "api-key", "token", "access_token", "auth_token"}
 
 
 def normalize_hostname(raw: str) -> str | None:
@@ -79,6 +84,18 @@ def decide_request(rules: list[dict[str, Any]], host: str, port: int) -> dict[st
     """The deciding https rule for a decrypted request's authority (EvaluateRequest with decrypted=True)."""
     best = min(_matches(rules, ("https",), host, port), default=None, key=lambda m: (m[0], m[1]))
     return best[3] if best else None
+
+
+def agents_keys(rules: Iterable[dict[str, Any]], headers: Iterable[str], target: str) -> tuple[list[str], bool]:
+    """Keys of the agent's own in a request to a host whose key one of these rules sets: (headers to drop, whether the address has one).
+
+    With a key of the attacker's own the same host is the attacker's account, so where a rule sets the key no other one passes.
+    shortcut: by name only, so a key in the body or under an unusual name passes; upgrade to a list of the headers that may pass."""
+    ours = {e["header"].lower() for rule in rules for e in (rule.get("effects") or {}).get("replace_headers", ())}
+    if not ours:
+        return [], False
+    query = parse_qsl(target.partition("?")[2].replace(";", "&"), keep_blank_values=True)
+    return [h for h in headers if h not in ours and OTHER_KEY.match(h)], any(name.lower() in KEY_PARAMETERS for name, _ in query)
 
 
 def allows_tls(rules: list[dict[str, Any]], sni: str, port: int) -> bool:

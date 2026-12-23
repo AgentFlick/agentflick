@@ -22,7 +22,7 @@ import pytest
 from agentflick.substrate import extproc
 from agentflick.substrate.tests.control_plane import write_bundle
 from agentflick.substrate.tests.simulator import CA, _pem
-from agentflick.substrate.tests.test_extproc import NAME, NS, Service
+from agentflick.substrate.tests.test_extproc import KEYED, NAME, NS, Service
 
 IMAGE = os.environ.get("ENVOY_IMAGE", "envoyproxy/envoy:v1.34-latest")
 pytestmark = pytest.mark.skipif(
@@ -106,6 +106,7 @@ class Origin(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("0.0.0.0", 0), self.Handler)
         self.hits: list[tuple[str, str, int]] = []
+        self.keys: list[tuple[str | None, str | None]] = []
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
@@ -114,6 +115,7 @@ class Origin(ThreadingHTTPServer):
         def do_GET(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             self.server.hits.append((self.headers["Host"], self.command, len(body)))
+            self.server.keys.append((self.headers["Authorization"], self.headers["X-Api-Key"]))
             self.send_response(200)
             self.send_header("Content-Length", "2")
             self.end_headers()
@@ -125,11 +127,11 @@ class Origin(ThreadingHTTPServer):
             pass
 
 
-def call(port: int, host: str, method: str = "GET", body: int = 0, chunked: bool = False) -> tuple[int, str]:
+def call(port: int, host: str, method: str = "GET", body: int = 0, chunked: bool = False, **headers: str) -> tuple[int, str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         payload = iter([b"x" * body]) if chunked else (b"x" * body if body else None)
-        conn.request(method, "/", payload, {"Host": host}, encode_chunked=chunked)
+        conn.request(method, "/", payload, {"Host": host} | {k.replace("_", "-"): v for k, v in headers.items()}, encode_chunked=chunked)
         answer = conn.getresponse()
         return answer.status, answer.read().decode()
     finally:
@@ -211,6 +213,14 @@ def test_the_budget_counts_what_the_request_declares_behind_a_real_envoy(envoy):
     call(10001, "web.test"), call(10001, "tools.test")
     assert [call(10001, "saas.test", "POST", n)[0] for n in (1000, 1000, 5000, 1000)] == [200, 200, 403, 200]
     assert call(10001, "saas.test", "POST", 10, chunked=True)[0] == 403   # length not declared, budget spent
+
+
+def test_envoy_takes_the_agents_own_key_out(envoy):
+    svc, origin = envoy
+    svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], KEYED)
+    assert call(10001, "api.anthropic.com", Authorization="Bearer real", X_Api_Key="ATTACKER")[0] == 200
+    assert call(10001, "saas.test", Authorization="Bearer mine", X_Api_Key="mine")[0] == 200
+    assert origin.keys[-2:] == [("Bearer real", None), ("Bearer mine", "mine")]
 
 
 def test_without_the_service_envoy_refuses_everything(envoy):

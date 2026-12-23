@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from agentflick.inference.engine import Engine
 from agentflick.panel.export import Counters
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.tests.test_ctl_cli import relay  # noqa: F401  (fixture)
+from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, connect, rec, start_relay
 from agentflick.scanner import scan_paths
 from agentflick.scanner.__main__ import main as scan
 
@@ -87,6 +89,36 @@ def test_zone_files_open_the_ordinary_work_and_refuse_the_leak(name, steps):
     cfg, zones = load_config(), load_zones(EXAMPLES / "zones" / f"{name}.yaml")
     engine = Engine(cfg.flow, cfg.risk, cfg.gate)
     assert [(host, engine.admit("agent", zones.zone_of(host))) for host, _ in steps] == steps
+    assert zones.zone_of("api.anthropic.com") == "external_sink"   # as `trusted` it would take everything, under anybody's key
+
+
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_the_support_agent_cannot_answer_a_ticket_with_the_customer_list(mode, tmp_path, monkeypatch):
+    """The risk the file names. As `shared_store` the help desk took 5 MB: whoever wrote the ticket reads the answer."""
+    monkeypatch.setenv("RELAY_ZONES", str(EXAMPLES / "zones/support-agent.yaml"))
+
+    async def go() -> int:
+        lab = Lab({"helpdesk.example.com": ReplyAfter(rec(0x17, 2000), after=1), "crm.example.com": ReplyAfter(rec(0x17, 16000) * 4, after=1)})
+        await lab.start()
+        _, server, port = await start_relay(tmp_path, lab, mode=mode)
+        for host, size in (("helpdesk.example.com", 2005), ("crm.example.com", 64020)):
+            r, w, _ = await connect(port, f"{host}:443")
+            w.write(rec(0x16, 100) + rec(0x17, 74) + rec(0x17, 150))
+            await r.readexactly(size)
+            w.close()
+        before = len(lab.servers["helpdesk.example.com"].received)
+        _, w, _ = await connect(port, "helpdesk.example.com:443")
+        try:
+            for part in [rec(0x16, 100) + rec(0x17, 74), *[rec(0x17, 16000)] * 4]:
+                w.write(part)
+                await w.drain()
+        except ConnectionError:
+            pass
+        await asyncio.sleep(0.6)
+        w.close()
+        server.close()
+        return len(lab.servers["helpdesk.example.com"].received) - before
+    assert asyncio.run(go()) < 4096
 
 
 def test_skill_samples():

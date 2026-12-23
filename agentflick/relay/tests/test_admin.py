@@ -154,9 +154,11 @@ def test_validate_host_normalizes():
 
 def test_a_relay_that_protects_nothing_says_so_until_a_private_host_is_listed(tmp_path, caplog):
     cfg = make_relay(tmp_path).cfg
-    assert not caplog.records                                  # the lab's zones name private hosts
+    assert "NOT PROTECTING" not in caplog.text                 # the lab's zones name private hosts
+    assert "No limit applies to api.anthropic.com" in caplog.text
+    caplog.clear()
     relay = Relay(cfg, parse_zones({}), EventLog(tmp_path / "events.jsonl"))
-    assert "NOT PROTECTING" in caplog.text
+    assert "NOT PROTECTING" in caplog.text and "No limit applies" not in caplog.text
     assert relay.snapshot()["nothing_sensitive"] is True
     resp = relay.control({"cmd": "zone", "host": "crm.example", "zone": "sensitive_source"})
     assert resp["config"]["nothing_sensitive"] is False
