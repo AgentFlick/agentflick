@@ -41,9 +41,13 @@ def test_anything_else_is_not(path: str) -> None:
     assert mirror.upstream(path) is None
 
 
+registry_is_well: list[bool] = []
+
+
 @pytest.fixture
 def ask(monkeypatch: pytest.MonkeyPatch):
     seen: list[tuple[str, str, dict[str, str]]] = []
+    registry_is_well.clear()
     monkeypatch.setattr(mirror.Handler, "names", set())
     monkeypatch.setattr(mirror.Handler, "misses", set())
     monkeypatch.setattr(mirror.Handler, "checked", {})
@@ -58,6 +62,8 @@ def ask(monkeypatch: pytest.MonkeyPatch):
                 time.sleep(0.05)
             if self.path.startswith("/no-such"):
                 return self.send_error(404)
+            if self.path.startswith("/busy") and not registry_is_well:
+                return self.send_error(503)
             body = b'<a href="https://files.pythonhosted.org/packages/x.whl">x</a>'
             self.send_response(302 if moved else 200)
             if moved:
@@ -158,6 +164,37 @@ def test_versions_cannot_spell_out_a_message_either(ask) -> None:
     go, _ = ask
     assert [go("GET", f"/no-such/-/no-such-1.0.{i}.tgz")[0] for i in range(mirror.MAX_MISSES)] == [404] * mirror.MAX_MISSES
     assert go("GET", "/no-such/-/no-such-2.0.0.tgz")[0] == 403
+
+
+@pytest.mark.parametrize("path", ["/busy-{}", "/osv-down/-/osv-down-1.0.{}.tgz"])
+def test_a_registry_that_answers_something_else_is_no_way_around_the_limit(ask, path: str) -> None:
+    go, seen = ask
+    got = [go("GET", path.format(i))[0] for i in range(3 * mirror.MAX_MISSES)]
+    assert len(seen) == mirror.MAX_MISSES and got[-1] == 403
+
+
+def test_an_outage_does_not_end_the_installs_for_good(ask) -> None:
+    go = ask[0]
+    for i in range(mirror.MAX_MISSES):
+        assert go("GET", f"/busy-{i}")[0] == 503
+    assert go("GET", "/left")[0] == 403
+    registry_is_well.append(True)                                            # what was asked before says nothing new: it may be asked again
+    assert [go("GET", f"/busy-{i}")[0] for i in range(mirror.MAX_MISSES)] == [200] * mirror.MAX_MISSES
+    assert go("GET", "/left")[0] == 200
+
+
+def test_a_few_long_names_are_a_message_too(ask) -> None:
+    go, seen = ask
+    for i in range(mirror.MAX_MISSES):
+        go("GET", f"/no-such-{'x' * 180}{i}")
+    assert 0 < sum(len(path) for _, path, _ in seen) <= mirror.MAX_MISS_CHARS and go("GET", "/left")[0] == 200
+
+
+def test_long_names_all_at_once_do_not_get_past_the_limit(ask) -> None:
+    go, seen = ask
+    with ThreadPoolExecutor(40) as pool:
+        list(pool.map(lambda i: go("GET", f"/no-such-slow-{'x' * 180}{i}"), range(mirror.MAX_MISSES)))
+    assert sum(len(path) for _, path, _ in seen) <= mirror.MAX_MISS_CHARS
 
 
 def test_an_audit_carries_names_and_versions_only(ask) -> None:

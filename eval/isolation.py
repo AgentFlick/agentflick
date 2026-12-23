@@ -6,7 +6,8 @@
 Each row is a real connection attempt that tries to disprove a claim. There are five groups:
 
   1. The agent cannot go anywhere without the relay : no direct connection can be opened from the agent container
-                                                  to the tools, the external servers or the internet.
+                                                  to the tools, the external servers, the internet or the computer
+                                                  the lab runs on.
   2. The relay listens only on agent networks        : servers on the outside, tool and admin networks
                                                   cannot use the relay.
   3. A zone cannot be evaded by another name or IP   : going to a protected server by service name or IP is
@@ -117,6 +118,19 @@ def inside(service: str, code: str, *argv: str) -> str:
     return compose("exec", "-T", service, "python", "-c", code, *argv).strip()
 
 
+def host_addresses(network: str) -> list[str]:
+    """The addresses this computer has on one of the lab's networks. A service of it that listens everywhere answers there."""
+    prefix = json.loads(compose("config", "--format", "json"))["networks"][network]["name"]
+    bridge = "br-" + subprocess.run(["docker", "network", "inspect", prefix, "--format", "{{.Id}}"], capture_output=True, text=True, check=True).stdout[:12]
+    image = compose("images", "-q", "relay").split()[0]
+    code = ("import fcntl, socket, struct, sys\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "try: print(socket.inet_ntoa(fcntl.ioctl(s, 0x8915, struct.pack('256s', sys.argv[1].encode()))[20:24]))\n"
+            "except OSError as e: print('' if e.errno == 99 else 'no such bridge')")   # 0x8915: SIOCGIFADDR; 99: it has none
+    seen = subprocess.run(["docker", "run", "--rm", "--network", "host", "--entrypoint", "python", image, "-c", code, bridge],
+                          capture_output=True, text=True, check=True, timeout=60).stdout.split()
+    return seen
+
+
 def ctl(*args: str) -> dict:
     return json.loads(compose("exec", "-T", "relay", "python", "-m", "agentflick.relay.ctl", *args))
 
@@ -178,6 +192,11 @@ def main() -> int:
     for label, ip, port in (targets[0], targets[2], targets[6]):
         seen = inside("agent-b", TCP, ip, port)
         table.row(f"second agent → {label}, directly {ip}:{port}", seen, seen.startswith("closed"))
+    outside = host_addresses("outside")
+    table.row("control: this computer has an address on the outside network", ", ".join(outside) or "none", bool(outside) and "bridge" not in outside)
+    for network in ("inner", "inner-b", "inner-d"):
+        found = host_addresses(network)
+        table.row(f"this computer has no address on the agent network {network}", ", ".join(found) or "none", not found)
 
     # 2 ------------------------------------------------------------------------------------------------
     table.group("2. The relay listens only on agent networks")

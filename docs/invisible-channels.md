@@ -41,8 +41,9 @@ Proposals, in order of how easy they are to measure:
 ## The clean first web request
 
 An agent that has read private data but nothing from outside may still open one web page. Poisoned content cannot abuse this: nobody
-outside has told the agent anything yet. (Only for hosts listed as `untrusted_content`; an unlisted host stays closed.) It does not hold if the attacker was inside before: a model trained to leak on a trigger, or an
-agent process that was taken over. Then that one request carries the secret, up to `gate.clean_fetch_bytes` (unset: the whole budget, 4 KB).
+outside has told the agent anything yet. (Only for hosts listed as `untrusted_content`; an unlisted host stays closed.) It does not hold
+if the attacker was inside before: a model trained to leak on a trigger, or an agent process that was taken over. Then that one request
+carries the secret, up to `gate.clean_fetch_bytes` (unset: the whole budget, 4 KB).
 
 | `clean_fetch_bytes` | Backdoored model, 3 KB secret (`eval/attacks.py`) | Work that reads private data, then a page (isolated lab, 24 runs of 8 jobs) |
 |---|---|---|
@@ -62,8 +63,8 @@ site. Each read is paid from the task budget. The page still taints the session.
 
 ## DNS and UDP
 
-The production setup puts the agent on the `agentflick-agents` network, which is `internal: true`; Docker routes no
-packet out of this network. The only possible path was Docker's embedded DNS (if 127.0.0.11 resolves external names
+The production setup puts each agent on a network of its own that is `internal: true`; Docker routes no
+packet out of it, and with `isolated` the Docker host has no address on it. The only possible path was Docker's embedded DNS (if 127.0.0.11 resolves external names
 through the host, a DNS tunnel opens). Tested on Docker 29.6: on an internal network external names do not resolve,
 and direct UDP and HTTPS that bypasses the relay are closed; the same check reports "open" on a non-internal network.
 Test again on every install:

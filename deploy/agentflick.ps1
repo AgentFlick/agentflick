@@ -34,6 +34,8 @@ docker compose version *> $null
 if ($LASTEXITCODE -ne 0) { Fail "docker compose (v2) not found. Update Docker Desktop" }
 docker info *> $null
 if ($LASTEXITCODE -ne 0) { Fail "Docker is not running. Open Docker Desktop, wait until it shows 'Engine running' and try again" }
+$version = docker version --format '{{.Server.Version}}'
+if (("$version".Split('.')[0] -as [int]) -lt 28) { Fail "Docker Engine 28 or newer is needed, this is ${version}: an older one leaves this machine open to the agents. Update Docker Desktop" }
 
 # --- .env -----------------------------------------------------------------------------------------------
 if (-not (Test-Path $EnvFile)) {
@@ -112,7 +114,7 @@ if ($ProfileName -eq "production") {
   Write-Host ""
   Info "Connecting an agent: the agent container joins only the 'agentflick-agents' network and uses this proxy:"
   Info "  HTTPS_PROXY=http://agent-a:<AGENT_A_TOKEN>@relay:8080"
-  Info "Details: docs/install.md"
+  Info "A second agent goes on the network 'agentflick-agents-b'. Details: docs/install.md"
 } else {
   Info "Shop: http://127.0.0.1:8081  ·  Attacker's screen: http://127.0.0.1:8082"
   Info "Change the mode (no key needed): docker compose exec relay python -m agentflick.relay.ctl mode strict"

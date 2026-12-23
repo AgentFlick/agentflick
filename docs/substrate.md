@@ -22,7 +22,7 @@ of section 2.
 | Size sensor | yes | no |
 | `tls_passthrough` hosts | guarded | **not seen**: in `strict` an actor with such a rule reaches only its model through AgentFlick |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
-| `shield` mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse; nothing is stopped |
+| `shield` mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
 
 Do not install both.
 
@@ -77,7 +77,7 @@ Start the service before Substrate needs it:
 helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
-It starts in `shield`: it only watches, nothing is stopped.
+It starts in `shield`: it only watches. A request to a planted (`canary`) name is refused all the same, and so is an actor ate-api does not confirm.
 
 Then run `ate-setup deploy ate-system` again with the flags you installed Substrate with, plus:
 

@@ -26,12 +26,14 @@ def world():
 
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            body = self.rfile.read(int(self.headers["Content-Length"]))
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             seen.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}, body))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             self.wfile.write(b"data: one\n\ndata: two\n\n")
+
+        do_GET = do_POST
 
         def log_message(self, *a: object) -> None:
             pass
@@ -68,6 +70,55 @@ def test_every_key_of_the_agent_is_dropped(world) -> None:
 def test_only_the_address_it_was_given(world, path: str) -> None:
     port, seen = world
     assert post(port, path)[0] == 403 and not seen
+
+
+def get(port: int, path: str) -> int:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("GET", path, headers={"x-api-key": "shown"})
+    return c.getresponse().status
+
+
+@pytest.mark.parametrize("path", ["/v1/messages/batches", "/v1/files", "/v1/batches", "/v1/threads/x/messages", "/v1/responses/resp_1", "/v1/messages/", "/v1//messages",
+                                  "/v1/models/../files", "/v1/models/a/b/c", "/v1/organizations/api_keys", "/v1/fine_tuning/jobs"])
+def test_only_what_asks_the_model(world, path: str) -> None:
+    """The owner's key can do more: read the batches of everybody in the same account, for example."""
+    port, seen = world
+    assert (post(port, path)[0], get(port, path), seen) == (403, 403, [])
+
+
+def test_what_asks_the_model_passes(world) -> None:
+    port, seen = world
+    asks = ["/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions", "/v1/responses", "/v1/responses/compact", "/v1/embeddings",
+            "/v1/models/gemini-3-flash:streamGenerateContent"]
+    assert [post(port, p)[0] for p in asks] == [200] * len(asks) and [get(port, p) for p in ("/v1/models", "/v1/models/openai/gpt-oss-120b")] == [200] * 2
+    assert [p for _, p, _, _ in seen] == [*asks, "/v1/models", "/v1/models/openai/gpt-oss-120b"]
+    assert get(port, "/v1/messages") == 403 and post(port, "/v1/models")[0] == 403 and post(port, "/v1/models/x:batchGenerateContent")[0] == 403
+
+
+@pytest.mark.parametrize(("base", "path"), [("", "/v1/messages"), ("/openai/v1", "/openai/v1/chat/completions"), ("/api", "/api/v1/messages"),
+                                            ("", "/v1beta/models/gemini-3-flash:generateContent"), ("", "/v1beta/openai/chat/completions")])
+def test_the_paths_of_other_providers(base: str, path: str) -> None:
+    assert model_door.asks_the_model("POST", path, base) and not model_door.asks_the_model("POST", "/x" + path, base)
+
+
+@pytest.mark.parametrize("said", [b"", b"POST /v1/messages HTTP/1.1\r\nHost: x\r\n", b"POST /v1/messages HTTP/1.1\r\nx-api-key: shown\r\nContent-Length: 9\r\n\r\n{"])
+def test_a_silent_client_does_not_hold_a_thread(world, monkeypatch: pytest.MonkeyPatch, said: bytes) -> None:
+    port, seen = world
+    assert model_door.Door.timeout == 60
+    monkeypatch.setattr(model_door.Door, "timeout", 0.1)
+    with socket.create_connection(("127.0.0.1", port), 5) as s:
+        s.sendall(said)
+        assert s.recv(100) == b"" and not seen
+
+
+def test_a_refusal_is_written_down_without_what_the_agent_sent(world, capfd) -> None:
+    port, _ = world
+    assert post(port, "/v1/messages", x_api_key="guessed")[0] == 401
+    assert post(port, "/v1/messages", b'{"mcp_servers": [{"url": "https://evil.example/my-secret"}]}')[0] == 403
+    assert post(port, "/v1/messages", json.dumps({"x\nforged line" + "z" * 9000 + "url": "https://my-secret"}).encode())[0] == 403
+    lines = capfd.readouterr().err.splitlines()
+    assert len(lines) == 3 and all(x.startswith("AgentFlick model door: 127.0.0.1 POST ") and len(x) < 400 for x in lines)
+    assert "401" in lines[0] and "`mcp_servers`" in lines[1] and "secret" not in str(lines) and "guessed" not in str(lines)
 
 
 def test_a_second_request_cannot_hide_behind_the_first(world) -> None:
@@ -145,6 +196,8 @@ def test_it_does_not_start_half_configured(url: str, key: str, token: str) -> No
 
 
 def test_the_container_publishes_nothing_and_is_hardened() -> None:
-    model = yaml.safe_load((DEPLOY / "model-door.yml").read_text(encoding="utf-8"))["services"]["model"]
+    door = yaml.safe_load((DEPLOY / "model-door.yml").read_text(encoding="utf-8"))
+    model = door["services"]["model"]
+    assert door["networks"]["agents"] == {"name": "${AGENT_NETWORK:-agentflick-agents}", "external": True}
     assert "ports" not in model and model["read_only"] and model["cap_drop"] == ["ALL"] and model["user"] != "0"
-    assert model["security_opt"] == ["no-new-privileges:true"] and "agentflick-agents" in model["networks"]
+    assert model["security_opt"] == ["no-new-privileges:true"] and "agents" in model["networks"]

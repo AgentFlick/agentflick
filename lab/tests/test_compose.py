@@ -75,7 +75,8 @@ def test_agents_reach_everything_only_through_the_relay():
     assert networks("agent-b") == {"inner-b"} and neighbours("agent-b") == {"relay"}
     assert networks("assistant") == {"inner-d"} and neighbours("assistant") == {"relay"}
     for name in ("inner", "inner-b", "inner-d", "toolnet"):
-        assert COMPOSE["networks"][name] == {"internal": True}
+        assert COMPOSE["networks"][name] == {"internal": True, "driver_opts": {   # and no address of the Docker host on it
+            f"com.docker.network.bridge.gateway_mode_{ip}": "isolated" for ip in ("ipv4", "ipv6")}}
 
 
 def test_relay_keeps_its_way_out_and_to_the_tools():

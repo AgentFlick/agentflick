@@ -130,7 +130,10 @@ def read_head(client: socket.socket) -> tuple[bytes, bytes] | None:
 
 def from_here(fields: list[tuple[bytes, bytes]], port: int) -> bool:
     """False for what a web page of another site makes the browser send: a foreign Origin (another port of this computer is one too: the
-    agent could show a page there), or a foreign name that resolves to 127.0.0.1."""
+    agent could show a page there), or a foreign name that resolves to 127.0.0.1. For a picture, a script or a link there is no Origin, but
+    the browser says where it comes from."""
+    if any(v not in (b"same-origin", b"none") for k, v in fields if k == b"sec-fetch-site"):
+        return False
     try:
         hosts = [urlsplit(b"//" + v).hostname for k, v in fields if k == b"host"]
         pages = [urlsplit(v) for k, v in fields if k == b"origin"]
@@ -202,6 +205,8 @@ def report(events: Path) -> None:
     for host, n in stopped.most_common():
         print(f"  {n:>4}  {host}", file=sys.stderr)
     print(f"log: {events}", file=sys.stderr)
+    if (door := events.with_name("model-door.log")).exists() and door.stat().st_size:
+        print(f"the model door refused requests: {door}", file=sys.stderr)
 
 
 def main() -> int:
@@ -256,6 +261,8 @@ def main() -> int:
         take_port(args.local_port).close()  # taken: another program would be a way out
     folder = ROOT / "data" / "run-agent" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"  # git-ignored
     folder.mkdir(parents=True)
+    if door:  # not on the screen: it belongs to the agent
+        door.RequestHandlerClass.log = (folder / "model-door.log").open("w")
     port, own_port = free_port(), free_port() if listener else None
 
     cfg = yaml.safe_load((ROOT / "agentflick/relay/config.yaml").read_text(encoding="utf-8"))
@@ -266,7 +273,7 @@ def main() -> int:
     cfg["gate"]["initial"] = ["untrusted", "sensitive"]
     cfg["gate"]["egress_budget_bytes"] = args.kb * 1024
     cfg["gate"]["opening_budget_bytes"] = args.kb * 4096  # the same proportion as in config.yaml: more requests need more connections
-    # A person starts the tasks here, not the agent: the daily limit per destination is the one that counts.
+    # A person starts the tasks here, not the agent: the limit per destination is the one that counts (from this start on: nothing is kept).
     cfg["gate"]["session_budget_bytes"] = cfg["gate"]["dest_budget_bytes"]
     cfg["address_check"]["deny_private_outside"] = True
     (folder / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
