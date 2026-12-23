@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import math
 import os
 import re
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
@@ -93,6 +95,7 @@ class AnomalyConfig:
 
     window_seconds: float = 60.0
     max_connections: int = 0   # CONNECTs per window (runaway loop, scanning)
+    max_refusals: int = 0      # refused connections per window (an agent that looks for a way around)
     max_new_hosts: int = 0     # distinct hosts first contacted per window (recon, many-destination exfiltration)
     max_bytes: int = 0         # bytes forwarded to the target per window (all zones, the model provider included)
 
@@ -123,6 +126,7 @@ class RelayConfig:
     anomaly: AnomalyConfig = AnomalyConfig()
     sessions_state: str | None = None  # file the sessions are kept in across a restart; None: a restart forgets every flag
     sigma_dir: str | None = None  # directory of Sigma rules matched against the event stream (optional: needs pysigma)
+    events_max_bytes: int = 0  # past this the event log becomes `<events_path>.1`, replacing the one before; 0: it grows
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,13 +167,95 @@ class Zones:
         data["default"] = self.default
         return data
 
+    def nothing_sensitive(self, gate: GateParams) -> bool:
+        """True: no zone in use raises `sensitive`, so no session can collect all three flags and no read is remembered: neither the
+        gate nor the sensor will ever stop a leak. The production template starts out like this."""
+        used = {*self.hosts.values(), self.default}
+        return "sensitive" not in gate.initial.union(*(gate.flags.get(z, frozenset()) for z in used))
+
+
+NOTHING_SENSITIVE = ("NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. "
+                     "List your CRM, file server, database or private repositories under `sensitive_source`")
+
 
 _HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST_RE = re.compile(rf"{_HOST_LABEL}(?:\.{_HOST_LABEL})*")
 
 
+# A DNS name as clients send it: ASCII, labels of 1-63 characters. Underscores occur in Compose service names.
+_TARGET_RE = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})*")
+
+
 def normalize_host(host: str) -> str:
     return host.strip().lower().rstrip(".")
+
+
+def target_name(raw: str) -> str | None:
+    """A host as a CONNECT line can name it, in the form it is compared in; None if it is no IP address and no possible DNS name."""
+    name = normalize_host(raw)
+    try:
+        return str(ipaddress.ip_address(name))
+    except ValueError:
+        return name if len(name) <= 253 and _TARGET_RE.fullmatch(name) else None
+
+
+def _host_list(raw: Any, where: str) -> list[str]:
+    """The names of one list. An entry that can never match looks like protection and gives none, so it is an error."""
+    if raw is not None and not isinstance(raw, (list, dict)):  # a string would be read letter by letter
+        raise ConfigError(f"{where} must be a list")
+    names = []
+    for item in raw or []:
+        name = target_name(item) if isinstance(item, str) else None
+        if name is None:
+            raise ConfigError(f"{where}: {item!r} can never match. Write a host name or an IP address, such as crm.company.example "
+                              "(subdomains are included): no wildcard, no https://, no port")
+        names.append(name)
+    return names
+
+
+def parse_page(url: str) -> tuple[str, int, str]:
+    """(host, port, request target) of a fixed page. The agent must ask for exactly this target, so nothing is normalised in it."""
+    parts = urlsplit(url)
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None or "#" in url or "*" in url
+            or not re.fullmatch(r"[\x21-\x7e]+", url)):
+        raise ConfigError(f"fixed page {url!r}: write one whole https address, without user, fragment or wildcard")
+    try:
+        return validate_host(parts.hostname), parts.port or 443, target
+    except ValueError as exc:  # a port that is none
+        raise ConfigError(f"fixed page {url!r}: {exc}") from exc
+
+
+_SMART_HTTP_READ = re.compile(r"(?:/[^/]+){2,}/git-upload-pack")  # fetch and clone are a POST that only reads
+_METHOD_OVERRIDE = ("x-http-method-override", "x-http-method", "x-method-override")
+
+
+def write_paths(urls: str) -> dict[str, tuple[str, ...]]:
+    """host -> the paths that may be written to there, from whole https addresses separated by spaces."""
+    out: dict[str, tuple[str, ...]] = {}
+    for url in urls.split():
+        host, port, path = parse_page(url)
+        if "?" in path or port != 443:
+            raise ConfigError(f"write path {url!r}: no query and no port")
+        out[host] = (*out.get(host, ()), path.rstrip("/"))
+    return out
+
+
+def may_write(paths: tuple[str, ...], method: str, target: str, headers: Mapping[str, str]) -> bool:
+    """Whether this request only reads, or writes at or below one of `paths`. Header names in lower case."""
+    path, _, query = target.partition("?")
+    if method in ("GET", "HEAD", "OPTIONS") and "git-receive-pack" not in unquote(query) and not any(h in headers for h in _METHOD_OVERRIDE):
+        return True
+    plain = path
+    while (decoded := unquote(plain)) != plain:
+        plain = decoded
+    parts = plain.split("/")[1:]
+    if "\\" in plain or "" in parts[:-1] or any(p == "." or p.startswith("..") for p in parts):
+        return False  # the server may read another path out of it than we do
+    if (method == "POST" and _SMART_HTTP_READ.fullmatch(plain) and "api" not in parts
+            and headers.get("content-type") == "application/x-git-upload-pack-request"):
+        return True
+    return any(path == p or path.startswith(p + "/") for p in paths)
 
 
 def validate_host(host: str) -> str:
@@ -185,6 +271,8 @@ def _read_yaml(path: Path) -> dict[str, Any]:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ConfigError(f"file not found: {path}") from exc
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: the root element must be a mapping")
     return data
@@ -290,11 +378,30 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
         budget = int(env) if env.isdigit() else env
     if not isinstance(budget, int) or isinstance(budget, bool) or budget < 0:
         raise ConfigError("gate.egress_budget_bytes: must be 0 or a positive integer")
+    connection = raw.get("connection_cost_bytes", 64)
+    if not isinstance(connection, int) or isinstance(connection, bool) or connection < 0:
+        raise ConfigError("gate.connection_cost_bytes: must be 0 or a positive integer")
     life = raw.get("session_budget_bytes", 0)
     if not isinstance(life, int) or isinstance(life, bool) or life < 0:
         raise ConfigError("gate.session_budget_bytes: must be 0 or a positive integer")
     if life and budget and life < budget:
         raise ConfigError("gate.session_budget_bytes: must not be smaller than gate.egress_budget_bytes")
+    fetch = raw.get("clean_fetch_bytes")
+    if env := os.environ.get("RELAY_GATE_CLEAN_FETCH"):
+        fetch = int(env) if env.isdigit() else env
+    if fetch is not None and (not isinstance(fetch, int) or isinstance(fetch, bool) or fetch < 0):
+        raise ConfigError("gate.clean_fetch_bytes: must be 0 or a positive integer")
+    if fetch and budget and fetch > budget:
+        raise ConfigError("gate.clean_fetch_bytes: must not be larger than gate.egress_budget_bytes")
+    dest, dest_seconds, dest_enforce = raw.get("dest_budget_bytes", 0), raw.get("dest_budget_seconds", 86400), raw.get("dest_budget_enforce", False)
+    if not isinstance(dest, int) or isinstance(dest, bool) or dest < 0:
+        raise ConfigError("gate.dest_budget_bytes: must be 0 or a positive integer")
+    if dest and dest < budget:
+        raise ConfigError("gate.dest_budget_bytes: must not be smaller than gate.egress_budget_bytes")
+    if not isinstance(dest_seconds, (int, float)) or isinstance(dest_seconds, bool) or not 0 < dest_seconds < float("inf"):
+        raise ConfigError("gate.dest_budget_seconds: must be a positive number")
+    if not isinstance(dest_enforce, bool):
+        raise ConfigError("gate.dest_budget_enforce: must be true or false")
     audit = raw.get("audit", False)
     if env := os.environ.get("RELAY_GATE_AUDIT"):
         audit = env.lower() in ("1", "true", "on")
@@ -310,7 +417,9 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
             raise ConfigError(f"gate.{name}: must be 0 or a positive integer")
     if cap == 0:
         raise ConfigError("gate.max_pending_per_session: must be a positive integer")
-    return GateParams(flags=flags, initial=initial, egress_budget_bytes=budget, session_budget_bytes=life, audit=audit,
+    return GateParams(flags=flags, initial=initial, egress_budget_bytes=budget, connection_cost_bytes=connection,
+                      session_budget_bytes=life, clean_fetch_bytes=fetch, audit=audit,
+                      dest_budget_bytes=dest, dest_budget_seconds=float(dest_seconds), dest_budget_enforce=dest_enforce,
                       approval_ttl_seconds=float(ttl), max_pending_per_session=cap, quarantine_after_cuts=quarantine)
 
 
@@ -342,13 +451,18 @@ def _parse_address_check(raw: Any) -> AddressCheckConfig:
     for key in flags:
         if not isinstance(raw.get(key, True), bool):
             raise ConfigError(f"address_check.{key} must be true or false")
+    outside = raw.get("deny_private_outside", True)
+    if env := os.environ.get("RELAY_DENY_PRIVATE_OUTSIDE"):  # the shipped file has the lab's setting; the installs switch it on with this
+        if env not in ("true", "false"):
+            raise ConfigError("RELAY_DENY_PRIVATE_OUTSIDE must be true or false")
+        outside = env == "true"
     refresh = float(raw.get("refresh_seconds", 30))
     if not refresh > 0:
         raise ConfigError("address_check.refresh_seconds must be positive")
     return AddressCheckConfig(
         enabled=raw.get("enabled", True),
         deny_private_unlisted=raw.get("deny_private_unlisted", True),
-        deny_private_outside=raw.get("deny_private_outside", True),
+        deny_private_outside=outside,
         refresh_seconds=refresh,
         deny_shared_zones=raw.get("deny_shared_zones", True),
     )
@@ -403,7 +517,7 @@ def _parse_auth(raw: Any) -> AuthConfig:
             if digest in owners:
                 raise ConfigError(f"auth.agents: {owners[digest]} and {name} use the same key")
             owners[digest] = name
-        own = frozenset(validate_host(h) for h in spec.get("hosts") or [])
+        own = frozenset(_host_list(spec.get("hosts"), f"{where}.hosts"))
         for host in sorted(own):
             if host in hosts:
                 raise ConfigError(f"auth.agents: {host} is bound to both {hosts[host]} and {name}")
@@ -414,13 +528,13 @@ def _parse_auth(raw: Any) -> AuthConfig:
 
 def _parse_anomaly(raw: dict[str, Any] | None) -> AnomalyConfig:
     raw = raw or {}
-    if unknown := set(raw) - {"window_seconds", "max_connections", "max_new_hosts", "max_bytes"}:
+    if unknown := set(raw) - {"window_seconds", "max_connections", "max_new_hosts", "max_bytes", "max_refusals"}:
         raise ConfigError(f"anomaly: unknown keys {sorted(unknown)}")
     window = raw.get("window_seconds", 60)
     if not isinstance(window, (int, float)) or isinstance(window, bool) or window <= 0:
         raise ConfigError("anomaly.window_seconds: must be a positive number")
     limits = {}
-    for key in ("max_connections", "max_new_hosts", "max_bytes"):
+    for key in ("max_connections", "max_new_hosts", "max_bytes", "max_refusals"):
         value = raw.get(key, 0)
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ConfigError(f"anomaly.{key}: must be 0 or a positive integer")
@@ -434,12 +548,24 @@ def parse_config(data: dict[str, Any]) -> RelayConfig:
     if not 0 < port < 65536:
         raise ConfigError("listen.port invalid")
 
-    mode = os.environ.get("RELAY_MODE") or str(_require(data, "mode", "config"))
+    mode = os.environ.get("RELAY_MODE") or _require(data, "mode", "config")
+    if mode is False:
+        mode = "off"  # YAML reads a bare `off` as false
     if mode not in MODES:
         raise ConfigError(f"mode invalid: {mode} (options: {', '.join(MODES)})")
 
     _known(data, {"listen", "mode", "baseline_allowlist", "connect_timeout_seconds", "events_path", "ctl_socket", "zones_state", "sessions_state",
-                  "flow", "risk", "gate", "hold", "address_check", "auth", "anomaly", "sigma_dir"}, "config")
+                  "flow", "risk", "gate", "hold", "address_check", "auth", "anomaly", "sigma_dir", "events_max_bytes"}, "config")
+    events_max = data.get("events_max_bytes", 0)
+    if type(events_max) is not int or events_max < 0:
+        raise ConfigError("events_max_bytes must be a whole number of bytes (0: no limit)")
+    flow, gate = _parse_flow(_require(data, "flow", "config")), _parse_gate(_require(data, "gate", "config"))
+    hardened = os.environ.get("RELAY_HARDENED") or "false"
+    if hardened not in ("true", "false"):
+        raise ConfigError("RELAY_HARDENED must be true or false")
+    if hardened == "true":  # `strict` trusts nothing it did not see: every session counts as fooled and as knowing a secret, and TLS openings count
+        flow = replace(flow, handshake_budget_bytes=0)
+        gate = replace(gate, initial=frozenset({"untrusted", "sensitive"}))
     hold_raw = _require(data, "hold", "config")
     _known(hold_raw, set(HoldConfig.__slots__), "hold")
     hold = HoldConfig(
@@ -453,28 +579,28 @@ def parse_config(data: dict[str, Any]) -> RelayConfig:
         listen_hosts=_parse_listen_hosts(_require(listen, "host", "listen")),
         listen_port=port,
         mode=mode,
-        baseline_allowlist=frozenset(normalize_host(h) for h in _require(data, "baseline_allowlist", "config")),
+        baseline_allowlist=frozenset(_host_list(_require(data, "baseline_allowlist", "config"), "baseline_allowlist")),
         connect_timeout_seconds=float(_require(data, "connect_timeout_seconds", "config")),
         events_path=os.environ.get("RELAY_EVENTS_PATH") or str(_require(data, "events_path", "config")),
         ctl_socket=os.environ.get("RELAY_CTL_SOCKET") or str(_require(data, "ctl_socket", "config")),
         zones_state=os.environ.get("RELAY_ZONES_STATE") or data.get("zones_state") or None,
         sessions_state=os.environ.get("RELAY_SESSIONS_STATE") or data.get("sessions_state") or None,
-        flow=_parse_flow(_require(data, "flow", "config")),
+        flow=flow,
         risk=_parse_risk(_require(data, "risk", "config")),
-        gate=_parse_gate(_require(data, "gate", "config")),
+        gate=gate,
         hold=hold,
         address_check=_parse_address_check(data.get("address_check")),
         auth=_parse_auth(data.get("auth")),
         anomaly=_parse_anomaly(data.get("anomaly")),
         sigma_dir=os.environ.get("RELAY_SIGMA_DIR") or data.get("sigma_dir") or None,
+        events_max_bytes=events_max,
     )
 
 
 def parse_zones(data: dict[str, Any]) -> Zones:
     hosts: dict[str, Zone] = {}
     for zone in ZONES:
-        for host in data.get(zone) or []:
-            name = normalize_host(str(host))
+        for name in _host_list(data.get(zone), f"zones.{zone}"):
             if name in hosts:
                 raise ConfigError(f"zones: {name} is in both the {hosts[name]} and {zone} zones")
             hosts[name] = zone

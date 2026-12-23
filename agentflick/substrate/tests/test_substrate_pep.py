@@ -12,11 +12,13 @@ import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.substrate.identity import IdentityError, decode_worker_for_actor
-from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, reload_on_change, server_context
+from agentflick.substrate.pep import (ActivationTracker, ActorStatus, StaticDirectory, SubstratePEP, clean_source_tags, reload_on_change,
+                                       server_context)
 from agentflick.substrate.policy import allows_tls, host_matches
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+from agentflick.relay.refusal import TLS_ACCESS_DENIED
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, Upstream, rec
 from agentflick.substrate.tests.simulator import CA, Pki, atunnel, client_hello, worker_for_actor
 
@@ -98,9 +100,23 @@ def test_sni_outside_policy_closed_at_client_hello(tmp_path):
         return env, data
 
     env, data = asyncio.run(go())
-    assert data == b""  # no HTTP response, no TLS from upstream
+    assert data == TLS_ACCESS_DENIED  # nothing from upstream, and no MITM CA here to answer with a page
     assert all(not s.received for s in env.lab.servers.values())
     assert env.events()[-1]["reason"] == "egress_policy_block"
+
+
+def test_cleartext_http_is_told_why_it_is_refused(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w, _ = await atunnel(env.pki, env.port, env.cert)
+        w.write(b"GET /x HTTP/1.1\r\nHost: saas.test\r\n\r\n")
+        data = await closed(r)
+        env.server.close()
+        return env, data
+
+    env, data = asyncio.run(go())
+    assert data.startswith(b"HTTP/1.1 403") and b"Only HTTPS may leave" in data
+    assert env.events()[-1]["reason"] == "not_tls"
 
 
 @pytest.mark.parametrize("variant, reason", [
@@ -195,6 +211,23 @@ def test_exfiltration_through_substrate_tunnel_is_cut(tmp_path):
     assert {e.get("agent") for e in env.events() if e["ev"] == "action"} == {f"{NS}/{NAME}"}
 
 
+def test_an_actor_cannot_hand_its_data_to_another_agent(tmp_path):
+    """The `agent` zone joins the flags of two sessions. Without agent keys the other side was looked up by its IP address, which is no
+    actor: the flags went to a session nobody has, and an actor that had read a page could send on what the first one had read."""
+    async def go():
+        env = Env(tmp_path, mode="strict")
+        env.lab.servers["agent-b.test"] = Upstream()
+        await env.start()
+        r, w = await env.tunnel("agent-b.test")
+        answer = await closed(r)
+        env.server.close()
+        return env, answer
+
+    env, answer = asyncio.run(go())
+    assert answer == TLS_ACCESS_DENIED and not env.lab.servers["agent-b.test"].received
+    assert env.events()[-1]["reason"] == "agent_unknown" and set(env.relay.engine.sessions) == {f"{NS}/{NAME}"}
+
+
 def test_policy_matching():
     # cases from substrate internal/egresspolicy and egress_policy.rs tests
     assert host_matches("*.example.com", "api.example.com")
@@ -213,7 +246,7 @@ def test_policy_matching():
 def test_normalize_hostname():
     from agentflick.substrate.policy import normalize_hostname
     assert normalize_hostname("API.Example.com.") == "api.example.com"
-    for bad in ("", "a..b", "-a.b", "a_b.c", "1.2.3.4", "x.123", "a.b.."):
+    for bad in ("", "a..b", "-a.b", "a_b.c", "1.2.3.4", "x.123", "a.b..", "a" * 64 + ".b"):   # the resolver raises on a label over 63
         assert normalize_hostname(bad) is None, bad
 
 
@@ -330,11 +363,11 @@ def test_pep_resolver_never_returns_loopback_or_link_local():
 
     async def fake(host, port):
         return {"ok.test": ["203.0.113.5"], "meta.test": ["169.254.169.254"], "lo.test": ["203.0.113.5", "::1"],
-                "mapped.test": ["::ffff:127.0.0.1"]}[host]
+                "mapped.test": ["::ffff:127.0.0.1"], "nat64.test": ["64:ff9b::a9fe:a9fe"]}[host]
 
     resolve = pep_resolver(fake)
     assert asyncio.run(resolve("ok.test", 443)) == ["203.0.113.5"]
-    for host in ("meta.test", "lo.test", "mapped.test"):
+    for host in ("meta.test", "lo.test", "mapped.test", "nat64.test"):
         with pytest.raises(OSError):
             asyncio.run(resolve(host, 443))
 
@@ -370,7 +403,7 @@ def test_new_activation_resets_the_session(tmp_path):
         return env, results
 
     env, results = asyncio.run(go())
-    assert results["same activation"] == b"" and results["maybe restore"] == b""
+    assert results["same activation"] == results["maybe restore"] == TLS_ACCESS_DENIED
     assert results["read after restore"] == rec(0x17, 5000)
     assert results["fresh"] == rec(0x17, 300)
     reasons = [e.get("reason") for e in env.events() if e.get("ev") == "admin"]
@@ -444,6 +477,7 @@ def test_template_snapshot_is_fresh_own_snapshot_is_not():
     (-600, +60, False, False),   # resumed since, from a snapshot it took of itself
     (-600, +60, True, True),     # created earlier, but first started since
     (+60, +60, True, True),      # created since
+    (+15, +15, True, False),     # created while the pod before this one was still serving: it may have read through that one
     (+60, +90, False, True),     # created since and restored since: every read of it went through this gateway
     (None, None, True, False),   # an API server that sends no times
 ])
@@ -468,3 +502,36 @@ def test_an_actor_with_an_unknown_past_is_not_taken_for_a_clean_one(tmp_path, cr
     assert opened is known
     reasons = [e["reason"] for e in env.events() if e["ev"] == "admin"]
     assert reasons == ([] if known else ["unknown_past"])
+
+
+# --- actors started from a tag -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("source", "clean_tags", "clean"), [
+    ("", (), True),                                  # from the template
+    ("team-a/ws-1", (), False),                      # from what another actor left behind
+    ("team-a/ws-1", ("team-a/ws-1",), True),         # the operator vouches for it
+    ("team-a/ws-1", ("team-a/*",), True),
+    ("team-a/ws-1", ("team-b/*", "team-a/ws"), False),
+])
+def test_an_actor_started_from_a_tag_is_not_clean(source, clean_tags, clean):
+    relay = Relay(load_config(), load_zones())
+    tracker, later = ActivationTracker(relay, clean_tags), time.time() + 60
+    flags = lambda: relay.engine.session("ns/a").flags  # noqa: E731
+    tracker.track("ns/a", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-1", True, later, later, source))
+    assert flags() == (set() if clean else {"untrusted", "sensitive"})
+    relay.engine.raise_flag("ns/a", "sensitive")
+    relay.engine.session("ns/a").life[0] = 500
+    tracker.track("ns/a", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-2", True, later, later, source))  # restarted: from the tag again
+    assert flags() == (set() if clean else {"untrusted", "sensitive"})
+    assert relay.engine.session("ns/a").life_out == (0 if clean else 500)
+    relay.end_task("ns/a", clean=True)
+    assert flags() == set()                                # the orchestrator's word counts, but only for this activation
+    tracker.track("ns/a", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-3", True, later, later, source))
+    assert flags() == (set() if clean else {"untrusted", "sensitive"})
+
+
+def test_clean_source_tags_come_from_the_environment():
+    assert clean_source_tags({}) == clean_source_tags({"CLEAN_SOURCE_TAGS": ""}) == []
+    assert clean_source_tags({"CLEAN_SOURCE_TAGS": "a/base, b/*"}) == ["a/base", "b/*"]
+    with pytest.raises(ValueError, match="base"):
+        clean_source_tags({"CLEAN_SOURCE_TAGS": "base"})

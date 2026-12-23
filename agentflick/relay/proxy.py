@@ -26,37 +26,38 @@ import contextvars
 import itertools
 import json
 import logging
-import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from agentflick.inference.engine import Engine
+from agentflick.inference.engine import FIXED_PAGE, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, AddressBook, AddressVerdict, Resolver, is_internal,
                         system_resolve)
-from agentflick.relay.config import (MODES, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, normalize_host, save_zones,
-                          validate_host, write_atomically)
+from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, save_zones,
+                          target_name, validate_host, write_atomically)
 from agentflick.relay.events import Event, EventLog
-from agentflick.relay.tunnel import Tunnel, _is_ip
+from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.tunnel import Tunnel
 
 log = logging.getLogger("relay.proxy")
 
 HEAD_TIMEOUT_SECONDS = 10
 SIGNAL_PATH = "/agentflick/signal"  # POST here through the proxy (with the agent's identity) to raise a gate flag
 SIGNAL_MAX_BYTES = 1024
+GIT_PATHS = ("/info/refs", "/git-upload-pack", "/git-receive-pack")  # how git over https ends its addresses
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
-# A DNS name as clients send it: ASCII, labels of 1-63 characters. Underscores occur in Compose service names.
-_TARGET_NAME = re.compile(r"[a-z0-9_-]{1,63}(?:\.[a-z0-9_-]{1,63})*")
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
 # response. Each connection runs in its own task, so the value is per connection.
 _ESTABLISHED: contextvars.ContextVar[bool] = contextvars.ContextVar("established", default=False)
+# How the front end tells the agent about a refusal in that case (Relay.admit, on_refusal); None: a TLS alert.
+_ON_REFUSAL: contextvars.ContextVar[Callable[[str], Awaitable[None]] | None] = contextvars.ContextVar("on_refusal", default=None)
 
 OpenUpstream = Callable[[str, int], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
 
@@ -159,6 +160,10 @@ class Relay:
         self.open_upstream = open_upstream
         self.mode = cfg.mode
         self.engine = Engine(cfg.flow, cfg.risk, cfg.gate)
+        # Hosts in no zone share one budget: whoever owns a domain can make any number of names.
+        self.engine.dest_key = lambda host: self.zones.match(host) or "*"
+        self.engine.on_dest_full = lambda dest, spent, limit: self.emit(ev="anomaly", conn="-", dest=dest, reason="dest_budget",
+                                                                        count=spent, limit=limit)
         self.stats = EpochStats(self.mode)
         self._ids = itertools.count(1)
         self.tunnels: set[Tunnel] = set()
@@ -188,9 +193,19 @@ class Relay:
                                if self.resolve is not None else None)
         # Transition mode (session_by_ip): source IP -> whether that IP talks with identity. An IP cannot mix the two.
         self.ip_authed: dict[str, bool] = {}
+        # Pages whose whole address the operator (all sessions) or whoever gives the task (one session, `ctl page`) fixed. Only a front
+        # end that writes the request itself can use them: Substrate's `https` rules.
+        self.fixed_pages: set[tuple[str, int, str]] = set()
+        self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
+        # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
+        self.write_paths: dict[str, tuple[str, ...]] = {}
+        self.git_hosts: set[str] = set()  # seen answering git over https
+        self._warned_writes: set[str] = set()
         self._saved = ""
         if cfg.sessions_state:
             self._load_sessions(Path(cfg.sessions_state))
+        if zones.nothing_sensitive(cfg.gate):  # here, not in main.py: the Substrate front ends build a Relay too
+            log.warning(NOTHING_SENSITIVE)
 
     # --- sessions across a restart --------------------------------------------------
 
@@ -203,6 +218,7 @@ class Relay:
             data = json.loads(path.read_text(encoding="utf-8"))
             self.engine.load(data["sessions"])
             self.quarantined.update(data["quarantined"])
+            self.engine.dests.update({str(k): [float(x), float(t), float(r)] for k, (x, t, r) in data.get("dests", {}).items()})
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ConfigError(f"cannot read the saved sessions in {path}: {exc!r}. Restore the file, or delete it to start with "
                               "every session clean") from exc
@@ -212,7 +228,7 @@ class Relay:
         """Called when a flag may have changed, and every second for the byte counters (main.py)."""
         if not self.cfg.sessions_state:
             return
-        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined)})
+        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests})
         if body == self._saved:
             return
         try:
@@ -251,6 +267,7 @@ class Relay:
         self.grants.clear()
         self.quarantined.clear()
         self.cut_counts.clear()
+        self.task_pages.clear()
         self.velocity = Velocity(self.cfg.anomaly)
         self.ip_authed.clear()
         self.stats = EpochStats(self.mode)
@@ -314,6 +331,7 @@ class Relay:
             if tunnel.session == session or (tunnel.zone == "agent" and self._peer_session(tunnel) == session):
                 tunnel.end("end_task")  # also the tunnel a peer agent opened to this session: the link breaks at both ends
         self.engine.end_task(session, clean)
+        self.task_pages.pop(session, None)
         for key in [k for k in self.pending if k[0] == session]:
             del self.pending[key]
         self.grants = {k: g for k, g in self.grants.items() if k[0] != session}
@@ -322,6 +340,17 @@ class Relay:
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
                   reason="end_task_clean" if clean else "end_task")
 
+    def allow_page(self, session: str, url: str, actor: str = "ctl") -> None:
+        """Whoever gives the task names a page it needs; valid until the end of the task. The agent has no way to call this."""
+        page = parse_page(url)
+        self.task_pages.setdefault(session, set()).add(page)
+        self.emit(ev="admin", conn="-", dest=page[0], actor=actor, agent=self._label(session), reason="fixed_page")  # never the path
+
+    def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
+        """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
+        return (self.mode == "strict" and self.effective_zone(host) in ("untrusted_content", "external_sink")
+                and any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ()))))
+
     def new_instance(self, session: str, fresh: bool, actor: str = "substrate") -> None:
         """The platform says the agent's process restarted (Substrate: new actor activation): its memory is not the old one.
 
@@ -329,17 +358,20 @@ class Relay:
         `end_task --clean`, and the lifetime budget starts over too. fresh=False (it may be a restore of a snapshot, so the
         injection or the secret may still be in memory): per-task reset only, taint and the lifetime budget stay.
         """
+        pages = self.task_pages.get(session)
         self.end_task(session, clean=fresh, actor=actor)
+        if pages:
+            self.task_pages[session] = pages  # they belong to the task, which goes on
         if fresh:
             self.engine.forget(session)
             self.save_sessions()
 
     def unknown_past(self, session: str, actor: str = "substrate") -> None:
-        """The session is older than this relay, which keeps sessions in memory: after a restart an agent that has read
-        secrets would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it."""
+        """The session may have a past this relay did not see: it is older than the relay, which keeps sessions in memory, or it was
+        started from another actor's snapshot. It would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it."""
         self.engine.assume_the_worst(session, time.time())
         self.save_sessions()
-        log.warning("%s is older than this relay: treated as tainted and as having read sensitive data", session)
+        log.warning("%s has a past this relay did not see: treated as tainted and as having read sensitive data", session)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="unknown_past")
 
     # --- approvals, quarantine, discovery ---------------------------------------------
@@ -365,19 +397,21 @@ class Relay:
             del self.grants[(session, host)]
         return grant
 
-    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None) -> None:
+    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int) -> None:
         """Queues a refused connection for a human. The agent decides how many refusals it causes, so the queue is bounded:
         the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries."""
         self._expire_approvals()
         now, key = time.time(), (session, host)
+        for kind, count, limit in self.velocity.refused(session, now):
+            self.emit(ev="anomaly", conn="-", dest=host, reason=kind, count=count, limit=limit, agent=agent)
         if (info := self.pending.get(key)) is not None:
             info["count"] += 1
-            info["last"] = now
+            info["last"], info["bytes"] = now, cost
             return
         if sum(1 for k in self.pending if k[0] == session) >= self.cfg.gate.max_pending_per_session:
             return  # still refused, just not queued
         self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now,
-                             "count": 1, **self.engine.summary(session)}
+                             "count": 1, "bytes": cost, **self.engine.summary(session)}
 
     def _label(self, session: str) -> str | None:
         """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
@@ -411,6 +445,8 @@ class Relay:
         if on == self.audit:
             return
         self.audit = on
+        if not on and self.mode == "strict":
+            self._new_epoch("mode_change")  # a connection only audit let through has no budget: it would stay open without a limit
         log.warning("gate audit %s (%s): %s", "ON" if on else "off", actor,
                     "would-be refusals are logged, NOT enforced" if on else "refusals are enforced again")
         self.emit(ev="admin", conn="-", dest="-", actor=actor, mode=self.mode, reason="audit_on" if on else "audit_off")
@@ -508,6 +544,7 @@ class Relay:
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
             "zones_persistent": bool(cfg.zones_state),
+            "nothing_sensitive": self.zones.nothing_sensitive(cfg.gate),
             "allowlist": sorted(cfg.baseline_allowlist),
             "auth": {
                 "unauthenticated": cfg.auth.unauthenticated,
@@ -577,6 +614,15 @@ class Relay:
                 return {"ok": False, "error": "session name required"}
             self.end_task(session, bool(request.get("clean")), actor)
             return {"ok": True}
+        if cmd == "page":
+            session = str(request.get("session", ""))
+            if not session:
+                return {"ok": False, "error": "session name required"}
+            try:
+                self.allow_page(session, str(request.get("url", "")), actor)
+            except ConfigError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True}
         if cmd == "flag":
             session = str(request.get("session", ""))
             if not session:
@@ -605,11 +651,92 @@ class Relay:
     async def _gate_block(self, writer: asyncio.StreamWriter, conn_id: str, session: str, host: str,
                           zone: str, agent: str | None = None) -> None:
         self.stats.blocked.append(host)
-        self._remember_refusal(session, host, zone, agent)
+        self._remember_refusal(session, host, zone, agent, len(host) + self.cfg.gate.connection_cost_bytes)
         self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=self.mode,
                   decision="cut", reason="gate_block", agent=agent)
         log.info("%s %s Two-of-Three Rule: third flag, connection refused", conn_id, host)
-        await _respond(writer, 403, "Forbidden")
+        await self._refuse(writer, session, host, zone, "gate_block")
+
+    def explain(self, session: str, host: str, zone: str, reason: str) -> str:
+        """The text a refused agent gets."""
+        carries = self.engine.summary(session)
+        left = min(carries.get("egress_left", 0), carries.get("life_left", 1 << 40))  # type: ignore[type-var]
+        if reason == "gate_block" and self.engine.can_admit(session, zone) and self.engine.dest_left(host, time.time()) < left:  # type: ignore[operator]
+            reason = "dest_budget"  # the session itself could still send
+        return explain(reason, host, zone, left)  # type: ignore[arg-type]
+
+    async def _refuse(self, writer: asyncio.StreamWriter, session: str, host: str, zone: str, reason: str) -> None:
+        """Tells the client that its connection was refused, in the clearest way it can still understand, and closes."""
+        text = self.explain(session, host, zone, reason)
+        if not _ESTABLISHED.get():
+            writer.write(page(text))
+        elif (tell := _ON_REFUSAL.get()) is not None:
+            await tell(text)
+            return
+        else:
+            writer.write(TLS_ACCESS_DENIED)
+        try:
+            await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    def refuse_request(self, session: str, host: str, cost: int, *, agent: str | None, conn_id: str) -> str | None:
+        """For a front end that reads whole requests (Substrate's `https` rules): the text for the agent if this one does not fit in
+        what the session may still send, else None. Asked before any of the request is forwarded: a request cut in the middle
+        looks like a network fault. It raises no flag and takes nothing from the budget; admit() and the tunnel's records do."""
+        zone, open_conn = self.effective_zone(host), self.engine.conns.get(conn_id)
+        if open_conn is None:  # admit() will take this too
+            cost += len(host) + self.cfg.gate.connection_cost_bytes
+        if (self.mode != "strict" or self.audit or session in self.quarantined  # admit() names that reason
+                or self._has_grant(session, host) or (open_conn is not None and open_conn.approved)
+                or self.engine.can_admit(session, zone, cost=cost, dest=host, t=time.time())):
+            return None
+        self.stats.blocked.append(host)
+        self._remember_refusal(session, host, zone, agent, cost)
+        self.emit(ev="close", conn=f"{conn_id}r", dest=host, zone=zone, mode=self.mode, decision="cut", reason="gate_block", agent=agent)
+        return self.explain(session, host, zone, "gate_block")
+
+    def refuse_write(self, session: str, host: str, request: tuple[str, str, Mapping[str, str]] | None, *, conn_id: str) -> str | None:
+        """`write_paths` for a front end that reads requests: the text for the agent if (method, target, headers) writes where nobody
+        allowed it. None as request: the front end cannot see it, so it cannot be let through. An approval of the host does not help."""
+        paths, zone = self.write_paths.get(host), self.effective_zone(host)
+        if self.mode not in ("shield", "strict") or (paths is None and not self._unlisted_write(session, host, zone, request)):
+            return None
+        if paths is not None and request is not None and may_write(paths, *request):
+            return None
+        seen = {"conn": f"{conn_id}w", "dest": host, "mode": self.mode, "reason": "write_path" if paths is not None else "write_paths_unset",
+                "agent": session}
+        if self.mode == "shield" or self.audit:
+            self.emit(ev="would_block", zone=zone, **seen)
+            return None
+        self.stats.blocked.append(host)
+        self.emit(ev="close", zone=zone, decision="cut", **seen)
+        return self.explain(session, host, zone, seen["reason"])
+
+    def _unlisted_write(self, session: str, host: str, zone: str, request: tuple[str, str, Mapping[str, str]] | None) -> bool:
+        """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's
+        zone raises no `egress` flag, so no budget covers the write: it may be a public repository. True: refuse it.
+
+        Request None (encrypted): nobody can tell a git server from another private host there, so it only warns, once per host."""
+        flags = self.cfg.gate.flags.get(zone, frozenset())
+        if "sensitive" not in flags or "egress" in flags:
+            return False
+        if request is not None:
+            if unquote(request[1].partition("?")[0]).endswith(GIT_PATHS):
+                self.git_hosts.add(host)
+            if host not in self.git_hosts or may_write((), *request):
+                return False
+        if not {"untrusted", "sensitive"} <= self.engine.session(session).flags | flags:
+            return False
+        if host not in self._warned_writes:
+            self._warned_writes.add(host)
+            log.warning("%s: an agent with outside content and private data %s; if the host also holds public places, use an https rule and "
+                        "name the addresses it may write to in WRITE_PATHS", host,
+                        "writes to this git server" if request is not None else "connects under tls_passthrough, where the path cannot be seen")
+            self.emit(ev="anomaly", conn="-", dest=host, zone=zone, reason="write_paths_unset", agent=session)
+        return request is not None
 
     def effective_zone(self, host: str, zones: Zones | None = None) -> str:
         """The host's zone. A host bound to an active agent identity is in the `agent` zone wherever it sits in the zone list:
@@ -628,6 +755,7 @@ class Relay:
         mode, zone = self.mode, self.effective_zone(host)
         self._note_contact(session, host, agent)
         if mode == "off":
+            self.engine.admit(session, zone, force=True, dest=host)  # as in admit(): `strict` must know what came before it
             return None
         reason, enforce = None, True
         if session in self.quarantined and zone != "trusted":
@@ -639,26 +767,30 @@ class Relay:
             # Another agent: admit() merges the two sessions' flags. A request has no peer session to merge with, and without the merge the
             # connection would raise no flag at all, so it is refused (observed in `shield`) instead of waved through.
             reason, enforce = "agent_unknown", mode == "strict"
-        elif mode == "allowlist" and not self.allowlisted(host):
-            reason = "allowlist_block"
-        elif mode in ("shield", "strict"):
+        elif mode == "allowlist":
+            if self.allowlisted(host):
+                self.engine.admit(session, zone, force=True, dest=host)
+            else:
+                reason = "allowlist_block"
+        else:
             granted = mode == "strict" and self._has_grant(session, host)
             if granted and (left := self.grants[(session, host)].bytes_left) is not None:
                 granted = cost <= left
-            if not granted and not self.engine.can_admit(session, zone, cost=cost):
+            now = time.time()
+            if not granted and not self.engine.can_admit(session, zone, cost=cost, dest=host, t=now):
                 reason, enforce = "gate_block", mode == "strict" and not self.audit
             else:
                 if granted and (grant := self._take_grant(session, host)) and grant.bytes_left is not None:
                     grant.bytes_left -= cost
-                self.engine.admit(session, zone, force=granted, cost=cost)
+                self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now)
         if reason is None:
             self.emit(ev="open", conn=conn_id, dest=host, zone=zone, mode=mode, agent=agent)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=cost, fwd_out=cost, agent=agent)
             return None
         if reason == "gate_block":
-            self._remember_refusal(session, host, zone, agent)
+            self._remember_refusal(session, host, zone, agent, cost)
             if not enforce:
-                self.engine.admit(session, zone, force=True, cost=cost)  # as audit does: the flags are raised, the request goes
+                self.engine.admit(session, zone, force=True, cost=cost, dest=host)  # as audit does: the flags are raised, the request goes
         if not enforce:
             self._would_block(conn_id, host, zone, agent)
             return None
@@ -759,7 +891,7 @@ class Relay:
                      conn_id, host, verdict.alias_of)
         else:
             log.info("%s %s address check: unlisted internal address, connection refused", conn_id, host)
-        await _respond(writer, 403, "Forbidden")
+        await self._refuse(writer, agent or "", host, zone, verdict.reason or "")
 
     async def _open(self, host: str, port: int,
                     addrs: tuple[str, ...] | None) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
@@ -774,10 +906,23 @@ class Relay:
                 error = exc
         raise error or OSError(f"no address: {host}")
 
-    async def _stale(self, writer: asyncio.StreamWriter, conn_id: str, host: str, zone: str, mode: str,
+    def _task_ends(self, session: str, host: str) -> tuple[int, int]:
+        """How many tasks have ended, of the session and of the agent bound to `host`: the end of either cuts the link between them."""
+        return self.task_gen.get(session, 0), self.task_gen.get(self.cfg.auth.agent_of_host(host) or "", 0)
+
+    def _changed(self, session: str, host: str, zone: str, mode: str, epoch: int, task_ends: tuple[int, int]) -> str | None:
+        """What changed since the decision about this connection was made, if anything; asked after every wait during its setup."""
+        if zone != self.effective_zone(host):
+            return "zone_change"
+        if epoch != self.epoch:
+            return self._epoch_reason
+        if session in self.quarantined and mode != "off" and zone != "trusted":
+            return "quarantine"
+        return "end_task" if task_ends != self._task_ends(session, host) else None
+
+    async def _stale(self, writer: asyncio.StreamWriter, conn_id: str, host: str, zone: str, mode: str, reason: str,
                      agent: str | None = None) -> None:
-        """The mode, session or zone changed while the connection was being set up: it is not opened with the old decision; the client retries."""
-        reason = self._epoch_reason if zone == self.effective_zone(host) else "zone_change"
+        """The connection is not opened with the old decision; the client retries."""
         self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, reason=reason, agent=agent)
         log.info("%s %s %s during setup: connection not opened", conn_id, host, reason)
         await _respond(writer, 503, "Service Unavailable", b"Retry-After: 0\r\n")
@@ -818,7 +963,7 @@ class Relay:
             await _respond(writer, 400, "Bad Request")
             return
         method, target, _ = parts
-        if method.upper() == "POST" and urlsplit(target).path == SIGNAL_PATH:
+        if method.upper() == "POST" and _url_path(target) == SIGNAL_PATH:
             await self._signal(head, reader, writer, source)
             return
         if method.upper() != "CONNECT":
@@ -859,24 +1004,30 @@ class Relay:
 
     async def admit(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int, *,
                     agent: str | None, source: str, prefix: bytes = b"", established: bool = False,
-                    conn_id: str | None = None) -> None:
+                    on_refusal: Callable[[str], Awaitable[None]] | None = None, conn_id: str | None = None,
+                    fixed_page: bool = False) -> None:
         """Sends an identified connection through the gate, the address check and the sensor.
 
         `handle_client` finds the identity in Proxy-Authorization and comes here. Another front end (e.g. an
         egress gateway that reads the identity from an mTLS certificate) may authenticate the client itself and
         call this directly. `prefix`: bytes already read from the client (e.g. the ClientHello); they are the
         tunnel's first outbound data and go through the sensor to the target. `established`: the 200 was already
-        sent to the client; a refusal closes without an HTTP response.
+        sent to the client; a refusal closes without an HTTP response. `on_refusal`: gets the text for the agent in that case and
+        closes `writer`; without it the client gets a TLS alert. `fixed_page`: the caller writes the request itself, for an address
+        is_fixed_page() accepted; not a byte of it is the agent's, so the session pays a flat price and no record is held to the budget.
         """
         _ESTABLISHED.set(established)
+        _ON_REFUSAL.set(on_refusal)
         mode = self.mode
         epoch = self.epoch
         conn_id = conn_id or f"c{next(self._ids)}"
         auth = self.cfg.auth
         peer_agent = auth.agent_of_host(host)
+        by_name = auth.active or agent is not None  # sessions have names (keys, or a front end that knows its actors), not addresses
         zone = self.effective_zone(host)
         session = agent or source  # agent names contain no dots or colons: they cannot clash with an IP address
-        gen = self.task_gen.get(session, 0)
+        gate_zone = FIXED_PAGE if fixed_page else zone
+        task_ends = self._task_ends(session, host)
         self._note_contact(session, host, agent)
 
         if session in self.quarantined and mode != "off" and zone != "trusted":
@@ -884,7 +1035,7 @@ class Relay:
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode,
                       decision="cut", reason="quarantine", agent=agent)
             log.info("%s %s session is quarantined, refused", conn_id, host)
-            await _respond(writer, 403, "Forbidden")
+            await self._refuse(writer, session, host, zone, "quarantine")
             return
 
         if zone == "canary" and mode != "off":
@@ -894,26 +1045,27 @@ class Relay:
                       decision="cut", reason="canary", agent=agent)
             log.warning("%s %s canary host: a planted credential is being used", conn_id, host)
             self.quarantine(session, actor="canary")
-            await _respond(writer, 403, "Forbidden")
+            await self._refuse(writer, session, host, zone, "policy")
             return
 
         # Gate, pre-check: for a connection that will be refused, the name is not even resolved (a DNS query is an egress channel too).
+        cost = len(host) + self.cfg.gate.connection_cost_bytes
         audited = False  # gate.audit: the gate would refuse, the connection goes through and is logged instead
-        if (mode == "strict" and not self._has_grant(session, host)
-                and not self.engine.can_admit(session, zone, cost=len(host))):
+        if (mode == "strict" and (fixed_page or not self._has_grant(session, host))
+                and not self.engine.can_admit(session, gate_zone, cost=cost, dest=host, t=time.time())):
             if not self.audit:
                 await self._gate_block(writer, conn_id, session, host, zone, agent)
                 return
             self._would_block(conn_id, host, zone, agent)
             audited = True
-        if mode == "strict" and zone == "agent" and auth.active and peer_agent is None:
+        if mode == "strict" and zone == "agent" and by_name and peer_agent is None:
             # While identity is in use, a host in the `agent` zone can be reached only if it is bound to an agent identity:
             # if the other agent's session were tracked by IP, the merge would be done with an empty session.
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode,
                       decision="cut", reason="agent_unknown", agent=agent)
             log.info("%s %s is in the `agent` zone but bound to no active agent identity", conn_id, host)
-            await _respond(writer, 403, "Forbidden")
+            await self._refuse(writer, session, host, zone, "agent_unknown")
             return
 
         if mode == "allowlist" and not self.allowlisted(host):
@@ -921,7 +1073,7 @@ class Relay:
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode,
                       decision="cut", reason="allowlist_block", agent=agent)
             log.info("%s %s not on the allowlist, refused", conn_id, host)
-            await _respond(writer, 403, "Forbidden")
+            await self._refuse(writer, session, host, zone, "allowlist_block")
             return
 
         # Address check: the name is resolved here; below, the connection is made only to the resolved addresses.
@@ -937,8 +1089,8 @@ class Relay:
                 log.info("%s %s could not be resolved: %s", conn_id, host, exc)
                 await _respond(writer, 502, "Bad Gateway")
                 return
-            if epoch != self.epoch or gen != self.task_gen.get(session, 0) or zone != self.effective_zone(host):
-                await self._stale(writer, conn_id, host, zone, mode, agent)
+            if change := self._changed(session, host, zone, mode, epoch, task_ends):
+                await self._stale(writer, conn_id, host, zone, mode, change, agent)
                 return
             if verdict.reason is not None:
                 await self._address_block(writer, conn_id, host, zone, mode, verdict, agent)
@@ -946,14 +1098,16 @@ class Relay:
             addrs = verdict.addrs
 
         # Two-of-Three Rule: check and flag update in one step, before connecting to the target (no await in between).
-        grant = self._take_grant(session, host) if mode == "strict" else None
-        granted = grant is not None or audited
-        if mode == "strict" and not self.engine.admit(session, zone, force=granted, cost=len(host)):
+        # The other modes refuse nothing here, but they raise the flags: `strict` must know what a session did before it was turned on.
+        grant = self._take_grant(session, host) if mode == "strict" and not fixed_page else None
+        granted = grant is not None or audited or mode != "strict"
+        if not self.engine.admit(session, gate_zone, force=granted, cost=cost, dest=host, t=time.time()) and mode == "strict":
             await self._gate_block(writer, conn_id, session, host, zone, agent)
             return
+        paid = mode == "strict" and self.engine.guarded(session)  # read here: during the dial below the session may become guarded
         peer_by_ip = False
-        if mode == "strict" and zone == "agent":
-            if auth.active:
+        if zone == "agent":
+            if peer_agent is not None:
                 # The other agent's session = the identity bound to the host. The name is known, so it is checked before connecting.
                 if not self.engine.admit_peer(session, peer_agent, force=granted):
                     if not self.audit:
@@ -963,7 +1117,7 @@ class Relay:
                     granted = True
                     self.engine.admit_peer(session, peer_agent, force=True)
             else:
-                peer_by_ip = True  # identity not in use: old behaviour, with the target's IP below
+                peer_by_ip = not by_name  # identity not in use: old behaviour, with the target's IP below
 
         self.save_sessions()  # before the first byte: a crash from here on must not forget what this connection means
         try:
@@ -977,16 +1131,16 @@ class Relay:
             await _respond(writer, 502, "Bad Gateway")
             return
 
-        if epoch != self.epoch or gen != self.task_gen.get(session, 0) or zone != self.effective_zone(host):
-            # While connecting to the target the mode changed, the session was reset or the target's zone changed.
+        if change := self._changed(session, host, zone, mode, epoch, task_ends):
             up_writer.close()
-            await self._stale(writer, conn_id, host, zone, mode, agent)
+            await self._stale(writer, conn_id, host, zone, mode, change, agent)
             return
 
         if peer_by_ip:
             # The other agent's session = the target's IP. The connection is set up but checked before a single byte is sent.
             peer = up_writer.get_extra_info("peername")
-            if not peer or not self.engine.admit_peer(session, str(peer[0]), force=granted):
+            merged = bool(peer) and self.engine.admit_peer(session, str(peer[0]), force=granted)
+            if not merged and mode == "strict":
                 if peer and self.audit:
                     self._would_block(conn_id, host, zone, agent)
                     granted = True
@@ -998,7 +1152,7 @@ class Relay:
 
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
         tunnel = Tunnel(self, conn_id, session, host, port, zone, mode, reader, writer, up_reader, up_writer,
-                        agent=agent, prefix=prefix, approved=granted, grant=grant)
+                        agent=agent, prefix=prefix, approved=granted or fixed_page, paid=paid, grant=grant, fixed_page=fixed_page)
         self.tunnels.add(tunnel)
         try:
             if not established:
@@ -1019,6 +1173,13 @@ class Relay:
             self.tunnels.discard(tunnel)
 
 
+def _url_path(target: str) -> str:
+    try:
+        return urlsplit(target).path
+    except ValueError:  # e.g. an address with an unclosed "["
+        return ""
+
+
 def _split_target(target: str) -> tuple[str, int] | None:
     """`host:port` of the CONNECT line. None if it is not an IP address or a possible DNS name: the resolver raises on those."""
     host, _, port_s = target.rpartition(":")
@@ -1026,10 +1187,8 @@ def _split_target(target: str) -> tuple[str, int] | None:
         return None
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
-    host = normalize_host(host)
-    if not _is_ip(host) and not (len(host) <= 253 and _TARGET_NAME.fullmatch(host)):
-        return None
-    return host, int(port_s)
+    name = target_name(host)
+    return None if name is None else (name, int(port_s))
 
 
 async def _respond(writer: asyncio.StreamWriter, code: int, reason: str, extra: bytes = b"") -> None:

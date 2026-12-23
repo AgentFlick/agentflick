@@ -106,8 +106,8 @@ class Detector:
 class SigmaEventLog(EventLog):
     """EventLog that also writes an `alert` event for every rule an event matches."""
 
-    def __init__(self, path: str | Path, detector: Detector) -> None:
-        super().__init__(path)
+    def __init__(self, path: str | Path, detector: Detector, max_bytes: int = 0) -> None:
+        super().__init__(path, max_bytes)
         self.detector = detector
 
     def write(self, event: Event) -> None:
@@ -119,9 +119,9 @@ class SigmaEventLog(EventLog):
 def open_event_log(cfg: Any) -> EventLog:
     """The relay's event log; with `sigma_dir` set it also raises alerts. Falls back to a plain log, loudly, on any problem."""
     if not cfg.sigma_dir:
-        return EventLog(cfg.events_path)
+        return EventLog(cfg.events_path, cfg.events_max_bytes)
     try:
-        return SigmaEventLog(cfg.events_path, Detector(cfg.sigma_dir))
+        return SigmaEventLog(cfg.events_path, Detector(cfg.sigma_dir), cfg.events_max_bytes)
     except Exception as exc:
         log.error("Sigma detection is OFF: %s", exc)
-        return EventLog(cfg.events_path)
+        return EventLog(cfg.events_path, cfg.events_max_bytes)

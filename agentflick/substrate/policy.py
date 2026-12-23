@@ -22,7 +22,7 @@ def normalize_hostname(raw: str) -> str | None:
     if not name or len(name) > 253:
         return None
     for label in name.split("."):
-        if not label or not (label[0].isalnum() and label[-1].isalnum()) or \
+        if not label or len(label) > 63 or not (label[0].isalnum() and label[-1].isalnum()) or \
                 not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in label):
             return None
     return None if name.rsplit(".", 1)[-1].isdigit() else name

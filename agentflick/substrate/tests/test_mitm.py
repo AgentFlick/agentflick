@@ -221,6 +221,73 @@ def test_control_plane_outage_is_an_answer_not_a_crash(tmp_path):
     assert len(env.origin.requests) == 1
 
 
+def guard(env, mode="strict") -> str:
+    """The session read a page and private records: the state in which a refusal is the normal case."""
+    env.relay.mode = mode
+    session = f"{NS}/{NAME}"
+    env.relay.engine.raise_flag(session, "untrusted"), env.relay.engine.raise_flag(session, "sensitive")
+    return session
+
+
+def test_a_refused_passthrough_connection_gets_a_page_that_says_so(tmp_path):
+    """The host is never decrypted; the refusal is the gateway's own answer, and what the actor sent is thrown away."""
+    async def go():
+        lab = Lab({"web.test": ReplyAfter(300, 100)})
+        env = await Env(tmp_path).start(lab)
+        guard(env)
+        out = []
+        for host in ("web.test", "not-in-the-policy.test"):
+            r, w = await env.actor_tls(host)
+            out.append(await request(r, w, post(host, 90_000), b"x" * 90_000))
+            w.close()
+        env.server.close()
+        return env, lab, out
+
+    env, lab, (web, unlisted) = asyncio.run(go())
+    assert web.startswith(b"HTTP/1.1 403") and b"REFUSED this request to web.test. Nothing was sent." in web
+    assert b"not one of the approved services" in web and b"does not allow this host" in unlisted
+    assert all(not s.received for s in lab.servers.values()) and env.origin.requests == []
+    assert [e["reason"] for e in env.events() if e["ev"] == "close"] == ["gate_block", "egress_policy_block"]
+
+
+def test_a_request_that_does_not_fit_the_budget_is_refused_whole(tmp_path):
+    """Cut in the middle it would look like a network fault, and the agent would believe that part of it arrived."""
+    async def go():
+        env = await Env(tmp_path).start()
+        env.relay.zones = env.relay.zones.with_host("webhook.test", "shared_saas")
+        session, out = guard(env), []
+        r, w = await env.actor_tls("webhook.test")
+        out.append(await request(r, w, post("webhook.test", 1000), b"x" * 1000))
+        out.append(await request(r, w, post("webhook.test", 3500), b"x" * 3500))
+        w.close()
+        r, w = await env.actor_tls("webhook.test")
+        out.append(await request(r, w, post("webhook.test", 1200), b"x" * 1200))   # shorter: it still fits
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, out, env.relay.engine.session(session).guard_out
+
+    env, (first, long, short), spent = asyncio.run(go())
+    assert first.startswith(b"HTTP/1.1 200") and short.startswith(b"HTTP/1.1 200")
+    assert long.startswith(b"HTTP/1.1 403") and b"does not fit in what is left" in long
+    assert [q["n"] for q in env.origin.requests] == [1000, 1200]
+    assert spent <= load_config().gate.egress_budget_bytes
+    assert not [e for e in env.events() if e.get("reason") == "egress_budget"]
+
+
+def test_a_refusal_before_the_origin_is_dialled_reaches_the_actor(tmp_path):
+    async def go():
+        env = await Env(tmp_path).start()
+        env.relay.quarantine(guard(env))
+        r, w = await env.actor_tls("webhook.test")
+        answer = await request(r, w, post("webhook.test", 10), b"x" * 10)
+        env.server.close()
+        return env, answer
+
+    env, answer = asyncio.run(go())
+    assert answer.startswith(b"HTTP/1.1 403") and b"quarantined" in answer and env.origin.requests == []
+
+
 def test_actor_that_does_not_trust_the_mitm_ca_gets_nothing(tmp_path):
     async def go():
         env = await Env(tmp_path).start()

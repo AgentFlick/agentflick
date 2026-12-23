@@ -53,3 +53,24 @@ def test_event_log_appends_jsonl(tmp_path):
     lines = path.read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["ev"] for line in lines] == ["record", "close"]
     assert json.loads(lines[0])["rec_type"] == 23
+
+
+def test_a_log_at_its_limit_becomes_the_old_one(tmp_path):
+    """On Kubernetes the log is in memory: growing without end it would take the pod down, and every session with it."""
+    path = tmp_path / "events.jsonl"
+    log = EventLog(path, max_bytes=500)
+    for i in range(100):
+        log.write(Event(t=float(i), conn=f"c{i}", dest="a.test", ev="open"))
+    log.close()
+    old = tmp_path / "events.jsonl.1"
+    kept = [json.loads(line)["conn"] for p in (old, path) for line in p.read_text().splitlines()]
+    assert kept == [f"c{i}" for i in range(100 - len(kept), 100)] and len(kept) >= 7   # the latest, whole and in order
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["events.jsonl", "events.jsonl.1"]
+    assert old.stat().st_size + path.stat().st_size < 1200
+
+
+def test_a_log_without_a_limit_is_left_to_the_operator(tmp_path):
+    log = EventLog(tmp_path / "events.jsonl")
+    for i in range(100):
+        log.write(Event(t=float(i), conn="c", dest="a.test", ev="open"))
+    assert len((tmp_path / "events.jsonl").read_text().splitlines()) == 100

@@ -37,6 +37,15 @@ def test_tail_restarts_on_rotation(tmp_path):
     assert t.read() == [b"one"]
 
 
+def test_every_kind_but_the_chatty_one_is_exported():
+    """A kind that is missing here never reaches the collector: `alert`, the match of a Sigma rule, did not."""
+    from agentflick.relay.events import EVENT_KINDS
+
+    assert export.OTLP_KINDS == set(EVENT_KINDS) - {"record"}
+    rec = to_otlp([{"t": 1.5, "ev": "alert", "rule": "r"}])["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+    assert rec["severityText"] == "WARN"
+
+
 def test_otlp_record_shape():
     body = to_otlp([{"t": 1.5, "ev": "decision", "decision": "cut", "dest": "x.test", "risk": 0.9, "m_upload": 7,
                      "components": {"tainted": 1.0}}])

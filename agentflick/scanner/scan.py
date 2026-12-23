@@ -18,7 +18,8 @@ What it looks for (each is a rule; reported with a line number and a sample):
   secret-leak      an outside address or a send on the same line as a key or credentials file (~/.ssh, .env, ~/.aws ...).
                    Merely mentioning the file name is not a finding: that is very common in documents.
 
-  unscanned        part of the file was not read (larger than MAX_BYTES): unscanned text is not clean text
+  unscanned        part of the file was not read (larger than MAX_BYTES), or it is a link inside a scanned folder: unscanned text is
+                   not clean text. Files of other types are only counted.
 
 Matching is done on a "folded" view: Unicode NFKC (full-width characters), removal of every character that is not drawn
 (zero-width, direction, soft hyphen, joiners, variation selectors, fillers), Cyrillic/Greek look-alikes mapped to Latin,
@@ -42,6 +43,7 @@ import codecs
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -359,6 +361,16 @@ def scan_paths(paths: list[Path]) -> list[Report]:
             reports.append(scan_file(root))
             continue
         for path in sorted(root.rglob("*")):
-            if path.is_file() and path.suffix.lower() in EXTENSIONS and not path.is_symlink():
+            known = path.suffix.lower() in EXTENSIONS
+            if path.is_symlink():
+                if known or path.is_dir():  # not followed: it may lead anywhere, or in a circle
+                    reports.append(Report(str(path), "suspicious", [Finding("unscanned", "medium", 0, "a link: scan what it points to")]))
+            elif known and path.is_file():
                 reports.append(scan_file(path))
     return reports
+
+
+def other_types(paths: list[Path]) -> Counter[str]:
+    """Files in the folders that scan_paths passes over because of their type: suffix -> how many."""
+    return Counter(p.suffix.lower() or p.name for root in paths if root.is_dir() for p in root.rglob("*")
+                   if p.is_file() and not p.is_symlink() and p.suffix.lower() not in EXTENSIONS)

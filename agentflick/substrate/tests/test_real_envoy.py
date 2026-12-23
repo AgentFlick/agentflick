@@ -200,7 +200,7 @@ def test_the_gate_decides_behind_a_real_envoy(envoy):
     svc, origin = envoy
     assert call(10001, "web.test")[0] == 200 and call(10001, "tools.test")[0] == 200       # a page, then the records
     status, body = call(10001, "webhook.test", "POST", 300)                                  # the leak
-    assert (status, body) == (403, "AgentFlick: request refused (gate_block)\n")
+    assert status == 403 and "REFUSED this request to webhook.test. Nothing was sent." in body
     assert [h[0] for h in origin.hits] == ["web.test", "tools.test"]                         # the stranger's server never saw it
     assert call(10002, "webhook.test", "POST", 300)[0] == 200                                # another actor works on
     assert origin.hits[-1] == ("webhook.test", "POST", 300)

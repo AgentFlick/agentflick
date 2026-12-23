@@ -9,14 +9,14 @@ import ssl
 from pathlib import Path
 
 from agentflick.relay.addr import system_resolve
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import load_config, load_zones, parse_page, write_paths
 from agentflick.relay.ctl import serve_ctl
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.relay.proxy import Relay
 
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
 from agentflick.substrate.mitm import Mitm, MitmCA
-from agentflick.substrate.pep import SubstratePEP, pep_resolver, reload_on_change, server_context
+from agentflick.substrate.pep import SubstratePEP, clean_source_tags, pep_resolver, reload_on_change, server_context
 
 
 log = logging.getLogger("agentflick.substrate")
@@ -26,6 +26,8 @@ async def main() -> None:
     env = os.environ
     cfg = load_config()
     relay = Relay(cfg, load_zones(), open_event_log(cfg), resolve=pep_resolver(system_resolve))
+    relay.fixed_pages = {parse_page(url) for url in env.get("FIXED_PAGES", "").split()}
+    relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
     directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"),
                                 env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"])
     mitm = None
@@ -42,7 +44,7 @@ async def main() -> None:
                                              env["ATEAPI_CLIENT_BUNDLE"])
         mitm = Mitm(MitmCA(env.get("MITM_CA_POOL", "/run/ca-state/mitm-pool.json"), "/tmp/agentflick/mitm"),
                     upstream, creds)
-    pep = SubstratePEP(relay, directory, mitm)
+    pep = SubstratePEP(relay, directory, mitm, clean_source_tags(env))
     ctx = server_context(env["SERVING_BUNDLE"], None, env["ACTOR_CA_FILE"])
     port = int(env.get("PEP_PORT", "8443"))
     server = await asyncio.start_server(pep.handle, None, port, ssl=ctx)  # None: IPv4 and IPv6

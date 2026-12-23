@@ -109,7 +109,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     result = check_tools(tools, pins)
     if args.update:
-        keep = {r["name"]: r["sha256"] for r in result["tools"] if r["verdict"] != "quarantine"}
+        # A quarantined tool keeps the pin it had: without it, its next version would count as new instead of changed.
+        keep = {r["name"]: pins[r["name"]] for r in result["tools"] if r["name"] in pins}
+        keep |= {r["name"]: r["sha256"] for r in result["tools"] if r["verdict"] != "quarantine"}
         args.pins.write_text(json.dumps(keep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.json:
         print(json.dumps(result, indent=2))

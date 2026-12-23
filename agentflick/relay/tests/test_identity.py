@@ -445,3 +445,34 @@ def test_real_httpx_client_sends_identity_from_proxy_url(tmp_path):
     events = read_events(tmp_path)
     assert [e["agent"] for e in events if e["ev"] == "open" and e["dest"] == "tools.test"] == ["agent-b"]
     assert [e["reason"] for e in events if e.get("reason", "").startswith("auth_")] == ["auth_required", "auth_failed"]
+
+
+def test_agents_that_talked_in_shield_are_one_when_strict_begins(tmp_path):
+    async def scenario():
+        async with Net(tmp_path, "reject", mode="shield") as n:
+            st = [await n.go("tools.test", A), await n.go("b.agent.test", A), await n.go("c.agent.test", A)]   # c is bound to no identity
+            n.relay.set_mode("strict")
+            return n, st + [await n.go("web.test", B, ip="10.0.0.3")]
+
+    n, st = run(scenario())
+    assert st == [200, 200, 200, 403] and set(n.relay.engine.sessions) == {"agent-a", "agent-b"}
+
+
+def test_a_link_that_ends_while_it_is_being_set_up_is_not_opened(tmp_path):
+    """B's task ended while A was still connecting to it: the tunnel would live on although the two no longer share their flags."""
+    async def scenario():
+        async with Net(tmp_path, "reject") as n:
+            go, connect_now = asyncio.Event(), n.lab.open
+
+            async def slow(host, port):
+                await go.wait()
+                return await connect_now(host, port)
+
+            n.relay.open_upstream = slow
+            pending = asyncio.create_task(n.go("b.agent.test", A))
+            await settle()
+            n.relay.end_task("agent-b")
+            go.set()
+            return await pending, [t.dest for t in n.relay.tunnels]
+
+    assert run(scenario()) == (503, [])

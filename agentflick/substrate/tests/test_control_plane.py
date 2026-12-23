@@ -38,7 +38,9 @@ def test_directory_reads_actors_policies_and_tokens(tmp_path):
         d = directory(api)
         status = await d.status("team-a", "buyer")
         assert (status.uid, status.state, status.instance, status.fresh) == (UID, "ACTOR_STATE_RUNNING", "act-1", True)
-        assert status.created == status.changed == api.created.seconds
+        assert status.created == status.changed == api.created.seconds and status.source == ""
+        api.source_tag = {"atespace": "team-a", "name": "workspace-1"}
+        assert (await d.status("team-a", "buyer")).source == "team-a/workspace-1"
         assert await d.status("team-a", "nobody") is None
         rules = await d.egress_policy("team-a", "buyer")
         assert rules == [{"tls_passthrough": {"hostnames": ["saas.test", "localhost"], "ports": {"numbers": [443]}}}]
@@ -109,15 +111,15 @@ def test_gateway_process_end_to_end(tmp_path):
                 assert line, log.decode()
                 log += line
 
-            async def dial(sni: str | None, name: str = "buyer", uid: str = UID) -> bytes:
+            async def dial(sni: str | None, name: str = "buyer", uid: str = UID, answer: bytes = b"") -> bytes:
                 r, w, status = await atunnel(pki, port, pki.atunnel_cert("team-a", name, uid))
                 if sni and b" 200 " in status:
                     w.write(client_hello(sni))
-                    assert await closed(r) == b""
+                    assert (await r.read(1) if answer else await closed(r)) == answer
                 w.close()
                 return status
 
-            assert b" 200 " in await dial("evil.example")             # the policy does not list it
+            assert b" 200 " in await dial("evil.example", answer=b"\x16")  # not in the policy: the gateway itself answers
             assert b" 200 " in await dial("localhost")                # listed, but resolves to loopback: never dialled
             assert b" 403 " in await dial(None, name="nobody")        # no such actor
             assert b" 403 " in await dial(None, uid="an-older-life")  # the certificate of a deleted actor with the same name

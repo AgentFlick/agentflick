@@ -49,13 +49,108 @@ def test_summary_to_allowed_passes_large_upload_cut():
     assert a.decision == "cut" and a.reason == "egress_budget"
 
 
-def test_budget_is_per_session_across_connections_and_counts_handshake():
+def test_budget_is_per_session_across_connections():
     e = guarded()
     for i in range(3):
         e.open(f"c{i}", S, "saas.test", "allowed")
-    assert out(e, "c0", 400, rec_type=0x16).decision != "cut"     # a fake handshake counts too
+    assert out(e, "c0", 400).decision != "cut"
     assert out(e, "c1", 400).decision != "cut"
     assert out(e, "c2", 400).decision == "cut"                    # splitting does not exceed the budget
+
+
+def opened(zone: str = "allowed", first_is_data: bool = False) -> Engine:
+    """A guarded session whose connection has sent its ClientHello and got the server's handshake."""
+    e = guarded()
+    e.open("c", S, "saas.test", zone, paid=True)
+    e.conns["c"].first_is_data = first_is_data
+    assert out(e, "c", 1581, rec_type=0x16).decision != "cut"     # curl's, with a post-quantum key share: above BUDGET on its own
+    e.record("c", "in", 0x17, 3000, 0.0)
+    assert out(e, "c", 1, rec_type=0x14).decision != "cut"        # change_cipher_spec
+    return e
+
+
+def test_an_ordinary_tls_opening_is_not_what_the_agent_sent():
+    e = opened()
+    assert out(e, "c", 69).decision != "cut" and e.session(S).guard_out == 0   # Finished
+    assert out(e, "c", 300).decision != "cut" and e.session(S).guard_out == 305 == e.session(S).life_out
+
+
+def test_an_opening_larger_than_a_real_one_counts():
+    e = guarded()
+    e.open("c", S, "saas.test", "allowed", paid=True)
+    assert out(e, "c", FLOW.handshake_budget_bytes, rec_type=0x16).decision == "cut"   # with its header one record too large
+    e = guarded()
+    e.open("c", S, "saas.test", "allowed", paid=True)
+    sent = 0
+    while out(e, "c", 0, rec_type=0x16).decision != "cut":        # empty records: the number and type of them is data too
+        sent += 5
+    assert sent <= FLOW.handshake_budget_bytes + BUDGET
+
+
+def test_a_connection_gets_one_opening_even_if_the_session_becomes_guarded_in_between():
+    e = engine()
+    e.admit(S, "untrusted_content"), e.admit(S, "allowed")
+    e.open("c", S, "saas.test", "allowed", paid=True)
+    out(e, "c", 1581, rec_type=0x16)
+    e.admit(S, "sensitive_source")
+    assert out(e, "c", 1581, rec_type=0x16).decision == "cut"
+
+
+def test_after_the_opening_every_record_counts_whatever_its_type():
+    e = opened()
+    out(e, "c", 69), out(e, "c", 100)
+    before = e.session(S).guard_out
+    out(e, "c", 200, rec_type=0x16)
+    assert e.session(S).guard_out == before + 205
+
+
+def test_a_first_record_that_may_be_data_counts():
+    e = opened(first_is_data=True)                                    # 0-RTT: the first 0x17 record is a request, not Finished
+    out(e, "c", 69)
+    assert e.session(S).guard_out == 74
+    e = opened()
+    out(e, "c", FLOW.finished_max_bytes + 1)
+    assert e.session(S).guard_out == FLOW.finished_max_bytes + 6
+    e = guarded()
+    e.open("c", S, "saas.test", "allowed", paid=True)
+    out(e, "c", 69)                                                # before the server said anything
+    assert e.session(S).guard_out == 74
+
+
+def test_tls12_has_no_free_first_record():
+    """There the client's Finished is a handshake record and the first 0x17 one is data. A server that speaks first (HTTP/2
+    settings) makes it look like TLS 1.3: 56 connections carried 5.8 KB through a budget of 4 KB."""
+    e = guarded()
+    e.open("c", S, "saas.test", "allowed", paid=True)
+    out(e, "c", 200, rec_type=0x16)
+    e.record("c", "in", 0x16, 3000, 0.0)
+    out(e, "c", 37, rec_type=0x16), out(e, "c", 1, rec_type=0x14), out(e, "c", 40, rec_type=0x16)
+    e.record("c", "in", 0x17, 60, 0.0)
+    assert e.session(S).guard_out == 0
+    out(e, "c", 100)
+    assert e.session(S).guard_out == 105
+
+
+def test_a_connection_admitted_before_the_session_was_guarded_pays_when_it_opens():
+    """Otherwise a thousand connections opened in advance carry a thousand client randoms after the secret was read. And no more than
+    that: agents connect to several hosts at once, and the whole opening (1.6 KB) would take a job's budget."""
+    e = engine()
+    e.admit(S, "untrusted_content")
+    for i in range(50):
+        e.admit(S, "allowed", cost=73)
+        e.open(f"c{i}", S, "saas.test", "allowed", paid=e.guarded(S))
+    e.admit(S, "sensitive_source")
+    passed = 0
+    while out(e, f"c{passed}", 200, rec_type=0x16).decision != "cut":
+        passed += 1
+    assert passed == BUDGET // e.gate.connection_cost_bytes
+
+
+def test_the_opening_to_a_host_the_attacker_may_own_counts():
+    e = clean_fetch()
+    before = e.session(S).guard_out
+    out(e, "w", 300, rec_type=0x16)
+    assert e.session(S).guard_out == before + 305
 
 
 def test_connection_opened_before_the_third_flag_cannot_send_a_byte():
@@ -142,6 +237,22 @@ def test_clean_fetch_request_is_bounded_by_the_budget():
     assert out(e, "w", 200).decision == "cut"                        # large request body: cannot carry a secret
 
 
+def test_the_clean_fetch_has_its_own_limit_and_can_be_turned_off():
+    e = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, clean_fetch_bytes=400))
+    assert e.admit(S, "sensitive_source") and not e.can_admit(S, "untrusted_content", cost=401)
+    assert e.admit(S, "untrusted_content", cost=8)
+    e.open("w", S, "web.test", "untrusted_content")
+    assert out(e, "w", 300, rec_type=0x16).decision != "cut"         # 8 + 305: the TLS opening counts, the attacker may own the host
+    assert out(e, "w", 82).decision != "cut"                         # exactly 400
+    assert out(e, "w", 0).decision == "cut"
+
+    off = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, clean_fetch_bytes=0))
+    assert off.admit(S, "sensitive_source") and not off.can_admit(S, "untrusted_content") and not off.admit(S, "untrusted_content")
+    assert off.admit(S, "allowed")                                   # the rest of the budget is untouched
+    off = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, clean_fetch_bytes=0))
+    assert off.admit(S, "untrusted_content")                         # an agent that has read nothing private browses as before
+
+
 def test_after_the_clean_fetch_no_attacker_host_opens():
     e = clean_fetch()
     assert not e.admit(S, "untrusted_content") and not e.admit(S, "external_sink")
@@ -200,6 +311,14 @@ def test_human_approved_connection_is_not_budget_cut():
     assert out(e, "x", 2000).decision != "cut"
     e.open("y", S, "webhook.test", "external_sink")                  # the same target unapproved: cut
     assert out(e, "y", 1).decision == "cut"
+
+
+def test_an_approved_connection_takes_nothing_from_the_budget():
+    """Augment mode charges a body of unknown size as endless. Approved once (or only watched, in shield and audit), it used up the task's
+    and the lifetime budget: every later request was refused, and no end of task helped."""
+    e = guarded()
+    assert e.admit(S, "allowed", force=True, cost=100 * BUDGET)
+    assert e.session(S).guard_out == 0 == e.session(S).life_out and e.admit(S, "allowed", cost=BUDGET)
 
 
 def test_shared_saas_taints_and_gets_only_the_budget():

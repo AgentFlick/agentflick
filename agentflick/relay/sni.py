@@ -15,6 +15,7 @@ HOST_NAME = 0x00
 
 
 ECH = 0xFE0D  # encrypted_client_hello (RFC 9849)
+EARLY_DATA = 0x002A  # the client may send application data with its ClientHello (0-RTT, RFC 8446 section 4.2.10)
 
 
 def client_hello_extensions(record: bytes) -> dict[int, bytes] | None:

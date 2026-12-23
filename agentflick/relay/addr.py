@@ -56,15 +56,18 @@ async def system_resolve(host: str, port: int) -> list[str]:
     return out
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: how DNS writes an IPv4 address on an IPv6-only network
+
+
 def canonical(addr: str) -> str:
-    """Brings an address into comparable form: the scope suffix is dropped, IPv4-mapped IPv6 becomes IPv4."""
+    """Brings an address into comparable form: the scope suffix is dropped, IPv4 inside IPv6 (mapped, NAT64) becomes IPv4."""
     text = addr.strip().split("%", 1)[0]
     try:
         ip = ipaddress.ip_address(text)
     except ValueError:
         return text.lower()
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        ip = ip.ipv4_mapped or (ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if ip in NAT64 else ip)
     return str(ip)
 
 

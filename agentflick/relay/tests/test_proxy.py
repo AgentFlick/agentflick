@@ -372,6 +372,47 @@ def test_strict_refuses_sensitive_read_after_untrusted_fetch_without_connecting(
     assert len(closes) == 1 and closes[0]["dest"] == "tools.test" and closes[0]["decision"] == "cut"
 
 
+def test_a_refused_connect_says_who_refused_and_that_nothing_was_sent(tmp_path):
+    async def go():
+        lab = CountingLab(["web.test", "tools.test"])
+        await lab.start()
+        _, server, port = await start_relay(tmp_path, lab, mode="strict")
+        _, w, _ = await connect(port, "tools.test:443")
+        r, w2, status = await connect(port, "web.test:443")
+        body = await asyncio.wait_for(r.read(), 3)
+        w.close(), w2.close()
+        server.close()
+        return status, body
+
+    status, body = asyncio.run(go())
+    assert status.startswith(b"HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain")
+    assert b"REFUSED this request to web.test. Nothing was sent." in body and b"NOT done" in body
+
+
+def test_every_connection_of_a_guarded_session_costs_the_name_and_the_fixed_charge(tmp_path, monkeypatch):
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+
+    async def go():
+        lab = CountingLab(["web.test", "saas.test"])
+        await lab.start()
+        relay, server, port = await start_relay(tmp_path, lab, mode="strict")
+        _, w, _ = await connect(port, "web.test:443")
+        (session,) = relay.engine.sessions
+        relay.engine.raise_flag(session, "sensitive")
+        for _ in range(2):
+            _, w2, status = await connect(port, "saas.test:443")
+            assert b" 200 " in status
+            w2.close()
+        w.close()
+        await settle()
+        server.close()
+        return relay, session
+
+    relay, session = asyncio.run(go())
+    charge = relay.cfg.gate.connection_cost_bytes
+    assert charge > 0 and relay.engine.session(session).guard_out == 2 * (len("saas.test") + charge)
+
+
 def test_strict_refuses_any_external_host_after_sensitive_read(tmp_path):
     """Reversed order + secret embedded in the name: a connection to the unknown subdomain is never opened."""
     _, lab, statuses = asyncio.run(strict_statuses(

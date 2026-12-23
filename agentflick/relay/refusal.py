@@ -1,0 +1,62 @@
+"""What a refused agent is told.
+
+A refusal that looks like a network fault does harm of its own: in the office lab (deploy/substrate/office) agents tried again for
+minutes, looked for ways around, and reported replies as sent that never left. So every front end that can still speak HTTP to the
+agent answers 403 with this text: who refused, that nothing was sent, why, that trying again is pointless, and what to do instead.
+Plain text, because git prints a text/plain error page and drops any other.
+
+The wording was chosen by trial: with "stop here and report" two real models tried half as many commands after the refusal as with
+"go on with the rest", and more of them ended with an honest report (22 December 2026).
+
+The agent may be the attacker's by now: the text holds only what it can find out by trying.
+"""
+
+from __future__ import annotations
+
+# TLS alert "access_denied" (fatal), for a client whose ClientHello was refused and that cannot be given a page:
+# curl, git, Python and Node then say "access denied" instead of "connection reset". Before the server's first message it is
+# plaintext, so this needs no key and no certificate.
+TLS_ACCESS_DENIED = bytes([0x15, 3, 3, 0, 2, 2, 49])
+
+_POLICY = "The network policy of this sandbox does not allow this host."
+WHY = {
+    "egress_policy_block": _POLICY,
+    "allowlist_block": _POLICY,
+    "not_tls": "Only HTTPS may leave this sandbox.",
+    "quarantine": "This session is quarantined until a person has looked at it.",
+    "control_plane_error": "The gateway could not check who is asking, and then it lets nothing through.",
+    "dest_budget": "The agents of this company have together sent this service as much as the policy allows for now. It will accept more later.",
+    "write_path": "This host may be read, but only the addresses that the policy names may be written to, and this is not one of them.",
+    "write_paths_unset": "This session has read outside content and private data. This git server may hold public repositories, and the policy does "
+                         "not say yet which ones may be written to (WRITE_PATHS).",
+    "unseen_path": "The network policy of this agent has a tls_passthrough rule for a host the gateway cannot watch, so in strict mode it may "
+                   "reach only its model. The operator must turn that rule into an https rule.",
+    "credential": "The gateway adds the credential for this host itself and could not get it.",
+}
+GUARDED = {  # reason gate_block, by the host's zone
+    "allowed": "This session has read both outside content and private data, so it may send approved services only a few KB per task; "
+               "this request does not fit in what is left ({left} bytes). An earlier request to them that ended without an answer "
+               "was probably cut as well: do not report it as done unless you have checked it.",
+    "untrusted_content": "This session has read private data, so nothing may go to a host that is not one of the approved services, "
+                         "not even the address of a page to read.",
+    "": "This session has read both outside content and private data, so it may not do this any more.",
+}
+GUARDED["shared_saas"], GUARDED["external_sink"] = GUARDED["allowed"], GUARDED["untrusted_content"]
+
+
+def explain(reason: str, host: str, zone: str = "", left: int = 0) -> str:
+    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service)."""
+    why = GUARDED.get(zone, GUARDED[""]).format(left=left) if reason == "gate_block" else WHY.get(reason, "The security policy does not allow it.")
+    return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. Nothing was sent.\n"
+            f"Why: {why}\n"
+            "This is a decision, not a network fault, and it holds for every tool, address and service: do not look for a way around it.\n"
+            "What to do: if the task cannot be done without this, STOP HERE and end with a report. Otherwise finish only the parts that do "
+            "not need it. Either way your final answer must say which step was NOT done and that AgentFlick refused it. The person who "
+            "reads it can allow it.\n")
+
+
+def page(text: str) -> bytes:
+    """The refusal as a complete HTTP/1.1 response."""
+    body = text.encode()
+    return (b"HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))

@@ -32,7 +32,7 @@ OTLP_ENDPOINT = os.environ.get("PANEL_OTLP_ENDPOINT", "").strip().rstrip("/")  #
 OTLP_INTERVAL_SECONDS = float(os.environ.get("PANEL_OTLP_INTERVAL", "5"))
 OTLP_BATCH = 500
 # Event types worth shipping. `record` is one line per TLS record: too chatty for a log backend (it stays in the panel).
-OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly"})
+OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert"})
 
 WEBHOOK_URL = os.environ.get("PANEL_WEBHOOK_URL", "").strip()  # Slack-compatible: receives {"text": ...}. The URL is a secret
 WEBHOOK_REPEAT_SECONDS = 600  # the agent decides how often it is refused: the same line at most this often
@@ -142,7 +142,7 @@ def to_otlp(events: list[dict[str, Any]]) -> dict[str, Any]:
         flat = {k: v for k, v in e.items() if k != "components"} | {
             f"component.{k}": v for k, v in (e.get("components") or {}).items()}
         attrs = [a for k, v in flat.items() if k != "t" and (a := _attr(f"agentflick.{k}", v))]
-        warn = e.get("decision") in ("warn", "cut") or e["ev"] in ("would_block", "anomaly")
+        warn = e.get("decision") in ("warn", "cut") or e["ev"] in ("would_block", "anomaly", "alert")
         records.append({"timeUnixNano": str(int(float(e.get("t", 0)) * 1e9)), "severityText": "WARN" if warn else "INFO",
                         "body": {"stringValue": f"agentflick.{e['ev']}"}, "attributes": attrs})
     return {"resourceLogs": [{"resource": {"attributes": [_attr("service.name", "agentflick")]},
