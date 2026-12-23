@@ -14,13 +14,17 @@ import itertools
 import logging
 import math
 import os
+import re
 import ssl
 import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any, Protocol
 
 from agentflick.relay.addr import Resolver, canonical
 from agentflick.relay.proxy import Relay
+from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
@@ -31,7 +35,10 @@ log = logging.getLogger("agentflick.substrate")
 
 HEAD_TIMEOUT = 10.0
 HELLO_TIMEOUT = 10.0
-CLOCK_SKEW = 5.0  # seconds the clocks of ate-api and this pod may differ
+HTTP_REQUEST = re.compile(rb"[A-Z]{3,10} \S+ HTTP/1")  # cleartext HTTP: refused, but it can be told why
+# During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
+# actor read through it is unknown here. The rest is for clocks that differ between ate-api and this pod.
+OVERLAP = 30.0
 LIVE_STATES = ("ACTOR_STATE_RESUMING", "ACTOR_STATE_RUNNING")  # placed on a worker (egress.go validateActor)
 
 
@@ -43,6 +50,7 @@ class ActorStatus:
     fresh: bool = False  # nothing can have been carried over into this activation: no snapshot, no volume
     created: float = math.inf  # when the actor was created (Unix time; 0: the API server does not say)
     changed: float = math.inf  # when its record last changed: the current activation is at least this old
+    source: str = ""  # "atespace/tag" if the actor was started from a tag, i.e. from what another actor left behind
 
 
 class ActorDirectory(Protocol):
@@ -131,21 +139,30 @@ async def reload_on_change(ctx: ssl.SSLContext, cert: str, key: str | None, acto
 class ActivationTracker:
     """What the gateway knows about each actor's past, from ate-api: shared by every front end that decides for actors."""
 
-    def __init__(self, relay: Relay) -> None:
+    def __init__(self, relay: Relay, clean_tags: Iterable[str] = ()) -> None:
         self.relay = relay
-        self._since = time.time() + CLOCK_SKEW  # actors and activations older than this have a past this gateway did not see
+        self.clean_tags = tuple(clean_tags)  # "atespace/tag" patterns whose content the operator vouches for
+        self._since = time.time() + OVERLAP  # actors and activations older than this have a past this gateway did not see
+        # shortcut: about 1 KB per actor (here and in the engine) stays until a restart; when a pod sees a million actors, drop those ate-api no
+        # longer knows.
         self._instances: dict[str, dict[str, None]] = {}  # agent -> activations seen, oldest first; the last is current
 
     def known(self, agent: str) -> bool:
         return agent in self._instances
 
     def track(self, agent: str, status: ActorStatus) -> None:
-        """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session."""
+        """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session.
+
+        An actor started from a tag wakes up with the files (and maybe the memory) of the actor the tag was cut from, which may have
+        read anything: neither its birth nor a restart makes it clean, unless the operator vouches for the tag.
+        """
+        inherited = bool(status.source) and not any(fnmatchcase(status.source, p) for p in self.clean_tags)
+        fresh = status.fresh and not inherited
         if agent not in self._instances:
             self._instances[agent] = {}
             # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
             # ate-api reports the activation's own start time.
-            if not (status.created > self._since or (status.fresh and status.changed > self._since)):
+            if inherited or not (status.created > self._since or (fresh and status.changed > self._since)):
                 self.relay.unknown_past(agent)
         if not status.instance:
             return
@@ -157,12 +174,22 @@ class ActivationTracker:
         while len(seen) > 32:
             del seen[next(iter(seen))]
         if prev:
-            log.info("actor %s: new activation, resetting its session (fresh=%s)", agent, status.fresh)
-            self.relay.new_instance(agent, status.fresh)
+            log.info("actor %s: new activation, resetting its session (fresh=%s)", agent, fresh)
+            self.relay.new_instance(agent, fresh)
+            if inherited and status.fresh:  # started from the tag again: whatever was cleared since is back
+                self.relay.unknown_past(agent)
+
+
+def clean_source_tags(env: Mapping[str, str]) -> list[str]:
+    """CLEAN_SOURCE_TAGS: comma-separated "atespace/tag" patterns (`*` allowed). One without "/" could never match: refused."""
+    tags = [t.strip() for t in env.get("CLEAN_SOURCE_TAGS", "").split(",") if t.strip()]
+    if bad := [t for t in tags if t.count("/") != 1]:
+        raise ValueError(f"CLEAN_SOURCE_TAGS: write atespace/tag, not {', '.join(bad)}")
+    return tags
 
 
 class SubstratePEP:
-    def __init__(self, relay: Relay, directory: ActorDirectory, mitm: Any = None) -> None:
+    def __init__(self, relay: Relay, directory: ActorDirectory, mitm: Any = None, clean_tags: Iterable[str] = ()) -> None:
         if relay.mode not in ("shield", "strict") or not relay.cfg.address_check.enabled:
             # loopback/link-local/unspecified must never be dialled (contract); the core does it only here
             raise ValueError("SubstratePEP needs relay mode shield|strict with address_check enabled")
@@ -170,15 +197,19 @@ class SubstratePEP:
         self.directory = directory
         self.mitm = mitm  # agentflick.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
         self._ids = itertools.count(1)
-        self.activations = ActivationTracker(relay)
+        self.activations = ActivationTracker(relay, clean_tags)
 
     async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
-                      who: ActorIdentity | None, http: bool) -> None:
+                      who: ActorIdentity | None, http: bool,
+                      tell: Callable[[str], Awaitable[None]] | None = None) -> None:
         self.relay.emit(ev="close", conn=conn, dest=dest, mode=self.relay.mode, decision="cut", reason=reason,
                         agent=who.agent if who else None)
         log.info("%s %s refused: %s", conn, dest, reason)
+        if tell is not None:
+            await tell(explain(reason, dest))
+            return
         if http:
-            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            writer.write(page(explain(reason, dest)))
             try:
                 await writer.drain()
             except ConnectionError:
@@ -234,7 +265,7 @@ class SubstratePEP:
         if not rules:  # no policy, or one with no rules, can authorize nothing (egress.go lookupPolicy)
             await self._refuse(writer, conn, target, "no_egress_policy", who, http=True)
             return
-        # 5: tunnel up, then the ClientHello decides. From here a refusal is a silent close.
+        # 5: tunnel up, then the ClientHello decides. From here a refusal is a page under the MITM CA, or a TLS alert without one.
         writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         await writer.drain()
         parser = TLSRecordParser()
@@ -251,20 +282,31 @@ class SubstratePEP:
                     records = parser.feed(data)
         except (TLSParseError, TimeoutError, ConnectionError):
             # not TLS: AgentFlick forwards nothing it cannot parse ("http" rules are not supported)
-            await self._refuse(writer, conn, target, "not_tls", who, http=False)
+            await self._refuse(writer, conn, target, "not_tls", who, http=HTTP_REQUEST.match(received) is not None)
             return
         hello = records[0].raw
         sni = client_hello_sni(hello)
         host = normalize_hostname(sni) if sni else None
+
+        async def tell(text: str) -> None:
+            if self.mitm is not None and host:
+                await self.mitm.refuse(reader, writer, host, bytes(received), text)
+                return
+            writer.write(TLS_ACCESS_DENIED)
+            writer.close()
+
         # 6: EgressPolicy over the actor-claimed name; we dial that name, never the dialled IP
         decision = decide_tls(rules, host, port) if host else None
         if decision is None:
-            await self._refuse(writer, conn, host or target, "egress_policy_block", who, http=False)
+            await self._refuse(writer, conn, host or target, "egress_policy_block", who, http=False, tell=tell)
             return
         if decision[0] == "https" and self.mitm is not None:
             await self.mitm.serve(self, reader, writer, who=who, host=host, port=port, prefix=bytes(received),
                                   source=source, conn=conn)
             return
+        if text := self.relay.refuse_write(who.agent, host, None, conn_id=conn):  # encrypted: which path is written to cannot be seen
+            await tell(text)
+            return
         # 7-8: address check, gate and sensor in the core
         await self.relay.admit(reader, writer, host, port, agent=who.agent, source=source,
-                               prefix=bytes(received), established=True, conn_id=conn)
+                               prefix=bytes(received), established=True, on_refusal=tell, conn_id=conn)

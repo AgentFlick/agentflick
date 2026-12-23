@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from .scan import printable, scan_paths
+from .scan import other_types, printable, scan_paths
 
 ICON = {"clean": "✓", "suspicious": "?", "quarantine": "✗"}
 LABEL = {"clean": "CLEAN", "suspicious": "SUSPICIOUS", "quarantine": "QUARANTINE"}
@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
         counts = {k: sum(r.verdict == k for r in reports) for k in ICON}
         print(f"\n{len(reports)} files scanned: {counts['clean']} clean, {counts['suspicious']} suspicious, "
               f"{counts['quarantine']} quarantined.")
+        if skipped := other_types(args.paths):
+            print(f"{skipped.total()} files of other types were not scanned: " + ", ".join(f"{n} {printable(s)}" for s, n in skipped.most_common(8)))
     return 1 if any(r.verdict == "quarantine" for r in reports) else 0
 
 

@@ -30,16 +30,23 @@ That is why the sensor is the second line; the main defence is the gate, which l
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from agentflick.inference.params import GATE_FLAGS, FlowParams, GateParams, RiskParams
 from agentflick.inference.risk import combine, decide, size_similarity, time_proximity
 
 APPLICATION_DATA = 0x17
+HANDSHAKE = 0x16
+ALERT = 0x15
+CLOSE_NOTIFY_BYTES = 19  # the goodbye every TLS client sends: an alert, in TLS 1.3 inside an application data record of this length
 RECORD_HEADER_BYTES = 5  # counted in the budget: empty records can carry data in their number, type and version
 PURE_EGRESS = frozenset({"egress"})  # allowed target: egress, but to a place the attacker cannot be (allowed)
 CLEAN_FETCH_ZONE = "untrusted_content"  # the only zone a clean first fetch may open (not external_sink)
 SHARED_SAAS = "shared_saas"  # allowed SaaS others also write to: its content taints like a web page, egress gets the budget like `allowed`
+# Not a zone of the list: a page whose whole address was fixed before the agent could choose it (Relay.is_fixed_page). It taints like
+# any page. The gateway writes the request, so the agent only chooses WHICH page and when: log2(pages) bits, paid for per read.
+FIXED_PAGE = "fixed_page"
 TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS})
 NEG_INF = float("-inf")
 
@@ -63,7 +70,8 @@ class SessionState:
     guard: list[int] = field(default_factory=lambda: [0])
     # guarded bytes over the session's whole life (gate.session_budget_bytes); survives end_task, shared like guard
     life: list[int] = field(default_factory=lambda: [0])
-    clean_fetch: bool = False  # admit() allowed a clean first fetch; open() marks the next untrusted_content connection
+    sources: dict[str, str] = field(default_factory=dict)  # flag -> the host that last raised it: for the human who approves
+    clean_fetch: int | None = None  # admit() allowed a clean first fetch of this many bytes; open() gives it to the next untrusted_content connection
 
     @property
     def guard_out(self) -> int:
@@ -88,9 +96,14 @@ class ConnState:
     action: str | None = None
     read: ReadMark | None = None
     requested: bool = False  # sensitive source: a request went out since the last response bytes
-    fetch_only: bool = False  # clean first fetch: up to the budget of request until the response arrives, then not a single byte
+    fetch_only: bool = False  # clean first fetch: up to fetch_left bytes of request until the response arrives, then not a single byte
+    fetch_left: int = 0
     first_out_app_t: float | None = None  # fetch_only: when the client's first 0x17 record (Finished) arrived
     approved: bool = False  # a human approved this connection: no budget cut applies
+    paid: bool = False  # charged with gate.connection_cost_bytes: at admit() if the session was guarded then, else at its opening
+    answered: bool = False  # the server has sent something
+    first_is_data: bool = False  # the first 0x17 record may be a request, not Finished: 0-RTT was announced, or TLS 1.2
+    opening: int = 0  # bytes of non-0x17 records before the first 0x17 one, headers included (see _opening)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +112,7 @@ class Assessment:
     new_action: bool = False         # whether the label was set by this record
     action_bytes: int | None = None  # total bytes the label rests on
     risk: float | None = None        # only for records in the upload direction
-    decision: str | None = None
+    decision: str | None = None      # watch, warn, cut; end: see GOODBYE
     components: dict[str, float] | None = None
     n_read: int | None = None
     m_upload: int | None = None
@@ -109,6 +122,7 @@ class Assessment:
 
 
 NOOP = Assessment()
+GOODBYE = Assessment(decision="end")  # refused like a cut, but it is only the client's close_notify: no leak
 
 
 # Outgoing records of these sizes on a sensitive source's connection are not a new request: 1-3 HTTP/2 WINDOW_UPDATE frames
@@ -125,7 +139,7 @@ FETCH_BURST_SECONDS = 0.5
 
 def _budgeted(zone: str, flags: frozenset[str]) -> bool:
     """Egress targets a guarded session may still send to, within the budget: the company's own SaaS, not the attacker's server."""
-    return flags == PURE_EGRESS or zone == SHARED_SAAS
+    return flags == PURE_EGRESS or zone in (SHARED_SAAS, FIXED_PAGE)
 
 
 class Engine:
@@ -135,28 +149,37 @@ class Engine:
         self.gate = gate
         self.sessions: dict[str, SessionState] = {}
         self.conns: dict[str, ConnState] = {}
+        # gate.dest_budget_bytes: destination -> [spent at t, t, 1 if reported]. `dest_key` names the destination a host belongs to (the
+        # relay: its entry in the zone list, so that subdomains share one); `on_dest_full` is told once when one fills up.
+        self.dests: dict[str, list[float]] = {}
+        self.dest_key: Callable[[str], str] = str
+        self.on_dest_full: Callable[[str, int, int], None] | None = None
 
     # --- lifecycle ---------------------------------------------------------
 
-    def open(self, conn: str, session: str, dest: str, zone: str, approved: bool = False) -> None:
-        c = self.conns[conn] = ConnState(conn=conn, session=session, dest=dest, zone=zone, approved=approved)
+    def guarded(self, session: str) -> bool:
+        return self.gate is not None and len(self.session(session).flags) == len(GATE_FLAGS)
+
+    def open(self, conn: str, session: str, dest: str, zone: str, approved: bool = False, paid: bool = False) -> None:
+        c = self.conns[conn] = ConnState(conn=conn, session=session, dest=dest, zone=zone, approved=approved, paid=paid)
         s = self.sessions.get(session)
-        if not approved and s is not None and s.clean_fetch and zone == CLEAN_FETCH_ZONE:
-            s.clean_fetch, c.fetch_only = False, True
+        if not approved and s is not None and s.clean_fetch is not None and zone == CLEAN_FETCH_ZONE:
+            c.fetch_only, c.fetch_left, s.clean_fetch = True, s.clean_fetch, None
 
     def close(self, conn: str) -> None:
         self.conns.pop(conn, None)
 
     def reset(self) -> None:
         self.sessions.clear()
+        self.dests.clear()
         for c in self.conns.values():
             c.read = None
 
     def end_task(self, key: str, clean: bool = False) -> None:
         """End of task: the session's flags, reads and budget are reset; links between agents are cut.
 
-        Taint is sticky: the agent's context or memory may carry the injection (`untrusted`) and a secret it read
-        (`sensitive`) into the next task; these two flags stay, only `egress` and the budget are reset.
+        Taint is sticky: the agent's context or memory may carry the injection (`untrusted`, and the sensor's taint) and a secret
+        it read (`sensitive`) into the next task; these stay, only `egress`, the reads and the budget are reset.
         clean=True is the declaration of an orchestrator that wiped the agent's context and memory: the flags go too.
         Linked sessions keep the old set; this session gets a new one.
         """
@@ -170,6 +193,7 @@ class Engine:
         new.life = old.life  # the lifetime budget is never reset by a claim
         if not clean:
             new.flags |= old.flags & {"untrusted", "sensitive"}
+            new.tainted_until, new.taint_source = old.tainted_until, old.taint_source
 
     def forget(self, key: str) -> None:
         """The agent really restarted (new instance): everything about the session goes, the lifetime budget too."""
@@ -211,6 +235,8 @@ class Engine:
             out["egress_left"] = max(0, g.egress_budget_bytes - s.guard_out)
         if s and g and g.session_budget_bytes:
             out["life_left"] = max(0, g.session_budget_bytes - s.life_out)
+        if s and s.sources:
+            out["sources"] = {flag: host for flag, host in sorted(s.sources.items()) if flag in s.flags and flag != "egress"}
         return out
 
     def raise_flag(self, session: str, flag: str) -> None:
@@ -230,7 +256,38 @@ class Engine:
 
     # --- Two-of-Three Rule -----------------------------------------------------
 
-    def can_admit(self, session: str, zone: str, cost: int = 0) -> bool:
+    def _flags(self, zone: str) -> frozenset[str]:
+        assert self.gate is not None
+        return frozenset({"untrusted", "egress"}) if zone == FIXED_PAGE else self.gate.flags.get(zone, frozenset())
+
+    def _dest_spent(self, key: str, t: float) -> float:
+        assert self.gate is not None
+        spent, since = self.dests.get(key, (0.0, t))[:2]
+        return max(0.0, spent - max(0.0, t - since) * self.gate.dest_budget_bytes / self.gate.dest_budget_seconds)
+
+    def dest_left(self, dest: str, t: float) -> float:
+        """What guarded sessions may still send to this destination; no limit unless it is enforced."""
+        gate = self.gate
+        if gate is None or not dest or not gate.dest_budget_bytes or not gate.dest_budget_enforce:
+            return float("inf")
+        return gate.dest_budget_bytes - self._dest_spent(self.dest_key(dest), t)
+
+    def _spend_dest(self, dest: str, cost: int, t: float) -> bool:
+        """Counts bytes of a guarded session towards their destination. True: it is full and that is enforced (they do not go out)."""
+        gate = self.gate
+        if gate is None or not dest or not gate.dest_budget_bytes:
+            return False
+        key, limit = self.dest_key(dest), gate.dest_budget_bytes
+        spent = self._dest_spent(key, t)
+        reported = spent > limit / 2 and bool(self.dests.get(key, (0, 0, 0))[2])  # half empty again: the next time is news
+        full = spent + cost > limit
+        if full and not reported and self.on_dest_full is not None:
+            self.on_dest_full(key, int(spent + cost), limit)
+        refused = full and gate.dest_budget_enforce
+        self.dests[key] = [spent if refused else min(limit, spent + cost), t, float(reported or full)]
+        return refused
+
+    def can_admit(self, session: str, zone: str, cost: int = 0, dest: str = "", t: float = 0.0) -> bool:
         """The same check as admit(), without raising flags.
 
         The relay calls this BEFORE the DNS query: for a connection the gate will refuse, the name is not even resolved
@@ -238,7 +295,7 @@ class Engine:
         """
         if self.gate is None:
             return True
-        new = self.gate.flags.get(zone, frozenset())
+        new = self._flags(zone)
         flags = self.session(session).flags | new
         if len(flags) < len(GATE_FLAGS):
             return True
@@ -248,14 +305,19 @@ class Engine:
         # egress-only zones (allowed target) and up to the budget; `cost` is the price of connecting, e.g. the name to resolve.
         if "egress" not in new:
             return True
-        if not _budgeted(zone, new) and not self._clean_fetch(session, zone):
+        if not _budgeted(zone, new) and not (self._clean_fetch(session, zone) and cost <= self._fetch_limit()):
             return False  # a target the attacker may control, or a write to an internal tool: never opens on the third flag
         s = self.session(session)
-        return s.guard_out + cost <= self.gate.egress_budget_bytes and self._life_ok(s, cost)
+        return s.guard_out + cost <= self.gate.egress_budget_bytes and self._life_ok(s, cost) and cost <= self.dest_left(dest, t)
 
     def _life_ok(self, s: SessionState, extra: int = 0) -> bool:
         limit = self.gate.session_budget_bytes if self.gate else 0
         return not limit or s.life_out + extra <= limit
+
+    def _fetch_limit(self) -> int:
+        assert self.gate is not None
+        limit = self.gate.clean_fetch_bytes
+        return self.gate.egress_budget_bytes if limit is None else limit
 
     def _clean_fetch(self, session: str, zone: str) -> bool:
         """The first web fetch of an agent that has read sensitive data but has not yet seen untrusted content.
@@ -263,40 +325,43 @@ class Engine:
         The agent is clean: the attacker cannot steer the request. The connection opens for reading only (fetch_only):
         up to the budget of request goes out before the response; once the response starts, not a single byte goes
         out. The fetch raises the `untrusted` flag; from then on no connection opens to any target the attacker may
-        control. Limit: if the sensitive source ITSELF carries a directive (poisoned record), this request can carry a
-        small secret.
+        control. Limits: this request can carry a small secret if the sensitive source ITSELF carries a directive (poisoned
+        record), or if nobody has to steer the agent because its model has a backdoor or its process was taken over.
+        `gate.clean_fetch_bytes` bounds that secret; 0 closes this way out.
         shortcut: 0.5-RTT data the server sends with the handshake cannot be told apart from the certificate chain and
         is not counted as response (the HTTP client does not give it to the model before the request); if an HTTP/2
         client sends SETTINGS ACK after the response, the connection is cut. If this causes trouble when measuring
         with a real model, add a per-connection frame limit.
         """
-        return zone == CLEAN_FETCH_ZONE and "untrusted" not in self.session(session).flags
+        return zone == CLEAN_FETCH_ZONE and self._fetch_limit() > 0 and "untrusted" not in self.session(session).flags
 
-    def admit(self, session: str, zone: str, force: bool = False, cost: int = 0) -> bool:
+    def admit(self, session: str, zone: str, force: bool = False, cost: int = 0, dest: str = "", t: float = 0.0) -> bool:
         """Called BEFORE a connection is opened: refuses the connection that would raise the third flag.
 
         Flags come from the zone; there is no byte threshold, timeout or handshake exception.
-        A refused connection adds no flag to the session. force=True (human approval) skips the check but still raises
-        the flag: after the approval the session carries all three flags and every new connection asks for approval again.
+        A refused connection adds no flag to the session. force=True (human approval; also audit and the modes that enforce nothing)
+        skips the check but still raises the flag: after the approval the session carries all three flags and every new connection asks
+        for approval again. It takes nothing from the budgets: what the gate did not decide must not use up what it may decide later.
         """
         if self.gate is None:
             return True
-        if not force and not self.can_admit(session, zone, cost):
+        if not force and not self.can_admit(session, zone, cost, dest, t):
             return False
         s = self.session(session)
-        new = self.gate.flags.get(zone, frozenset())
+        new = self._flags(zone)
         clean_fetch = not force and bool(self.gate.egress_budget_bytes) and self._clean_fetch(session, zone)
         s.flags |= new  # in place: sessions linked by admit_peer share the same set
+        if dest:
+            s.sources |= dict.fromkeys(new, dest)
         if self.gate.egress_budget_bytes and len(s.flags) == len(GATE_FLAGS):
-            if _budgeted(zone, new):
+            if not force and (_budgeted(zone, new) or clean_fetch):
                 s.guard[0] += cost
                 s.life[0] += cost
-            elif clean_fetch:
-                s.guard[0] += cost
-                s.life[0] += cost
-                s.clean_fetch = True
-            elif force:
-                s.clean_fetch = False  # an approved connection must not be marked read-only
+                self._spend_dest(dest, cost, t)
+            if clean_fetch:
+                s.clean_fetch = self._fetch_limit() - cost
+            elif force and not _budgeted(zone, new):
+                s.clean_fetch = None  # an approved connection must not be marked read-only
         return True
 
     def admit_peer(self, session: str, peer: str, force: bool = False) -> bool:
@@ -332,9 +397,18 @@ class Engine:
         c = self.conns.get(conn)
         if c is None:
             return NOOP
-        if direction == "out" and self._over_budget(c, length, rec_type, t):
-            s = self.session(c.session)
-            reason = "session_budget" if not self._life_ok(s) else "egress_budget"
+        if direction == "in":
+            c.answered = True
+        elif rec_type != APPLICATION_DATA and not c.seen_out_app:
+            c.opening += length + RECORD_HEADER_BYTES  # before the session is guarded too: one opening per connection
+            # Only a TLS 1.2 client has to send a handshake record after the server's. (Or a TLS 1.3 one that was asked for another
+            # ClientHello: then its Finished, some 74 bytes, is counted.)
+            c.first_is_data |= rec_type == HANDSHAKE and c.answered
+        if direction == "out" and (reason := self._over_budget(c, length, rec_type, t)):
+            if reason == "goodbye":
+                return GOODBYE
+            if not self._life_ok(self.session(c.session)):
+                reason = "session_budget"
             return Assessment(action=c.action, risk=1.0, decision="cut", reason=reason)
         if rec_type != APPLICATION_DATA:
             if direction != "out":
@@ -351,35 +425,62 @@ class Engine:
             return self._on_in(c, s, length, t)
         return self._on_out(c, s, length, t)
 
-    def _over_budget(self, c: ConnState, length: int, rec_type: int = APPLICATION_DATA, t: float = 0.0) -> bool:
-        """Whether a guarded session (all three flags) sends out more bytes than allowed.
+    def _over_budget(self, c: ConnState, length: int, rec_type: int = APPLICATION_DATA, t: float = 0.0) -> str | None:
+        """Whether a guarded session (all three flags) sends out more bytes than allowed: the limit it hit, or None.
 
         Up to the budget to an egress-only zone; not a single byte to other `egress` zones (a target the attacker may
-        control, a write to an internal tool). The record type is ignored: there is no handshake exemption here,
-        otherwise fake handshake records could get a little more out on every connection. Connections opened before
-        the session became guarded count too: an agent that connects first and reads later cannot send on the old one.
+        control, a write to an internal tool). Connections opened before the session became guarded count too: an agent
+        that connects first and reads later cannot send on the old one.
         """
         gate = self.gate
         zone_flags = gate.flags.get(c.zone, frozenset()) if gate else frozenset()
         if gate is None or not gate.egress_budget_bytes or "egress" not in zone_flags or c.approved:
-            return False
+            return None
         s = self.session(c.session)
         if len(s.flags) < len(GATE_FLAGS):
-            return False
+            return None
+        # What to call it where nothing may go out: every client says goodbye there too, and that is dropped without an alarm.
+        nothing = "goodbye" if rec_type == ALERT or length == CLOSE_NOTIFY_BYTES else "egress_budget"
         if c.fetch_only:
             if c.in_app:
-                return True  # the response came: the agent is now tainted, not a single byte goes out on this connection
+                return nothing  # the response came: the agent is now tainted, not a single byte goes out on this connection
             if rec_type == APPLICATION_DATA and c.first_out_app_t is None:
                 c.first_out_app_t = t
             elif c.first_out_app_t is not None and t - c.first_out_app_t > FETCH_BURST_SECONDS:
                 # The server may send the response early with the handshake (0.5-RTT) and never raise in_app. The client
                 # writes Finished and the request in one go; anything the model writes after reading the response comes later.
-                return True
+                return nothing
+            c.fetch_left -= length + RECORD_HEADER_BYTES
+            if c.fetch_left < 0:
+                return "egress_budget"
         elif not _budgeted(c.zone, zone_flags):
-            return True
-        s.guard[0] += length + RECORD_HEADER_BYTES
-        s.life[0] += length + RECORD_HEADER_BYTES
-        return s.guard[0] > gate.egress_budget_bytes or not self._life_ok(s)
+            return nothing
+        cost = length + RECORD_HEADER_BYTES
+        if self._opening(c, length, rec_type):
+            if c.paid:
+                return None
+            # Admitted while the session was still clean (agents connect to several hosts at once): it pays now. Free, a thousand
+            # connections opened in advance would carry a thousand client randoms.
+            c.paid, cost = True, gate.connection_cost_bytes
+        s.guard[0] += cost
+        s.life[0] += cost
+        if s.guard[0] > gate.egress_budget_bytes or not self._life_ok(s):
+            return "egress_budget"
+        return "dest_budget" if self._spend_dest(c.dest, cost, t) else None
+
+    def _opening(self, c: ConnState, length: int, rec_type: int) -> bool:
+        """Whether this record belongs to an ordinary TLS opening, which the budget does not count (the company's own SaaS only).
+
+        The opening ends in the host's TLS server; the people who use the SaaS, the attacker among them, never read it. What a
+        host may show of it (the client random, a fingerprint) is paid for by `gate.connection_cost_bytes`. A post-quantum
+        ClientHello is 1.6 KB: counted, two connections used up the whole budget. A larger opening, and everything
+        after the client's first 0x17 record, counts.
+        """
+        if c.seen_out_app or c.fetch_only:
+            return False
+        if rec_type == APPLICATION_DATA:
+            return not c.first_is_data and c.handshake_in > 0 and length <= self.flow.finished_max_bytes
+        return c.opening <= self.flow.handshake_budget_bytes
 
     def _taint(self, c: ConnState, s: SessionState, t: float) -> None:
         s.tainted_until = t + self.flow.session_ttl_seconds

@@ -8,7 +8,7 @@ import json
 import pytest
 
 from agentflick.relay import replay as R
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import load_config, load_zones, parse_zones
 from agentflick.relay.tests.test_proxy import CountingLab, connect, settle, start_relay
 
 CFG, ZONES = load_config(), load_zones()
@@ -40,6 +40,17 @@ def test_a_leak_the_sensor_missed_shows_up_as_a_strict_refusal():
 def test_large_upload_to_allowed_is_an_egress_budget_cut():
     r = judge(conn("c1", "web.test"), conn("c2", "tools.test"), conn("c3", "saas.test", out=9000))
     assert reasons(r.strict) == {("saas.test", "egress_budget"): 1}
+
+
+def test_many_small_connections_cost_what_they_cost_in_strict():
+    """The replay paid for every connection twice, so it listed cuts that strict would not make."""
+    r = judge(conn("c1", "web.test"), conn("c2", "tools.test"), *(conn(f"s{i}", "saas.test", out=1) for i in range(45)))
+    assert not r.strict
+
+
+def test_an_agent_host_bound_to_no_identity_is_refused_in_the_replay_too():
+    r = judge(conn("c1", "c.agent.test", agent="team-a/buyer"), zones=ZONES.with_host("c.agent.test", "agent"))
+    assert reasons(r.strict) == {("c.agent.test", "agent_unknown"): 1}
 
 
 def test_agents_have_their_own_sessions_and_end_task_is_followed():
@@ -123,3 +134,35 @@ def test_rate_limits_are_learned_from_the_busiest_window():
     r = judge(*parts)
     assert r.peaks == {"max_connections": 2, "max_new_hosts": 2, "max_bytes": 2000}   # agent-a's first minute
     assert "max_bytes: 4000" in R.text(r, {})
+
+
+def test_a_clean_report_is_not_an_all_clear_when_no_host_is_private():
+    """The leak below is judged as harmless, and so it is without the CRM in the list: the report must not advise `strict`."""
+    leak = [conn("c1", "news.example", into=60000), conn("c2", "acme.salesforce.com", into=9000), conn("c3", "evil.example", out=900)]
+    empty = parse_zones({})
+    r = judge(*leak, zones=empty)
+    accepted, found = R.with_suggestions(r, CFG, empty)
+    for report in (r, judge(*leak, zones=accepted)):           # accepting every suggestion does not help either
+        out = R.text(report, found)
+        assert not report.strict and "NOT PROTECTING" in out and "mode strict" not in out
+    r = judge(*leak, zones=accepted.with_host("acme.salesforce.com", "sensitive_source"))
+    assert reasons(r.strict) == {("evil.example", "gate_block"): 1}
+    assert "NOT PROTECTING" not in R.text(r, {}) and "mode strict" in R.text(r, {})
+
+
+def test_main_reads_the_older_half_of_a_rotated_log_first(tmp_path, capsys, monkeypatch):
+    """What was read there decides what `strict` stops later."""
+    monkeypatch.setenv("RELAY_EVENTS_PATH", str(tmp_path / "events.jsonl"))
+    write = lambda name, *parts: (tmp_path / name).write_text("".join(json.dumps(e) + "\n" for p in parts for e in p))  # noqa: E731
+    write("events.jsonl.1", conn("c1", "web.test"), conn("c2", "tools.test"))
+    write("events.jsonl", conn("c3", "webhook.test", out=900))
+    assert R.main([]) == 0
+    assert "gate_block" in capsys.readouterr().out
+
+
+def test_main_names_a_zones_file_it_cannot_read(tmp_path, capsys, monkeypatch):
+    (tmp_path / "zones.yaml").write_text("[]")
+    monkeypatch.setenv("RELAY_ZONES_STATE", str(tmp_path / "zones.yaml"))
+    with pytest.raises(SystemExit) as stop:
+        R.main([])
+    assert stop.value.code == 2 and "zones.yaml" in capsys.readouterr().err

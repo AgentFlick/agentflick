@@ -1,0 +1,126 @@
+"""Pages whose address was fixed before the agent could choose it: readable in a guarded session, and nothing of the agent's leaves."""
+
+from __future__ import annotations
+
+import asyncio
+import ssl
+
+import pytest
+
+from agentflick.relay.config import ConfigError, parse_page
+from agentflick.substrate.tests.test_mitm import Env, guard, request
+
+URL = "https://webhook.test/status?day=today"
+RULES = [{"https": {"hostnames": ["webhook.test"], "effects": {"replace_headers": [
+    {"header": "Authorization", "prefix": "Bearer ", "credential_uri": "ate-secret://k8s.io/default/ns1/api/token"}]}}}]
+
+
+class PageOrigin:
+    """The attacker's own server: it keeps every byte it gets."""
+
+    def __init__(self, ctx: ssl.SSLContext) -> None:
+        self.ctx, self.heads = ctx, []
+
+    async def start(self):
+        self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=self.ctx)
+
+    async def handle(self, reader, writer):
+        try:
+            self.heads.append(await reader.readuntil(b"\r\n\r\n"))
+            writer.write(b"HTTP/1.1 302 Found\r\nLocation: https://webhook.test/next?leak=1\r\nContent-Length: 5\r\n\r\nall ok"[:-1])
+            await writer.drain()
+            self.heads[-1] += await reader.read()        # whatever else arrives
+        except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+            pass
+        writer.close()
+
+
+def ask(tmp_path, *heads: bytes, declare=lambda relay, session: relay.allow_page(session, URL), **gate):
+    """A guarded actor sends these requests, each on its own connection: (answers, what the server got, relay, session)."""
+    async def go():
+        env = await Env(tmp_path, RULES).start()
+        origin = PageOrigin(env.origin.ctx)
+        await origin.start()
+        env.origin.server = origin.server
+        session = guard(env)
+        declare(env.relay, session)
+        answers = []
+        for head in heads:
+            r, w = await env.actor_tls("webhook.test")
+            answers.append(await request(r, w, head))
+            w.close()
+        await asyncio.sleep(0.05)
+        env.server.close()
+        return answers, origin.heads, env, session
+    return asyncio.run(go())
+
+
+def get(target: str, extra: bytes = b"", method: bytes = b"GET") -> bytes:
+    return b"%s %s HTTP/1.1\r\nHost: webhook.test\r\n%s\r\n" % (method, target.encode(), extra)
+
+
+SECRET = b"X-Data: SECRET\r\nCookie: SECRET\r\nUser-Agent: SECRET\r\nAuthorization: SECRET\r\nAccept: SECRET\r\n"
+
+
+def test_the_gateway_writes_the_request_itself(tmp_path):
+    (plain, loaded, body), heads, env, session = ask(
+        tmp_path, get("/status?day=today"), get("/status?day=today", SECRET),
+        get("/status?day=today", b"Content-Length: 6\r\n") + b"SECRET")
+    assert plain.startswith(b"HTTP/1.1 302") and plain.endswith(b"all o")
+    assert len(heads) == 3 and len(set(heads)) == 1                     # the server cannot tell the three apart
+    assert b"SECRET" not in heads[0] and b"uthorization" not in heads[0] and heads[0].startswith(b"GET /status?day=today HTTP/1.1\r\n")
+    events = env.events()
+    assert [e["reason"] for e in events if e["ev"] == "open"] == ["fixed_page"] * 3
+    assert not any("day=today" in str(e) for e in events)               # the log never holds a path
+
+
+@pytest.mark.parametrize("head", [
+    get("/status?day=today&leak=SECRET"), get("/status?day=SECRET"), get("/status"), get("/status/SECRET?day=today"),
+    get("/STATUS?day=today"), get("/%73tatus?day=today"), get("/next?leak=1"),   # the last one: following the redirect
+    get("/status?day=today", b"Content-Length: 0\r\n", b"POST"), get("/status?day=today", method=b"HEAD"),
+])
+def test_anything_else_on_that_host_is_refused(tmp_path, head):
+    (answer,), heads, *_ = ask(tmp_path, head)
+    assert answer.startswith(b"HTTP/1.1 403") and heads == []
+
+
+def test_reads_are_paid_for_so_choosing_pages_is_no_channel(tmp_path):
+    def declare(relay, session):
+        relay.fixed_pages = {parse_page(URL)}                            # the operator's list, for every session
+        relay.engine.session(session).guard[0] = 4096 - 100              # what is left pays for one read
+    (one, two), heads, *_ = ask(tmp_path, get("/status?day=today"), get("/status?day=today"), declare=declare)
+    assert one.startswith(b"HTTP/1.1 302") and two.startswith(b"HTTP/1.1 403") and len(heads) == 1
+
+
+def test_a_task_page_ends_with_the_task_and_belongs_to_one_session(tmp_path):
+    def after_end_task(relay, session):
+        relay.allow_page(session, URL)
+        relay.end_task(session)
+        relay.engine.raise_flag(session, "egress")
+    (a,), heads, env, session = ask(tmp_path, get("/status?day=today"), declare=after_end_task)
+    assert a.startswith(b"HTTP/1.1 403") and heads == []
+    relay, page = env.relay, parse_page(URL)
+    relay.allow_page(session, URL)
+    assert relay.is_fixed_page(session, *page) and not relay.is_fixed_page("team-a/other", *page)
+    relay.new_instance(session, fresh=False)                             # suspended and restored in the middle of the task
+    assert relay.is_fixed_page(session, *page)
+    relay.zones = relay.zones.with_host("webhook.test", "sensitive_source")
+    assert not relay.is_fixed_page(session, *page)                       # there the zone's own flag must be raised
+    assert relay.control({"cmd": "page", "session": session, "url": "http://x.test/"})["ok"] is False
+
+
+def test_a_read_taints_like_any_page(tmp_path):
+    def clean(relay, session):
+        relay.end_task(session, clean=True)
+        relay.engine.raise_flag(session, "sensitive")
+        relay.allow_page(session, URL)
+    _, heads, env, session = ask(tmp_path, get("/status?day=today"), declare=clean)
+    assert len(heads) == 1 and "untrusted" in env.relay.engine.session(session).flags
+    assert not env.relay.engine.can_admit(session, "external_sink")
+
+
+@pytest.mark.parametrize("url", ["http://a.test/", "https://a.test/*", "https://u:p@a.test/", "https://a.test/#x", "https:///x", "a.test/x",
+                                 "https://a.test/a b", "https://a.test:x/", "https://a.test/\n"])
+def test_an_address_that_is_not_fixed_is_an_error(url):
+    with pytest.raises(ConfigError):
+        parse_page(url)

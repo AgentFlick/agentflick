@@ -12,9 +12,10 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from agentflick.inference.engine import Assessment
+from agentflick.inference.engine import GOODBYE, NOOP, Assessment
 from agentflick.relay.config import normalize_host
-from agentflick.relay.sni import CLIENT_HELLO, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
+from agentflick.relay.events import LIMIT_REASONS
+from agentflick.relay.sni import CLIENT_HELLO, EARLY_DATA, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
 from agentflick.relay.tls import HANDSHAKE, HEADER_LEN, TLSParseError, TLSRecord, TLSRecordParser
 
 if TYPE_CHECKING:
@@ -47,12 +48,16 @@ class Tunnel:
         agent: str | None = None,
         prefix: bytes = b"",
         approved: bool = False,
+        paid: bool = False,
         grant: Grant | None = None,
+        fixed_page: bool = False,
     ) -> None:
         self.relay = relay
         self.prefix = prefix  # bytes already read from the client, the first outbound data
         self.approved = approved  # human approval: no budget cut
+        self.paid = paid  # charged with gate.connection_cost_bytes: the budget does not count its TLS opening
         self.grant = grant        # the approval itself: it may carry its own byte and time limit
+        self.fixed_page = fixed_page  # the gateway writes the request: a page whose address was fixed in advance
         self.conn = conn_id
         self.session = session
         self.agent = agent  # authenticated agent's name; written to events (the source IP is not)
@@ -79,13 +84,15 @@ class Tunnel:
         self._running = False
         self._close_emitted = False
         self._hello_checked = False
+        self._out_ended = False  # the client may send nothing more and said goodbye: treated like the end of its stream
 
     async def run(self) -> None:
         self._running = True
         self.relay.stats.conns += 1
         if self.parse:
-            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved)
-        self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent)
+            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid)
+        self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent,
+                        reason="fixed_page" if self.fixed_page else None)
         try:
             await asyncio.gather(
                 self._pump("out", self.client_reader, self.up_writer),
@@ -157,6 +164,9 @@ class Tunnel:
                         return
                     if out:
                         self._forward(direction, writer, out, t0)
+                    if direction == "out" and self._out_ended:
+                        await self._on_eof(direction, writer)
+                        return
                     if (direction == "out" and self.holding and self._hold_task is not None
                             and sum(t.hold_bytes for t in self.relay.tunnels) >= HOLD_MAX_BYTES):
                         await asyncio.wait([self._hold_task])  # ends with a cut, a release or the tunnel's close
@@ -170,8 +180,11 @@ class Tunnel:
             if rec.type != HANDSHAKE or rec.raw[HEADER_LEN:HEADER_LEN + 1] != b"\x01":
                 continue  # something in front of the ClientHello does not make the ClientHello a later one
             first, self._hello_checked = not self._hello_checked, True
-            if (first or _is_client_hello(rec.raw)) and (reason := _hides_destination(rec.raw, self.dest)):
-                return reason
+            if first or _is_client_hello(rec.raw):
+                if reason := _hides_destination(rec.raw, self.dest):
+                    return reason
+                if EARLY_DATA in (client_hello_extensions(rec.raw) or {}) and (c := self.relay.engine.conns.get(self.conn)):
+                    c.first_is_data = True
         return None
 
     def _process(self, direction: str, records: list[TLSRecord]) -> bytes:
@@ -180,7 +193,12 @@ class Tunnel:
         engine = self.relay.engine
         for rec in records:
             a = engine.record(self.conn, direction, rec.type, rec.length, time.time())
-            if a.reason in ("egress_budget", "session_budget") and self.relay.audit:
+            if a is GOODBYE:
+                if not self.relay.audit:
+                    self.reason, self._out_ended = "egress_budget", True  # no leak to count, nothing for a human to approve
+                    break
+                a = NOOP
+            if a.reason in ("egress_budget", "session_budget", "dest_budget") and self.relay.audit:
                 # Audit refuses nothing: log the cut once, then judge the record again without the budget.
                 self.relay._would_block(self.conn, self.dest, self.zone, self.agent, a.reason)
                 engine.conns[self.conn].approved = True
@@ -297,6 +315,8 @@ class Tunnel:
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
         self._abort("cut")
+        if a.reason in LIMIT_REASONS:  # a human may allow more, as when it is refused at the start
+            self.relay._remember_refusal(self.session, self.dest, self.zone, self.agent, self.forwarded["out"] + dropped)
         self.relay.note_cut(self.session)
 
     def _forward(self, direction: str, writer: asyncio.StreamWriter, data: bytes, t0: float) -> None:

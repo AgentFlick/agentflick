@@ -62,6 +62,7 @@ def test_random_bytes_never_raise_and_always_get_an_answer(tmp_path):
             junk = bytes(rng.choice(b"\x00\x1b\xb2\xff:.[]%@/-_aZ09 ") for _ in range(rng.randrange(1, 40)))
             lines.append(rng.choice([b"CONNECT %s HTTP/1.1", b"CONNECT a.test:%s HTTP/1.1", b"POST /agentflick/signal%s HTTP/1.1",
                                      b"%s"]) % junk)
+        lines.append(b"POST http://[::1 HTTP/1.1")           # urlsplit raises on it
         for i in range(0, len(lines), 50):
             for line, answer in zip(lines[i:i + 50], await asyncio.gather(*(one(x) for x in lines[i:i + 50])), strict=True):
                 assert answer.startswith(b"HTTP/1.1 4") or answer.startswith(b"HTTP/1.1 502"), (line, answer)

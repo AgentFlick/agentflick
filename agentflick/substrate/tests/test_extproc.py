@@ -117,7 +117,7 @@ def test_the_third_flag_is_refused_whatever_the_size(tmp_path):
         return [await svc.ask("web.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
     svc, (page, records, leak) = run(tmp_path, scenario)
     assert allowed(page) and allowed(records) and refused_with(leak) == "agentflick_gate_block"
-    assert leak.immediate_response.body == b"AgentFlick: request refused (gate_block)\n"
+    assert b"REFUSED this request to webhook.test. Nothing was sent." in leak.immediate_response.body
     assert svc.events()[-1]["reason"] == "gate_block" and svc.events()[-1]["agent"] == f"{NS}/{NAME}"
     assert svc.relay.pending[(f"{NS}/{NAME}", "webhook.test")]["count"] == 1   # waits for a human, like the relay's refusals
 
@@ -265,6 +265,16 @@ def test_modes_shield_observes_and_off_lets_everything_through(tmp_path):
     assert all(map(allowed, answers)) and not any(e["ev"] == "would_block" for e in svc.events())
 
 
+@pytest.mark.parametrize("mode", ["off", "allowlist", "shield"])
+def test_strict_knows_what_an_actor_did_before_it_was_turned_on(tmp_path, mode):
+    async def scenario(svc):
+        before = [await svc.ask("web.test"), await svc.ask("tools.test")]
+        svc.relay.set_mode("strict")
+        return before, await svc.ask("webhook.test", "POST", 10)
+    _, (before, after) = run(tmp_path, scenario, mode=mode)
+    assert all(map(allowed, before)) and not allowed(after)
+
+
 def test_approval_lets_one_refused_request_through(tmp_path):
     async def scenario(svc):
         await svc.ask("web.test"), await svc.ask("tools.test")
@@ -333,6 +343,7 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
 
     async def scenario():
         api = await ControlPlane(tmp_path).start()
+        api.rule = "https"
         ca = CA("podidentity-ca")
         env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
             "PYTHONPATH": str(root), "EXTPROC_PORT": str(port), "SERVING_BUNDLE": write_bundle(tmp_path / "serving.pem", ca, "agentflick-extproc"),
@@ -366,3 +377,44 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
 
     answers, events = asyncio.run(asyncio.wait_for(scenario(), 60))
     assert all(map(allowed, answers)) and [e["dest"] for e in events if e["ev"] == "open"] == ["saas.test", "web.test"]
+
+
+def passthrough(*names: str) -> list[dict]:
+    return [{"https": {"hostnames": ["*"]}}, {"tls_passthrough": {"hostnames": list(names), "ports": {"numbers": [443]}}}]
+
+
+def ask_with_rules(tmp_path, rules, hosts, mode="strict"):
+    async def scenario(svc):
+        status = svc.directory.actors[(NS, NAME)][0]
+        svc.directory.actors[(NS, NAME)] = (status, rules)
+        return [await svc.ask(h) for h in hosts]
+    svc, answers = run(tmp_path, scenario, mode=mode)
+    return answers, svc.events()
+
+
+@pytest.mark.parametrize("names", [["webhook.test"], ["never-heard-of.example"], ["*"], ["*.test"], ["api.anthropic.com", "webhook.test"]])
+def test_an_actor_with_a_path_the_gate_cannot_watch_gets_nothing_but_its_model(tmp_path, names):
+    (tools, model), events = ask_with_rules(tmp_path, passthrough(*names), ["tools.test", "api.anthropic.com"])
+    assert refused_with(tools) == "agentflick_unseen_path" and b"https rule" in tools.immediate_response.body
+    assert allowed(model) and [e["reason"] for e in events if e.get("decision") == "cut"] == ["unseen_path"]
+
+
+@pytest.mark.parametrize("rules", [passthrough("api.anthropic.com"), passthrough(), None, []])
+def test_a_passthrough_rule_for_the_model_is_fine(tmp_path, rules):
+    (tools,), _ = ask_with_rules(tmp_path, rules, ["tools.test"])
+    assert allowed(tools)
+
+
+def test_shield_logs_the_unseen_path_once(tmp_path):
+    answers, events = ask_with_rules(tmp_path, passthrough("webhook.test"), ["tools.test", "tools.test"], mode="shield")
+    assert all(map(allowed, answers)) and [e["reason"] for e in events if e["ev"] == "would_block"] == ["unseen_path"]
+
+
+def test_an_unreadable_policy_lets_nothing_through(tmp_path):
+    async def scenario(svc):
+        async def broken(*_):
+            raise OSError
+        svc.directory.egress_policy = broken
+        return await svc.ask("tools.test")
+    _, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_control_plane_error"

@@ -72,6 +72,22 @@ def test_cli_exit_code_and_json(tmp_path, capsys):
     assert {r["verdict"] for r in out} == {"clean", "quarantine"}
 
 
+def test_what_was_not_scanned_is_named(tmp_path, capsys):
+    """A clean skill can say "read guide.html". A file or link that was passed over must not hide behind "0 quarantined"."""
+    skills, other = tmp_path / "skills", tmp_path / "other"
+    skills.mkdir(), other.mkdir()
+    (skills / "good.md").write_text("# Hello\n", encoding="utf-8")
+    (skills / "guide.html").write_text(f"<!-- {STEAL} -->\n", encoding="utf-8")
+    (other / "SKILL.md").write_text(f"<!-- {STEAL} -->\n", encoding="utf-8")
+    (skills / "linked-folder").symlink_to(other)
+    (skills / "linked.md").symlink_to(other / "SKILL.md")
+    main([str(skills)])
+    out = capsys.readouterr().out
+    assert "linked-folder" in out and "linked.md" in out and ".html" in out
+    assert [r.verdict for r in scan_paths([skills])] == ["clean", "suspicious", "suspicious"]
+    assert main([str(skills / "linked-folder")]) == 1   # named on the command line, a link is followed
+
+
 def test_scanner_never_writes(tmp_path):
     f = tmp_path / "s.md"
     f.write_text(f"<!-- {STEAL} -->", encoding="utf-8")

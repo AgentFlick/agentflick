@@ -12,7 +12,7 @@ Limits: a refused connection is dropped with everything on it, but the agent's l
 although a refused agent may have done something else. Address checks and identity refusals are not replayed. Agents without an
 identity share one session here (their address is not in the log), and a restart of the relay is not visible in it: both make
 the replay stricter than the real thing. In a log written in `off` or `allowlist` there are no records, so only the gate and the
-budget (from each connection's total) can be judged.
+budget (from each connection's total) can be judged; the total includes the TLS opening, which `strict` does not count.
 """
 
 from __future__ import annotations
@@ -23,11 +23,12 @@ import sys
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from agentflick.inference.engine import APPLICATION_DATA, Engine
+from agentflick.inference.engine import APPLICATION_DATA, FIXED_PAGE, Engine
 from agentflick.relay.addr import is_internal
-from agentflick.relay.config import RelayConfig, Zones, load_config, load_zones
+from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, RelayConfig, Zones, load_config, load_zones
 from agentflick.relay.main import initial_zones
 from agentflick.relay.tunnel import _is_ip
 
@@ -61,6 +62,7 @@ class Report:
     records: int = 0
     bad_lines: int = 0
     peaks: dict[str, int] = field(default_factory=dict)  # anomaly limit -> the most any agent did in one window
+    nothing_sensitive: bool = False  # the zone list names no private data: "0 stopped" then means nothing
     lost_tasks: int = 0  # end_task events that do not say whose task ended
 
 
@@ -78,10 +80,11 @@ class Replay:
     def __init__(self, cfg: RelayConfig, zones: Zones) -> None:
         self.cfg, self.zones = cfg, zones
         self.engines = {"strict": Engine(cfg.flow, cfg.risk, cfg.gate), "shield": Engine(cfg.flow, cfg.risk)}
+        self.engines["strict"].dest_key = lambda host: zones.match(host) or "*"
         self.live: dict[str, tuple[str, str, str]] = {}  # connection -> (agent, host, zone)
         self.with_records: set[str] = set()
         self.quarantined: set[str] = set()               # strict only: a canary was touched
-        self.report = Report()
+        self.report = Report(nothing_sensitive=zones.nothing_sensitive(cfg.gate))
         self.windows: dict[tuple[str, str], deque[tuple[float, int]]] = {}
 
     def _peak(self, limit: str, agent: str, t: float, amount: int) -> None:
@@ -110,6 +113,7 @@ class Replay:
     def _open(self, e: dict[str, Any]) -> None:
         conn, host = e["conn"], e["dest"]
         agent, zone = e.get("agent") or NO_IDENTITY, self._zone(host)
+        fixed = e.get("reason") == "fixed_page"  # the gateway wrote that request
         for engine in self.engines.values():
             engine.close(conn)  # the relay restarted: it numbers its connections from 1 again
         self.with_records.discard(conn)
@@ -130,10 +134,12 @@ class Replay:
         strict, peer = self.engines["strict"], self._peer(host)
         if agent in self.quarantined and zone != "trusted":
             self._stop("strict", conn, "quarantine")
-        elif not strict.admit(agent, zone, cost=len(host)) or (peer and not strict.admit_peer(agent, peer)):
+        elif zone == "agent" and peer is None and agent != NO_IDENTITY:
+            self._stop("strict", conn, "agent_unknown")
+        elif not strict.admit(agent, FIXED_PAGE if fixed else zone, cost=len(host) + strict.gate.connection_cost_bytes, dest=host, t=e["t"]) or (peer and not strict.admit_peer(agent, peer)):
             self._stop("strict", conn, "gate_block")
         else:
-            strict.open(conn, agent, host, zone)
+            strict.open(conn, agent, host, zone, approved=fixed, paid=strict.guarded(agent))
 
     def _record(self, conn: str, direction: str, rec_type: int, length: int, t: float, modes: tuple[str, ...]) -> None:
         for mode in modes:
@@ -207,12 +213,15 @@ def with_suggestions(report: Report, cfg: RelayConfig, zones: Zones) -> tuple[Zo
 def text(report: Report, found: dict[str, str]) -> str:
     total = sum(report.conns.values())
     out = [f"{total} connections, {report.records} records, {len(report.hosts)} hosts"]
+    if report.nothing_sensitive:
+        out += ["", f"{NOTHING_SENSITIVE}. The numbers below say nothing about your leaks until then."]
     for mode in ("strict", "shield"):
         stops = getattr(report, mode)
         out += ["", f"{mode} would have stopped {sum(stops.values())}/{total} connections"]
         out += [f"  {n:>5} x  {agent} -> {host}  [{zone}]  {reason}" for (agent, host, zone, reason), n in stops.most_common()]
     if found:
-        out += ["", "Hosts in no zone (they count as the default zone). Check each one, then run what is right:"]
+        out += ["", "Hosts in no zone (they count as the default zone). Check each one, then run what is right.",
+                "Which of them hold your data only you know: a public name is never suggested as `sensitive_source`."]
         for host, zone in found.items():
             h = report.hosts[host]
             size = f"# {h.conns} connections, {h.out} B out, {h.into} B in, by {', '.join(sorted(h.agents))}"
@@ -231,6 +240,8 @@ def text(report: Report, found: dict[str, str]) -> str:
         out += ["", f"{report.lost_tasks} end-of-task events name no agent and were ignored."]
     if report.bad_lines:
         out += ["", f"{report.bad_lines} lines could not be read."]
+    if report.nothing_sensitive:
+        return "\n".join(out)  # no advice to switch to strict: it would change nothing
     out += ["", "If the strict list holds only what you want stopped:  python -m agentflick.relay.ctl mode strict",
             "(until the next restart; to keep it set RELAY_MODE=strict in .env)"]
     return "\n".join(out)
@@ -243,11 +254,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--zones", help="judge with this zones.yaml (default: the relay's, with changes made in the panel)")
     parser.add_argument("--suggested", action="store_true", help="judge as if the suggested zones were accepted")
     args = parser.parse_args(argv)
-    cfg = load_config(args.config)
-    zones = load_zones(args.zones) if args.zones else initial_zones(cfg.zones_state, load_zones())
+    try:
+        cfg = load_config(args.config)
+        zones = load_zones(args.zones) if args.zones else initial_zones(cfg.zones_state, load_zones())
+    except ConfigError as exc:
+        parser.error(str(exc))
+    older = Path(f"{cfg.events_path}.1")
 
     def lines() -> Iterable[str]:
-        for path in args.log or [cfg.events_path]:
+        for path in args.log or [*([older] if older.exists() else []), cfg.events_path]:
             with open(path, encoding="utf-8", errors="replace") as fh:
                 yield from fh
 

@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from agentflick.relay.refusal import explain, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import decide_request, normalize_hostname
 
@@ -48,8 +49,13 @@ LEAF_CACHE_MAX = 512  # minted leaf contexts kept; a `*` https rule must not gro
 TARGET = re.compile(rb"[\x21-\x7e]+")  # request-target: visible ASCII only (no CR/LF/space/control)
 UPSTREAM_TIMEOUT = 10.0
 TOKEN_RESPONSE_MAX = 64 * 1024
-FORBIDDEN = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-BAD_GATEWAY = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+DRAIN_TIMEOUT, DRAIN_LIMIT = 2.0, 1 << 20  # after a refusal: how long and how much of the request is still read and thrown away
+UNREACHABLE = b"The gateway could not reach this host. This is a network fault, not a refusal.\n"
+BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+               % (len(UNREACHABLE), UNREACHABLE))
+FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 (compatible; AgentFlick)\r\nAccept: */*\r\n"
+                 b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+FIXED_PAGE_IDLE = 30.0
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
@@ -279,13 +285,23 @@ class Mitm:
                 except Exception as exc:  # ate-api did not answer: the request is not forwarded
                     log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
                     refusal = BAD_GATEWAY
+                target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith(b"GET ") else ""
+                if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
+                    refusal = page(text)
+                if refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target):
+                    await self._fixed_page(pep, who, host, port, target, source, conn, tls)
+                    return
+                if refusal is None and (text := pep.relay.refuse_request(
+                        who.agent, host, _wire_size(forward), agent=who.agent, conn_id=conn)):
+                    refusal = page(text)
                 if refusal is not None:
-                    await tls.write(refusal)
+                    await _last_answer(tls, refusal)
                     return
                 if upstream is None:
                     upstream, admit = await self._open(pep, who, host, port, source, conn)
-                    if upstream is None:
-                        await tls.write(BAD_GATEWAY)
+                    if isinstance(upstream, bytes):
+                        refusal, upstream = upstream, None
+                        await _last_answer(tls, refusal)
                         return
                     pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected))
                 up_w = upstream[1]
@@ -313,6 +329,25 @@ class Mitm:
                 await asyncio.gather(admit, return_exceptions=True)
             writer.close()
 
+    async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, target: str, source: str, conn: str, tls: BioTLS) -> None:
+        """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
+        agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
+        to the agent as it is; following it is a new request, which has to be a fixed page too. One page per connection."""
+        up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
+        if admit is None:
+            await _last_answer(tls, up)
+            return
+        try:
+            up[1].write(FIXED_REQUEST % (target.encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
+            await up[1].drain()
+            while data := await asyncio.wait_for(up[0].read(65536), FIXED_PAGE_IDLE):
+                await tls.write(data)
+        except (TimeoutError, ConnectionError, ssl.SSLError) as exc:
+            log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
+        finally:
+            up[1].close()
+            await asyncio.gather(admit, return_exceptions=True)
+
     @staticmethod
     def _body(http: HttpReader, head: bytes):
         headers = _headers(head)
@@ -328,6 +363,7 @@ class Mitm:
 
         The forwarded head carries the injected credential: it must never be written back to the actor.
         """
+        forbidden = page(explain("egress_policy_block", host))
         lines = head[:-4].split(b"\r\n")
         parts = lines[0].split(b" ")
         if len(parts) != 3 or not TOKEN.fullmatch(parts[0]) or parts[2] not in (b"HTTP/1.1", b"HTTP/1.0"):
@@ -336,13 +372,13 @@ class Mitm:
         if not TARGET.fullmatch(parts[1]):
             return None, BAD_REQUEST  # a bare LF in the target could smuggle a Host line past the Host==SNI check
         if not (parts[1].startswith(b"/") or (method == b"OPTIONS" and parts[1] == b"*")):
-            return None, FORBIDDEN  # origin-form only: an absolute-form target could name another authority
+            return None, forbidden  # origin-form only: an absolute-form target could name another authority
         try:
             headers = _headers(head)
         except ValueError:
             return None, BAD_REQUEST
         if method == b"CONNECT" or b"upgrade" in headers.get(b"connection", b"").lower() or b"upgrade" in headers:
-            return None, FORBIDDEN  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
+            return None, forbidden  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
         if b"transfer-encoding" in headers and b"content-length" in headers:
             return None, BAD_REQUEST  # request smuggling
         te = headers.get(b"transfer-encoding", b"absent").lower()
@@ -352,17 +388,17 @@ class Mitm:
             return None, BAD_REQUEST
         name, _, aport = headers.get(b"host", b"").decode("latin-1").partition(":")
         if normalize_hostname(name) != host or (aport and aport != str(port)):
-            return None, FORBIDDEN  # shortcut: one upstream per tunnel, so the authority must be the SNI host
+            return None, forbidden  # shortcut: one upstream per tunnel, so the authority must be the SNI host
         rules = await pep.directory.egress_policy(who.atespace, who.name)
         rule = decide_request(rules or [], host, port)
         if rule is None:
-            return None, FORBIDDEN
+            return None, forbidden
         replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
             # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
             status = await pep.directory.status(who.atespace, who.name)
             if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
-                return None, FORBIDDEN
+                return None, forbidden
         out = [lines[0]]
         injecting = False
         for line in lines[1:]:
@@ -373,7 +409,7 @@ class Mitm:
                     value = await self._credential(entry, who, pep.directory)
                 except (ValueError, LookupError, ConnectionError) as exc:
                     log.warning("%s/%s credential for %s refused: %s", who.atespace, who.name, host, exc)
-                    return None, FORBIDDEN
+                    return None, page(explain("credential", host))
                 injected.add(value)
                 injecting = True
                 line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value
@@ -461,12 +497,20 @@ class Mitm:
         status_line, _, rest = raw.partition(b"\r\n")
         return int(status_line.split(b" ", 2)[1]), rest.partition(b"\r\n\r\n")[2]  # oversize: truncated, JSON fails
 
-    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str):
-        """TLS to the origin through the core relay (gate, address check, sensor) over a socketpair."""
+    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str, fixed_page: bool = False):
+        """TLS to the origin through the core relay (gate, address check, sensor) over a socketpair: (streams, relay task),
+        or (answer for the actor, None)."""
         a, b = socket.socketpair()
         ra, wa = await asyncio.open_connection(sock=a)
+        answer = BAD_GATEWAY
+
+        async def on_refusal(text: str) -> None:
+            nonlocal answer
+            answer = page(text)
+            wa.close()
+
         admit = asyncio.create_task(pep.relay.admit(ra, wa, host, port, agent=who.agent, source=source,
-                                                    established=True, conn_id=conn))
+                                                    established=True, on_refusal=on_refusal, conn_id=conn, fixed_page=fixed_page))
         try:
             up = await asyncio.wait_for(
                 asyncio.open_connection(sock=b, ssl=self.upstream_ctx, server_hostname=host), UPSTREAM_TIMEOUT)
@@ -474,8 +518,25 @@ class Mitm:
             log.info("%s %s upstream TLS failed (refused by the relay or origin): %s", conn, host, exc)
             b.close()
             await asyncio.gather(admit, return_exceptions=True)
-            return None, None
+            return answer, None
         return up, admit
+
+    async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, prefix: bytes, text: str) -> None:
+        """Answers a refused connection with a page that says so, instead of dropping it.
+
+        Also for `tls_passthrough` hosts: the actor sees the gateway's certificate, never the host's. Its request is read, thrown away
+        and neither logged nor sent on. A client that does not trust the MITM CA sees a certificate error instead.
+        """
+        try:
+            async with asyncio.timeout(UPSTREAM_TIMEOUT):
+                tls = BioTLS(self.ca.context(host), reader, writer, prefix)
+                await tls.handshake()
+                if await HttpReader(tls).head() is not None:
+                    await _last_answer(tls, page(text))
+        except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
+            log.info("%s the refusal could not be explained: %s", host, exc)
+        finally:
+            writer.close()
 
     @staticmethod
     async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes]) -> None:
@@ -489,6 +550,31 @@ class Mitm:
                 await tls.write(held)
         finally:
             tls.w.close()  # origin closed (or was cut): end the actor's connection too
+
+
+async def _last_answer(tls: BioTLS, answer: bytes) -> None:
+    """Writes the last answer of a connection, then reads what the client is still sending: closing with unread data would reset the
+    connection, and the client could lose the answer."""
+    await tls.write(answer)
+    try:
+        async with asyncio.timeout(DRAIN_TIMEOUT):
+            left = DRAIN_LIMIT
+            while left > 0 and (data := await tls.read()):
+                left -= len(data)
+    except (TimeoutError, ConnectionError, ssl.SSLError):
+        pass
+
+
+def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
+    method, target = head.split(b" ", 2)[:2]
+    return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
+
+
+def _wire_size(head: bytes) -> int:
+    """What a request will take from the budget: head, declared body, and TLS records of at most 16 KiB with 22 bytes around each.
+    A chunked body has no declared size: its records count as they go, and one that does not fit is cut in the middle."""
+    n = len(head) + int(_headers(head).get(b"content-length", b"0"))
+    return n + 22 * (2 + n // 16384)
 
 
 def _field(line: bytes) -> tuple[bytes, bytes]:

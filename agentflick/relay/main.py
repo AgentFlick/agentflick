@@ -16,15 +16,18 @@ log = logging.getLogger("relay")
 
 
 def initial_zones(state_path: str | None, default: Zones) -> Zones:
-    """Uses the zones saved from administration if there are any, otherwise zones.yaml."""
+    """Uses the zones saved from administration if there are any, otherwise zones.yaml. Saved zones it cannot read are an error: without
+    them a private host listed in the panel would be unprotected again, and nobody would notice."""
     if not state_path or not Path(state_path).exists():
         return default
     try:
         zones = load_zones(state_path)
-    except ConfigError:
-        log.exception("could not read the saved zones, using zones.yaml: %s", state_path)
-        return default
+    except ConfigError as exc:
+        raise ConfigError(f"cannot read the zones saved from administration: {exc}. Correct the file, or delete it to use zones.yaml") from exc
     log.info("loaded zones saved from administration: %s", state_path)
+    if unused := sorted(h for h, z in default.hosts.items() if zones.hosts.get(h) != z):
+        log.warning("NOT USED, because the saved list has them otherwise or not at all, are these entries of zones.yaml: %s. "
+                    "`relay.ctl zones-reset` takes the file again and drops the saved changes", ", ".join(unused))
     return zones
 
 

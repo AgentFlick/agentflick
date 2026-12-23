@@ -5,7 +5,8 @@
 Substrate keeps every job it has; this service adds the gate. What it can and cannot do follows from what Substrate sends:
 
 - It sees the **headers** of every request Envoy terminated (`https` rules, cleartext `http` rules) and the actor's identity; not
-  bodies, not responses, and never a `tls_passthrough` connection. So the Two-of-Three Rule and the budget work on those requests, with the
+  bodies, not responses, and never a `tls_passthrough` connection. In `strict` an actor whose EgressPolicy has such a rule for a host
+  that is not `trusted` therefore gets nothing through this service but its model (see `unseen`). For the rest, the Two-of-Three Rule and the budget work on those requests, with the
   size the request declares (`Content-Length`; a body of unknown length counts as unbounded). The size sensor cannot work: it
   needs the bytes of the connection, which only the gateway replacement (agentflick.substrate.pep) sees.
 - Substrate runs it after the actor is authenticated and the EgressPolicy applied; a refusal here is an HTTP 403 to the actor.
@@ -21,6 +22,7 @@ import itertools
 import logging
 import os
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -29,14 +31,15 @@ from envoy.service.ext_proc.v3 import external_processor_pb2 as pb
 from envoy.service.ext_proc.v3 import external_processor_pb2_grpc as pb_grpc
 from envoy.type.v3 import http_status_pb2
 
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import load_config, load_zones, write_paths
 from agentflick.relay.ctl import serve_ctl
 from agentflick.relay.proxy import Relay
+from agentflick.relay.refusal import explain
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
-from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, ActorStatus
-from agentflick.substrate.policy import normalize_hostname
+from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, ActorStatus, clean_source_tags
+from agentflick.substrate.policy import host_matches, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.extproc")
 
@@ -46,9 +49,9 @@ STATUS_TTL = 5.0  # seconds an actor's status from ate-api is reused (like the g
 UNBOUNDED = 1 << 40  # cost of a body whose length is not declared: no budget covers it
 
 
-def refusal(reason: str) -> pb.ProcessingResponse:
+def refusal(reason: str, text: str) -> pb.ProcessingResponse:
     return pb.ProcessingResponse(immediate_response=pb.ImmediateResponse(
-        status=http_status_pb2.HttpStatus(code=http_status_pb2.Forbidden), body=f"AgentFlick: request refused ({reason})\n".encode(),
+        status=http_status_pb2.HttpStatus(code=http_status_pb2.Forbidden), body=text.encode(),
         details=f"agentflick_{reason}"))
 
 
@@ -95,10 +98,12 @@ def actor_of(request: pb.ProcessingRequest) -> str | None:
 
 
 class ExtProcGate(pb_grpc.ExternalProcessorServicer):
-    def __init__(self, relay: Relay, directory: ActorDirectory | None = None, caller: str | None = CALLER) -> None:
+    def __init__(self, relay: Relay, directory: ActorDirectory | None = None, caller: str | None = CALLER,
+                 clean_tags: Iterable[str] = ()) -> None:
         self.relay, self.directory, self.caller = relay, directory, caller
-        self.activations = ActivationTracker(relay)
+        self.activations = ActivationTracker(relay, clean_tags)
         self._status: dict[str, tuple[float, ActorStatus | None]] = {}
+        self._reported: set[tuple[str, str]] = set()  # (actor, unseen pattern) already logged in `shield`
         self._ids = itertools.count(1)
 
     async def Process(self, request_iterator, context):  # noqa: N802 (the generated name)
@@ -129,20 +134,54 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         self.activations.track(session, status)
         return None
 
+    async def unseen(self, session: str, atespace: str, name: str) -> str | None:
+        """A hostname pattern of the actor's `tls_passthrough` rules that can lead to a host which is not `trusted`, or None.
+
+        Substrate forwards those connections without asking this service, so whatever the actor reads through it could leave there.
+        shortcut: an actor that uses only such rules never asks here and is not noticed; upgrade when Substrate filters that chain too."""
+        if self.directory is None:
+            return None
+        for rule in await self.directory.egress_policy(atespace, name) or ():
+            for pattern in (rule.get("tls_passthrough") or {}).get("hostnames", ()):
+                pattern = pattern.lower()
+                known = [h for h in self.relay.zones.hosts if host_matches(pattern, h)]
+                if pattern == "*" or any(self.relay.effective_zone(h) != "trusted" for h in [pattern.replace("*", "any"), *known]):
+                    return pattern
+        return None
+
     async def decide(self, request: pb.ProcessingRequest) -> pb.ProcessingResponse:
         conn, headers, relay = f"x{next(self._ids)}", header_map(request.request_headers.headers), self.relay
         session = actor_of(request)
         host = host_of(headers.get(":authority") or headers.get("host", ""))
         if session is None or host is None:  # no identity from Envoy, or a name no policy can have allowed
             relay.emit(ev="close", conn=conn, dest=host or "?", decision="cut", reason="actor_identity" if session is None else "bad_host")
-            return refusal("identity" if session is None else "host")
+            return refusal("identity" if session is None else "host", explain("", host or "?"))
         atespace, name = session.split("/")
         if (why := await self.known_past(session, atespace, name)) is not None:
             relay.emit(ev="close", conn=conn, dest=host, decision="cut", reason=why, agent=session)
-            return refusal(why)
+            return refusal(why, explain(why, host))
+        if relay.mode in ("shield", "strict") and (zone := relay.effective_zone(host)) != "trusted":
+            try:
+                pattern = await self.unseen(session, atespace, name)
+            except Exception as exc:
+                log.error("ate-api did not give the policy of %s: %s", session, type(exc).__name__)
+                relay.emit(ev="close", conn=conn, dest=host, decision="cut", reason="control_plane_error", agent=session)
+                return refusal("control_plane_error", explain("control_plane_error", host))
+            if pattern is not None:
+                if (session, pattern) not in self._reported:
+                    self._reported.add((session, pattern))
+                    log.warning("%s has a tls_passthrough rule for %s, which AgentFlick cannot watch: make it an https rule", session, pattern)
+                    if relay.mode == "shield" or relay.audit:
+                        relay.emit(ev="would_block", conn=conn, dest=host, zone=zone, mode=relay.mode, reason="unseen_path", agent=session)
+                if relay.mode == "strict" and not relay.audit:
+                    relay.stats.blocked.append(host)
+                    relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="unseen_path", agent=session)
+                    return refusal("unseen_path", explain("unseen_path", host))
+        if text := relay.refuse_write(session, host, (headers.get(":method", ""), headers.get(":path", ""), headers), conn_id=conn):
+            return refusal("write_path", text)
         cost = declared_cost(request.request_headers.headers, request.request_headers.end_of_stream)
         reason = relay.judge(session, host, cost, agent=session, conn_id=conn)
-        return refusal(reason) if reason else pb.ProcessingResponse(request_headers=pb.HeadersResponse())
+        return refusal(reason, relay.explain(session, host, relay.effective_zone(host), reason)) if reason else pb.ProcessingResponse(request_headers=pb.HeadersResponse())
 
 
 def credentials(bundle: str, client_ca: str):
@@ -167,9 +206,10 @@ async def main() -> None:
     env = os.environ
     cfg = load_config()
     relay = Relay(cfg, load_zones(), open_event_log(cfg))
+    relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
     directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"), env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"])
     server = grpc.aio.server()
-    pb_grpc.add_ExternalProcessorServicer_to_server(ExtProcGate(relay, directory, env.get("CALLER_SPIFFE_ID", CALLER)), server)
+    pb_grpc.add_ExternalProcessorServicer_to_server(ExtProcGate(relay, directory, env.get("CALLER_SPIFFE_ID", CALLER), clean_source_tags(env)), server)
     port = server.add_secure_port(f"[::]:{env.get('EXTPROC_PORT', '50051')}", credentials(env["SERVING_BUNDLE"], env["CALLER_CA_FILE"]))
     await server.start()
     log.info("ext_proc listening on :%d, relay mode %s (gate only: no size sensor in this mode)", port, relay.mode)

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
+import time
 
 import pytest
 
 from agentflick.relay.anomaly import Velocity
-from agentflick.relay.config import AnomalyConfig, ConfigError, load_config
+from agentflick.relay.config import AnomalyConfig, ConfigError, load_config, load_zones
+from agentflick.relay.proxy import Relay
 from agentflick.relay.tests.test_proxy import CountingLab, connect, read_events, rec, settle, start_relay
 
 
@@ -344,3 +347,74 @@ def test_unreadable_session_file_stops_the_relay(tmp_path):
     path.write_text('{"sessions": {"a": {}}, "quarantined": []}')
     with pytest.raises(ConfigError, match="cannot read the saved sessions"):
         Relay(dataclasses.replace(load_config(), sessions_state=str(path)), load_zones())
+
+
+# --- the budget per destination, and what the approver sees -------------------------------------------------------
+
+def test_full_destination_is_reported_or_refused_into_the_queue(tmp_path):
+    """Two agents, one host: the second finds the allowance used up. Warn-only by default; enforced, it waits for a human."""
+    for enforce in (False, True):
+        path = tmp_path / str(enforce)
+        path.mkdir()
+
+        async def after(relay, port, enforce=enforce):
+            relay.engine.assume_the_worst("127.0.0.1", 0)
+            relay.engine._spend_dest("api.saas.test", 1000, time.time())            # another session's traffic, to a subdomain
+            _, w, status = await connect(port, "saas.test:443")
+            w.close()
+            return int(status.split()[1]), relay.snapshot()["pending"]
+
+        relay, lab, _, (status, pending) = asyncio.run(run(path, [], after=after, **gate(
+            egress_budget_bytes=1000, dest_budget_bytes=1050, dest_budget_enforce=enforce)))
+        events = [e for e in read_events(path) if e["ev"] == "anomaly"]
+        assert status == (403 if enforce else 200) and lab.opened == ([] if enforce else ["saas.test"])
+        assert [(p["host"], p["bytes"]) for p in pending] == ([("saas.test", 73)] if enforce else [])
+        if not enforce:
+            assert [(e["dest"], e["reason"], e["limit"]) for e in events] == [("saas.test", "dest_budget", 1050)]
+        else:
+            assert "together sent this service" in relay.explain("127.0.0.1", "saas.test", "allowed", "gate_block")
+
+
+def test_an_upload_cut_in_the_middle_can_be_approved(tmp_path):
+    """The budget ran out while the connection was open: a human may allow more, as for a connection refused at the start."""
+    async def after(relay, port):
+        relay.engine.assume_the_worst("127.0.0.1", 0)
+        cut = await send(port, "saas.test", 3000)
+        pending = relay.snapshot()["pending"]
+        relay.approve("127.0.0.1", "saas.test", max_bytes=8000)
+        return cut, pending, await send(port, "saas.test", 3000), relay.snapshot()["pending"]
+    *_, (before, pending, after_it, left) = asyncio.run(run(tmp_path, [], after=after, **gate(egress_budget_bytes=1000)))
+    assert (before, after_it) == (False, True) and left == []
+    assert [(p["host"], p["zone"]) for p in pending] == [("saas.test", "allowed")] and pending[0]["bytes"] > 3000
+
+
+def test_destination_budget_survives_a_restart(tmp_path):
+    lab = CountingLab(["saas.test"])
+    cfg = dataclasses.replace(load_config(), sessions_state=str(tmp_path / "sessions.json"),
+                              gate=dataclasses.replace(load_config().gate, egress_budget_bytes=1000, dest_budget_bytes=1000, dest_budget_enforce=True))
+
+    def relay():
+        return Relay(cfg, load_zones(), open_upstream=lab.open)
+    one, now = relay(), time.time()
+    one.engine._spend_dest("saas.test", 900, now)
+    one.save_sessions()
+    assert relay().engine.dest_left("saas.test", now) == 100
+    data = json.loads((tmp_path / "sessions.json").read_text())
+    del data["dests"]                                                   # a file from before the key existed
+    (tmp_path / "sessions.json").write_text(json.dumps(data))
+    assert relay().engine.dest_left("saas.test", now) == 1000
+
+
+def test_the_approver_sees_what_the_session_read_and_how_much_would_leave(tmp_path):
+    async def after(relay, port):
+        return relay.snapshot()["pending"]
+    _, _, statuses, pending = asyncio.run(run(tmp_path, ["web.test", "tools.test", "unknown.example"], after=after, **gate(egress_budget_bytes=4096)))
+    assert statuses == [200, 200, 403]
+    assert pending[0]["sources"] == {"sensitive": "tools.test", "untrusted": "web.test"} and pending[0]["bytes"] > 64
+
+
+def test_repeated_refusals_are_reported(tmp_path):
+    targets = ["web.test", "tools.test"] + ["unknown.example"] * 4
+    asyncio.run(run(tmp_path, targets, anomaly=AnomalyConfig(max_refusals=2), **gate(egress_budget_bytes=4096)))
+    hits = [e for e in read_events(tmp_path) if e["ev"] == "anomaly"]
+    assert [(e["reason"], e["count"], e["limit"]) for e in hits] == [("refusals", 3, 2)]

@@ -74,3 +74,15 @@ def test_unknown_session_end_is_harmless():
     e = engine()
     e.end_task("nobody")
     assert "nobody" not in e.sessions
+
+
+def test_task_end_keeps_the_sensors_taint_unless_the_context_was_wiped():
+    """The page is still in the agent's memory: without this, a copy of the records in the next task was a warning, not a cut."""
+    e = engine()
+    e.open("w", S, "web.test", "untrusted_content")
+    e.record("w", "in", 0x17, 5000, 0.0)
+    until = e.session(S).tainted_until
+    e.end_task(S)
+    assert e.session(S).tainted_until == until > 0
+    e.end_task(S, clean=True)
+    assert e.session(S).tainted_until < 0

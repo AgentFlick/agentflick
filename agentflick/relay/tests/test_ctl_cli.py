@@ -85,7 +85,7 @@ def test_refusal_approval_quarantine_and_end_of_task(relay):
     relay.ctl("reset")
     relay.ctl("approve", "agent-a", "nothing.example", code=1)
     assert relay.ctl("quarantine", "agent-a")["config"]["quarantined"] == ["agent-a"]
-    assert relay.connect("a.example:443") == b"HTTP/1.1 403 Forbidden"
+    assert relay.connect("a.example:443") == b"HTTP/1.1 403 Refused by AgentFlick"
     assert relay.ctl("quarantine", "agent-a", "--off")["config"]["quarantined"] == []
     assert relay.ctl("end-task", "agent-a")["ok"] and relay.ctl("end-task", "agent-a", "--clean")["ok"]
 
@@ -103,6 +103,21 @@ def test_broken_control_commands_are_answered(relay, line):
         s.connect(relay.env["RELAY_CTL_SOCKET"])
         s.sendall(line)
         assert json.loads(s.makefile().readline())["ok"] is False
+
+
+def test_a_change_that_cannot_be_saved_says_why(relay):
+    before, state = relay.ctl("config")["config"]["zones"], relay.tmp / "zones.yaml"
+    state.mkdir()  # like a full disk: the file cannot be written
+    try:
+        answer = relay.ctl("zone", "crm.example", "sensitive_source", code=1)
+    finally:
+        state.rmdir()
+    assert "zones.yaml" in answer["error"] and relay.ctl("config")["config"]["zones"] == before
+
+
+def test_ctl_without_a_relay_says_so(relay):
+    gone = Relay(relay.env | {"RELAY_CTL_SOCKET": str(relay.tmp / "gone.sock")}, relay.port, relay.tmp)
+    assert "gone.sock" in gone.ctl("mode", code=1)["error"]
 
 
 def hook(relay, tool_input: str) -> int:

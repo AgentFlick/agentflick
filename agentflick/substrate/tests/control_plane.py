@@ -39,8 +39,10 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         self.bundle = write_bundle(root / "client.pem", self.ca, "agentflick-egress")
         self.actors = {("team-a", "buyer"): UID}
         self.state = "ACTOR_STATE_RUNNING"
+        self.rule = "tls_passthrough"
         self.hostnames = ["saas.test", "localhost"]
         self.down = False
+        self.source_tag: dict[str, str] | None = None
         self.created = Timestamp(seconds=int(time.time()) + 3600)  # after the gateway's start
         self.peers: list[str] = []      # serial number of the client certificate of every call
         self.secrets: list[tuple[str, str]] = []
@@ -66,14 +68,14 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         uid = self.actors.get((request.actor.atespace, request.actor.name))
         if uid is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, "no such actor")
-        return ateapi_pb2.Actor(metadata={"uid": uid, "create_time": self.created, "update_time": self.created}, status={
+        return ateapi_pb2.Actor(source_tag=self.source_tag, metadata={"uid": uid, "create_time": self.created, "update_time": self.created}, status={
             "state": self.state, "worker_assignment": {"actor_activation_uid": "act-1"}})
 
     async def GetActorEgressPolicy(self, request, context):
         await self._seen(context)
         if request.actor.name != "buyer":
             await context.abort(grpc.StatusCode.NOT_FOUND, "no policy")
-        return ateapi_pb2.EgressPolicy(rules=[{"tls_passthrough": {"hostnames": self.hostnames, "ports": {"numbers": [443]}}}])
+        return ateapi_pb2.EgressPolicy(rules=[{self.rule: {"hostnames": self.hostnames, "ports": {"numbers": [443]}}}])
 
     async def MintActorJwt(self, request, context):
         await self._seen(context)

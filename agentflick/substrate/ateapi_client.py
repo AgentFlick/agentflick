@@ -48,8 +48,7 @@ def activation(st: Any) -> tuple[str, bool]:
     # the template's baseline, not this actor's past. Only a snapshot the actor took of itself (owner ACTOR) can carry
     # the injection or a secret over; one assigned generation past the tags' means such a snapshot existed, even if it
     # was pruned from the list. An unknown owner (0) is treated as the actor's own.
-    # shortcut: a Tag an operator cut from a tainted actor would count as a baseline too; upgrade if tags of live
-    # actors are used to start new ones.
+    # An actor started from a tag someone cut (Actor.source_tag) looks the same here; ActivationTracker tells it apart.
     snaps = list(st.snapshots)
     only_tags = all(s.owner == ateapi_pb2.SNAPSHOT_OWNER_TAG for s in snaps)
     newest_tag = max((s.generation for s in snaps), default=0)
@@ -95,7 +94,9 @@ class AteApiDirectory:
         instance, fresh = activation(st)
         meta = actor.metadata
         return ActorStatus(meta.uid, ateapi_pb2.ActorState.Name(st.state), instance, fresh,
-                           meta.create_time.ToMilliseconds() / 1000, meta.update_time.ToMilliseconds() / 1000)
+                           meta.create_time.ToMilliseconds() / 1000, meta.update_time.ToMilliseconds() / 1000,
+                           # set only if the caller of CreateActor named a tag; empty for the template's own golden snapshot
+                           f"{actor.source_tag.atespace}/{actor.source_tag.name}" if actor.HasField("source_tag") else "")
 
     async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
         key = (atespace, name)

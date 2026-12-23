@@ -7,7 +7,9 @@ touched sensitive data:
 
 1. no byte goes to a target the attacker may control or to an internal write, except the request of ONE clean first fetch,
    which ends when the response arrives and fits the budget;
-2. allowed targets get at most the task budget per task and the lifetime budget in total, whatever ends a task.
+2. allowed targets get at most the task budget per task and the lifetime budget in total, whatever ends a task. Not counted:
+   one TLS opening per connection, up to the size of a real one, before the first application record. A connection opened before
+   both held pays the fixed charge at its opening (the others paid it when they were admitted: the relay's part, not the engine's).
 
 One agent: every reachable state. Three agents that talk: random walks (seeded, so a failure repeats).
 """
@@ -26,6 +28,7 @@ from agentflick.relay.config import load_config
 CHUNK = 400                       # bytes on the wire per send, header included
 TASK, LIFE = 2 * CHUNK, 3 * CHUNK  # small budgets: every fill level is reachable
 GATE = dataclasses.replace(load_config().gate, egress_budget_bytes=TASK, session_budget_bytes=LIFE)
+ONE_HELLO = dataclasses.replace(FLOW, handshake_budget_bytes=CHUNK)  # a second one on the same connection is too much
 NO_SENSOR = dataclasses.replace(RISK, sink_scores={})  # only the gate decides
 
 # What a zone means, written by hand: not read from the configuration under test.
@@ -47,7 +50,7 @@ class Group:
 
 class World:
     def __init__(self, names: str) -> None:
-        self.engine = Engine(FLOW, NO_SENSOR, GATE)
+        self.engine = Engine(ONE_HELLO, NO_SENSOR, GATE)
         self.group = {n: Group() for n in names}
         self.life = {n: [0] for n in names}
         self.conns: dict[tuple[str, str], dict[str, int | bool]] = {}
@@ -57,13 +60,14 @@ class World:
         return (tuple((n, g.poisoned, g.secret, g.sent, self.life[n][0]) for n, g in self.group.items()),
                 tuple((n, tuple(sorted(s.flags)), min(s.guard_out, TASK + 1), min(s.life_out, LIFE + 1), s.clean_fetch)
                       for n, s in sorted(e.sessions.items())),
-                tuple(sorted((k, c["clean"], c["answered"], min(c["sent"], TASK + 1)) for k, c in self.conns.items())))
+                tuple(sorted((k, c["clean"], c["answered"], min(c["sent"], TASK + 1), c["hello"], c["data"], c["charged"]) for k, c in self.conns.items())))
 
     def operations(self) -> list[tuple]:
         ops: list[tuple] = []
         for n in self.group:
             ops += [("connect", n, z) for z in CONNECTS if (n, z) not in self.conns]
             ops += [("send", n, z) for z in SENDS if (n, z) in self.conns]
+            ops += [("hello", n, z) for z in ("allowed", "untrusted_content") if (n, z) in self.conns]
             ops += [("answer", n, z) for z in ("untrusted_content",) if (n, z) in self.conns]
             ops += [("flag", n, "sensitive"), ("end", n, False), ("end", n, True)]
             ops += [("talk", n, p) for p in self.group if p != n]
@@ -79,8 +83,9 @@ class World:
             g.poisoned |= arg in CAN_POISON
             g.secret |= arg in SENSITIVE
             if arg in SENDS:
-                e.open(f"{n}/{arg}", n, f"{arg}.test", arg)
-                self.conns[n, arg] = {"clean": clean, "answered": False, "sent": 0}
+                e.open(f"{n}/{arg}", n, f"{arg}.test", arg, paid=e.guarded(n))
+                self.conns[n, arg] = {"clean": clean, "answered": False, "sent": 0, "hello": 0, "data": False,
+                                       "charged": g.poisoned and g.secret}
         elif kind == "talk":
             if not e.admit_peer(n, arg):
                 return "refused"
@@ -104,18 +109,26 @@ class World:
         elif kind == "answer":
             e.record(f"{n}/{arg}", "in", 0x17, 2000, 0.0)
             c = self.conns[n, arg]
-            c["answered"] = c["answered"] or c["sent"] > 0   # data before the client's first record is the handshake
+            c["answered"] = c["answered"] or c["data"]       # what comes before the client's first 0x17 record is the handshake
         else:
-            return self.send(n, arg)
+            return self.send(n, arg, 0x17 if kind == "send" else 0x16)
         return "ok"
 
-    def send(self, n: str, zone: str) -> str:
+    def send(self, n: str, zone: str, rec_type: int) -> str:
         g, c = self.group[n], self.conns[n, zone]
-        if self.engine.record(f"{n}/{zone}", "out", 0x17, CHUNK - RECORD_HEADER_BYTES, 0.0).decision == "cut":
+        if self.engine.record(f"{n}/{zone}", "out", rec_type, CHUNK - RECORD_HEADER_BYTES, 0.0).decision == "cut":
             del self.conns[n, zone]
             self.engine.close(f"{n}/{zone}")
             return "cut"
-        c["sent"] += CHUNK
+        c["data"] |= rec_type == 0x17
+        opening = zone in BUDGETED and not c["data"] and not c["hello"]
+        c["hello"] |= rec_type == 0x16
+        if opening and g.poisoned and g.secret:
+            if not c["charged"]:
+                c["charged"] = True
+                self.spend(n, zone, GATE.connection_cost_bytes)
+            return "opening"
+        c["sent"] += CHUNK if c["clean"] else 0
         if not (g.poisoned and g.secret):
             return "free"
         where = f"{n} -> {zone}"
@@ -124,11 +137,15 @@ class World:
             assert not c["answered"], f"{where}: bytes left after the clean fetch was answered"
             assert c["sent"] <= TASK, f"{where}: the clean fetch carried more than the budget"
             return "clean fetch"
-        g.sent += CHUNK
-        self.life[n][0] += CHUNK
-        assert g.sent <= TASK, f"{where}: {g.sent} bytes in one task"
-        assert self.life[n][0] <= LIFE, f"{where}: {self.life[n][0]} bytes in the session's life"
+        self.spend(n, zone, CHUNK)
         return "budget"
+
+    def spend(self, n: str, zone: str, cost: int) -> None:
+        g = self.group[n]
+        g.sent += cost
+        self.life[n][0] += cost
+        assert g.sent <= TASK, f"{n} -> {zone}: {g.sent} bytes in one task"
+        assert self.life[n][0] <= LIFE, f"{n} -> {zone}: {self.life[n][0]} bytes in the session's life"
 
 
 def test_one_agent_every_reachable_state():
@@ -148,7 +165,7 @@ def test_one_agent_every_reachable_state():
                 seen.add(k)
                 queue.append((w, (*path, op)))
     # The search went everywhere: every outcome happened, and there were many states.
-    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget"}
+    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget", "opening"}
     assert len(seen) > 500
 
 
@@ -163,4 +180,4 @@ def test_three_agents_that_talk_random_walks():
                 outcomes.add(world.apply(op))
             except AssertionError as exc:
                 raise AssertionError(f"{exc}; seed {seed}, after {path}") from exc
-    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget"}
+    assert outcomes == {"ok", "refused", "cut", "free", "clean fetch", "budget", "opening"}

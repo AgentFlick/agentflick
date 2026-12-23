@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ssl
 
+from agentflick.relay.refusal import TLS_ACCESS_DENIED
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tests.test_proxy import Upstream, read_events, rec, settle, start_relay
 
@@ -71,7 +72,8 @@ def test_admit_forwards_prefix_and_writes_no_http(tmp_path):
     assert any(e["ev"] == "record" and e["dir"] == "out" and e["rec_type"] == 0x16 for e in events)
 
 
-def test_admit_refusal_closes_without_http_response(tmp_path):
+def test_admit_refusal_after_the_200_is_a_tls_alert(tmp_path):
+    """No HTTP inside the tunnel; "access denied" instead of a dropped connection, which agents take for a network fault."""
     async def scenario():
         up = Upstream()
         await up.start()
@@ -83,7 +85,7 @@ def test_admit_refusal_closes_without_http_response(tmp_path):
         return up, data
 
     up, data = asyncio.run(scenario())
-    assert data == b"" and bytes(up.received) == b""
+    assert data == TLS_ACCESS_DENIED and bytes(up.received) == b""
     assert read_events(tmp_path)[-1]["reason"] == "allowlist_block"
 
 
@@ -143,6 +145,29 @@ def test_plain_client_hello_passes(tmp_path):
     hello = client_hello("saas.test")
     received, close = _send_first_record(tmp_path, hello)
     assert received == hello and close is None
+
+
+def test_early_data_in_a_real_client_hello_is_noted(tmp_path):
+    """With 0-RTT the first 0x17 record may be a request, so it must not pass as the TLS 1.3 Finished message."""
+    from agentflick.relay.sni import EARLY_DATA
+
+    async def noted(path, hello):
+        up = Upstream()
+        await up.start()
+        relay, server, port = await start_relay(path, up, mode="shield")
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"CONNECT saas.test:443 HTTP/1.1\r\nHost: saas.test:443\r\n\r\n" + hello)
+        await reader.readuntil(b"\r\n\r\n")
+        await settle()
+        flags = [c.first_is_data for c in relay.engine.conns.values()]
+        writer.close()
+        server.close()
+        return flags
+
+    hello = client_hello("saas.test")
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    assert asyncio.run(noted(tmp_path / "a", hello)) == [False]
+    assert asyncio.run(noted(tmp_path / "b", with_extension(hello, EARLY_DATA, b""))) == [True]
 
 
 def test_ech_client_hello_is_cut_before_upstream(tmp_path):

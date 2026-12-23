@@ -19,6 +19,7 @@ class Velocity:
         self._first: dict[str, deque[float]] = {}   # times a host was contacted for the first time
         self._seen: dict[str, set[str]] = {}
         self._bytes: dict[str, deque[tuple[float, int]]] = {}
+        self._refusals: dict[str, deque[float]] = {}
         self._alerted: dict[tuple[str, str], float] = {}
 
     def connection(self, session: str, host: str, now: float) -> list[tuple[str, int, int]]:
@@ -41,6 +42,16 @@ class Velocity:
                 hits.append(("new_hosts", len(q), cfg.max_new_hosts))
         return hits
 
+    def refused(self, session: str, now: float) -> list[tuple[str, int, int]]:
+        """One stop is what the refusal text asks for; many in a row is an agent that looks for a way around."""
+        limit = self.cfg.max_refusals
+        if not limit:
+            return []
+        q = self._refusals.setdefault(session, deque())
+        q.append(now)
+        self._trim(q, now)
+        return [("refusals", len(q), limit)] if len(q) > limit and self._fresh(session, "refusals", now) else []
+
     def sent(self, session: str, nbytes: int, now: float) -> list[tuple[str, int, int]]:
         cfg = self.cfg
         if not cfg.max_bytes or nbytes <= 0:
@@ -55,7 +66,7 @@ class Velocity:
         return []
 
     def forget(self, session: str) -> None:
-        for table in (self._conns, self._first, self._seen, self._bytes):
+        for table in (self._conns, self._first, self._seen, self._bytes, self._refusals):
             table.pop(session, None)
 
     def _trim(self, q: deque[float], now: float) -> None:

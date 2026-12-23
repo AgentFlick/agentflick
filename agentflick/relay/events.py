@@ -23,7 +23,10 @@ DECISIONS = ("watch", "warn", "cut")
 TLS_RECORD_TYPES = (0x14, 0x15, 0x16, 0x17)
 # Cases where the relay refuses a connection without ever opening it to the target (reason in the close event). The panel explains all of them.
 REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block",
-                   "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary")
+                   "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary", "write_path",
+                   "write_paths_unset", "unseen_path")
+# Reasons of a cut at a limit: what was sent up to it did leave, and a human may allow more. The panel explains all of them.
+LIMIT_REASONS = ("egress_budget", "session_budget", "dest_budget", "approval_limit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +94,10 @@ class Event:
 
 
 class EventLog:
-    """Appends events line by line to a JSONL file. Thread-safe."""
+    """Appends events line by line to a JSONL file. Thread-safe. A file that reaches `max_bytes` becomes `<path>.1`; 0: no limit."""
 
-    def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
+    def __init__(self, path: str | Path, max_bytes: int = 0) -> None:
+        self.path, self.max_bytes = Path(path), max_bytes
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh: TextIO = self.path.open("a", encoding="utf-8")
         self._lock = threading.Lock()
@@ -104,6 +107,10 @@ class EventLog:
         with self._lock:
             self._fh.write(line)
             self._fh.flush()
+            if self.max_bytes and self._fh.tell() >= self.max_bytes:
+                self.path.replace(f"{self.path}.1")
+                full, self._fh = self._fh, self.path.open("a", encoding="utf-8")
+                full.close()
 
     def close(self) -> None:
         with self._lock:

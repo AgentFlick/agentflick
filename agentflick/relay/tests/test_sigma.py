@@ -109,7 +109,7 @@ def test_no_pysigma_means_no_alerts_and_a_working_log(tmp_path, monkeypatch, cap
         monkeypatch.setitem(sys.modules, name, None)                                 # an import now raises ImportError
     with pytest.raises(SigmaUnavailable):
         Detector(EXAMPLES)
-    cfg = SimpleNamespace(sigma_dir=str(EXAMPLES), events_path=str(tmp_path / "events.jsonl"))
+    cfg = SimpleNamespace(sigma_dir=str(EXAMPLES), events_path=str(tmp_path / "events.jsonl"), events_max_bytes=0)
     log = open_event_log(cfg)
     assert type(log) is EventLog and "Sigma detection is OFF" in caplog.text
     log.write(Event(t=1.0, **CUT))
@@ -117,7 +117,7 @@ def test_no_pysigma_means_no_alerts_and_a_working_log(tmp_path, monkeypatch, cap
 
 
 def test_no_sigma_dir_is_a_plain_log(tmp_path):
-    cfg = SimpleNamespace(sigma_dir=None, events_path=str(tmp_path / "e.jsonl"))
+    cfg = SimpleNamespace(sigma_dir=None, events_path=str(tmp_path / "e.jsonl"), events_max_bytes=0)
     assert type(open_event_log(cfg)) is EventLog
 
 
