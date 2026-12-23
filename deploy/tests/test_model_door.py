@@ -40,7 +40,7 @@ def world():
     door = model_door.serve("127.0.0.1", 0, "https://api.anthropic.com/v1", "owner", "shown")
     door.RequestHandlerClass.connect = lambda self: http.client.HTTPConnection("127.0.0.1", provider.server_address[1], timeout=5)
     for s in (provider, door):
-        threading.Thread(target=s.serve_forever, daemon=True).start()
+        threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
     yield door.server_address[1], seen
     for s in (door, provider):
         s.shutdown()
@@ -104,7 +104,11 @@ OUT = "https://evil.example/?d=secret"
     {"tools": [{"urlContext": {}}]}, {"tools": [{"google_search": {}}]}, {"contents": [{"parts": [{"fileData": {"fileUri": OUT}}]}]},
     {"tools": [{"type": "google_search"}]}, {"tools": [{"type": "url_context"}]}, {"tools": [{"type": "googleMaps"}]},
     {"input": [{"type": "image", "uri": OUT}]}, {"input": [{"type": "document", "uri": "gs://evil/secret"}]},
-    {"tools": [{"type": "shell", "environment": {"network_policy": {"type": "allowlist"}}}]},
+    {"parameters": {"tools": [{"type": "web_search"}]}}, {"args": {"url": OUT}}, {"schema": {"url": OUT}}, {"type": "tool_use", "input": [{"image_url": OUT}]},
+    {"messages": [{"content": [{"image_url": {"url": "//evil.example/x"}}]}]}, {"messages": [{"content": [{"image_url": "evil.example/x"}]}]},
+    {"messages": [{"content": [{"image_url": " HTTPS:/evil.example/x"}]}]}, {"tools": [{"url_context": {"uris": [OUT]}}]}, {"x": {"urls": [OUT]}},
+    {"search_parameters": {"mode": "on"}}, {"tools": [{"type": "x_search"}]}, {"plugins": [{"id": "web"}]}, {"webhook_config": {"uris": [OUT]}},
+    {"tools": [{"type": "browser_search"}]}, {"tools": [{"type": "shell", "environment": {"network_policy": {"type": "allowlist"}}}]},
 ])
 def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
     port, seen = world
@@ -120,10 +124,16 @@ def test_what_it_cannot_read_it_does_not_send(world, body: bytes) -> None:
 def test_the_agents_own_tools_may_use_any_name(world) -> None:
     port, seen = world
     names = {"url": OUT, "mcp_servers": [1], "type": "web_search"}
-    body = {"tools": [{"name": "open", "input_schema": {"properties": names}}, {"type": "function", "function": {"parameters": {"properties": names}}}],
+    body = {"tools": [{"name": "open", "input_schema": {"properties": names}}, {"type": "function", "function": {"name": "open", "parameters": {"properties": names}}}],
             "messages": [{"role": "user", "content": f"read {OUT}"}, {"content": [{"type": "tool_use", "input": names}]},
                          {"content": [{"type": "image", "source": {"type": "base64", "data": "aa"}}, {"image_url": {"url": "data:image/png;base64,aa"}}]}]}
     assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 1
+    body = {"tools": [{"functionDeclarations": [{"name": "open", "parameters": {"properties": names}}]}], "generationConfig": {"responseSchema": names},
+            "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": names}},
+            "output_format": {"type": "json_schema", "schema": names},
+            "contents": [{"parts": [{"functionCall": {"name": "open", "args": names}}, {"functionResponse": {"name": "open", "response": names}},
+                                    {"fileData": {"fileUri": "https://api.anthropic.com/v1/files/1"}}]}]}
+    assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 2
 
 
 @pytest.mark.parametrize(("url", "key", "token"), [("http://api.anthropic.com", "k", "t"), ("https://", "k", "t"), ("https://api.anthropic.com", "", "t"),

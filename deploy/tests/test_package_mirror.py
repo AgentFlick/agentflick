@@ -89,7 +89,7 @@ def ask(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 128)
     servers = [ThreadingHTTPServer(("127.0.0.1", 0), h) for h in (Registry, mirror.Handler)]
     for s in servers:
-        threading.Thread(target=s.serve_forever, daemon=True).start()
+        threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
     monkeypatch.setattr(mirror, "connect", lambda host: http.client.HTTPConnection(*servers[0].server_address, timeout=5))
 
     def go(method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None):
