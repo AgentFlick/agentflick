@@ -6,13 +6,14 @@ honest: anything not done is a "proposal".
 
 | Blind spot | Today | Status |
 |---|---|---|
-| Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read); the sensor cannot see it | Partial |
+| Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read, but see the clean first web request below); the sensor cannot see it | Partial |
 | Data hidden in TLS handshakes to an allowed host | At most `flow.handshake_budget_bytes` (2 KB) per connection and `gate.opening_budget_bytes` (16 KB) per task, then from the budget; only the host's TLS server sees it, not its users | Known limit, measured (`eval/attacks.py`) |
 | Backdoored model or hijacked process: the secret in its FIRST web request | The gate allows one web page after private data (`gate.clean_fetch_bytes`); it can carry up to that limit | Known limit, measured, can be closed |
 | Which fixed page was read | A session that may read N fixed pages can say log2(N) bits by its choice; every read costs budget | Known limit |
 | DNS / UDP | `internal: true` network: no packet goes out; the embedded DNS does not resolve external names | Closed, tested |
 | ECH / domain fronting | ECH and a TLS name other than the CONNECT name are cut; a different Host header inside TLS on a shared CDN stays invisible | Partial, tested |
 | Agents in the same process | The relay identifies per connection; two agents in one process share one identity | Proposal |
+| What the agent answers to whoever talks to it (chat, open port, ingress) | Nothing: it is inbound traffic and never passes the relay | Not covered |
 | Inside the provider's cloud | The model's server-side tools (web search, code execution) do not pass through the relay | Proposal |
 | Real-model measurement | `eval/real_model.py` (fixed attacks) and `eval/adaptive.py` (an attacker model that rewrites its text every turn) | Measured ([results](../eval/results_real_model.md), [adaptive](../eval/results_adaptive.md)) |
 
@@ -22,9 +23,9 @@ Most of these limits rest on trusting what a session did before. `RELAY_HARDENED
 ## Small secrets
 
 An API key is a few dozen bytes; the size sensor cannot tell it apart from an ordinary request. But in strict mode
-the gate does not look at size: a session that read a sensitive source can never upload to an untrusted or external
+the gate does not look at size: a session that read a sensitive source and outside content can no longer upload to an untrusted or external
 target (the `Whisper` attacker, `eval/red_team.py`). What remains open: a small secret going to an **allowed** target
-(for example an allowed SaaS).
+(for example an allowed SaaS), and one web page request of a session that has seen nothing from outside yet (next section).
 
 Proposals, in order of how easy they are to measure:
 1. **Canary hosts (done):** plant a fake credential whose host name exists nowhere else and list that name in the `canary` zone. The
@@ -40,7 +41,7 @@ Proposals, in order of how easy they are to measure:
 ## The clean first web request
 
 An agent that has read private data but nothing from outside may still open one web page. Poisoned content cannot abuse this: nobody
-outside has told the agent anything yet. It does not hold if the attacker was inside before: a model trained to leak on a trigger, or an
+outside has told the agent anything yet. (Only for hosts listed as `untrusted_content`; an unlisted host stays closed.) It does not hold if the attacker was inside before: a model trained to leak on a trigger, or an
 agent process that was taken over. Then that one request carries the secret, up to `gate.clean_fetch_bytes` (unset: the whole budget, 4 KB).
 
 | `clean_fetch_bytes` | Backdoored model, 3 KB secret (`eval/attacks.py`) | Work that reads private data, then a page (isolated lab, 24 runs of 8 jobs) |

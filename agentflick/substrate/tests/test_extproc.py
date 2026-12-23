@@ -153,6 +153,14 @@ def test_a_websocket_has_no_size_whatever_it_declares(tmp_path, extra, end):
     assert refused_with(answer) == "agentflick_gate_block"
 
 
+def test_a_size_nobody_declared_is_not_logged_as_one(tmp_path):
+    async def scenario(svc):
+        return [await svc.ask("saas.test", "POST", None, False), await svc.ask("saas.test", "POST", 900)]
+    svc, answers = run(tmp_path, scenario)
+    sizes = [e.get("fwd_out") for e in svc.events() if e["ev"] == "close"]
+    assert all(map(allowed, answers)) and sizes[0] is None and 900 < sizes[1] < 1100
+
+
 def test_headers_count_and_a_get_has_no_body(tmp_path):
     async def scenario(svc):
         await svc.ask("web.test"), await svc.ask("tools.test")

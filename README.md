@@ -34,6 +34,8 @@ agent ──▶ Relay ──▶ target
   sensitive data, sending data out. A connection that would add the third flag is refused before it opens. With the
   default `gate.egress_budget_bytes: 4096`, the session instead becomes *guarded*: reads still open, nothing goes to a
   host the attacker may control, and at most 4 KB per task can reach the users of an `allowed` host (TLS handshakes not counted).
+  One exception: an agent that has read private data but nothing from outside may still open one page of an `untrusted_content` host, and
+  that request can carry up to 4 KB ([why, and how to close it](docs/invisible-channels.md#the-clean-first-web-request)).
   A refused agent is told so in plain words: who refused, that nothing was sent, and what to do instead.
 - **Sensor: the size rule.** In a session that has read untrusted content, an upload whose size is similar to data
   read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
@@ -47,7 +49,8 @@ only; the default) and `strict` (gate + sensor, the full system). Every decision
 on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](docs/install.md#5-moving-to-strict)).
 
 The lab agents add two more layers on the agent's own side: a tool policy and a skill scanner
-(`python -m agentflick.scanner`) that quarantines skill or Markdown files carrying hidden instructions.
+(`python -m agentflick.scanner`) that looks for known signs of hidden instructions in skills and scripts. It is a first filter: a clean
+result does not mean that a skill is safe.
 
 ## Install
 
@@ -108,15 +111,17 @@ Then open the panel at <http://127.0.0.1:8000>. To put a real agent behind the r
 ## Measurements
 
 Measured in the lab in two ways: with real language models (last row), and with a worst-case agent, a script that follows any
-instruction it receives, so each attack is really carried out (the other rows). Method and numbers are in
-[eval/results.md](eval/results.md) and [eval/README.md](eval/README.md). Small samples: 100% does not mean "always".
+instruction it receives, so each attack is really carried out (the other rows). The method is in [eval/README.md](eval/README.md); each row
+names the script or the table its numbers come from. Small samples: 100% does not mean "always".
 
 | Measurement | No protection | Sensor only | Gate + sensor |
 |---|---|---|---|
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/25 | 25/25 |
 | All 34 attack variations, stopped | – | 12/34 | 27/34 |
-| Legitimate jobs (8 tasks × 63 runs) wrongly stopped | – | 0/504 | 0/504 |
+| Legitimate jobs (8 tasks × 63 runs, [details](eval/legit_work.md)) wrongly stopped | – | 0/504 | 0/504 |
 | Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 267/383 | – | 0/356 |
+
+"Stopped" allows what fits into the budget of an `allowed` host: in two of the 25 attacks 2,560 and 205 bytes arrived there.
 
 ## What it does NOT protect against
 
@@ -130,8 +135,13 @@ instruction it receives, so each attack is really carried out (the other rows). 
   about 16 KB per task hidden in TLS handshakes, on top of the budget.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
-- **Assumptions the 7 remaining attacks break**: poison in data listed as internal, a secret that never crossed the network, a backdoored
-  model. `RELAY_HARDENED=true` stops all 34, but then every web page and unlisted host needs an approval ([docs/install.md](docs/install.md#5-moving-to-strict)).
+- **The 7 remaining attacks.** Six break an assumption: poison in data listed as internal; poison from an `allowed` SaaS (list such a host as
+  `shared_saas`); a secret that never crossed the network; a backdoored model; two agents that talk past the relay; an agent without an
+  identity that uses a second address. The seventh hides data in TLS handshakes (above). `RELAY_HARDENED=true` stops all 34 (in three of them
+  0.2 to 2 KB still reach an `allowed` host), but then every web page and unlisted host needs an approval
+  ([docs/install.md](docs/install.md#5-moving-to-strict)).
+- **What the agent answers.** An answer to whoever talks to the agent (a chat, an open port, the ingress of a cluster) never passes the relay.
+  In a support chat the person who writes the poison is also the one who reads the answer.
 - **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
 - **A `trusted` model provider.** No limit applies there, and the relay cannot see whose API key a request carries: a program beside the agent
   could send data to an attacker's account. Do not list the provider: let a door hold the key instead
@@ -141,8 +151,8 @@ instruction it receives, so each attack is really carried out (the other rows). 
 - **Internal services that fetch addresses for their users.** A git server's "import from URL", a webhook or a link preview leaves
   from that service, not through the relay. In a lab run an agent that was refused a page tried exactly this. Restrict where such
   services may connect, or list their write addresses as `sensitive_write`.
-- **Plainly worded instructions.** The skill scanner catches hidden instructions, not an instruction written in plain
-  text that hides nothing; that case relies on the relay.
+- **Malicious skills.** The skill scanner knows a list of signs. An instruction in plain words passes, and so does a trick that is not on
+  the list; that case relies on the relay.
 - **Wrong zones.** Which hosts are sensitive, untrusted or allowed comes from your zone file; a wrong zone is a wrong
   decision.
 - **Long sessions.** Gate flags live for the whole session. An agent that runs all day accumulates flags and is
@@ -170,7 +180,7 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 and 22 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 to 23 December 2026
 on a kind cluster with Agent Substrate (commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
 sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 18 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the

@@ -1,6 +1,7 @@
 """Relay control socket (server side) and command-line client.
 
-The socket is only inside the relay container; neither the agent nor another service can reach it.
+In the containers, and with deploy/run_agent.py, neither the agent nor another service can reach the socket. Outside a sandbox it belongs to
+your user, and so does an agent you start: such an agent can turn the relay off.
 Usage (from the host):
 
     docker compose exec relay python -m agentflick.relay.ctl mode            # print the current mode

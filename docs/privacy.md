@@ -19,15 +19,23 @@ The relay processes network metadata only:
 - Encrypted content is not decrypted. The relay has no access to any certificate or key (the `certs` and `ca`
   volumes are not mounted into the relay).
 - Content bytes, URL paths, query parameters and HTTP headers are neither seen nor recorded.
+- **Exception: Agent Substrate.** For a host with an `https` rule the gateway ends TLS, puts in the key and reads the whole request and
+  answer. Next to Substrate's own gateway (augment) it gets the headers of every request. The event log still holds none of it.
 - The incident report contains metadata only. It shows *how much* someone tried to exfiltrate and *where to*,
   not *what*.
 
 ## Fields that may be personal data
 
-- **Source IP address.** The relay identifies a session by the agent's IP address (single-agent assumption). The
-  IP address is not written to the event log; it is held in memory only, as a session key.
+- **Agent name or source IP address.** A session is known by the agent's name, or by its IP address if the agent has no identity (the lab).
+  Names are in the event log, addresses never are. The file of `RELAY_SESSIONS_STATE` (on in the production setup) and the relay's own
+  program log can hold both.
 - **Host names.** A host name on its own is not personal data, but which services an employee's agent connects
   to can reveal information indirectly.
+
+## What leaves the machine
+
+Nothing, unless you turn it on: `PANEL_WEBHOOK_URL` sends agent and host names to a chat service, `PANEL_OTLP_ENDPOINT` the whole event log to
+a collector.
 
 ## Data minimisation and retention
 
