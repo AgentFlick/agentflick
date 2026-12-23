@@ -158,6 +158,13 @@ gate:
   dest_budget_bytes: 262144
   dest_budget_seconds: 86400
   dest_budget_enforce: true
+  # What a session that has seen outside content and private data may send, per task, to all hosts with private data together (zones that raise
+  # `sensitive` and not `egress`: sensitive_source, shared_store). A CRM or a git server has one name for all its customers, and the relay does
+  # not see whose key a request carries: with a key of the attacker's own it is the attacker's account. Reading needs little; 256 KB is also
+  # enough for 99 of 100 single commits pushed (three public repositories, 651 commits). TLS openings are not counted. Past it the connection
+  # is refused and waits in the approval queue. 0 = no limit. On Substrate a host in WRITE_PATHS has none: there you name the addresses that
+  # may be written to. RELAY_GATE_SOURCE_BUDGET overrides.
+  source_budget_bytes: 262144
   # The clean first fetch: an agent that has read private data but nothing from outside may open ONE web page. Nobody outside can have
   # told it what to ask for, unless its model has a backdoor or its process was taken over. What that request may carry, TLS opening
   # included: unset = the whole egress budget; 0 = no such fetch (jobs that read private data first and then a page stop). With

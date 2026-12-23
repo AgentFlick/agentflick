@@ -52,6 +52,13 @@ The chart puts it into the ConfigMap `agentflick-zones`.
 only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 AgentFlick then takes every other key out of the requests to it.
 
+**A private host where strangers have accounts too**, such as a CRM or a git server with one name for all its customers, is the attacker's account
+with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)):
+then no other key passes. In `strict` an actor that has seen outside content and private data may still send all such hosts together only 256 KB
+per task, because with your key too it can write where others read: a public issue, a form, a shared folder. More is refused with reason
+`source_budget` and can be approved; `--set sourceBudgetBytes=1048576` sets another limit, `0` none. A host in `writePaths`
+([section 4](#4-watch-then-enforce)) has no such limit: there you name the addresses. Augment: a request that does not declare its length never fits.
+
 **Replace: a service in your own network belongs in a zone for internal ones** (`sensitive_source`, `sensitive_write`, `shared_store`, `trusted`). A name that is in
 no zone, or in one for outside hosts (`untrusted_content`, `external_sink`, `allowed`, `shared_saas`), is refused when it leads to a private
 address (`private_block`): whoever controls the DNS of such a name could otherwise point it at a service in your cluster. If an outside host has

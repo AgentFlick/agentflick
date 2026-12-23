@@ -29,6 +29,10 @@ denyPrivateOutside: true
 # allowed host gets only the budget (docs/substrate.md, "Trust no actor's past").
 hardened: false
 
+# strict only: bytes one task of an actor that has seen outside content and private data may send to the hosts with private data that are
+# not in writePaths (docs/substrate.md, section 2). Empty: 262144 (256 KB). 0: no limit.
+sourceBudgetBytes: ""
+
 image:
   repository: ghcr.io/agentflick/agentflick-egress
   tag: ""   # empty: the chart's appVersion

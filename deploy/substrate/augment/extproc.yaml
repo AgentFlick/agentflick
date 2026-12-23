@@ -50,6 +50,8 @@ spec:
         - {name: RELAY_MODE, value: strict}
         # "true": strict trusts no actor's past (docs/substrate.md).
         - {name: RELAY_HARDENED, value: "false"}
+        # Bytes one task may send to the hosts with private data that are not in WRITE_PATHS; empty: 256 KB, "0": no limit (docs/substrate.md).
+        - {name: RELAY_GATE_SOURCE_BUDGET, value: ""}
         - {name: RELAY_CONFIG, value: /etc/agentflick/config.yaml}
         - {name: RELAY_ZONES, value: /etc/agentflick-zones/zones.yaml}
         # Actors started from a tag count as having read untrusted and private data, unless the tag is listed here: "atespace/tag", `*` allowed.

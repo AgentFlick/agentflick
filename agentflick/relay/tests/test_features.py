@@ -431,6 +431,32 @@ def test_an_upload_cut_in_the_middle_can_be_approved(tmp_path):
     assert [(p["host"], p["zone"]) for p in pending] == [("saas.test", "allowed")] and pending[0]["bytes"] > 3000
 
 
+def test_an_upload_to_an_account_at_a_private_host_has_a_limit(tmp_path):
+    """5 MB went to the attacker's own account at a listed CRM, in `strict` and without an event."""
+    async def after(relay, port):
+        await send(port, "web.test", 10), await send(port, "tools.test", 10)
+        cut = await send(port, "tools.test", 9000)
+        _, w, status = await connect(port, "tools.test:443")
+        w.close()
+        pending = relay.snapshot()["pending"]
+        relay.approve("127.0.0.1", "tools.test")
+        return cut, status, pending, await send(port, "tools.test", 9000)
+    relay, _, _, (cut, status, pending, approved) = asyncio.run(run(tmp_path, [], after=after, **gate(egress_budget_bytes=1000, source_budget_bytes=5000)))
+    assert (cut, approved) == (False, True) and b" 403 " in status
+    assert [(p["host"], p["zone"]) for p in pending] == [("tools.test", "sensitive_source")]
+    assert [(e["ev"], e["dest"]) for e in read_events(tmp_path) if e.get("reason") == "source_budget"] == [("decision", "tools.test"), ("close", "tools.test")]
+    assert "an account of somebody else" in relay.explain("127.0.0.1", "tools.test", "sensitive_source", "source_budget")
+
+
+def test_audit_only_logs_the_upload_to_a_private_host(tmp_path):
+    async def after(relay, port):
+        await send(port, "web.test", 10), await send(port, "tools.test", 10)
+        return await send(port, "tools.test", 9000), await send(port, "tools.test", 9000)
+    *_, passed = asyncio.run(run(tmp_path, [], after=after, **gate(egress_budget_bytes=1000, source_budget_bytes=5000, audit=True)))
+    assert passed == (True, True)
+    assert {e["reason"] for e in read_events(tmp_path) if e["ev"] == "would_block" and e["dest"] == "tools.test"} == {"source_budget"}
+
+
 def test_destination_budget_survives_a_restart(tmp_path):
     lab = CountingLab(["saas.test"])
     cfg = dataclasses.replace(load_config(), sessions_state=str(tmp_path / "sessions.json"),

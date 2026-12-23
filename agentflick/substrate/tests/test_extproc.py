@@ -16,7 +16,7 @@ from envoy.service.ext_proc.v3 import external_processor_pb2_grpc as pb_grpc
 from google.protobuf import struct_pb2
 
 from agentflick.relay.anomaly import Pace
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import load_config, load_zones, write_paths
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.substrate import extproc
@@ -607,3 +607,15 @@ def test_the_first_page_after_private_data_may_not_have_a_body(tmp_path):
         return await svc.ask("web.test", "POST", 1, False), await svc.ask("web.test")
     _, (with_body, page) = run(tmp_path, scenario, egress_budget_bytes=4096)
     assert not allowed(with_body) and allowed(page)
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_private_host_takes_without_limit_only_at_a_named_address(tmp_path, named):
+    async def scenario(svc):
+        svc.relay.write_paths = write_paths("https://tools.test/up") if named else {}
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return [await svc.ask("tools.test", "POST", n, path="/up") for n in (1000, 6000, None)] + [await svc.ask("tools.test")]
+    svc, answers = run(tmp_path, scenario, source_budget_bytes=5000)
+    assert [allowed(a) for a in answers] == [True, named, named, True]
+    if not named:
+        assert refused_with(answers[1]) == refused_with(answers[2]) == "agentflick_source_budget"

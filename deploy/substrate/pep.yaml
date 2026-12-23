@@ -47,6 +47,8 @@ spec:
         - {name: RELAY_DENY_PRIVATE_OUTSIDE, value: "true"}
         # "true": strict trusts no actor's past (docs/substrate.md).
         - {name: RELAY_HARDENED, value: "false"}
+        # Bytes one task may send to the hosts with private data that are not in WRITE_PATHS; empty: 256 KB, "0": no limit (docs/substrate.md).
+        - {name: RELAY_GATE_SOURCE_BUDGET, value: ""}
         - {name: SERVING_BUNDLE, value: /run/servicedns.podcert.ate.dev/credential-bundle.pem}
         - {name: ACTOR_CA_FILE, value: /run/actor-id-ca-certs/ca.crt}
         - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}

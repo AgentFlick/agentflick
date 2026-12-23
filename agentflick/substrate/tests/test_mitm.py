@@ -19,7 +19,7 @@ from agentflick.substrate.pep import never_dialled
 from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
 from agentflick.substrate.policy import agents_keys, decide_tls
 from agentflick.relay.anomaly import Pace
-from agentflick.relay.config import HoldConfig, load_config, load_zones
+from agentflick.relay.config import HoldConfig, load_config, load_zones, write_paths
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, rec
@@ -367,6 +367,33 @@ def test_a_request_that_does_not_fit_the_budget_is_refused_whole(tmp_path):
     assert [q["n"] for q in env.origin.requests] == [1000, 1200]
     assert spent <= load_config().gate.egress_budget_bytes
     assert not [e for e in env.events() if e.get("reason") == "egress_budget"]
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_private_host_takes_without_limit_only_at_a_named_address(tmp_path, named):
+    """The key of a rule is not enough: with the company's key an agent can still write to a public issue or a form of somebody else's."""
+    async def go():
+        env = await Env(tmp_path).start()
+        env.relay.cfg = dataclasses.replace(env.relay.cfg, gate=dataclasses.replace(env.relay.cfg.gate, source_budget_bytes=5000))
+        env.relay.engine.gate = env.relay.cfg.gate
+        env.relay.write_paths = write_paths("https://webhook.test/up") if named else {}
+        env.relay.set_mode("strict")
+        env.relay.set_zone("webhook.test", "sensitive_source")
+        env.relay.engine.admit(f"{NS}/{NAME}", "untrusted_content")
+        r, w = await env.actor_tls("webhook.test")
+        out = [await request(r, w, post("webhook.test", n), b"x" * n) for n in (100, 9000)]
+        w.close()
+        r, w = await env.actor_tls("webhook.test")
+        out.append(await request(r, w, post("webhook.test", 9000).replace(b"/up", b"/elsewhere"), b"x" * 9000))
+        w.close()
+        env.server.close()
+        return env, [o.split(b" ")[1] for o in out]
+
+    env, out = asyncio.run(go())
+    assert out == [b"200", b"200" if named else b"403", b"403"]
+    assert [q["n"] for q in env.origin.requests] == ([100, 9000] if named else [100])
+    reasons = {e["reason"] for e in env.events() if e.get("reason")}
+    assert {"source_budget", "write_paths", "write_path"} & reasons == ({"write_paths", "write_path"} if named else {"source_budget"})
 
 
 def test_a_refusal_before_the_origin_is_dialled_reaches_the_actor(tmp_path):

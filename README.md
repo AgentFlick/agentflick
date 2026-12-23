@@ -33,7 +33,8 @@ agent ──▶ Relay ──▶ target
 - **Gate: the "rule of two".** A session may combine **at most two** of: reading untrusted content, accessing
   sensitive data, sending data out. A connection that would add the third flag is refused before it opens. With the
   default `gate.egress_budget_bytes: 4096`, the session instead becomes *guarded*: reads still open, nothing goes to a
-  host the attacker may control, and at most 4 KB per task can reach the users of an `allowed` host (TLS handshakes not counted).
+  host the attacker may control, at most 4 KB per task can reach the users of an `allowed` host (TLS handshakes not counted), and at most
+  256 KB the hosts you listed as holding private data.
   One exception: an agent that has read private data but nothing from outside may still open one page of an `untrusted_content` host, and
   that request can carry up to 4 KB ([why, and how to close it](docs/invisible-channels.md#the-clean-first-web-request)).
   A refused agent is told so in plain words: who refused, that nothing was sent, and what to do instead.
@@ -146,6 +147,10 @@ names the script or the table its numbers come from. Small samples: 100% does no
 - **A `trusted` model provider.** No limit applies there, and the relay cannot see whose API key a request carries: a program beside the agent
   could send data to an attacker's account. Do not list the provider: let a door hold the key instead
   ([docs/install.md](docs/install.md#the-model-provider-without-trusted)). `deploy/try-claude-code.sh` lets only Claude itself through.
+- **A private host where strangers have accounts too.** A CRM or a git server often has one name for all its customers, and the relay cannot
+  see whose API key a request carries. In `strict` a session that has seen outside content and private data can send such hosts 256 KB per
+  task (in `shield` there is no limit). That bounds a leak, but a key or a page of records fits. On Substrate let the gateway set the key:
+  then no other key passes ([docs/substrate.md](docs/substrate.md#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 - **The model provider's own tools.** Server-side tools (web search, code execution) leave from the provider's
   network, not through the relay.
 - **Internal services that fetch addresses for their users.** A git server's "import from URL", a webhook or a link preview leaves

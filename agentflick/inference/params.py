@@ -58,6 +58,9 @@ class GateParams:
     dest_budget_bytes: int = 0
     dest_budget_seconds: float = 86400.0
     dest_budget_enforce: bool = False  # False: a full destination is only reported (an `anomaly` event)
+    # What a session that has seen outside content and private data may send, per task, to the hosts that hold private data (zones that raise
+    # `sensitive` and not `egress`): with a key of the attacker's own such a host is the attacker's account. 0: no limit.
+    source_budget_bytes: int = 0
     # True: the gate decides as usual but refuses nothing; a would-be refusal is only logged (`would_block` event).
     # The data really leaves in this mode. Use it to measure the cost of strict on your own traffic before enforcing.
     audit: bool = False

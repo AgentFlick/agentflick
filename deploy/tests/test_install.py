@@ -339,4 +339,4 @@ def test_a_panel_setting_from_the_docs_reaches_the_panel(file):
 @pytest.mark.parametrize("file", ["deploy/compose.yml", "docker-compose.yml"])
 def test_hardened_reaches_the_relay(file):
     env = yaml.safe_load((ROOT / file).read_text(encoding="utf-8"))["services"]["relay"]["environment"]
-    assert env["RELAY_HARDENED"] == "${RELAY_HARDENED:-false}"
+    assert env["RELAY_HARDENED"] == "${RELAY_HARDENED:-false}" and env["RELAY_GATE_SOURCE_BUDGET"] == "${RELAY_GATE_SOURCE_BUDGET:-}"

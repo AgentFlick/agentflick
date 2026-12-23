@@ -97,3 +97,14 @@ def test_hardened_reaches_the_pod(way):
         deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
         env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
         assert env["RELAY_HARDENED"] == value
+
+
+@pytest.mark.parametrize("way", ["replace", "augment"])
+def test_the_source_budget_reaches_the_pod(way, tmp_path):
+    (tmp_path / "v.yaml").write_text("sourceBudgetBytes: 10485760\n")          # Helm reads it as 1.048576e+07
+    for args, value in (([], ""), (["--set", "sourceBudgetBytes=0"], "0"), (["-f", str(tmp_path / "v.yaml")], "10485760")):
+        done = helm("--set", f"way={way}", "--set-file", f"zones={ZONES}", *args)
+        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+        env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert env["RELAY_GATE_SOURCE_BUDGET"] == value
+    assert helm("--set", f"way={way},sourceBudgetBytes=1MB", "--set-file", f"zones={ZONES}").returncode != 0

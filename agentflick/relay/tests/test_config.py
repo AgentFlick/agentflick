@@ -297,6 +297,22 @@ def test_gate_dest_budget(raw_config, monkeypatch):
     assert parse_config(raw_config).gate.dest_budget_bytes == 0          # a config file from before the key existed
 
 
+def test_gate_source_budget(raw_config, monkeypatch):
+    assert parse_config(raw_config).gate.source_budget_bytes == 262144
+    monkeypatch.setenv("RELAY_GATE_SOURCE_BUDGET", "0")
+    assert parse_config(raw_config).gate.source_budget_bytes == 0
+    monkeypatch.setenv("RELAY_GATE_SOURCE_BUDGET", "1 MB")
+    with pytest.raises(ConfigError, match="source_budget_bytes"):
+        parse_config(raw_config)
+    monkeypatch.setenv("RELAY_GATE_SOURCE_BUDGET", "")
+    for bad in (-1, "1m", True):
+        raw_config["gate"]["source_budget_bytes"] = bad
+        with pytest.raises(ConfigError, match="source_budget_bytes"):
+            parse_config(raw_config)
+    del raw_config["gate"]["source_budget_bytes"]
+    assert parse_config(raw_config).gate.source_budget_bytes == 0        # a config file from before the key existed
+
+
 def test_gate_opening_budget(raw_config):
     assert parse_config(raw_config).gate.opening_budget_bytes == 16384
     del raw_config["gate"]["opening_budget_bytes"]                   # a config file from before the key existed is limited too

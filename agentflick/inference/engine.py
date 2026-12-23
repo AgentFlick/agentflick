@@ -70,9 +70,9 @@ class SessionState:
     taint_source: str | None = None
     reads: list[ReadMark] = field(default_factory=list)
     flags: set[str] = field(default_factory=set)  # Two-of-Three Rule flags; only reset() lowers them
-    # bytes sent to allowed targets in a guarded session (gate.egress_budget_bytes), and those of its TLS openings
-    # (gate.opening_budget_bytes); shared via admit_peer like flags
-    guard: list[int] = field(default_factory=lambda: [0, 0])
+    # bytes sent to allowed targets in a guarded session (gate.egress_budget_bytes), those of its TLS openings (gate.opening_budget_bytes),
+    # and those sent to hosts with private data (gate.source_budget_bytes); shared via admit_peer like flags
+    guard: list[int] = field(default_factory=lambda: [0, 0, 0])
     # guarded bytes over the session's whole life (gate.session_budget_bytes); survives end_task, shared like guard
     life: list[int] = field(default_factory=lambda: [0])
     sources: dict[str, str] = field(default_factory=dict)  # flag -> the host that last raised it: for the human who approves
@@ -219,7 +219,7 @@ class Engine:
 
         shortcut: reads are not kept, so the size sensor forgets the last `window_seconds`; the gate's flags and budgets are.
         """
-        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "life": s.life_out,
+        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": s.life_out,
                       "shared": [id(s.flags), id(s.guard), id(s.life)],
                       "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "open_requests": s.open_requests}
                 for key, s in self.sessions.items()}
@@ -230,7 +230,7 @@ class Engine:
             flags, guard, life = d["shared"]
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
-                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0))]), life=shared.setdefault((2, life), [int(d["life"])]),
+                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]), life=shared.setdefault((2, life), [int(d["life"])]),
                 tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]),
                 open_requests={str(k): int(n) for k, n in d.get("open_requests", {}).items()})
 
@@ -314,31 +314,46 @@ class Engine:
         new = self._flags(zone)
         return bool(s.open_requests) and (not new <= s.flags or "sensitive" in new)
 
-    def can_admit(self, session: str, zone: str, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0, open_requests: bool = True) -> bool:
-        """The same check as admit(), without raising flags. open_requests=False: as if none were open, to tell why it was refused.
+    def _source_limit(self, flags: set[str], new: frozenset[str]) -> int:
+        """What a session with these flags may send per task to the hosts of a zone that raises `new`, or 0: no such limit applies.
+
+        A host with private data (reads only: no `egress` flag) may be one where strangers have accounts too, and the relay does not see
+        whose key a request carries. That matters once the session was fooled and knows something, whether it raised `egress` or not."""
+        applies = self.gate is not None and "sensitive" in new and "egress" not in new and {"untrusted", "sensitive"} <= flags | new
+        return self.gate.source_budget_bytes if applies else 0  # type: ignore[union-attr]
+
+    def why_not(self, session: str, zone: str, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0, named: bool = False) -> str | None:
+        """Why admit() would refuse this, or None. It raises no flag.
 
         The relay calls this BEFORE the DNS query: for a connection the gate will refuse, the name is not even resolved
         (the name is a channel that can carry data).
         """
         if self.gate is None:
-            return True
+            return None
         new, s = self._flags(zone), self.session(session)
+        if not named and (limit := self._source_limit(s.flags, new)) and s.guard[2] + cost > limit:
+            return "source_budget"
         if len(s.flags | new) < len(GATE_FLAGS):
-            return True
+            return None
         if not self.gate.egress_budget_bytes:
-            return False
-        if open_requests and self._pays(s, zone):
+            return "gate_block"
+        # Guarded session (budget on): connections that do not send data out, such as reads, open. Egress only to
+        # egress-only zones (allowed target) and up to the budget; `cost` is the price of connecting, e.g. the name to resolve.
+        if "egress" in new:
+            if not _budgeted(zone, new) and not (self._clean_fetch(session, zone) and cost <= self._fetch_limit() and not late):
+                return "gate_block"  # a target the attacker may control, or a write to an internal tool: never opens on the third flag
+            if s.guard_out + cost > self.gate.egress_budget_bytes or not self._life_ok(s, cost) or cost > self.dest_left(dest, t):
+                return "gate_block"
+        if self._pays(s, zone):
             owed = cost + sum(s.open_requests.values())
             if (s.guard_out + owed > self.gate.egress_budget_bytes or not self._life_ok(s, owed)
                     or any(n > self.dest_left(d, t) for d, n in s.open_requests.items())):
-                return False
-        # Guarded session (budget on): connections that do not send data out, such as reads, open. Egress only to
-        # egress-only zones (allowed target) and up to the budget; `cost` is the price of connecting, e.g. the name to resolve.
-        if "egress" not in new:
-            return True
-        if not _budgeted(zone, new) and not (self._clean_fetch(session, zone) and cost <= self._fetch_limit() and not late):
-            return False  # a target the attacker may control, or a write to an internal tool: never opens on the third flag
-        return s.guard_out + cost <= self.gate.egress_budget_bytes and self._life_ok(s, cost) and cost <= self.dest_left(dest, t)
+                return "open_requests"
+        return None
+
+    def can_admit(self, session: str, zone: str, cost: int = 0, dest: str = "", t: float = 0.0) -> bool:
+        """Whether admit() would let this through."""
+        return self.why_not(session, zone, cost, dest, t) is None
 
     def _life_ok(self, s: SessionState, extra: int = 0) -> bool:
         limit = self.gate.session_budget_bytes if self.gate else 0
@@ -365,7 +380,8 @@ class Engine:
         """
         return zone == CLEAN_FETCH_ZONE and self._fetch_limit() > 0 and "untrusted" not in self.session(session).flags
 
-    def admit(self, session: str, zone: str, force: bool = False, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0) -> bool:
+    def admit(self, session: str, zone: str, force: bool = False, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0,
+              named: bool = False) -> bool:
         """Called BEFORE a connection is opened: refuses the connection that would raise the third flag.
 
         Flags come from the zone; there is no byte threshold, timeout or handshake exception.
@@ -375,10 +391,11 @@ class Engine:
 
         `late`: what of `cost` may come at any time from now on, unseen (SessionState.open_requests). To a host the attacker may control that
         is without limit, whatever the request declares: HTTP/2 trailers can follow every body, and only that server would read them.
+        `named`: a person named the only addresses at that host that may be written to, and the front end checked it: no gate.source_budget_bytes.
         """
         if self.gate is None:
             return True
-        if not force and not self.can_admit(session, zone, cost, dest, t, late):
+        if not force and self.why_not(session, zone, cost, dest, t, late, named) is not None:
             return False
         s = self.session(session)
         new = self._flags(zone)
@@ -387,6 +404,8 @@ class Engine:
         s.flags |= new  # in place: sessions linked by admit_peer share the same set
         if dest:
             s.sources |= dict.fromkeys(new, dest)
+        if self._source_limit(s.flags, new) and not force and not named:
+            s.guard[2] += cost  # a request from before the session was fooled does not count: its key is not the attacker's
         guarded = len(s.flags) == len(GATE_FLAGS)
         if late and "egress" in new and (force or not guarded):  # nothing is paid for it below
             key = self.dest_key(dest)
@@ -424,6 +443,7 @@ class Engine:
         if old_guard is not a.guard:  # one budget too: two agents together cannot send twice the budget
             a.guard[0] += old_guard[0]
             a.guard[1] += old_guard[1]
+            a.guard[2] += old_guard[2]
         if old_life is not a.life:
             a.life[0] += old_life[0]
         for s in self.sessions.values():
@@ -451,7 +471,7 @@ class Engine:
         if direction == "out" and (reason := self._over_budget(c, length, rec_type, t)):
             if reason == "goodbye":
                 return GOODBYE
-            if not self._life_ok(self.session(c.session)):
+            if reason != "source_budget" and not self._life_ok(self.session(c.session)):
                 reason = "session_budget"
             return Assessment(action=c.action, risk=1.0, decision="cut", reason=reason)
         if rec_type != APPLICATION_DATA:
@@ -477,11 +497,14 @@ class Engine:
         that connects first and reads later cannot send on the old one.
         """
         gate = self.gate
-        zone_flags = gate.flags.get(c.zone, frozenset()) if gate else frozenset()
-        if gate is None or not gate.egress_budget_bytes or "egress" not in zone_flags or c.approved:
+        if gate is None or c.approved:
             return None
-        s = self.session(c.session)
-        if len(s.flags) < len(GATE_FLAGS):
+        zone_flags, s = gate.flags.get(c.zone, frozenset()), self.session(c.session)
+        if limit := self._source_limit(s.flags, zone_flags):
+            if not self._opening(c, length, rec_type):  # that ends at the host itself, not in anybody's account there
+                s.guard[2] += length + RECORD_HEADER_BYTES
+            return "source_budget" if s.guard[2] > limit else None
+        if not gate.egress_budget_bytes or "egress" not in zone_flags or len(s.flags) < len(GATE_FLAGS):
             return None
         # What to call it where nothing may go out: every client says goodbye there too, and that is dropped without an alarm.
         nothing = "goodbye" if rec_type == ALERT or length == CLOSE_NOTIFY_BYTES else "egress_budget"

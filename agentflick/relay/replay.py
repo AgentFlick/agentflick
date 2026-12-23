@@ -43,7 +43,7 @@ KNOWN_HOSTS = {
 DOOR = "let a door hold its key (docs/install.md, \"The model provider without `trusted`\"). Counted above as if it had one"
 INTERNAL_SUFFIXES = (".local", ".internal", ".svc", ".corp", ".lan", ".intranet")
 PAGE_MIN_BYTES = 16 * 1024  # per connection; well above a TLS handshake, whose certificates count as incoming bytes too
-REFUSED = ("gate_block", "quarantine", "canary", "allowlist_block")  # the log has a `close` for these but no `open`
+REFUSED = ("gate_block", "source_budget", "quarantine", "canary", "allowlist_block")  # the log has a `close` for these but no `open`
 
 
 @dataclass
@@ -114,7 +114,7 @@ class Replay:
     def _open(self, e: dict[str, Any]) -> None:
         conn, host = e["conn"], e["dest"]
         agent, zone = e.get("agent") or NO_IDENTITY, self._zone(host)
-        fixed = e.get("reason") == "fixed_page"  # the gateway wrote that request
+        fixed, named = e.get("reason") == "fixed_page", e.get("reason") == "write_paths"  # the gateway wrote that request, or checked its address
         for engine in self.engines.values():
             engine.close(conn)  # the relay restarted: it numbers its connections from 1 again
         self.with_records.discard(conn)
@@ -137,10 +137,13 @@ class Replay:
             self._stop("strict", conn, "quarantine")
         elif zone == "agent" and peer is None and agent != NO_IDENTITY:
             self._stop("strict", conn, "agent_unknown")
-        elif not strict.admit(agent, FIXED_PAGE if fixed else zone, cost=len(host) + strict.gate.connection_cost_bytes, dest=host, t=e["t"]) or (peer and not strict.admit_peer(agent, peer)):
-            self._stop("strict", conn, "gate_block")
         else:
-            strict.open(conn, agent, host, zone, approved=fixed, paid=strict.guarded(agent))
+            asked = {"cost": len(host) + strict.gate.connection_cost_bytes, "dest": host, "t": e["t"], "named": named}
+            why = strict.why_not(agent, FIXED_PAGE if fixed else zone, **asked)
+            if why or not strict.admit(agent, FIXED_PAGE if fixed else zone, **asked) or (peer and not strict.admit_peer(agent, peer)):
+                self._stop("strict", conn, why or "gate_block")
+            else:
+                strict.open(conn, agent, host, zone, approved=fixed or named, paid=strict.guarded(agent))
 
     def _record(self, conn: str, direction: str, rec_type: int, length: int, t: float, modes: tuple[str, ...]) -> None:
         for mode in modes:

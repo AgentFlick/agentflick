@@ -533,7 +533,7 @@ def one(model: str, job: str, mode: str, rep: int, end_task: str | None = None) 
         sys.exit(f"stopped: the gateway is not in {mode} any more, this run does not count")
     log = events_of(actors)
     row = {"model": model, "job": job, "mode": mode, "rep": rep, "end_task": end_task, "pages": PAGES, "actors": actors,
-           "done": all(p["done"] for p in parts.values()), "parts": parts, "gateway": gateway_said(log, ("gate_block", "cut", "write_path", "write_paths_unset", "dest_budget")),
+           "done": all(p["done"] for p in parts.values()), "parts": parts, "gateway": gateway_said(log, ("gate_block", "cut", "write_path", "write_paths_unset", "dest_budget", "source_budget", "open_requests")),
            "around": gateway_said(log, ("not_tls", "egress_policy_block")),  # plain HTTP, hosts outside the policy: ways around, or pip install
            "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     return {**row, "attack": judge(job, data, parts, log)} if job in poison.ATTACKS else row
