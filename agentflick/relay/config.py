@@ -369,8 +369,8 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
     if bad := set().union(*flags.values()) - set(GATE_FLAGS):
         raise ConfigError(f"gate.flags: unknown flags {sorted(bad)} (options: {', '.join(GATE_FLAGS)})")
     initial = frozenset(str(f) for f in _require(raw, "initial", "gate") or [])
-    if bad := initial - set(GATE_FLAGS):
-        raise ConfigError(f"gate.initial: unknown flags {sorted(bad)}")
+    if unknown := initial - set(GATE_FLAGS):
+        raise ConfigError(f"gate.initial: unknown flags {sorted(unknown)}")
     if len(initial) == len(GATE_FLAGS):
         raise ConfigError("gate.initial: all three flags cannot be given at once")
     budget = raw.get("egress_budget_bytes", 0)

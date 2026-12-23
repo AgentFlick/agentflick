@@ -129,6 +129,20 @@ digest (`token_sha256`), never the key itself. To generate a digest:
 docker compose exec relay python -m agentflick.relay.ctl token <agent-name>
 ```
 
+### The model provider without `trusted`
+
+A `trusted` host has no limit, and with an API key of the attacker's own the provider is a place to send data to like any other. Let
+`deploy/model_door.py` hold the key instead: it sends requests to that one provider only, with your key, and drops any key the agent sends.
+Set `MODEL_URL` and `MODEL_KEY` as `.env.example` shows, then:
+
+```bash
+docker compose --env-file .env -f deploy/model-door.yml up -d --wait
+```
+
+In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an OpenAI-compatible provider `OPENAI_BASE_URL`, with the path of
+`MODEL_URL`, such as `/v1`), any text as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file. An agent that signs in
+with an account instead of a key cannot use the door. The provider's own tools (web search, code execution) still leave from its network.
+
 ### On a Mac, without a container
 
 `deploy/run_agent.py` starts a relay of its own and runs any command in a macOS sandbox whose only network exit is that relay. A
@@ -138,7 +152,8 @@ program that ignores `HTTPS_PROXY` gets no connection. It needs neither Docker n
 .venv/bin/python deploy/run_agent.py --zones my-zones.yaml -- copilot
 ```
 
-`--kb 16` raises what one task may send to the approved services (4 KB otherwise). For an agent that is a server, `--listen 8790
+`--model https://api.anthropic.com --key ANTHROPIC_API_KEY` puts the same door in front of the model provider: the agent gets its address
+instead of the key. `--kb 16` raises what one task may send to the approved services (4 KB otherwise). For an agent that is a server, `--listen 8790
 --task-path /v1/chat` makes every chat message that comes in a new task; the agent must listen on
 `$HOST:$PORT` (127.0.0.1), or other devices on your network can reach it past the relay. The sandbox closes the network, not the disk: for hostile
 code use a container.

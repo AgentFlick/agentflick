@@ -133,6 +133,9 @@ instruction it receives, so each attack is really carried out (the other rows). 
 - **Assumptions the 7 remaining attacks break**: poison in data listed as internal, a secret that never crossed the network, a backdoored
   model. `RELAY_HARDENED=true` stops all 34, but then every web page and unlisted host needs an approval ([docs/install.md](docs/install.md#5-moving-to-strict)).
 - **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
+- **A `trusted` model provider.** No limit applies there, and the relay cannot see whose API key a request carries: a program beside the agent
+  could send data to an attacker's account. Do not list the provider: let a door hold the key instead
+  ([docs/install.md](docs/install.md#the-model-provider-without-trusted)). `deploy/try-claude-code.sh` lets only Claude itself through.
 - **The model provider's own tools.** Server-side tools (web search, code execution) leave from the provider's
   network, not through the relay.
 - **Internal services that fetch addresses for their users.** A git server's "import from URL", a webhook or a link preview leaves

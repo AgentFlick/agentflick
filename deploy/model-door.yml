@@ -1,0 +1,38 @@
+# The model provider for agents that do not hold the API key (deploy/model_door.py). Optional, next to the production installation:
+#
+#   MODEL_URL=https://api.anthropic.com and MODEL_KEY=... in .env, then at the repository root
+#   docker compose --env-file .env -f deploy/model-door.yml up -d --wait
+#
+# In the agent: ANTHROPIC_BASE_URL=http://model:8090 (or OPENAI_BASE_URL=http://model:8090/v1, the path of MODEL_URL included), any text as
+# its API key, and `model` in NO_PROXY. Leave the provider out of `trusted` in deploy/production/zones.yaml.
+
+name: agentflick-model-door
+
+networks:
+  agentflick-agents:
+    external: true   # created by deploy/compose.yml
+  egress: {}
+
+services:
+  model:
+    image: python:3.12-slim
+    command: ["python", "-u", "/door.py", "0.0.0.0", "8090"]
+    volumes: ["./model_door.py:/door.py:ro"]
+    environment:
+      MODEL_URL: ${MODEL_URL:?set MODEL_URL in .env}
+      MODEL_KEY: ${MODEL_KEY:?set MODEL_KEY in .env}
+    networks: [agentflick-agents, egress]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "10001:10001"
+    mem_limit: 512m
+    pids_limit: 128
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 2).close()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

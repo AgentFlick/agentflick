@@ -2,10 +2,15 @@
 """Runs any agent on this Mac behind the gate, with no way around it. No Docker needed.
 
     .venv/bin/python deploy/run_agent.py --zones my-zones.yaml -- copilot
+    .venv/bin/python deploy/run_agent.py --zones my-zones.yaml --model https://api.openai.com/v1 --key OPENAI_API_KEY -- node agent.js
     .venv/bin/python deploy/run_agent.py --zones my-zones.yaml --kb 16 --listen 8790 --task-path /v1/chat -- node src/index.js
 
 The command runs in a macOS sandbox whose only network exit is the relay started here: a program that ignores HTTPS_PROXY gets no
 connection instead of a direct one. Name lookups, UDP, other local servers, Docker and the relay's control socket are closed too.
+
+--model: the agent does not get the API key named by --key but a door that holds it (deploy/model_door.py), and the provider is no `trusted`
+host any more. Without it a program in the sandbox can send data to a `trusted` provider with somebody else's key. For agents that read
+ANTHROPIC_BASE_URL, OPENAI_BASE_URL or GOOGLE_GEMINI_BASE_URL; one that signs in with an account cannot use it.
 
 For an agent that is itself a server: --listen is the port people use (this computer only). The agent gets another port in PORT, and every
 POST to --task-path that comes in starts a new task, with a fresh budget. The agent cannot send one: it does not reach that port.
@@ -36,8 +41,10 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
+from model_door import serve as model_door
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -58,7 +65,7 @@ def take_port(port: int) -> socket.socket:
         sys.exit(f"port {port} cannot be used, nothing was started: {exc.strerror}")
 
 
-def profile(relay_port: int, own_port: int | None, local_port: int | None, protected: list[Path]) -> str:
+def profile(relay_port: int, own_port: int | None, local_port: int | None, protected: list[Path], door_port: int | None = None) -> str:
     home = Path.home().resolve()
     paths = [*protected, home / "Library/LaunchAgents", *(home / f for f in (
         ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".config/fish"))]
@@ -72,8 +79,8 @@ def profile(relay_port: int, own_port: int | None, local_port: int | None, prote
              *(f"(deny file-write-unlink (literal {json.dumps(str(a), ensure_ascii=False)}))" for a in parents)]
     for p in filter(None, (own_port, local_port)):  # "localhost" here would not keep it off the local network (measured)
         rules += [f'(allow network-bind (local ip "*:{p}"))', f'(allow network-inbound (local ip "*:{p}"))']
-    if local_port:
-        rules.append(f'(allow network-outbound (remote ip "localhost:{local_port}"))')
+    for p in filter(None, (local_port, door_port)):
+        rules.append(f'(allow network-outbound (remote ip "localhost:{p}"))')
     return "\n".join(rules)
 
 
@@ -132,6 +139,8 @@ def report(events: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--zones", type=Path, required=True, help="address list (examples/zones)")
+    ap.add_argument("--model", metavar="URL", help="the model provider's address, reached through a door that holds the API key")
+    ap.add_argument("--key", metavar="NAME", help="with --model: the environment variable that holds the API key")
     ap.add_argument("--kb", type=int, default=4, help="what one task may send to the approved services (default 4)")
     ap.add_argument("--listen", type=int, help="port people reach the agent on, if it is a server")
     ap.add_argument("--task-path", help="with --listen: a POST to this path starts a new task")
@@ -147,6 +156,23 @@ def main() -> int:
         sys.exit("run_agent.py uses the macOS sandbox. Elsewhere run the agent in a container: deploy/example-agent.yml")
     if shutil.which(command[0]) is None:
         sys.exit(f"not found: {command[0]}")
+
+    zones, door, model = yaml.safe_load(args.zones.read_text(encoding="utf-8")) or {}, None, {}
+    if args.model:
+        if not args.key or not os.environ.get(args.key):
+            ap.error("--model needs --key NAME, the environment variable that holds the API key")
+        try:
+            door = model_door("127.0.0.1", 0, args.model, os.environ.pop(args.key))
+        except ValueError as exc:
+            ap.error(str(exc))
+        at = urlsplit(args.model)
+        zones["trusted"] = [h for h in zones.get("trusted") or [] if not (at.hostname == h or at.hostname.endswith("." + h))]
+        base = {"api.anthropic.com": "ANTHROPIC_BASE_URL", "generativelanguage.googleapis.com": "GOOGLE_GEMINI_BASE_URL"}.get(at.hostname, "OPENAI_BASE_URL")
+        model = {args.key: "held-by-agentflick", base: f"http://127.0.0.1:{door.server_address[1]}{at.path.rstrip('/')}"}
+        threading.Thread(target=door.serve_forever, daemon=True).start()
+    if zones.get("trusted"):
+        print(f"AgentFlick: no limit applies to {', '.join(zones['trusted'])} (`trusted`): a program in the sandbox can send your data there with "
+              "somebody else's API key. For a model provider use --model.", file=sys.stderr)
 
     listener = take_port(args.listen) if args.listen else None
     if args.local_port:
@@ -165,18 +191,19 @@ def main() -> int:
     cfg["gate"]["session_budget_bytes"] = cfg["gate"]["dest_budget_bytes"]
     cfg["address_check"]["deny_private_outside"] = True
     (folder / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    (folder / "zones.yaml").write_text(yaml.safe_dump(zones), encoding="utf-8")
 
     short = Path(tempfile.mkdtemp(prefix="af.", dir="/tmp")).resolve()  # a socket's path must be short
     os.environ["RELAY_CTL_SOCKET"] = str(short / "ctl.sock")  # for request() here; the agent's environment is made below
     clean = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
     relay_env = clean | {
-        "PYTHONPATH": str(ROOT), "RELAY_CONFIG": str(folder / "config.yaml"), "RELAY_ZONES": str(args.zones.resolve()),
+        "PYTHONPATH": str(ROOT), "RELAY_CONFIG": str(folder / "config.yaml"), "RELAY_ZONES": str(folder / "zones.yaml"),
         "RELAY_EVENTS_PATH": str(folder / "events.jsonl"), "RELAY_CTL_SOCKET": str(short / "ctl.sock"), "RELAY_MODE": "strict",
         "RELAY_LISTEN_HOSTS": "127.0.0.1"}
     proxy = f"http://127.0.0.1:{port}"
     env = clean | {k: proxy for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")} \
         | {"NO_PROXY": "localhost,127.0.0.1,::1", "no_proxy": "localhost,127.0.0.1,::1",
-           "NODE_USE_ENV_PROXY": "1"}  # Node's own fetch reads HTTPS_PROXY only with this
+           "NODE_USE_ENV_PROXY": "1"} | model  # Node's own fetch reads HTTPS_PROXY only with this
     if own_port:
         env |= {"PORT": str(own_port), "HOST": "127.0.0.1"}
 
@@ -190,7 +217,7 @@ def main() -> int:
             time.sleep(0.1)
         if relay.poll() is not None or not (short / "ctl.sock").exists():
             sys.exit("AgentFlick did not start, so the agent was not started either:\n" + (folder / "relay.log").read_text()[-1500:])
-        box = profile(port, own_port, args.local_port, [ROOT, short, args.zones.resolve()])
+        box = profile(port, own_port, args.local_port, [ROOT, short, args.zones.resolve()], door.server_address[1] if door else None)
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # the terminal sends it to the agent as well; we wait for it to finish
         agent = subprocess.Popen(["/usr/bin/sandbox-exec", "-p", box, *command], env=env, restore_signals=True,
                                  preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
