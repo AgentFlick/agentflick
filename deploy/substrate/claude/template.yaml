@@ -1,0 +1,22 @@
+# Claude Code in an actor. IMAGE, SSH_KEY and MODEL_URL are filled in before it is applied (README.md).
+metadata: {atespace: ate-demo-egress, name: agentflick-claude}
+workerSelector: {matchLabels: {workload: egress}}
+containers:
+- name: claude
+  image: IMAGE
+  env:
+  - {name: SSH_KEY, value: "SSH_KEY_VALUE"}
+  - {name: PASS, value: "ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC DISABLE_AUTOUPDATER"}
+  - {name: ANTHROPIC_BASE_URL, value: "MODEL_URL"}
+  - {name: ANTHROPIC_AUTH_TOKEN, value: placeholder}   # the gateway puts the real one in
+  - {name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, value: "1"}
+  - {name: DISABLE_AUTOUPDATER, value: "1"}
+  wakeupProbe: {httpGet: {path: /, port: 8080}}
+  volumeMounts: [{name: system-info, mountPath: /run/ate}]
+volumes:
+- name: system-info
+  systemInfo:
+    dataSources:
+    - trustBundle: {names: [egress-mitm.ate.dev, system-roots.ate.dev], path: trust-bundle.pem}
+resources: {limits: {cpuMillicores: 2000, memoryBytes: 2147483648}}
+snapshotConfig: {preferredFidelity: SNAPSHOT_FIDELITY_MEMORY}

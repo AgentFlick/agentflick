@@ -19,7 +19,7 @@ ca = (x509.CertificateBuilder().subject_name(name(issuer)).issuer_name(name(issu
       .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
       .sign(ca_key, hashes.SHA256()))
 key = ec.generate_private_key(ec.SECP256R1())
-names = sys.argv[2:] or [f"{n}.agentflick-lab.svc" for n in ("web", "tools", "webhook", "other", "api")]
+names = sys.argv[2:] or [f"{n}.agentflick-lab.svc" for n in ("web", "tools", "webhook", "other", "api", "model")]
 cert = (x509.CertificateBuilder().subject_name(name(names[0])).issuer_name(ca.subject)
         .public_key(key.public_key()).serial_number(x509.random_serial_number())
         .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(now + dt.timedelta(days=7))
