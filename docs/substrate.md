@@ -196,10 +196,12 @@ every other write to that host is refused, whatever the session has read; readin
 `https` rule, because the gateway has to see the request: a listed host under `tls_passthrough` is refused. List the `.git` address, not the
 one without it, which also covers the repository's settings pages. In `shield` it only logs `would_block`.
 
-If you leave it empty, AgentFlick recognises a git server by its traffic. A session that has read outside content and private data may then
+If you leave it empty, AgentFlick recognises a git server by the addresses asked for: git itself, or the API of Gitea, Forgejo, GitLab, GitHub,
+Bitbucket or Azure DevOps. A session that has read outside content and private data may then
 not write to one in `sensitive_source` or `shared_store` (reason `write_paths_unset`); clones, and the pushes of other sessions, go through. An
 `anomaly` event with the same reason names the host once. Under `tls_passthrough` the gateway cannot tell a git server from any other
-private host: there it only sends that event, and **the write goes through**. A server used only through its API, never with `git`, is not recognised.
+private host: there it only sends that event, and **the write goes through**. The same holds for a server that has only been written to in ways other
+services share (GraphQL, a web form). So name your git server in `WRITE_PATHS`; the rest is a safety net.
 
 **All agents together** may send one approved service 256 KB a day once they are guarded (`gate.dest_budget_bytes`). Then it is refused with reason
 `dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.

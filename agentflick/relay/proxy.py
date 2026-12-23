@@ -26,6 +26,7 @@ import contextvars
 import itertools
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -49,7 +50,10 @@ log = logging.getLogger("relay.proxy")
 HEAD_TIMEOUT_SECONDS = 10
 SIGNAL_PATH = "/agentflick/signal"  # POST here through the proxy (with the agent's identity) to raise a gate flag
 SIGNAL_MAX_BYTES = 1024
-GIT_PATHS = ("/info/refs", "/git-upload-pack", "/git-receive-pack")  # how git over https ends its addresses
+# Git over https (with LFS), and the APIs of Gitea/Forgejo, GitLab, GitHub, Bitbucket and Azure DevOps. Not `/api/graphql`: others have that too.
+GIT_PATH = re.compile(r"/info/refs$|/git-(upload|receive)-pack$|/info/lfs/|/api/v1/(repos/|user/repos|orgs?/[^/]+/repos)|/api/v4/(projects|snippets)\b"
+                      r"|/api/v3/(repos/|user/repos|orgs/[^/]+/repos|gists)|^/repos/[^/]+/[^/]+|^/(user|orgs/[^/]+)/repos|^/gists\b"
+                      r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 
@@ -199,7 +203,7 @@ class Relay:
         self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
-        self.git_hosts: set[str] = set()  # seen answering git over https
+        self.git_hosts: set[str] = set()  # asked for something only a git server has
         self._warned_writes: set[str] = set()
         self._saved = ""
         if cfg.sessions_state:
@@ -217,6 +221,7 @@ class Relay:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             self.engine.load(data["sessions"])
+            self.git_hosts.update(map(str, data.get("git_hosts", ())))
             self.quarantined.update(data["quarantined"])
             self.engine.dests.update({str(k): [float(x), float(t), float(r)] for k, (x, t, r) in data.get("dests", {}).items()})
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -228,7 +233,8 @@ class Relay:
         """Called when a flag may have changed, and every second for the byte counters (main.py)."""
         if not self.cfg.sessions_state:
             return
-        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests})
+        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
+                           "git_hosts": sorted(self.git_hosts)})
         if body == self._saved:
             return
         try:
@@ -719,24 +725,29 @@ class Relay:
         """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's
         zone raises no `egress` flag, so no budget covers the write: it may be a public repository. True: refuse it.
 
-        Request None (encrypted): nobody can tell a git server from another private host there, so it only warns, once per host."""
+        Where nobody can tell a git server from another private host (request None: encrypted; or no path has given it away) it only
+        warns, once per host."""
         flags = self.cfg.gate.flags.get(zone, frozenset())
         if "sensitive" not in flags or "egress" in flags:
             return False
         if request is not None:
-            if unquote(request[1].partition("?")[0]).endswith(GIT_PATHS):
+            path = request[1].partition("?")[0]
+            while (decoded := unquote(path)) != path:
+                path = decoded
+            if GIT_PATH.search(re.sub("/+", "/", path)):
                 self.git_hosts.add(host)
-            if host not in self.git_hosts or may_write((), *request):
+            if may_write((), *request):
                 return False
+        known = host in self.git_hosts and request is not None
         if not {"untrusted", "sensitive"} <= self.engine.session(session).flags | flags:
             return False
         if host not in self._warned_writes:
             self._warned_writes.add(host)
             log.warning("%s: an agent with outside content and private data %s; if the host also holds public places, use an https rule and "
                         "name the addresses it may write to in WRITE_PATHS", host,
-                        "writes to this git server" if request is not None else "connects under tls_passthrough, where the path cannot be seen")
+                        "writes to this git server" if known else "writes to it" if request is not None else "connects under tls_passthrough, where the path cannot be seen")
             self.emit(ev="anomaly", conn="-", dest=host, zone=zone, reason="write_paths_unset", agent=session)
-        return request is not None
+        return known
 
     def effective_zone(self, host: str, zones: Zones | None = None) -> str:
         """The host's zone. A host bound to an active agent identity is in the `agent` zone wherever it sits in the zone list:
