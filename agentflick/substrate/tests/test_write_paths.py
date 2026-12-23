@@ -121,8 +121,17 @@ def test_a_push_to_an_unlisted_git_server_is_refused_and_reported_once(tmp_path)
     assert unlisted(tmp_path, asks=[("POST", PUSH), ("POST", PUSH)]) == ([True, True], [WARNED, REFUSED, REFUSED])
 
 
-def test_the_api_of_a_known_git_server_counts_too(tmp_path):
-    assert unlisted(tmp_path, asks=[("POST", API), ("GET", CLONE), ("POST", API), ("GET", API)])[0] == [False, False, True, False]
+@pytest.mark.parametrize("path", [
+    API, "/api/v1/user/repos", "/api/v1/orgs/ops/repos", "/api/v4/projects/7/issues", "/api/v4/snippets", "/api/v3/repos/ops/any/issues", "/api/v3/gists",
+    "/repos/ops/any/contents/x", "/gists", "/rest/api/1.0/projects/OPS/repos/any/browse/x", "/2.0/repositories/ops/any/src", "/ops/_apis/git/repositories/any/pushes",
+    "/ops/any.git/info/lfs/objects/batch", "/gitea/api/v1/repos/ops/any/issues", "/api/v1//repos/ops/any/issues", "/API/v1/%2572epos/ops/any/issues?x=1"])
+def test_a_git_server_is_known_by_its_api_from_the_first_write(tmp_path, path):
+    assert unlisted(tmp_path, asks=[("POST", path), ("POST", "/api/graphql"), ("GET", path)]) == ([True, True, False], [WARNED, REFUSED, REFUSED])
+
+
+@pytest.mark.parametrize("path", ["/api/v1/customers/7", "/api/v1/reports", "/tickets/7/reply", "/api/graphql", "/api/v4/posts", "/reposition/a/b"])
+def test_other_private_services_keep_working_and_are_named_once(tmp_path, path):
+    assert unlisted(tmp_path, asks=[("GET", path), ("POST", path), ("POST", path)]) == ([False] * 3, [WARNED])
 
 
 @pytest.mark.parametrize("change", [
@@ -139,3 +148,12 @@ def test_an_unlisted_push_is_only_logged_in_shield(tmp_path):
 
 def test_an_encrypted_private_host_gives_one_warning(tmp_path):
     assert unlisted(tmp_path, asks=[("", None), ("", None)]) == ([False, False], [WARNED])
+
+
+def test_a_known_git_server_is_still_known_after_a_restart(tmp_path):
+    cfg = dataclasses.replace(load_config(), mode="strict", sessions_state=str(tmp_path / "s.json"))
+    zones, log = Zones({"git.test": "sensitive_source"}, "external_sink"), EventLog(tmp_path / "e.jsonl")
+    first = Relay(cfg, zones, log)
+    first.refuse_write("a", "git.test", ("GET", CLONE, {}), conn_id="c")
+    first.save_sessions()
+    assert Relay(cfg, zones, log).git_hosts == {"git.test"}
