@@ -65,7 +65,7 @@ docker compose restart relay
 | `sensitive_source` | Protected data: CRM, file server, database API |
 | `untrusted_content` | Outside content that could trick the agent: open web, incoming email |
 | `allowed` | SaaS services the company uses |
-| `trusted` | The agent's own infrastructure (model provider). Outside both rules; fill it in with care. |
+| `trusted` | The agent's own infrastructure, such as a log collector. **No limit applies to it.** For the model provider see [below](#the-model-provider-without-trusted). |
 | `agent` | Other agents reached through the relay |
 | `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read (there is no limit on what goes there) |
 | `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
@@ -143,8 +143,9 @@ docker compose --env-file .env -f deploy/model-door.yml up -d --wait
 ```
 
 In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an OpenAI-compatible provider `OPENAI_BASE_URL`, with the path of
-`MODEL_URL`, such as `/v1`), `MODEL_TOKEN` as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file. An agent that signs in
-with an account instead of a key cannot use the door. The door passes questions to the model and the list of models, nothing else your key can
+`MODEL_URL`, such as `/v1`), `MODEL_TOKEN` as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file; without the door an
+unlisted provider is an external target like any other: after a private read `shield` may cut the next question to the model, and `strict`
+refuses it once the session is guarded. An agent that signs in with an account instead of a key cannot use the door. The door passes questions to the model and the list of models, nothing else your key can
 do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web search and fetch, pictures and files
 by address. It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
 start a second.

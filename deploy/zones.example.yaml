@@ -6,7 +6,7 @@ untrusted_content: []    # outside content that could trick the agent (open web,
 sensitive_source: []     # protected data: CRM, file server, database API
 external_sink: []        # known external targets
 allowed: []              # SaaS services the company uses
-trusted: []              # the agent's own infrastructure (model provider); outside both rules, fill in with care
+trusted: []              # the agent's own infrastructure (log collector); NO limit applies. Model provider: docs/install.md
 agent: []                # other agents reached through the relay
 sensitive_write: []      # internal endpoints that change state
 shared_store: []         # internal data that others also write and outsiders cannot read (notes, internal tickets)

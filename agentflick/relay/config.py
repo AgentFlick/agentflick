@@ -21,8 +21,8 @@ from agentflick.inference.params import (FINISHED_MAX_BYTES, GATE_FLAGS, HANDSHA
 
 Zone = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
                "sensitive_write", "shared_store", "shared_saas", "canary"]
-# `trusted`: addresses counted neither as a sensitive source nor as an upload target. The agent's own infrastructure
-# (model provider, log collector) goes here; data sent there does not trigger the rule.
+# `trusted`: addresses counted neither as a sensitive source nor as an upload target: no limit applies. For the agent's own infrastructure,
+# such as a log collector; a model provider only if the agent cannot choose the API key (docs/install.md).
 ZONES: tuple[Zone, ...] = ("untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
                            "sensitive_write", "shared_store", "shared_saas", "canary")
 NO_FLAG_ZONES = frozenset({"trusted", "canary"})  # `canary` is never connected to: the relay refuses it and quarantines the session

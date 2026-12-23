@@ -703,7 +703,7 @@
     <h2>Gate audit and quarantine</h2>
     <p class="lead">Audit: the gate decides as usual but refuses nothing; would-be refusals are logged as <code>would_block</code>.
       <strong>Data really leaves in this mode</strong>; use it to measure what strict would stop. Quarantine: a session gets no egress
-      except to the model provider until you lift it.</p>
+      except to <code>trusted</code> hosts until you lift it.</p>
     <div id="audit-ctl" class="pending"></div>
   </section>
 
@@ -1297,7 +1297,7 @@ const ZONE_INFO = {
   untrusted_content: ["Untrusted content", "Outside pages and documents that could trick the agent."],
   allowed: ["Allowed", "SaaS services the company uses. Contributes less to the risk score."],
   external_sink: ["External target", "Known external addresses. Data sent here counts as an upload."],
-  trusted: ["Trusted infrastructure", "The agent's own infrastructure: model provider, log collector. Data sent here does not count as an upload."],
+  trusted: ["Trusted infrastructure", "The agent's own infrastructure, such as a log collector. No limit applies: data sent here does not count as an upload. List a model provider only if the agent cannot choose the API key."],
   agent: ["Other agent", "Other agents reached through the relay. Under the Two-of-Three Rule the flags of both sessions are combined."],
   sensitive_write: ["Internal write", "Internal endpoints that change state. Under the Two-of-Three Rule they count as both sensitive and sending out."],
   shared_store: ["Shared store", "Internal data others also write and outsiders cannot read: notes, internal tickets. What outsiders can read belongs in Shared SaaS. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],

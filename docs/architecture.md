@@ -222,7 +222,7 @@ Only `strict` refuses, but every mode records what a session touches. So `strict
 guarded from the first minute ([install.md, section 5](install.md#5-moving-to-strict)). What the gate did not decide (an approval, audit, the other modes)
 takes nothing from the budgets.
 
-The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to zones that raise no flag (`trusted`, e.g. the model provider) is not counted: it is unlimited at the classic gate too.
+The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to a zone that raises no flag (`trusted`) is not counted: it is unlimited at the classic gate too.
 
 ## What a refused agent is told (`agentflick/relay/refusal.py`)
 
