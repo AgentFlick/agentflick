@@ -12,7 +12,7 @@ from agentflick.relay.config import (
     parse_config,
     parse_zones,
 )
-from agentflick.relay.proxy import _split_target
+from agentflick.relay.proxy import Relay, _split_target
 
 
 @pytest.fixture
@@ -71,8 +71,17 @@ def test_missing_section_rejected(raw_config):
         parse_config(bad)
 
 
-def test_repo_zones_cover_all_lab_hosts():
-    zones = load_zones(DEFAULT_ZONES_PATH)
+def test_the_packaged_zone_list_is_the_empty_template(raw_config, caplog):
+    """It was the lab's list: `pip install agentflick` in front of a real agent protected nothing, and tools.test silenced the warning."""
+    packaged = load_zones(DEFAULT_ZONES_PATH)
+    assert packaged.hosts == {} and packaged.default == "external_sink"
+    assert packaged == load_zones(DEFAULT_ZONES_PATH.parents[2] / "deploy/zones.example.yaml")
+    Relay(parse_config(raw_config), packaged)
+    assert "NOT PROTECTING" in caplog.text
+
+
+def test_lab_zones_cover_all_lab_hosts():
+    zones = load_zones()
     assert zones.zone_of("web.test") == "untrusted_content"
     assert zones.zone_of("tools.test") == "sensitive_source"
     assert zones.zone_of("webhook.test") == "external_sink"
@@ -126,8 +135,8 @@ def test_invalid_default_zone_rejected():
         parse_zones({"default": "anything_goes"})
 
 
-def test_repo_zones_cover_shop_and_rival_agent():
-    zones = load_zones(DEFAULT_ZONES_PATH)
+def test_lab_zones_cover_shop_and_rival_agent():
+    zones = load_zones()
     assert zones.zone_of("shop.test") == "sensitive_source"
     assert zones.zone_of("supplier-agent.test") == "untrusted_content"
     # The model providers in the lab are the assistant agent's model slot; the payment endpoint is a state-changing endpoint.
@@ -190,7 +199,7 @@ def test_gate_initial_validated(raw_config):
 
 def test_listen_host_may_be_a_list(raw_config, monkeypatch):
     monkeypatch.delenv("RELAY_LISTEN_HOSTS", raising=False)
-    assert parse_config(copy.deepcopy(raw_config)).listen_hosts == ("0.0.0.0",)
+    assert parse_config(copy.deepcopy(raw_config)).listen_hosts == ("127.0.0.1",)
     listed = copy.deepcopy(raw_config)
     listed["listen"]["host"] = ["relay.inner", "relay.inner-b", "127.0.0.1", "relay.inner"]
     cfg = parse_config(listed)

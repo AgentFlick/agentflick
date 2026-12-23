@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agentflick.relay.config import RelayConfig, load_config, load_zones  # noqa: E402
 from agentflick.relay.replay import replay  # noqa: E402
 
+LAB_ZONES = Path(__file__).resolve().parents[1] / "lab/zones.yaml"
+
 ENCODINGS = {"raw": 1.0, "base64": 4 / 3, "hex": 2.0, "gzip": 0.3}
 CUTS = (0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95)
 BANDS = ((0.5, 2.0), (0.8, 1.6), (0.25, 2.5))
@@ -53,7 +55,7 @@ def session(rng: random.Random, i: int, encoding: str | None) -> list[str]:
 
 
 def cut_rate(lines: list[str], n: int, cfg: RelayConfig) -> float:
-    return sum(replay(lines, cfg, load_zones()).shield.values()) / n
+    return sum(replay(lines, cfg, load_zones(LAB_ZONES)).shield.values()) / n
 
 
 def settings(cfg: RelayConfig):

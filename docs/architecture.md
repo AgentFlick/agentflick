@@ -95,7 +95,7 @@ agent ──CONNECT host:443──▶ relay ── TCP ──▶ target
          └──── cut: both sockets are closed, buffered data never reaches the target
 ```
 
-1. The agent sends `CONNECT host:443`. The relay looks up the target's zone in `agentflick/relay/zones.yaml` and opens a TCP
+1. The agent sends `CONNECT host:443`. The relay looks up the target's zone in the zone list (`RELAY_ZONES`) and opens a TCP
    connection to the target.
 2. Bytes in both directions are split into TLS records by `agentflick/relay/tls.py`. Records that arrive in pieces are
    joined in a buffer. Each record is forwarded only once complete, and unchanged.
@@ -356,8 +356,9 @@ docker compose exec relay python -m agentflick.relay.ctl config
 
 - `agentflick/relay/config.yaml`: mode, B1 allowlist, information-flow thresholds, risk weights, target-type scores,
   decision thresholds and hold durations.
-- `agentflick/relay/zones.yaml`: host → zone mapping. Unknown hosts count as `external_sink` by default. Changes made from
-  the Admin tab do not overwrite this file; they are kept in a separate state file.
+- `RELAY_ZONES`: the file with the host → zone mapping (template: `agentflick/relay/zones.yaml`; the lab's: `lab/zones.yaml`).
+  Unknown hosts count as `external_sink` by default. Changes made from the Admin tab do not overwrite this file; they are kept in a
+  separate state file.
 
 ## Audit mode, quarantine, discovery, rate warnings
 

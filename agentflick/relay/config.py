@@ -639,7 +639,7 @@ def load_zones(path: str | Path | None = None) -> Zones:
 
 def save_zones(zones: Zones, path: str | Path) -> None:
     """Writes the zones as YAML atomically (no half-written file)."""
-    body = "# Saved from the admin panel. If deleted, agentflick/relay/zones.yaml is used.\n"
+    body = "# Saved from the admin panel. If deleted, the list in RELAY_ZONES is used.\n"
     body += yaml.safe_dump(zones.to_dict(), allow_unicode=True, sort_keys=False)
     write_atomically(path, body)
 

@@ -155,6 +155,7 @@ services:
       RELAY_EVENTS_PATH: /data/events/events.jsonl
       RELAY_MODE: ${RELAY_MODE:-shield}
       RELAY_CTL_SOCKET: /run/relay/ctl.sock
+      RELAY_ZONES: /etc/agentflick/zones.yaml
       RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
       # Addresses to listen on: only the agent networks and loopback (for the health check). `relay.inner` and
       # `relay.inner-b` below are names defined only on those networks; at startup the relay resolves them to its own
@@ -172,6 +173,7 @@ services:
       - events:/data/events
       - ctl:/run/relay
       - relay-state:/var/lib/relay
+      - ./lab/zones.yaml:/etc/agentflick/zones.yaml:ro
     networks:
       inner:
         aliases: [relay.inner]

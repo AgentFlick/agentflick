@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +12,7 @@ from agentflick.relay import replay as R
 from agentflick.relay.config import load_config, load_zones, parse_zones
 from agentflick.relay.tests.test_proxy import CountingLab, connect, settle, start_relay
 
-CFG, ZONES = load_config(), load_zones()
+CFG, ZONES = load_config(), load_zones(Path(__file__).resolve().parents[3] / "lab/zones.yaml")
 
 
 def conn(cid: str, host: str, out: int = 200, into: int = 3000, agent: str | None = "agent-a", t: float = 0.0) -> list[dict]:

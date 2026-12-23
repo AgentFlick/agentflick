@@ -244,8 +244,10 @@ deploy/agentflick.sh
 # the decision engine as a Python library
 pip install agentflick
 
-# just the relay, on port 8080, in front of your own agent
-RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
+# just the relay, on 127.0.0.1:8080, in front of your own agent: first name the hosts that hold your private data,
+# and leave the agent no other way out
+curl -fsSL -o zones.yaml https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/zones.example.yaml
+RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
       <p class="note">Everything runs on this one machine. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">docs/install.md</a>. The simple local version has its own website: <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
     </div>
   </section>

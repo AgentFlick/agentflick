@@ -28,8 +28,8 @@ agent ──▶ Relay ──▶ target
 - **Relay.** An HTTP CONNECT proxy that is the agent's only route out (in the lab, the agent's container network has
   no other path to the internet). It reads the TLS ClientHello's SNI and the 5-byte header of every TLS record (type,
   version, length). It does not decrypt anything and has no access to certificates or keys. Every host is mapped to a
-  zone (`untrusted_content`, `sensitive_source`, `external_sink`, `allowed`, ...) in
-  [agentflick/relay/zones.yaml](agentflick/relay/zones.yaml).
+  zone (`untrusted_content`, `sensitive_source`, `external_sink`, `allowed`, ...) in a list you write
+  ([agentflick/relay/zones.yaml](agentflick/relay/zones.yaml) is the empty template).
 - **Gate: the "rule of two".** A session may combine **at most two** of: reading untrusted content, accessing
   sensitive data, sending data out. A connection that would add the third flag is refused before it opens. With the
   default `gate.egress_budget_bytes: 4096`, the session instead becomes *guarded*: reads still open, nothing goes to a

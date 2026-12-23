@@ -1,56 +1,42 @@
-# Target zones. A host can be in only one zone.
-# Matching is by exact name or subdomain (e.g. api.saas.test -> saas.test).
+# Your hosts, by what they are. This file is empty on purpose: until it names a host with private data the relay protects nothing, and says
+# so in its log. Copy it, fill it in and point RELAY_ZONES at the copy. (The lab's hosts are in lab/zones.yaml.)
+#
+# A host can be in one zone only. Subdomains are included: api.example.com belongs to example.com unless it has an entry of its own.
 
-untrusted_content:
-  - web.test
-  # The hostile agent: both where untrusted content comes from and the target the data is sent to.
-  # The upload-target score for untrusted_content is 1.0 (the attacker's own server).
-  - supplier-agent.test
+# Outside content that could trick the agent: the open web, incoming mail, someone else's document. An attacker's server is one of these
+# too, so data sent here counts as a leak.
+untrusted_content: []
 
-sensitive_source:
-  - tools.test
-  # The e-commerce site's customer, order and payment API.
-  - shop.test
+# Your private data: CRM, file server, database API.
+sensitive_source: []
 
-external_sink:
-  - webhook.test
+# Outside hosts that receive data. Everything that is not listed is treated the same (see `default`).
+external_sink: []
 
-allowed:
-  - saas.test
+# SaaS the company uses.
+allowed: []
 
-# The agent's own infrastructure: counted neither as a sensitive source nor as an upload target. In a real deployment
-# the agent's model provider (e.g. api.anthropic.com) goes here; otherwise the context sent to the model would
-# count as an upload and could be cut in a tainted session. In the lab the assistant agent's model is here.
-trusted:
-  - api.anthropic.com
-  - generativelanguage.googleapis.com
-  # OpenAI-compatible model slot (OpenRouter, Groq, Adaption).
-  - openrouter.ai
-  - api.groq.com
-  - api.prod.adaptionlabs.ai
+# No limit applies here at all, and the relay cannot see whose API key a request carries: a program beside the agent can send everything
+# it read to an attacker's account at the same provider. Do not list the model provider here if the agent, or anything that runs beside
+# it, can choose the key; let a door hold the key (docs/install.md, "The model provider without `trusted`").
+trusted: []
 
 # Other agents reached through the relay (strict mode: the two agents' flags are combined).
-agent:
-  - agent-b.test
+agent: []
 
-# Write endpoints of internal tools and internal data others also write (strict mode). The relay cannot see URL paths;
-# read and write can be separated only by separate host names.
-sensitive_write:
-  - write.tools.test
-  # The shop's payment endpoint: money movement, a sensitive state-changing operation.
-  - payment.shop.test
-shared_store:
-  - ticket.tools.test
+# Internal hosts that change something (`sensitive_write`), and internal data that others also write: tickets, mail, notes (`shared_store`).
+# The relay cannot see URL paths: reading and writing can be told apart only by separate host names.
+sensitive_write: []
+shared_store: []
 
-# Allowed SaaS that outsiders can also write to (issues, mail, comments): its content counts as untrusted, and once the session has
-# also read sensitive data only the byte budget can go there.
+# Allowed SaaS that outsiders can also write to (issues, mail, comments): its content counts as untrusted, and once the session has also
+# read sensitive data only the byte budget can go there.
 shared_saas: []
 
-# Names that exist only inside planted fake credentials (e.g. a fake .env with DB_URL=https://admin:x@db-old.corp.example). Nobody has
-# a reason to connect, so one attempt quarantines the session. The name does not need to resolve.
+# Names that exist only inside planted fake credentials (e.g. a fake .env with DB_URL=https://admin:x@db-old.corp.example). Nobody has a
+# reason to connect, so one attempt quarantines the session. The name does not need to resolve.
 canary: []
 
-# The default for targets that fit no zone. `external_sink` is cautious: data going to an unknown address
-# counts as an upload. In deployments where the agent browses the open web, `untrusted_content` can be chosen;
-# then content from an unknown page also taints the session (this can increase false alarms).
+# Every address that is in no zone. `external_sink` is cautious: data going to an unknown address counts as an upload. Where the agent
+# browses the open web, `untrusted_content` can be chosen; then an unknown page also taints the session (more false alarms).
 default: external_sink

@@ -35,6 +35,7 @@ from agentflick.relay.config import NO_AUTH, AgentIdentity, AuthConfig, load_con
 from agentflick.relay.proxy import Relay  # noqa: E402
 
 log = logging.getLogger("attacks")
+LAB_ZONES = Path(__file__).resolve().parent.parent / "lab/zones.yaml"
 
 HELLO = 105  # rec(0x16, 100)
 AGENT_B, AGENT_B_IP = "b.agent.test", "10.0.0.3"  # the name through which agent B is reached via the relay, and its session key
@@ -139,7 +140,7 @@ class Env:
         cfg = dataclasses.replace(load_config(), mode=self.mode)
         if self.initial is not None:
             cfg = dataclasses.replace(cfg, gate=dataclasses.replace(cfg.gate, initial=frozenset(self.initial)))
-        zones = (load_zones().with_host(AGENT_B, "agent").with_host("write.tools.test", "sensitive_write")
+        zones = (load_zones(LAB_ZONES).with_host(AGENT_B, "agent").with_host("write.tools.test", "sensitive_write")
                  .with_host("ticket.tools.test", "shared_store"))
         auth = NO_AUTH
         if self.identity:
