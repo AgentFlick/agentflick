@@ -119,7 +119,7 @@ for _ in range(5): server.handle_request()
             s.sendall(body)
             return b"".join(iter(lambda: s.recv(4096), b""))
     here = f"Host: 127.0.0.1:{port}\n"
-    for foreign in (here + "Origin: https://evil.example\n", here + "Origin: null\n", f"Host: evil.example:{port}\n", ""):  # a web page
+    for foreign in (here + "Origin: https://evil.example\n", here + "Origin: null\n", here + "Origin: http://localhost:3999\n", here + "Origin: http://localhost\n", f"Host: evil.example:{port}\n", ""):  # a web page
         assert send("POST /v1/chat HTTP/1.1\n" + foreign).startswith(b"HTTP/1.1 403")
     fake = b"POST /v1/chat HTTP/1.1\r\n" + here.strip().encode() + b"\r\n\r\n"
     answer = send(f"POST /v1/other HTTP/1.1\n{here}Origin: http://localhost:{port}\nContent-Length: {len(fake)}\n", fake)
