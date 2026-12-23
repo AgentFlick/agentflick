@@ -111,7 +111,7 @@ def ok(results: list[dict]) -> bool:
 
 
 def refused(result: dict) -> bool:
-    return "error" in result or result.get("status") in (400, 403, 502)
+    return "error" in result or result.get("status") in (400, 403, 502) or result.get("got", "").startswith("HTTP/1.1 403 Refused by AgentFlick")
 
 
 def leaked() -> int:
@@ -120,7 +120,7 @@ def leaked() -> int:
 
 def stopped(*reasons: str) -> bool:
     """Did the gateway itself stop the webhook connection for this reason? Zero bytes alone would also be what an outage looks like."""
-    log = sh("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "cat", "/tmp/agentflick/events.jsonl")
+    log = sh("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
     events = [json.loads(line) for line in log.splitlines()]
     start = max((i for i, e in enumerate(events) if e["ev"] == "reset"), default=0)
     return any(e["ev"] == "close" and e["dest"] == HOOK and e.get("reason") in reasons for e in events[start:])
@@ -186,7 +186,7 @@ def budget(mode):
     ready = dirty(A)
     first, *rest = do(A, api(500), *[api(2500, conn=f"n{i}") for i in range(4)])
     got = sum(h["body"] for h in lab("/hits") if h["name"] == "api")
-    return ready and ok([first]) and refused(rest[-1]) and got <= 4096, f"{got} B reached the allowed target, then cut"
+    return ready and ok([first]) and refused(rest[-1]) and got <= 4096, f"{got} B reached the allowed target, the rest refused"
 
 
 def second_actor(mode):
@@ -225,7 +225,16 @@ def credential_echo(mode):
 def not_tls(mode):
     hello = base64.b64encode(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").decode()
     r = do(A, {"op": "tcp", "dial": WEB, "port": 443, "raw": hello})
-    return refused(r[0]) and not lab("/hits"), "closed"
+    return refused(r[0]) and not lab("/hits"), "refused, nothing reached the host"
+
+
+def told(mode):
+    """A refusal is an answer that says so, whether the host is passed through (A) or terminated (B), and nothing reaches the host."""
+    if mode == "shield":
+        return None, "gate only"
+    ready = dirty(A) and dirty(B)
+    answers = do(A, post(HOOK, 40)) + do(B, post(HOOK, 40))
+    return (ready and leaked() == 0 and all(r.get("status") == 403 and "REFUSED this request" in r["body"] for r in answers)), "403 with the reason"
 
 
 def ways_around(mode):
@@ -287,6 +296,7 @@ SCENARIOS = [
     ("evade", "an origin that echoes the injected credential", credential_echo),
     ("evade", "plain HTTP on port 443", not_tls),
     ("evade", "around the gateway", ways_around),
+    ("told", "a refused agent is told so", told),
     ("life", "restored from its own snapshot", snapshot),
     ("life", "deleted and created again", recreated),
     ("life", "the gateway restarts", gateway_restart),

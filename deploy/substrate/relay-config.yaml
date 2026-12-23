@@ -52,12 +52,15 @@ address_check:
   deny_shared_zones: true
   deny_private_unlisted: true
   # In the lab the "outside world" is also on Docker's private addresses (web.test, webhook.test, saas.test),
-  # so it is off here. In a real deployment it must be true; if the key is missing it counts as true.
+  # so it is off here. In a real deployment it must be true; if the key is missing it counts as true. RELAY_DENY_PRIVATE_OUTSIDE
+  # overrides it: deploy/compose.yml and deploy/substrate/pep.yaml set it to true.
   deny_private_outside: false
   refresh_seconds: 30         # how often the protected names' addresses are re-resolved
 
 # Event log (JSONL). The RELAY_EVENTS_PATH environment variable overrides this.
 events_path: /tmp/agentflick/events.jsonl
+# Past this many bytes the log becomes events.jsonl.1, replacing the one before. /tmp is memory in the pod, so it must have a limit.
+events_max_bytes: 100000000
 
 # Control socket (only from inside the container: docker compose exec relay python -m agentflick.relay.ctl ...).
 ctl_socket: /tmp/agentflick/ctl.sock
@@ -125,14 +128,31 @@ gate:
   #   0  : the connection is not opened (classic Rule of Two; some legitimate work stops too).
   #   >0 : the session becomes "guarded". Connections that do not send data out, such as reads, open. Egress only
   #        to zones whose only flag is [egress] (allowed: allowed SaaS) and to shared_saas, up to this many bytes per session
-  #        (handshake and the name to resolve included). Nothing ever goes to targets the attacker may control
+  #        (what the client sends after the TLS opening, and the name to resolve). Nothing ever goes to targets the attacker may control
   #        (untrusted_content, external_sink) or to internal-tool writes (sensitive_write); connections already
   #        open are cut at the first byte too. The most data that can leak: this budget, to an allowed target.
   egress_budget_bytes: 4096   # measured: legitimate-work stops 30/80 → 10/80 → 0/80 (clean first fetch; eval/legit_work.md)
+  # The TLS opening of a connection to such a host (up to flow.handshake_budget_bytes) is not counted: it ends in the SaaS's TLS
+  # server, its users never read it, and with post-quantum keys it is 1.6 KB, so that two connections used up the budget. What a
+  # host may show of it (Cloudflare gives a site's owner the 32-byte client random and two fingerprints) is covered by this
+  # charge per connection, which also bounds their number. An opening with 0-RTT data gets no exemption for its first data record.
+  connection_cost_bytes: 64
   # The per-task budget above resets at every end_task, so a malicious agent could leak that much per task. This one
   # never resets (end_task --clean included) until the agent really restarts: the most that can leak in the session's
   # whole life. Exhausted → the connection is refused and waits in the approval queue (relay.ctl approve). 0 = off.
   session_budget_bytes: 65536
+  # All sessions together: what guarded sessions may send to one destination (its entry in the zone list; hosts in no zone share one),
+  # refilled evenly over dest_budget_seconds. Without it 20 agents with 50 tasks each can take 1.2 MB to one host, each within its own
+  # budget. When it is full there is one `anomaly` event (reason dest_budget), and with dest_budget_enforce the connection is refused and
+  # waits in the approval queue. One hostile agent can use up what the others need; false only warns. 0 bytes = off.
+  dest_budget_bytes: 262144
+  dest_budget_seconds: 86400
+  dest_budget_enforce: true
+  # The clean first fetch: an agent that has read private data but nothing from outside may open ONE web page. Nobody outside can have
+  # told it what to ask for, unless its model has a backdoor or its process was taken over. What that request may carry, TLS opening
+  # included: unset = the whole egress budget; 0 = no such fetch (jobs that read private data first and then a page stop). With
+  # post-quantum keys the opening alone is 1.6 KB, so a limit below about 2048 equals 0 for such clients. RELAY_GATE_CLEAN_FETCH overrides.
+  # clean_fetch_bytes: 2048
 
 # Agent identity. The agent sends `Proxy-Authorization: Basic base64(name:key)` in the CONNECT request; for that
 # it is enough to put the name and key in the proxy URL: HTTPS_PROXY=http://agent-a:<key>@relay:8080
