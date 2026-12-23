@@ -25,6 +25,7 @@ WHY = {
     "not_tls": "Only HTTPS may leave this sandbox.",
     "quarantine": "This session is quarantined until a person has looked at it.",
     "control_plane_error": "The gateway could not check who is asking, and then it lets nothing through.",
+    "state_unsaved": "The gateway cannot write down what this session has read (its disk may be full), and then it lets nothing through.",
     "dest_budget": "The agents of this company have together sent this service as much as the policy allows for now. It will accept more later.",
     "unlisted_ip": "Hosts are judged by their name here, and this is an IP address that the policy does not list. Connect by the host's name.",
     "write_path": "This host may be read, but only the addresses that the policy names may be written to, and this is not one of them.",

@@ -58,8 +58,9 @@ address_check:
 
 # Event log (JSONL). The RELAY_EVENTS_PATH environment variable overrides this.
 events_path: /data/events/events.jsonl
-# Past this many bytes the log becomes events.jsonl.1, replacing the one before (0: it grows; the record of admin changes is in it).
-events_max_bytes: 0
+# Past this many bytes the log becomes events.jsonl.1, replacing the one before. The record of admin changes is in it too: copy it elsewhere
+# if you must keep it all. 0: it grows, and when the disk is full the agents are cut off.
+events_max_bytes: 1000000000
 
 # Keep sessions (flags, budgets, quarantines) in this file across a restart. Unset: a restart forgets them, and an agent that has read
 # secrets starts clean. RELAY_SESSIONS_STATE overrides it (deploy/compose.yml sets it).

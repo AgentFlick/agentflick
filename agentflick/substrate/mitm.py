@@ -174,12 +174,16 @@ class BioTLS:
 class HttpReader:
     """Buffered HTTP/1.1 framing over BioTLS (request side only)."""
 
-    def __init__(self, tls: BioTLS) -> None:
-        self.tls, self.buf = tls, bytearray()
+    def __init__(self, tls: BioTLS, small_records: Callable[[int], float] = lambda count: 0.0) -> None:
+        self.tls, self.buf, self.small, self.small_records = tls, bytearray(), 0, small_records
 
     async def _more(self) -> bool:
-        data = await self.tls.read()
+        data = await self.tls.read()  # one record
         self.buf += data
+        self.small += len(data) < 1024
+        if self.small >= 100:  # a request in one-byte records is half a second of work, and no other actor gets a turn
+            self.small, wait = 0, self.small_records(self.small)
+            await asyncio.sleep(wait)
         return bool(data)
 
     async def head(self) -> bytes | None:
@@ -219,6 +223,7 @@ class HttpReader:
             size = int(raw, 16)
             if size == 0:
                 break
+            self.small += size < 1024
             yield raw + b"\r\n"  # extensions are for this hop only (RFC 9112, 7.1.1)
             async for part in self.exactly(size):
                 yield part
@@ -273,18 +278,23 @@ class Mitm:
             log.info("%s %s actor TLS handshake failed (does it trust the MITM CA?): %s", conn, host, exc)
             writer.close()
             return
-        http = HttpReader(tls)
+        http = HttpReader(tls, lambda count: pep.relay.small_records(who.agent, count, host))
         upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
         pipe: asyncio.Task | None = None
         admit: asyncio.Task | None = None
         injected: set[bytes] = set()  # filled by _authorize, read live by the response pipe
         try:
             while (head := await http.head()) is not None:
+                await pep.relay.request_turn(who.agent, host)
+                refusal = None
                 try:
-                    forward, refusal = await self._authorize(pep, who, host, port, head, injected)
+                    forward, why = await self._authorize(pep, who, host, port, head, injected)
                 except Exception as exc:  # ate-api did not answer: the request is not forwarded
                     log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
-                    refusal = BAD_GATEWAY
+                    why = "control_plane_error"
+                if why is not None:
+                    pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
+                    refusal = {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(explain(why, host))
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith(b"GET ") else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
@@ -358,34 +368,34 @@ class Mitm:
         return [http.exactly(n)] if n else []
 
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
-                         injected: set[bytes]) -> tuple[bytes, None] | tuple[None, bytes]:
-        """(head for the origin, None) or (None, refusal for the actor: 403 policy, 400 malformed).
+                         injected: set[bytes]) -> tuple[bytes, None] | tuple[None, str]:
+        """(head for the origin, None) or (None, the reason to refuse the request, as it is written to the log).
 
         The forwarded head carries the injected credential: it must never be written back to the actor.
         """
-        forbidden = page(explain("egress_policy_block", host))
+        forbidden = "egress_policy_block"
         lines = head[:-4].split(b"\r\n")
         parts = lines[0].split(b" ")
         if len(parts) != 3 or not TOKEN.fullmatch(parts[0]) or parts[2] not in (b"HTTP/1.1", b"HTTP/1.0"):
-            return None, BAD_REQUEST
+            return None, "bad_request"
         method = parts[0]  # case-sensitive (RFC 9110): "connect" is not CONNECT, and is refused below as unknown form
         if not TARGET.fullmatch(parts[1]):
-            return None, BAD_REQUEST  # a bare LF in the target could smuggle a Host line past the Host==SNI check
+            return None, "bad_request"  # a bare LF in the target could smuggle a Host line past the Host==SNI check
         if not (parts[1].startswith(b"/") or (method == b"OPTIONS" and parts[1] == b"*")):
             return None, forbidden  # origin-form only: an absolute-form target could name another authority
         try:
             headers = _headers(head)
         except ValueError:
-            return None, BAD_REQUEST
+            return None, "bad_request"
         if method == b"CONNECT" or b"upgrade" in headers.get(b"connection", b"").lower() or b"upgrade" in headers:
             return None, forbidden  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
         if b"transfer-encoding" in headers and b"content-length" in headers:
-            return None, BAD_REQUEST  # request smuggling
+            return None, "bad_request"  # request smuggling
         te = headers.get(b"transfer-encoding", b"absent").lower()
         if te != b"absent" and (te != b"chunked" or parts[2] != b"HTTP/1.1"):
-            return None, BAD_REQUEST  # HTTP/1.0 has no chunked framing: servers disagree on what the body is
+            return None, "bad_request"  # HTTP/1.0 has no chunked framing: servers disagree on what the body is
         if te == b"absent" and not re.fullmatch(rb"[0-9]{1,15}", headers.get(b"content-length", b"0")):
-            return None, BAD_REQUEST
+            return None, "bad_request"
         name, _, aport = headers.get(b"host", b"").decode("latin-1").partition(":")
         if normalize_hostname(name) != host or (aport and aport != str(port)):
             return None, forbidden  # shortcut: one upstream per tunnel, so the authority must be the SNI host
@@ -398,11 +408,11 @@ class Mitm:
             # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
             status = await pep.directory.status(who.atespace, who.name)
             if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
-                return None, forbidden
+                return None, "actor_not_live"
         dropped, in_address = agents_keys([rule], (k.decode("latin-1") for k in headers), parts[1].decode("ascii"))
         if in_address:
             log.info("%s/%s: a key in the address of a request to %s, where a rule sets the key: refused", who.atespace, who.name, host)
-            return None, page(explain("other_key", host))
+            return None, "other_key"
         out = [lines[0]]
         injecting = False
         for line in lines[1:]:
@@ -413,7 +423,7 @@ class Mitm:
                     value = await self._credential(entry, who, pep.directory)
                 except (ValueError, LookupError, ConnectionError) as exc:
                     log.warning("%s/%s credential for %s refused: %s", who.atespace, who.name, host, exc)
-                    return None, page(explain("credential", host))
+                    return None, "credential"
                 injected.add(value)
                 injecting = True
                 line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value

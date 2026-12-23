@@ -166,7 +166,8 @@ If the list has a mistake the new pod does not start and the old one keeps worki
 **Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
 30 seconds after it, when the old pod still served them, count as having read both untrusted and sensitive data until they start fresh, so in
 `strict` they are refused more. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
-full it becomes `events.jsonl.1`, and the one before is gone.
+full it becomes `events.jsonl.1`, and the one before is gone. One actor that does nothing but fill it needs about half an hour for 100 MB
+([limits per actor](architecture.md#one-agents-share-of-the-relay)); collect the log elsewhere if you need more of the past.
 
 **Trust no actor's past** (`strict` only): `--set hardened=true` (plain manifests: `RELAY_HARDENED`). Every actor counts from birth as fooled and as
 knowing a secret, so poison in internal data, a key in its environment or a backdoored model no longer matter. The price: web pages, unlisted

@@ -228,6 +228,27 @@ def test_an_actor_cannot_hand_its_data_to_another_agent(tmp_path):
     assert env.events()[-1]["reason"] == "agent_unknown" and set(env.relay.engine.sessions) == {f"{NS}/{NAME}"}
 
 
+def test_each_actor_has_a_share_of_its_own(tmp_path, monkeypatch):
+    """All actors come from the same few workers: what one of them uses up must not be missing for the others."""
+    monkeypatch.setattr("agentflick.relay.proxy.MAX_OPEN", 2)
+
+    async def go():
+        running = (ActorStatus(UID, "ACTOR_STATE_RUNNING"), POLICY)
+        env = await Env(tmp_path, {(NS, NAME): running, (NS, "seller"): running}).start()
+        held = [await env.tunnel("saas.test") for _ in range(2)]
+        _, _, third = await atunnel(env.pki, env.port, env.cert)
+        r, w = await env.tunnel("saas.test", env.pki.atunnel_cert(NS, "seller", UID))
+        for _, x in (*held, (r, w)):
+            x.close()
+        await asyncio.sleep(0.2)
+        env.server.close()
+        return env, third
+
+    env, third = asyncio.run(go())
+    assert third.startswith(b"HTTP/1.1 503") and not env.relay.open_now
+    assert [(e["reason"], e["agent"]) for e in env.events() if e["ev"] == "anomaly"] == [("pace", f"{NS}/{NAME}")]
+
+
 def test_policy_matching():
     # cases from substrate internal/egresspolicy and egress_policy.rs tests
     assert host_matches("*.example.com", "api.example.com")
@@ -485,8 +506,8 @@ def test_a_start_resets_the_session_once_and_a_late_answer_does_not(fresh):
 def test_activation_fails_closed_on_zero_values():
     from types import SimpleNamespace as NS_
 
+    from agentflick.substrate.ateapi_client import activation  # first: it makes `ateapi` importable
     from ateapi.v1 import ateapi_pb2 as pb
-    from agentflick.substrate.ateapi_client import activation
 
     def st(uid, snapshots=(), volumes=(), generation=0, state="RUNNING"):
         return NS_(worker_assignment=NS_(actor_activation_uid=uid), snapshots=snapshots, external_volumes=volumes,
@@ -503,8 +524,8 @@ def test_template_snapshot_is_fresh_own_snapshot_is_not():
     """Measured on kind: a new actor from a template shows the golden snapshot (owner TAG, generation 1)."""
     from types import SimpleNamespace as NS_
 
+    from agentflick.substrate.ateapi_client import activation  # first: it makes `ateapi` importable
     from ateapi.v1 import ateapi_pb2 as pb
-    from agentflick.substrate.ateapi_client import activation
 
     def snap(owner, generation):
         return NS_(owner=owner, generation=generation)

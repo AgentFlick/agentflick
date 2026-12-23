@@ -44,11 +44,13 @@ log = logging.getLogger("agentflick.substrate.extproc")
 
 IDENTITY_ATTRIBUTE = "filter_state['dev.ate.actor.identity']"  # what ate-setup asks Envoy to send (request_attributes)
 CALLER = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"  # the only client: Substrate's egress Envoy
+# For a request's turn (proxy.REQUESTS_PACE). Envoy waits two seconds for an answer, so one that would have to wait longer is refused instead.
+LONGEST_WAIT = 1.5
 
 
-def refusal(reason: str, text: str) -> pb.ProcessingResponse:
+def refusal(reason: str, text: str, status: int = http_status_pb2.Forbidden) -> pb.ProcessingResponse:
     return pb.ProcessingResponse(immediate_response=pb.ImmediateResponse(
-        status=http_status_pb2.HttpStatus(code=http_status_pb2.Forbidden), body=text.encode(),
+        status=http_status_pb2.HttpStatus(code=status), body=text.encode(),
         details=f"agentflick_{reason}"))
 
 
@@ -148,6 +150,8 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         conn, headers, relay = f"x{next(self._ids)}", header_map(request.request_headers.headers), self.relay
         session = actor_of(request)
         host = host_of(headers.get(":authority") or headers.get("host", ""))
+        if not await relay.request_turn(session or "?", host or "?", LONGEST_WAIT):
+            return refusal("pace", "AgentFlick: too many requests at once. Try again in a few seconds, with fewer at a time.\n", http_status_pb2.TooManyRequests)
         if session is None or host is None:  # no identity from Envoy, or a name no policy can have allowed
             relay.emit(ev="close", conn=conn, dest=host or "?", decision="cut", reason="actor_identity" if session is None else "bad_host")
             return refusal("identity" if session is None else "host", explain("", host or "?"))
@@ -181,6 +185,8 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         dropped, in_address = agents_keys(here, headers, headers.get(":path", "")) if enforcing else ([], False)
         if in_address:
             log.info("%s: a key in the address of a request to %s, where a rule sets the key: refused", session, host)
+            relay.stats.blocked.append(host)
+            relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="other_key", agent=session)
             return refusal("other_key", explain("other_key", host))
         cost = declared_cost(request.request_headers.headers, request.request_headers.end_of_stream)
         if reason := relay.judge(session, host, cost, agent=session, conn_id=conn):

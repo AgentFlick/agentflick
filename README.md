@@ -43,7 +43,7 @@ agent ──▶ Relay ──▶ target
 
 The relay runs in one of four modes: `off` (plain tunnel), `allowlist` (domain allowlist only), `shield` (sensor
 only; the default) and `strict` (gate + sensor, the full system). Every decision is written to an event log
-([docs/event-schema.md](docs/event-schema.md)) and shown live in a web panel.
+([docs/event-schema.md](docs/event-schema.md); the newest 1 to 2 GB are kept) and shown live in a web panel.
 
 `shield` is the cautious default, but only `strict` stops small, compressed or slow leaks. To see what `strict` would have stopped
 on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](docs/install.md#5-moving-to-strict)).

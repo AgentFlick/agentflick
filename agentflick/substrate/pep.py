@@ -245,6 +245,11 @@ class SubstratePEP:
             log.info("%s identity rejected: %s", conn, exc)
             await self._refuse(writer, conn, "?", "actor_identity", None, http=True)
             return
+        async with self.relay.turn(who.agent, writer) as mine:
+            if mine:
+                await self._connection(reader, writer, conn, source, who)
+
+    async def _connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, conn: str, source: str, who: ActorIdentity) -> None:
         # 4: actor exists, same UID, live
         try:
             status = await self.directory.status(who.atespace, who.name)
@@ -291,7 +296,7 @@ class SubstratePEP:
             records: list = []
             async with asyncio.timeout(HELLO_TIMEOUT):  # one deadline for the whole ClientHello (slow-drip)
                 while not records:
-                    data = await reader.read(65536)
+                    data = await reader.read(4096)  # a ClientHello fits; more would only be more to look at before the actor's share is asked
                     if not data:
                         writer.close()
                         return

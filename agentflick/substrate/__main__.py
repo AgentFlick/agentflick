@@ -11,6 +11,7 @@ from pathlib import Path
 from agentflick.relay.addr import system_resolve
 from agentflick.relay.config import load_config, load_zones, parse_page, write_paths
 from agentflick.relay.ctl import serve_ctl
+from agentflick.relay.main import raise_file_limit
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.relay.proxy import Relay
 
@@ -23,6 +24,7 @@ log = logging.getLogger("agentflick.substrate")
 
 
 async def main() -> None:
+    raise_file_limit()
     env = os.environ
     cfg = load_config()
     relay = Relay(cfg, load_zones(), open_event_log(cfg), resolve=pep_resolver(system_resolve))

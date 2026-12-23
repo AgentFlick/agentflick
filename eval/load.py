@@ -37,11 +37,13 @@ def _serve(ports, mode: str, events: str) -> None:
     import dataclasses
     import logging
 
+    from agentflick.relay import proxy
     from agentflick.relay.config import load_config, load_zones
     from agentflick.relay.events import EventLog
     from agentflick.relay.proxy import Relay
 
     logging.disable(logging.CRITICAL)
+    proxy.CONNECTIONS_PACE = 10**9, 1.0  # one client here stands for many: what is measured is the relay, not one client's share
 
     async def main() -> None:
         target = await asyncio.start_server(_target, "127.0.0.1", 0)

@@ -1,15 +1,35 @@
-"""Per-session rate checks that only warn (an `anomaly` event); nothing is refused.
+"""How much one client does: `Velocity` only warns (an `anomaly` event), `Pace` keeps one client from taking what is there for all.
 
-The relay sees every CONNECT and the byte counts, so these need no content: a runaway loop (many connections), reconnaissance
+The relay sees every CONNECT and the byte counts, so the warnings need no content: a runaway loop (many connections), reconnaissance
 or many-destination exfiltration (many new hosts) and a volume spike (bytes forwarded). Each check is off at 0.
 shortcut: in memory and per relay process, like the session state; bytes are counted when a connection closes.
 """
 
 from __future__ import annotations
 
+import math
 from collections import deque
 
 from agentflick.relay.config import AnomalyConfig
+
+
+class Pace:
+    """`burst` turns at once for each client, then `rate` a second. One number per client: when its whole burst is there again."""
+
+    def __init__(self, burst: int, rate: float) -> None:
+        self.burst, self.rate = burst, rate
+        self._whole: dict[str, float] = {}
+
+    def wait(self, who: str, now: float, longest: float = math.inf, turns: int = 1) -> float | None:
+        """Takes a turn (or several); returns the seconds until it comes. None, and none is taken, if that is more than `longest`."""
+        whole = max(self._whole.get(who, 0.0), now) + turns / self.rate
+        wait = max(0.0, whole - now - self.burst / self.rate)
+        if wait > longest:
+            return None
+        if len(self._whole) >= 10_000:
+            self._whole = {k: t for k, t in self._whole.items() if t > now}
+        self._whole[who] = whole
+        return wait
 
 
 class Velocity:

@@ -355,7 +355,8 @@ def test_substrate_config_loads(monkeypatch):
 
 @pytest.mark.parametrize("value", [-1, "many", True, 1.5])
 def test_log_limit_must_be_a_number_of_bytes(raw_config, value):
-    assert parse_config(raw_config).events_max_bytes == 0
+    assert parse_config(raw_config | {"events_max_bytes": 0}).events_max_bytes == 0                     # no limit, for who asks for it
+    assert parse_config({k: v for k, v in raw_config.items() if k != "events_max_bytes"}).events_max_bytes == 1_000_000_000
     with pytest.raises(ConfigError, match="events_max_bytes"):
         parse_config(raw_config | {"events_max_bytes": value})
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import resource
 from pathlib import Path
 
 from agentflick.relay.config import WILDCARD_HOSTS, AuthConfig, ConfigError, Zones, load_config, load_zones
@@ -71,6 +72,15 @@ def auth_warnings(auth: AuthConfig, zones: Zones) -> list[str]:
     return out
 
 
+def raise_file_limit(enough: int = 65_536) -> None:
+    """Every tunnel takes two file descriptors, and many systems start a process with 1,024: a few busy agents would use them up for all."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = enough if hard == resource.RLIM_INFINITY else min(enough, hard)
+    if soft != resource.RLIM_INFINITY and soft < want:
+        with contextlib.suppress(ValueError, OSError):  # a system may allow less than it says; the relay runs all the same
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+
+
 async def autosave(relay: Relay) -> None:
     """The byte budgets change with every record; a crash may forget at most the last second of them."""
     while True:
@@ -79,6 +89,7 @@ async def autosave(relay: Relay) -> None:
 
 
 async def main() -> None:
+    raise_file_limit()
     cfg = load_config()
     default_zones = load_zones()
     zones = initial_zones(cfg.zones_state, default_zones)

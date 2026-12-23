@@ -126,7 +126,7 @@ class RelayConfig:
     anomaly: AnomalyConfig = AnomalyConfig()
     sessions_state: str | None = None  # file the sessions are kept in across a restart; None: a restart forgets every flag
     sigma_dir: str | None = None  # directory of Sigma rules matched against the event stream (optional: needs pysigma)
-    events_max_bytes: int = 0  # past this the event log becomes `<events_path>.1`, replacing the one before; 0: it grows
+    events_max_bytes: int = 1_000_000_000  # past this the event log becomes `<events_path>.1`, replacing the one before; 0: it grows
 
 
 @dataclass(frozen=True, slots=True)
@@ -570,7 +570,7 @@ def parse_config(data: dict[str, Any]) -> RelayConfig:
 
     _known(data, {"listen", "mode", "baseline_allowlist", "connect_timeout_seconds", "events_path", "ctl_socket", "zones_state", "sessions_state",
                   "flow", "risk", "gate", "hold", "address_check", "auth", "anomaly", "sigma_dir", "events_max_bytes"}, "config")
-    events_max = data.get("events_max_bytes", 0)
+    events_max = data.get("events_max_bytes", 1_000_000_000)
     if type(events_max) is not int or events_max < 0:
         raise ConfigError("events_max_bytes must be a whole number of bytes (0: no limit)")
     flow, gate = _parse_flow(_require(data, "flow", "config")), _parse_gate(_require(data, "gate", "config"))
