@@ -100,6 +100,26 @@ def test_view_auth_asks_for_key(client, relay, monkeypatch, path):
     assert client.get(path, headers={"X-Admin-Token": TOKEN}).status_code == 200
 
 
+def test_view_auth_covers_the_scanner(client, monkeypatch):
+    """It changes nothing, so it has no check of its own; with the view key on it answered anybody."""
+    monkeypatch.setenv("PANEL_ADMIN_TOKEN", TOKEN)
+    monkeypatch.setenv("PANEL_VIEW_AUTH", "1")
+    assert client.post("/api/scan", json={"text": "hello"}).status_code == 401
+    assert client.post("/api/scan", json={"text": "hello"}, headers=basic(TOKEN)).status_code == 200
+
+
+def test_the_canary_names_need_the_admin_key(client, relay, monkeypatch):
+    """An agent on the same machine that can read the panel would know which credentials are traps."""
+    monkeypatch.setitem(CONFIG, "zones", {"allowed": ["saas.test"], "canary": ["db-old.corp.example"]})
+    monkeypatch.setenv("PANEL_ADMIN_TOKEN", TOKEN)
+    monkeypatch.delenv("PANEL_VIEW_AUTH", raising=False)
+    for headers in ({}, basic("wrong-key-wrong-key-wrong-key")):
+        shown = client.get("/api/admin/config", headers=headers)
+        assert "db-old" not in shown.text and shown.json()["zones"]["allowed"] == ["saas.test"] and len(shown.json()["zones"]["canary"]) == 1
+    for headers in (basic(TOKEN), {"X-Admin-Token": TOKEN}):
+        assert client.get("/api/admin/config", headers=headers).json()["zones"]["canary"] == ["db-old.corp.example"]
+
+
 def test_view_auth_covers_event_stream(asgi, monkeypatch):
     monkeypatch.setenv("PANEL_ADMIN_TOKEN", TOKEN)
     monkeypatch.setenv("PANEL_VIEW_AUTH", "1")

@@ -132,6 +132,17 @@ def test_repeated_cuts_quarantine_the_session(tmp_path):
 
 # --- 3. discovery ------------------------------------------------------------------------------------------------
 
+def test_one_agent_cannot_fill_the_discovery_list_for_the_others():
+    relay = Relay(load_config(), load_zones())
+    for i in range(600):
+        relay._note_contact("agent-a", f"h{i}.example", "agent-a")
+    relay._note_contact("agent-b", "partner.example", "agent-b")
+    found = [i["host"] for i in relay.snapshot()["discovered"]]
+    assert "partner.example" in found and len(found) == 101
+    relay.reset()
+    assert relay.snapshot()["discovered"] == []
+
+
 def test_unlisted_hosts_are_discovered_until_classified(tmp_path):
     async def after(relay, port):
         found = relay.snapshot()["discovered"]

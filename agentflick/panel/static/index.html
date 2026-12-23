@@ -1312,7 +1312,7 @@ function toast(msg, kind = "") {
 }
 
 async function api(path, body) {
-  const opts = { method: body === undefined ? "GET" : "POST", headers: {} };
+  const opts = { method: body === undefined ? "GET" : "POST", headers: admin.token ? { "X-Admin-Token": admin.token } : {} };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.headers["X-Admin-Token"] = admin.token ?? "";

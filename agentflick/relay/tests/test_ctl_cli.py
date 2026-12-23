@@ -88,6 +88,8 @@ def test_refusal_approval_quarantine_and_end_of_task(relay):
     assert relay.connect("a.example:443") == b"HTTP/1.1 403 Refused by AgentFlick"
     assert relay.ctl("quarantine", "agent-a", "--off")["config"]["quarantined"] == []
     assert relay.ctl("end-task", "agent-a")["ok"] and relay.ctl("end-task", "agent-a", "--clean")["ok"]
+    for command in ("quarantine", "end-task"):  # "ok" for a misspelt name would look like an agent that was stopped
+        assert "agent-A" in relay.ctl(command, "agent-A", code=1)["error"]
 
 
 def test_bad_command_lines_do_not_reach_the_relay(relay):
