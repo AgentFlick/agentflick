@@ -169,15 +169,65 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 | Target | In a guarded session |
 |---|---|
 | Zones that do not send data out (reads) | opened |
-| Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session; handshake, record headers and the name to resolve included |
-| Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte |
+| Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session: everything after the TLS opening (record headers included), the name to resolve, and `gate.connection_cost_bytes` per connection |
+| Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte (a client's TLS goodbye is only dropped: no alarm, no approval request) |
 
 `allowed` does not taint: poison in a document of an allowed SaaS goes unnoticed. A SaaS where outsiders can write belongs in
 `shared_saas` ([untrusted, egress], budget kept). In the attack matrix that turns "poison from allowed SaaS, data to SaaS" from
 leaked into stopped.
 
-The most data that can leak is the budget, to an allowed target. Not a single byte goes to the attacker's server.
+The most data that the users of an allowed target can get is the budget. Not a single byte goes to the attacker's server.
+
+**Why the TLS opening is not counted.** A ClientHello with a post-quantum key share is about 1.6 KB. Counted, two connections
+used up the 4 KB, and jobs such as "answer three customers by mail" could not finish. The opening ends in the SaaS's TLS server; an attacker with
+an account there never reads it. Its limits, because the sender chooses the bytes (`Engine._opening`):
+
+- only for `allowed` and `shared_saas`; a clean first fetch goes to a host the attacker may own, so there every byte counts;
+- one opening per connection, at most `flow.handshake_budget_bytes`, over at the client's first application record;
+- that first record is exempt only if it can be nothing but the TLS 1.3 Finished message: up to `flow.finished_max_bytes`, after the
+  server's handshake, and not if the ClientHello announced 0-RTT data or the client behaves like TLS 1.2 (there the first
+  application record is already a request);
+- each connection costs `gate.connection_cost_bytes` (64), also one that was opened in advance, before the session was guarded. A shared platform may show a site's owner parts of an opening (Cloudflare: the
+  32-byte client random and fingerprints); the charge covers them and bounds the number of connections.
+
+What stays open: whoever runs the *TLS server* of an allowed host could receive about 2 KB per connection hidden in openings (112 KB
+per task in `eval/attacks.py`, row "data hidden in TLS openings"). Such a host does not belong in `allowed`. With a Substrate `https` rule
+the gateway makes the opening itself and nothing of the agent's is in it.
+
+**The first web page after private data** is allowed once if the session has seen nothing from outside (`gate.clean_fetch_bytes`: unset = up
+to the budget, 0 = never). Why, and what it costs either way: [invisible-channels.md](invisible-channels.md#the-clean-first-web-request).
+
+**All sessions together.** The budgets above are per session, so many agents, or one agent with many tasks, multiply them: 20 agents with 50
+tasks each could take over 1 MB to one host. `gate.dest_budget_bytes` (256 KB) counts what all guarded sessions send to one destination, its
+entry in the zone list; hosts in no zone share one count. It refills evenly over `dest_budget_seconds` (a day). When it is full there is
+one `anomaly` event with reason `dest_budget`, and the connection is refused and waits for approval. It can be abused the other way round: one
+hostile agent can use up what the others need. `dest_budget_enforce: false` only warns.
+
+**Pages with a fixed address** (Substrate `https` rules, `strict`): a page whose whole address a person or the orchestrator wrote down stays readable
+in a guarded session. The gateway writes the request; the session pays a flat price and is tainted.
+
+Only `strict` refuses, but every mode records what a session touches. So `strict` knows an agent that read secrets while `shield` was on; it may be
+guarded from the first minute ([install.md, section 5](install.md#5-moving-to-strict)). What the gate did not decide (an approval, audit, the other modes)
+takes nothing from the budgets.
+
 The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to zones that raise no flag (`trusted`, e.g. the model provider) is not counted: it is unlimited at the classic gate too.
+
+## What a refused agent is told (`agentflick/relay/refusal.py`)
+
+A refusal that looks like a network fault makes agents retry for minutes, look for ways around and report work as done that never
+left. Wherever the client can still be spoken to, it gets a 403 with a plain text: refused on purpose, nothing sent, why, no retry, what
+to do instead.
+
+| Front end | The agent sees |
+|---|---|
+| Docker relay (`CONNECT`) | `403 Refused by AgentFlick` with the text as body (Python shows the status line, curl only the number) |
+| Substrate gateway, `https` rule | the page; a request that does not fit the budget is refused whole, before any of it is sent |
+| Substrate gateway, `tls_passthrough` rule | the page, under the gateway's own certificate from the egress MITM CA. The host itself is never decrypted; what the client sends to the page is thrown away |
+| Substrate gateway without a MITM CA | the TLS alert `access_denied` |
+| `ext_proc` | the page |
+
+One case stays silent: a `tls_passthrough` connection that uses up the budget in the middle is cut, because nothing can be written into
+a TLS session between two others. The next connection gets the page. For services agents write to, use an `https` rule.
 
 ## Lifetime budget (`gate.session_budget_bytes`) and restarts
 
@@ -252,7 +302,7 @@ agents opened to this session) close, connections still being set up go stale, a
 the budget and pending approvals are cleared; links between agents are cut (the other side keeps the old set).
 
 Taint is sticky: the agent's context or memory may carry the injection (`untrusted`) and a secret it read
-(`sensitive`) into the next task, so without `--clean` these two flags stay. Cross-task exfiltration (get poisoned
+(`sensitive`) into the next task, so without `--clean` these two flags stay, and the sensor goes on treating the session as tainted. Cross-task exfiltration (get poisoned
 or read the secret in this task, send it in the next) still hits the third flag. The real gain comes with `--clean`:
 if the orchestrator wiped the agent's context and persistent memory, it declares so and the session is fully
 cleared. The relay cannot verify this declaration; a wrong `--clean` opens cross-task exfiltration.
@@ -281,10 +331,16 @@ Commands:
 | `zones-reset` | Revert to `zones.yaml` |
 | `flag <session> <flag>` | Raise a gate flag from outside (a host monitor saw a secret being opened) |
 | `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
+| `approve <session> <host> [--minutes N] [--bytes N]` | Approve a refused connection: once, or until a limit |
+| `quarantine <session> [--off]` | Close everything but `trusted` for a session, or lift that |
+| `audit [on\|off]` | Log would-be refusals instead of enforcing them; `off` closes the open connections |
+| `page <session> <url>` | Let one task read one fixed page (Substrate `https` rules) |
+| `token <name>` | Make a key and its digest for a new agent |
 
-Zone changes apply to new connections; open connections keep being evaluated with the zone they had when they
-opened. Changes are written atomically to a file in the `relay-state` volume and loaded on restart. If that file
-is corrupt, the relay starts with `zones.yaml`. Every change is logged as an `admin` event.
+A zone change closes the open connections to that host; the next one gets the new zone. What a session read before is not judged again: restart
+the agent, or raise the flag with `relay.ctl flag`. Changes are written atomically to a file in the `relay-state` volume and loaded on restart.
+The relay does not start with a file it cannot read: with `zones.yaml` alone, a private host added in the panel would be unprotected again.
+Every change is logged as an `admin` event.
 
 ```bash
 docker compose exec relay python -m agentflick.relay.ctl mode shield
@@ -308,7 +364,7 @@ docker compose exec relay python -m agentflick.relay.ctl config
   and it expires after `approval_ttl_seconds`; so does an approval nobody used. The entry shows the flags the session carries and
   the budget left, so the human sees what the approval unlocks. An approval is for one connection, or with
   `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
-  open connection is cut (`approval_limit`). `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
+  open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
   `trusted` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
 - **Discovery.** Hosts that are in no zone are listed per agent (panel: "Discovered hosts"; classify with one pick). Run audit,

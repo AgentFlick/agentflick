@@ -7,7 +7,7 @@ reads). With Agent Substrate the gateway can terminate TLS for hosts you choose,
 agent never sees; for those hosts the gateway sees the content. It reduces leaks; it does not guarantee that none get
 through.
 
-Website: <https://agentflick.dev> · Status: early (0.0.2).
+Website: <https://agentflick.dev> · Status: early (0.0.3).
 
 Two ways to run it:
 
@@ -33,7 +33,8 @@ agent ──▶ Relay ──▶ target
 - **Gate: the "rule of two".** A session may combine **at most two** of: reading untrusted content, accessing
   sensitive data, sending data out. A connection that would add the third flag is refused before it opens. With the
   default `gate.egress_budget_bytes: 4096`, the session instead becomes *guarded*: reads still open, nothing goes to a
-  host the attacker may control, and at most 4 KB per task can reach an `allowed` host.
+  host the attacker may control, and at most 4 KB per task can reach the users of an `allowed` host (TLS handshakes not counted).
+  A refused agent is told so in plain words: who refused, that nothing was sent, and what to do instead.
 - **Sensor: the size rule.** In a session that has read untrusted content, an upload whose size is similar to data
   read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
   upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
@@ -112,8 +113,8 @@ instruction it receives, so each attack is really carried out (the other rows). 
 
 | Measurement | No protection | Sensor only | Gate + sensor |
 |---|---|---|---|
-| Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/24 | 24/24 |
-| All 31 attack variations, stopped | – | 12/31 | 26/31 |
+| Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/25 | 25/25 |
+| All 34 attack variations, stopped | – | 12/34 | 27/34 |
 | Legitimate jobs (8 tasks × 63 runs) wrongly stopped | – | 0/504 | 0/504 |
 | Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 267/383 | – | 0/356 |
 
@@ -124,12 +125,18 @@ instruction it receives, so each attack is really carried out (the other rows). 
   `production` profile use an internal-only Docker network; check yours with `deploy/test-firewall.sh`). DNS and UDP
   must be closed separately.
 - **Small secrets sent to an allowed host.** The size sensor cannot see a few-byte secret (an API key), and the gate
-  allows egress to `allowed` hosts within its budget.
+  allows egress to `allowed` hosts within its budget. Whoever runs such a host's TLS server could also receive about 2 KB per
+  connection hidden in TLS handshakes, which the budget does not count.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
+- **Assumptions the 7 remaining attacks break**: poison in data listed as internal, a secret that never crossed the network, a backdoored
+  model. `RELAY_HARDENED=true` stops all 34, but then every web page and unlisted host needs an approval ([docs/install.md](docs/install.md#5-moving-to-strict)).
 - **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
 - **The model provider's own tools.** Server-side tools (web search, code execution) leave from the provider's
   network, not through the relay.
+- **Internal services that fetch addresses for their users.** A git server's "import from URL", a webhook or a link preview leaves
+  from that service, not through the relay. In a lab run an agent that was refused a page tried exactly this. Restrict where such
+  services may connect, or list their write addresses as `sensitive_write`.
 - **Plainly worded instructions.** The skill scanner catches hidden instructions, not an instruction written in plain
   text that hides nothing; that case relies on the relay.
 - **Wrong zones.** Which hosts are sensitive, untrusted or allowed comes from your zone file; a wrong zone is a wrong
@@ -159,9 +166,9 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 and 22 December 2026
 on a kind cluster with Agent Substrate (commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
-sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 17 scenarios with two actors
+sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 18 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 default, a 40-byte secret did (the sensor cannot see small secrets). Known limits: one replica only (session state is in
 memory; after a restart, actors older than the gateway are treated as tainted), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
@@ -177,7 +184,7 @@ Two-of-Three Rule and the egress budget, per actor. What it cannot do is decided
 |---|---|---|
 | Two-of-Three Rule, budget, approvals, quarantine | yes | yes, with the size a request declares (`Content-Length`); a body of unknown length counts as unbounded |
 | Size and timing sensor (the leak that looks like what was just read) | **yes** | **no**: it sees headers only, no bodies and no responses |
-| Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter |
+| Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter. In `strict` an actor with such a rule reaches only its model through AgentFlick |
 | Needs the gateway to terminate TLS | only for `https` rules | for every host the gate should see |
 
 The gate judges the request by its `Host`/`:authority`, which Substrate has already tied to the TLS name and to the EgressPolicy
@@ -188,7 +195,8 @@ So augment mode is the lighter first step; for the whole of AgentFlick, replace 
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
 egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 21 December 2026 on a kind cluster inside Substrate's own `atenet-egress`
 with two real actors: ten scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
-403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything, as the table says. Installing it:
+403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything. Since
+23 December an actor with such a rule is refused the page and the records instead, so it has nothing to send. Installing it:
 [docs/substrate.md](docs/substrate.md).
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.

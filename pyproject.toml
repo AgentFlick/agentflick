@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentflick"
-version = "0.0.2"
+version = "0.0.3"
 description = "A network shield that limits data leaks caused by prompt injection in AI agents; it does not decrypt TLS by default"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -1,5 +1,5 @@
 # Publishes the Substrate gateway image and the Helm chart to ghcr.io/agentflick. Runs on a version tag, or by hand:
-#   gh workflow run release.yml -f ref=v0.0.2
+#   gh workflow run release.yml -f ref=v0.0.3
 # The version is the one in Chart.yaml; it must equal the package version in pyproject.toml.
 name: release
 on:
