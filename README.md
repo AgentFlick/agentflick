@@ -136,6 +136,10 @@ names the script or the table its numbers come from. Small samples: 100% does no
   about 16 KB per task hidden in TLS handshakes, on top of the budget.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
+- **Another name for a private host.** Somebody else's domain can lead to an address of your CRM. The relay refuses that as far as its own
+  last DNS answer names the address, but a large service has more addresses than one answer holds, and a server that goes by the Host header
+  inside TLS answers there too. To the relay that is a visit to an unlisted host, not a read of private data. What closes it is a key the
+  agent never holds.
 - **The 7 remaining attacks.** Six break an assumption: poison in data listed as internal; poison from an `allowed` SaaS (list such a host as
   `shared_saas`); a secret that never crossed the network; a backdoored model; two agents that talk past the relay; an agent without an
   identity that uses a second address. The seventh hides data in TLS handshakes (above). `RELAY_HARDENED=true` stops all 34 (in three of them

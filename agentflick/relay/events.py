@@ -108,7 +108,8 @@ class EventLog:
             self._fh.write(line)
             self._fh.flush()
             if self.max_bytes and self._fh.tell() >= self.max_bytes:
-                self.path.replace(f"{self.path}.1")
+                if self.path.exists():  # not if the new file could not be opened last time: then only that is left to do
+                    self.path.replace(f"{self.path}.1")
                 full, self._fh = self._fh, self.path.open("a", encoding="utf-8")
                 full.close()
 

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -74,3 +75,20 @@ def test_a_log_without_a_limit_is_left_to_the_operator(tmp_path):
     for i in range(100):
         log.write(Event(t=float(i), conn="c", dest="a.test", ev="open"))
     assert len((tmp_path / "events.jsonl").read_text().splitlines()) == 100
+
+
+def test_a_full_log_that_cannot_be_replaced_at_once_is_replaced_later(tmp_path, monkeypatch):
+    """No free file descriptor at the moment the log is full: nothing is lost, and the next event gets the new file."""
+    path = tmp_path / "events.jsonl"
+    log, opened = EventLog(path, max_bytes=1), Path.open
+
+    def none_free(*args, **kwargs):
+        raise OSError(24, "Too many open files")
+    monkeypatch.setattr(Path, "open", none_free)
+    with pytest.raises(OSError):
+        log.write(Event(t=1.0, ev="reset", conn="-", dest="-"))
+    monkeypatch.setattr(Path, "open", opened)
+    log.write(Event(t=2.0, ev="reset", conn="-", dest="-"))
+    log.write(Event(t=3.0, ev="reset", conn="-", dest="-"))
+    log.close()
+    assert path.exists() and [json.loads(line)["t"] for line in Path(f"{path}.1").read_text().splitlines()] == [3.0]

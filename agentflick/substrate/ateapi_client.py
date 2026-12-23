@@ -81,6 +81,7 @@ class RotatingChannel:
 class AteApiDirectory:
     def __init__(self, address: str, ca_file: str, client_bundle: str) -> None:
         self._control = RotatingChannel(ateapi_pb2_grpc.ControlStub, address, ca_file, client_bundle).stub
+        # shortcut: one entry per actor name stays until a restart; drop the expired ones when ActivationTracker drops its actors.
         self._policies: dict[tuple[str, str], tuple[float, list[dict[str, Any]] | None]] = {}
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
