@@ -24,7 +24,7 @@ TLS_RECORD_TYPES = (0x14, 0x15, 0x16, 0x17)
 # Cases where the relay refuses a connection without ever opening it to the target (reason in the close event). The panel explains all of them.
 REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block", "unlisted_ip",
                    "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary", "write_path",
-                   "write_paths_unset", "unseen_path")
+                   "write_paths_unset", "unseen_path", "state_unsaved")
 # Reasons of a cut at a limit: what was sent up to it did leave, and a human may allow more. The panel explains all of them.
 LIMIT_REASONS = ("egress_budget", "session_budget", "dest_budget", "approval_limit")
 
@@ -58,7 +58,7 @@ class Event:
     prev: str | None = None                     # in an admin event: previous value (mode or zone)
     alias_of: str | None = None                 # alias_block, shared_zone_block: the other name that owns the address
     agent: str | None = None                    # name of the authenticated agent (not written for an unauthenticated session)
-    count: int | None = None                    # anomaly event: the measured value in the window (connections, hosts or bytes)
+    count: int | None = None                    # anomaly event: the measured value in the window (connections, hosts or bytes); record: how many
     limit: int | None = None                    # anomaly event: the configured limit it exceeded
     rule: str | None = None                     # alert event: title of the Sigma rule that matched (agentflick/relay/sigma_detect.py)
     level: str | None = None                    # alert event: the rule's level (informational, low, medium, high, critical)

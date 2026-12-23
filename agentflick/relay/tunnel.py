@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from agentflick.inference.engine import GOODBYE, NOOP, Assessment
 from agentflick.relay.addr import is_ip
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("relay.proxy")
 
 READ_CHUNK = 65536
+SMALL_READ = 4096  # as long as the records are small: 64 KB of one-byte records is a tenth of a second of work in which nobody else gets a turn
 # Held data of all tunnels together. The sender decides how fast it piles up; past this the relay stops reading from the
 # agent until the hold is decided (nothing is dropped, the decision just comes after quiet_ms).
 HOLD_MAX_BYTES = 64 * 1024 * 1024
@@ -85,6 +86,7 @@ class Tunnel:
         self._close_emitted = False
         self._hello_checked = False
         self._out_ended = False  # the client may send nothing more and said goodbye: treated like the end of its stream
+        self._unlogged: dict[tuple[str, int], tuple[int, int]] = {}  # (direction, record type) -> bytes and records without a line yet
 
     async def run(self) -> None:
         self._running = True
@@ -109,6 +111,8 @@ class Tunnel:
         if self._close_emitted:
             return
         self._close_emitted = True
+        for (direction, rec_type), (size, records) in self._unlogged.items():
+            self._log_record(direction, rec_type, size, records)
         for kind, count, limit in self.relay.velocity.sent(self.session, self.forwarded["out"], time.time()):
             self.relay.emit(ev="anomaly", conn=self.conn, dest=self.dest, reason=kind, count=count, limit=limit,
                             agent=self.agent)
@@ -132,11 +136,11 @@ class Tunnel:
 
     async def _pump(self, direction: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         parser = TLSRecordParser() if self.parse else None
-        first = self.prefix if direction == "out" else b""
+        first, size = self.prefix if direction == "out" else b"", SMALL_READ
         try:
             while not self.closed:
-                data = first or await reader.read(READ_CHUNK)
-                first = b""
+                data = first or await reader.read(size)
+                first, size = b"", min(READ_CHUNK, size * 2)
                 if not data:
                     await self._on_eof(direction, writer)
                     return
@@ -152,6 +156,10 @@ class Tunnel:
                         log.info("%s %s non-TLS flow, cutting: %s", self.conn, direction, exc)
                         self._abort("tls_parse_error")
                         return
+                    if (small := len(records) - len(data) // 1024) > 0:
+                        size = SMALL_READ
+                        if await self._small_records(small):
+                            return
                     if direction == "out" and (reason := self._check_hello(records)):
                         log.info("%s %s %s: the ClientHello hides or names another target, cutting",
                                  self.conn, self.dest, reason)
@@ -173,6 +181,14 @@ class Tunnel:
                 await writer.drain()
         except (ConnectionError, OSError):
             self._close_all()
+
+    async def _small_records(self, count: int) -> bool:
+        """Waits until the session may have so many more of them judged. True: the tunnel was closed in the meantime."""
+        wait = self.relay.small_records(self.session, count, self.dest)
+        while wait > 0 and not self.closed:
+            await asyncio.sleep(min(wait, 1.0))
+            wait -= 1.0
+        return self.closed
 
     def _check_hello(self, records: list[TLSRecord]) -> str | None:
         """Why the client's ClientHello must be cut, or None. After a HelloRetryRequest there is a second one: it counts too."""
@@ -206,9 +222,13 @@ class Tunnel:
             if direction == "out" and self.grant is not None and not self._within_grant(self.grant, len(rec.raw)):
                 a = Assessment(action=a.action, risk=1.0, decision="cut", reason="approval_limit")
             hold = direction == "out" and (self.holding or a.hold)
-            self.relay.emit(ev="record", conn=self.conn, dest=self.dest, dir=direction,
-                            rec_len=rec.length, rec_type=rec.type, action=a.action, bytes=a.action_bytes,
-                            risk=a.risk, decision=a.decision, held=True if hold else None)
+            size, records = self._unlogged.pop((direction, rec.type), (0, 0))
+            size, records = size + HEADER_LEN + rec.length, records + 1
+            if a.new_action or a.decision == "cut" or self.relay.free_line(self.session):
+                self._log_record(direction, rec.type, size, records, action=a.action, bytes=a.action_bytes,
+                                 risk=a.risk, decision=a.decision, held=True if hold else None)
+            else:  # the sender decides how many records there are: past its pace they share a line, or one record of a byte is 150 bytes of log
+                self._unlogged[direction, rec.type] = size, records
             if a.new_action:
                 self.relay.emit(ev="action", conn=self.conn, dest=self.dest, zone=self.zone,
                                 action=a.action, bytes=a.action_bytes, agent=self.agent)
@@ -223,6 +243,11 @@ class Tunnel:
             else:
                 out.append(rec.raw)
         return b"".join(out)
+
+    def _log_record(self, direction: str, rec_type: int, size: int, records: int, **fields: Any) -> None:
+        """`size`: with every record's header. The line has the length one record of that size would have."""
+        self.relay.emit(ev="record", conn=self.conn, dest=self.dest, dir=direction, rec_len=size - HEADER_LEN, rec_type=rec_type,
+                        count=records if records > 1 else None, **fields)
 
     @staticmethod
     def _within_grant(grant: Grant, nbytes: int) -> bool:
@@ -284,9 +309,10 @@ class Tunnel:
         stats.hold_ms.append(held_ms)
         stats.released.append({"conn": self.conn, "dest": self.dest, "risk": a.risk,
                                "bytes": len(data), "held_ms": round(held_ms, 2)})
-        self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone, action=a.action,
-                        risk=a.risk, decision=a.decision, components=a.components, n_read=a.n_read,
-                        m_upload=a.m_upload, ratio=a.ratio, bytes=len(data), reason="released", agent=self.agent)
+        if self.relay.free_line(f"{self.session} released"):  # the close event has the total
+            self.relay.emit(ev="decision", conn=self.conn, dest=self.dest, zone=self.zone, action=a.action,
+                            risk=a.risk, decision=a.decision, components=a.components, n_read=a.n_read,
+                            m_upload=a.m_upload, ratio=a.ratio, bytes=len(data), reason="released", agent=self.agent)
         self.up_writer.write(data)
         self.forwarded["out"] += len(data)
         stats.forwarded(self.dest, len(data))

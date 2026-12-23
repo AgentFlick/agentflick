@@ -265,10 +265,12 @@ docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.repl
 - Outside a container the control socket belongs to your user, and so do your programs: an agent without a sandbox can turn the relay off
   (`relay.ctl mode off`). In the containers and with `deploy/run_agent.py` it cannot reach the socket.
 - Known gap: the images have not yet moved to a non-root user.
-- The event log grows by one line per TLS record. Set `events_max_bytes` in `agentflick/relay/config.yaml`: a file of that size becomes
-  `events.jsonl.1`, replacing the one before. Or use `logrotate` with **`copytruncate`**: the relay keeps the file open, so a rename would
-  leave it writing to the old file. Deleted lines include the audit trail of admin changes; ship them first if you need them
-  (`PANEL_OTLP_ENDPOINT`).
+- The event log keeps the newest 1 to 2 GB: at 1 GB (`events_max_bytes` in `agentflick/relay/config.yaml`) a file becomes `events.jsonl.1`,
+  replacing the one before. An agent that does nothing but fill it needs about nine hours for one file. Lines that are gone
+  include the audit trail of admin changes: ship them first if you need them (`PANEL_OTLP_ENDPOINT`). With `0` there is no limit, and
+  `logrotate` can do it with **`copytruncate`**: the relay keeps the file open, so a rename would leave it writing to the old file.
+- When the disk is full, agents reach only `trusted` hosts until there is room again
+  ([why](architecture.md#one-agents-share-of-the-relay)). Watch the disk like that of any other server.
 
 ## 7. Channels the relay does not see
 

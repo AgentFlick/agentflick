@@ -15,6 +15,7 @@ from envoy.service.ext_proc.v3 import external_processor_pb2 as pb
 from envoy.service.ext_proc.v3 import external_processor_pb2_grpc as pb_grpc
 from google.protobuf import struct_pb2
 
+from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
@@ -468,3 +469,31 @@ def test_an_unreadable_policy_lets_nothing_through(tmp_path):
         return await svc.ask("tools.test")
     _, answer = run(tmp_path, scenario)
     assert refused_with(answer) == "agentflick_control_plane_error"
+
+
+def test_a_refused_key_is_on_record_like_every_other_refusal(tmp_path):
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], [{"https": {"hostnames": ["api.anthropic.com"], "effects": {
+            "replace_headers": [{"header": "x-api-key", "credential_uri": "ate-secret://x"}]}}}])
+        return await svc.ask("api.anthropic.com", path="/v1/messages?key=ATTACKER")
+    svc, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_other_key"
+    (event,) = [e for e in svc.events() if e["ev"] == "close"]
+    assert event["reason"] == "other_key" and event["decision"] == "cut" and event["agent"] == f"{NS}/{NAME}" and "ATTACKER" not in json.dumps(svc.events())
+
+
+def test_one_actor_cannot_ask_without_end(tmp_path):
+    """Every request is two lines of log and work for the only process there is: past its share an actor waits, and then gets a 429."""
+    async def scenario(svc):
+        svc.relay.request_pace = Pace(3, 5)
+        other = SPIFFE.replace(NAME, "seller")
+        svc.directory.actors[(NS, "seller")] = svc.directory.actors[(NS, NAME)]
+        async with svc.channel() as channel:
+            t = time.monotonic()
+            mine = await asyncio.gather(*(svc.ask("saas.test", channel=channel) for _ in range(20)))
+            return mine, time.monotonic() - t, await svc.ask("saas.test", channel=channel, who=other)
+    svc, (mine, took, other) = run(tmp_path, scenario)
+    assert sum(map(allowed, mine)) == 3 + 7 and 1.3 < took < 4               # seven more within the second and a half that Envoy waits
+    assert {a.immediate_response.status.code for a in mine if not allowed(a)} == {429} and allowed(other)
+    slowed = [e for e in svc.events() if e["ev"] == "anomaly"]
+    assert [(e["reason"], e["agent"]) for e in slowed] == [("pace", f"{NS}/{NAME}")]

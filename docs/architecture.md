@@ -268,6 +268,30 @@ agent's `HTTPS_PROXY` names its relay (an agent on the wrong relay gets 407). Ag
 There is no hot standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
 400 MiB/s with record parsing and 3,400 new connections per second.
 
+## One agent's share of the relay
+
+All agents share one relay process, one log and one disk, and an agent that misbehaves decides itself how much it asks for. So each may
+take so much at once and then so much a second:
+
+| What | At once | Then | Past that |
+|---|---|---|---|
+| New connections | 1,000 | 20 a second | they wait for their turn |
+| Open connections, the waiting ones included | 256 | | `503` with `Retry-After` |
+| TLS records under 1 KB | 20,000 | 5,000 a second | the connection waits |
+| Requests, where the relay sees them (Agent Substrate) | 1,000 | 100 a second | they wait; in augment mode for 1.5 seconds at most, then `429` |
+| Log lines for single records | 1,000 | 20 a second | several records share a line; no byte is left out |
+
+- **Who is "one agent"?** Its identity; without identities, its address. Until a connection has said who it is, it counts for its address.
+- **It is on record**, once a minute, as an `anomaly` event with the reason `pace`. Nothing is dropped, and decisions and cuts never wait.
+- **Measured** with one agent flooding the relay and another one asking for a page: the other one's answer took 4.5 ms (95th percentile)
+  instead of half a second or no answer at all, and the log grew by 20 to 60 MB an hour instead of up to 25 GB. Everything at once can come
+  to about 110 MB an hour, and to about 200 MB where requests are logged too (Agent Substrate).
+- **What is left.** An open connection holds up to 0.8 MB, so an agent that fills all 256 takes about 200 MB of the relay's 512. An agent you
+  expect to attack the relay itself should get a relay of its own.
+
+**A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` hosts can be reached
+(reason `state_unsaved`) until it works again: otherwise a restart would turn an agent that knows secrets into one that knows none.
+
 ## Substrate: replacing the gateway or adding to it
 
 Two front ends feed the same `Relay` state (gate, approvals, quarantine, events, `ctl`):

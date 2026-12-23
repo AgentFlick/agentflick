@@ -18,6 +18,7 @@ from agentflick.substrate.mitm import Mitm, MitmCA, redact
 from agentflick.substrate.pep import never_dialled
 from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
 from agentflick.substrate.policy import agents_keys, decide_tls
+from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
@@ -248,6 +249,30 @@ def test_control_plane_outage_is_an_answer_not_a_crash(tmp_path):
     env, first, second, errors = asyncio.run(go())
     assert b" 200 " in first and b" 502 " in second and errors == []
     assert len(env.origin.requests) == 1
+    assert [e["reason"] for e in env.events() if e.get("decision") == "cut"] == ["control_plane_error"]
+
+
+@pytest.mark.parametrize(("line", "status", "reason"), [
+    (b"POST /a HTTP/1.1\r\nHost: elsewhere.test\r\n\r\n", b" 403 ", "egress_policy_block"),
+    (b"GET /a HTTP/1.1\r\nHost: webhook.test\r\nUpgrade: websocket\r\n\r\n", b" 403 ", "egress_policy_block"),
+    (b"GET /a?access_token=THEIRS HTTP/1.1\r\nHost: webhook.test\r\n\r\n", b" 403 ", "other_key"),
+    (b"GET /a HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: x\r\n\r\n", b" 400 ", "bad_request"),
+])
+def test_a_request_the_policy_refuses_is_on_record(tmp_path, line, status, reason):
+    """The connection was opened, the request in it was not let through: without a line of its own nobody would know."""
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        w.write(line)
+        await w.drain()
+        answer = await asyncio.wait_for(r.read(), 5)
+        env.server.close()
+        return env, answer
+
+    env, answer = asyncio.run(go())
+    assert status in answer.split(b"\r\n")[0] and env.origin.requests == []
+    (event,) = [e for e in env.events() if e.get("decision") == "cut"]
+    assert (event["reason"], event["dest"], event["agent"]) == (reason, "webhook.test", f"{NS}/{NAME}") and "THEIRS" not in json.dumps(env.events())
 
 
 def guard(env, mode="strict") -> str:
@@ -256,6 +281,46 @@ def guard(env, mode="strict") -> str:
     session = f"{NS}/{NAME}"
     env.relay.engine.raise_flag(session, "untrusted"), env.relay.engine.raise_flag(session, "sensitive")
     return session
+
+
+async def _took(env, pieces: list[bytes], answers: int = 1) -> float:
+    """Seconds until the last answer, on a connection of its own."""
+    r, w = await env.actor_tls("webhook.test")
+    t = asyncio.get_running_loop().time()
+    for piece in pieces:
+        w.write(piece)
+    for _ in range(answers):
+        assert (await request(r, w, b"")).startswith(b"HTTP/1.1 200")
+    w.close()
+    return asyncio.get_running_loop().time() - t
+
+
+def test_work_in_tiny_pieces_has_to_wait_and_an_ordinary_request_does_not(tmp_path):
+    """Opening a TLS record or reading a chunk costs the same whatever its size: one actor's flood kept the others waiting for seconds."""
+    head = b"POST /x HTTP/1.1\r\nHost: webhook.test\r\nX-Filler: " + b"a" * 600 + b"\r\n"
+    whole = head + b"Content-Length: 0\r\n\r\n"
+
+    async def scenario(pieces):
+        env = await Env(tmp_path).start()
+        env.relay.record_pace = Pace(100, 1000)
+        return await _took(env, pieces), env.events()
+
+    took, events = asyncio.run(scenario([whole]))
+    assert took < 0.3 and not [e for e in events if e["ev"] == "anomaly"]
+    took, events = asyncio.run(scenario([whole[i:i + 1] for i in range(len(whole))]))
+    assert 0.45 < took < 3 and {(e["reason"], e["dest"]) for e in events if e["ev"] == "anomaly"} == {("pace", "webhook.test")}
+
+
+def test_requests_on_one_open_connection_have_a_pace_too(tmp_path):
+    """ate-api is asked for each of them, and in `shield` each can be a line of log; the pace of connections does not see them."""
+    async def scenario():
+        env = await Env(tmp_path).start()
+        env.relay.request_pace = Pace(5, 20)
+        return await _took(env, [post("webhook.test", 0)] * 15, answers=15), len(env.origin.requests), env.events()
+
+    took, arrived, events = asyncio.run(scenario())
+    assert 0.45 < took < 3 and arrived == 15
+    assert [(e["reason"], e["agent"]) for e in events if e["ev"] == "anomaly"] == [("pace", f"{NS}/{NAME}")]
 
 
 def test_a_refused_passthrough_connection_gets_a_page_that_says_so(tmp_path):

@@ -498,3 +498,16 @@ def test_a_link_that_ends_while_it_is_being_set_up_is_not_opened(tmp_path):
             return await pending, [t.dest for t in n.relay.tunnels]
 
     assert run(scenario()) == (503, [])
+
+
+def test_agents_behind_one_address_do_not_share_their_share(tmp_path, monkeypatch):
+    """Two agents on one computer, or behind one NAT: a connection counts for its agent as soon as it has proved who it is."""
+    monkeypatch.setattr("agentflick.relay.proxy.MAX_OPEN", 2)
+
+    async def scenario():
+        async with Net(tmp_path, "reject") as n:
+            return [await n.go("saas.test", cred) for cred in (A, A, A, B, b"")], dict(n.relay.open_now)
+
+    codes, open_now = run(scenario())
+    assert codes == [200, 200, 503, 200, 407] and open_now == {"agent-a": 2, "agent-b": 1}
+    assert [(e["reason"], e["agent"]) for e in read_events(tmp_path) if e["ev"] == "anomaly"] == [("pace", "agent-a")]

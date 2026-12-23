@@ -789,6 +789,7 @@ const REFUSED = {
   write_path: "This host may be read, but only the listed addresses may be written to",
   write_paths_unset: "A git server without WRITE_PATHS: the session carries outside content and private data",
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
+  state_unsaved: "The relay cannot save what the sessions have read: is its disk full? Until it can, only trusted hosts are reached",
   shared_zone_block: "Address check: the address is shared with a name in another zone; the zone could be evaded via the Host header",
   auth_required: "No identity presented (407)",
   auth_failed: "Invalid identity: wrong agent name or key (407)",
@@ -859,7 +860,7 @@ function handle(e) {
     case "record": {
       const c = conn(e);
       if (e.dir === "out") c.out += e.rec_len; else c.in += e.rec_len;
-      c.recs.push({ dir: e.dir, len: e.rec_len, kind: recordKind(c, e), held: Boolean(e.held), dropped: false, fresh: true });
+      c.recs.push({ dir: e.dir, len: e.rec_len, count: e.count, kind: recordKind(c, e), held: Boolean(e.held), dropped: false, fresh: true });
       if (e.action) c.action = e.action;
       if (e.action && e.bytes != null) {  // keep the chain step's byte total current
         const step = [...state.chain].reverse().find((s) => s.conn === e.conn && s.action === e.action);
@@ -913,7 +914,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", state_unsaved: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -968,7 +969,7 @@ function verdict() {
   if (gate && !cut) return { tone: "blocked", title: `Gate (Two-of-Three Rule): connection to ${gate.e.dest} was not opened.`,
     sub: gate.e.reason === "agent_unknown"
       ? "The address is in the other-agent zone but bound to no agent identity; the relay did not open the connection because it cannot know who is being talked to."
-      : ["write_path", "write_paths_unset", "unseen_path"].includes(gate.e.reason) ? `${REFUSED[gate.e.reason]}.`
+      : ["write_path", "write_paths_unset", "unseen_path", "state_unsaved"].includes(gate.e.reason) ? `${REFUSED[gate.e.reason]}.`
       : `${gate.e.agent ? "Session " + gate.e.agent : "This session"} already did two of three things (untrusted content, sensitive data, sending out). The connection that would bring the third was never set up to the target.`,
     fact: ["0 B", "sent to the target"] };
   const addr = state.reports.find((r) => r.kind === "addr");
@@ -1080,7 +1081,7 @@ function renderStrip() {
       const stateText = r.dropped ? ", dropped" : r.held ? ", held" : "";
       const label = r.kind === "data" && r.len >= 1500 ? `<em>${fmt(r.len)}</em>` : "";
       r.fresh = false;
-      return `<span class="${cls}" title="${r.dir === "out" ? "outgoing" : "incoming"}, ${fmt(r.len)} B, ${what}${stateText}"><i style="height:${barHeight(r.len)}px"></i>${label}</span>`;
+      return `<span class="${cls}" title="${r.dir === "out" ? "outgoing" : "incoming"}, ${fmt(r.len)} B, ${r.count ? fmt(r.count) + " records, " : ""}${what}${stateText}"><i style="height:${barHeight(r.len)}px"></i>${label}</span>`;
     }).join("");
     return `<div class="lane ${ZONE_LANE[c.zone] ?? ""}">
       <div class="lane-head"><b>${esc(c.dest)}</b>${esc(ZONE[c.zone] ?? "")}</div>

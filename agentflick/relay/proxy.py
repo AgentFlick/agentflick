@@ -22,13 +22,16 @@ Modes:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import itertools
 import json
 import logging
+import math
 import re
+import socket
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,7 +39,7 @@ from urllib.parse import urlsplit
 
 from agentflick.inference.engine import FIXED_PAGE, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
-from agentflick.relay.anomaly import Velocity
+from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
                         system_resolve)
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, readings, save_zones,
@@ -58,6 +61,13 @@ UNDECLARED = 1 << 40               # cost of a request that does not say how lon
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
+# What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
+# single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
+MAX_OPEN = 256                     # connections open at the same time, the waiting ones included (a browser stops at the same number)
+CONNECTIONS_PACE = 1000, 20.0
+LINES_PACE = 1000, 20.0
+SMALL_RECORDS_PACE = 20_000, 5000.0   # 7 us of the relay's only process each: one agent's stream of tiny ones took all of it
+REQUESTS_PACE = 1000, 100.0           # where a front end sees requests (Agent Substrate): one connection carries any number, and ate-api is asked for each
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
 # response. Each connection runs in its own task, so the value is per connection.
@@ -208,7 +218,11 @@ class Relay:
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
         self._warned_writes: set[str] = set()
-        self._saved = ""
+        self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
+        self.connection_pace, self.log_pace, self.record_pace = Pace(*CONNECTIONS_PACE), Pace(*LINES_PACE), Pace(*SMALL_RECORDS_PACE)
+        self.request_pace = Pace(*REQUESTS_PACE)
+        self._once_a_minute = Pace(1, 1 / 60)
+        self._saved, self._unsaved = "", False
         if cfg.sessions_state:
             self._load_sessions(Path(cfg.sessions_state))
         if zones.nothing_sensitive(cfg.gate):  # here, not in main.py: the Substrate front ends build a Relay too
@@ -235,19 +249,25 @@ class Relay:
                               "every session clean") from exc
         log.info("%d sessions restored from %s", len(self.engine.sessions), path)
 
-    def save_sessions(self) -> None:
-        """Called when a flag may have changed, and every second for the byte counters (main.py)."""
+    def save_sessions(self) -> bool:
+        """Called when a flag may have changed, and every second for the byte counters (main.py). False: a restart would now forget something."""
         if not self.cfg.sessions_state:
-            return
+            return True
         body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
                            "git_hosts": sorted(self.git_hosts)})
         if body == self._saved:
-            return
+            return True
         try:
             write_atomically(self.cfg.sessions_state, body)
-            self._saved = body
-        except OSError:  # the relay keeps enforcing from memory; only a restart would now forget
-            log.exception("could not save the sessions")
+        except OSError as exc:
+            if not self._unsaved:
+                log.error("cannot save the sessions, so until that works only `trusted` hosts can be reached: %s", exc)
+            self._unsaved = True
+            return False
+        if self._unsaved:
+            log.warning("the sessions are saved again")
+        self._saved, self._unsaved = body, False
+        return True
 
     # --- events and administration -------------------------------------------------
 
@@ -257,7 +277,55 @@ class Relay:
         try:
             self.events.write(Event(t=time.time(), **fields))
         except Exception:  # a logging error must not drop the tunnel; but it must not pass silently either
-            log.exception("could not write event: %s", fields.get("ev"))
+            if self._once_a_minute.wait("log", time.monotonic(), 0) is not None:
+                log.exception("could not write event: %s", fields.get("ev"))
+
+    def free_line(self, who: str) -> bool:
+        """Whether the log has room for one more of the lines that a client can cause without end."""
+        return self.log_pace.wait(who, time.monotonic(), 0) is not None
+
+    def small_records(self, who: str, count: int, dest: str) -> float:
+        """Seconds until `who` may have so many more small TLS records looked at: each costs the relay as much as one of 16 KB."""
+        wait = self.record_pace.wait(who, time.monotonic(), turns=count)
+        if wait:
+            self.slowed(who, "small records", dest)
+        return wait or 0.0
+
+    async def request_turn(self, who: str, dest: str, longest: float = math.inf) -> bool:
+        """Waits for the turn of one request. False: that would take more than `longest` seconds, so it has to be refused."""
+        wait = self.request_pace.wait(who, time.monotonic(), longest)
+        if wait != 0:
+            self.slowed(who, "requests", dest)
+        await asyncio.sleep(wait or 0)
+        return wait is not None
+
+    def slowed(self, who: str, what: str, dest: str = "-") -> None:
+        """A client wants more than its share: on record once a minute, not once per attempt."""
+        if self._once_a_minute.wait(f"{who} {what}", time.monotonic(), 0) is not None:
+            log.warning("%s takes more than one client's share of the relay (%s): it has to wait", who, what)
+            self.emit(ev="anomaly", conn="-", dest=dest, reason="pace", agent=self._label(who))
+
+    @contextlib.asynccontextmanager
+    async def turn(self, who: str, writer: asyncio.StreamWriter, paced: bool = True) -> AsyncIterator[bool]:
+        """Around one connection of a client. False: it has too many open, and this one got its answer. One that opens connections without
+        end waits for each: it can neither fill the log nor take the relay from the others."""
+        mine = self.open_now.get(who, 0) + 1
+        wait = None if mine > MAX_OPEN else self.connection_pace.wait(who, time.monotonic()) if paced else 0
+        if wait != 0:
+            self.slowed(who, "connections")
+        if wait is None:
+            await _respond(writer, 503, "Service Unavailable", b"Retry-After: 1\r\n")
+            yield False
+            return
+        self.open_now[who] = mine
+        try:
+            _notice_loss(writer)
+            await asyncio.sleep(wait)
+            yield True
+        finally:
+            self.open_now[who] -= 1
+            if not self.open_now[who]:
+                del self.open_now[who]
 
     def _new_epoch(self, reason: str) -> None:
         """Cuts open tunnels (held data is not forwarded) and invalidates connections being set up."""
@@ -982,34 +1050,52 @@ class Relay:
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         client = writer.get_extra_info("peername")
         source = client_key(str(client[0])) if client else "?"
+        # Until it has said who it is, a connection counts for its address, then for its agent: agents behind one address do not share.
+        async with self.turn(f"somebody at {source}", writer, paced=False) as mine:
+            head = await self._head(reader, writer) if mine else None
+        if head is None:
+            return
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_SECONDS)
+            who = authenticate(head, self.cfg.auth) or source
+        except AuthError:
+            who = source
+        async with self.turn(who, writer) as mine:
+            asked = await self._request(head, reader, writer, source) if mine else None
+            del head  # the identity header (and the request, up to 64 KiB) must not stay in memory for the tunnel's lifetime
+            if asked is not None:
+                host, port, agent, conn_id = asked
+                await self.admit(reader, writer, host, port, agent=agent, source=source, conn_id=conn_id)
+
+    async def _head(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bytes | None:
+        try:
+            return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_SECONDS)
         except asyncio.IncompleteReadError as exc:
             if exc.partial:  # request incomplete
                 await _respond(writer, 400, "Bad Request")
             else:            # closed without sending anything (e.g. a health check)
                 writer.close()
-            return
         except (asyncio.LimitOverrunError, TimeoutError, ConnectionError):
             writer.close()
-            return
+        return None
 
+    async def _request(self, head: bytes, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, source: str) -> tuple[str, int, str | None, str] | None:
+        """What a CONNECT asks for, once its identity is checked: (host, port, agent, connection id). None: it has its answer already."""
         request_line = head.split(b"\r\n", 1)[0].decode("latin-1")
         parts = request_line.split()
         if len(parts) != 3:
             await _respond(writer, 400, "Bad Request")
-            return
+            return None
         method, target, _ = parts
         if method.upper() == "POST" and _url_path(target) == SIGNAL_PATH:
             await self._signal(head, reader, writer, source)
-            return
+            return None
         if method.upper() != "CONNECT":
             await _respond(writer, 405, "Method Not Allowed", b"Allow: CONNECT\r\n")
-            return
+            return None
         parsed = _split_target(target)
         if parsed is None:
             await _respond(writer, 400, "Bad Request")
-            return
+            return None
         host, port = parsed
 
         conn_id = f"c{next(self._ids)}"
@@ -1023,12 +1109,11 @@ class Relay:
         except AuthError as exc:
             log.info("%s %s identity refused: %s", conn_id, host, exc)
             await self._auth_reject(writer, conn_id, host, zone, "auth_failed")
-            return
-        del head  # the identity header (and the request, up to 64 KiB) must not stay in memory for the tunnel's lifetime
+            return None
         if agent is None and auth.unauthenticated == "reject":
             log.info("%s %s no identity presented, refused", conn_id, host)
             await self._auth_reject(writer, conn_id, host, zone, "auth_required")
-            return
+            return None
         if auth.unauthenticated == "session_by_ip" and auth.active:
             # Transition mode: a source IP talks either always with identity or always without. Otherwise the same process
             # could drop the header, open a second (clean) session and split the three flags across two sessions.
@@ -1036,8 +1121,8 @@ class Relay:
                 log.info("%s %s identity conflict: this address was talking %s", conn_id, host,
                          "authenticated" if self.ip_authed[source] else "unauthenticated")
                 await self._auth_reject(writer, conn_id, host, zone, "auth_conflict", agent)
-                return
-        await self.admit(reader, writer, host, port, agent=agent, source=source, conn_id=conn_id)
+                return None
+        return host, port, agent, conn_id
 
     async def admit(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int, *,
                     agent: str | None, source: str, prefix: bytes = b"", established: bool = False,
@@ -1156,7 +1241,12 @@ class Relay:
             else:
                 peer_by_ip = not by_name  # identity not in use: old behaviour, with the target's IP below
 
-        self.save_sessions()  # before the first byte: a crash from here on must not forget what this connection means
+        # Before the first byte: a crash from here on must not forget what this connection means. For a `trusted` host it means nothing.
+        if not self.save_sessions() and mode != "off" and zone != "trusted":
+            self.stats.blocked.append(host)
+            self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason="state_unsaved", agent=agent)
+            await self._refuse(writer, session, host, zone, "state_unsaved")
+            return
         try:
             up_reader, up_writer = await asyncio.wait_for(
                 self._open(host, port, addrs), self.cfg.connect_timeout_seconds
@@ -1187,6 +1277,7 @@ class Relay:
                     await self._gate_block(writer, conn_id, session, host, zone, agent)
                     return
 
+        _notice_loss(up_writer)
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
         tunnel = Tunnel(self, conn_id, session, host, port, zone, mode, reader, writer, up_reader, up_writer,
                         agent=agent, prefix=prefix, approved=granted or fixed_page, paid=paid, grant=grant, fixed_page=fixed_page)
@@ -1208,6 +1299,19 @@ class Relay:
             await tunnel.run()
         finally:
             self.tunnels.discard(tunnel)
+
+
+def _notice_loss(writer: asyncio.StreamWriter) -> None:
+    """A peer that is gone without a word (a killed container, a lost node) is noticed after two minutes. By itself the system asks after two
+    hours, and until then the connection counts as open."""
+    sock = writer.get_extra_info("socket")
+    if sock is None or sock.family not in (socket.AF_INET, socket.AF_INET6):
+        return
+    with contextlib.suppress(OSError):  # gone already
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPALIVE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):  # macOS has the second name
+            if hasattr(socket, name):
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
 
 
 def _url_path(target: str) -> str:
