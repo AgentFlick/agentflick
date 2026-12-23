@@ -7,8 +7,9 @@
 #
 # Only the claude started here goes through the relay; nothing on the computer is changed. Its shell commands, and with them the code of
 # the packages it installs, run in Claude Code's own sandbox: they reach the internet only through the relay, not the relay's control
-# socket, and see of Desktop, Documents and Downloads only the folder you start in. Claude Code calls that sandbox no security boundary,
-# and Claude itself, its MCP servers and what you type after `!` run outside it: for a hostile project use a container.
+# socket, see of Desktop, Documents and Downloads only the folder you start in, and neither your saved logins (.ssh, .aws, .netrc...) nor
+# the variables of your shell whose name says TOKEN, KEY, SECRET or the like. A secret kept anywhere else they can read. Claude Code calls that
+# sandbox no security boundary, and Claude itself, its MCP servers and what you type after `!` run outside it: for a hostile project use a container.
 # Only Claude itself reaches the model provider (`trusted` in the address list), through a door of its own (deploy/provider_door.py):
 # its shell commands and MCP servers could send your data there with somebody else's API key.
 # ZONES=<file> takes another address list, RELAY_PORT a fixed port.
@@ -81,7 +82,7 @@ mkdir "$sock/cache"
 hook="$("$py" -P - "$port" "$PWD" "$sock/cache" "$root" "${ZONES:-$root/examples/zones/claude-code.yaml}" \
   PYTHONPATH="$dir/lib" RELAY_CONFIG="$dir/config.yaml" RELAY_CTL_SOCKET="$sock/ctl.sock" PROVIDER="$provider" \
   "$py" "$root/deploy/claude_code_prompt.py" "$sites" "$dir/suggested.txt" <<'PY'
-import json, os, shlex, sys
+import json, os, re, shlex, sys
 port, here, cache, root, zones, *command = sys.argv[1:]
 # What runs outside the sandbox or decides what is allowed: whoever can write it is out. It matters when you start in this checkout; there
 # Claude can read AgentFlick but not change these parts.
@@ -99,8 +100,12 @@ print(json.dumps({
                                                     "release list", "release view", "repo view")],
         # Local servers are needed to try what was built; the mirror is one too.
         "network": {"httpProxyPort": int(port), "strictAllowlist": True, "allowLocalBinding": True},
-        "filesystem": {"denyRead": ["~/Desktop", "~/Documents", "~/Downloads", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.kube", "~/.docker", "~/.claude.json"],
+        # Claude Code hides some of these itself, since 2.1.341.
+        "filesystem": {"denyRead": ["~/Desktop", "~/Documents", "~/Downloads", *(f"~/.{f}" for f in (
+                           "netrc", "npmrc", "pypirc", "kube", "docker", "claude.json", "ssh", "aws", "azure", "gnupg", "git-credentials", "config/gcloud", "config/gh"))],
                        "allowRead": [here], "allowWrite": [cache], "denyWrite": ours},
+        "credentials": {"envVars": [{"name": n, "mode": "deny"} for n in sorted(os.environ) if re.fullmatch(r"[A-Za-z_]\w*", n, re.ASCII)
+                                    and re.search(r"(?i)token|secret|passw|credential|auth(?!or)|apikey|(?:^|_)(?:key|pat)(?:_|$)", n)]},
     },
 }))
 PY

@@ -26,6 +26,9 @@
 # in its own container and answers only for its own name (ONLY_HOST). The relay also refuses names from different
 # zones that share an address (shared_zone_block).
 #
+# An internal network also has no address of the Docker host (`isolated`, Docker Engine 28 or newer): with one, every service of the host that
+# listens on all its addresses would answer the agent.
+#
 # The agent is only on the `inner` network: it can reach neither the internet nor the outside world nor the tools directly.
 # Every path goes through the relay. If the relay crashes, the agent has nowhere else to go.
 # The relay listens only on interfaces facing the agent networks (`inner`, `inner-b`): a server on the `outside` or `toolnet`
@@ -41,15 +44,17 @@
 
 name: agentflick
 
+x-closed-network: &closed-network
+  internal: true
+  driver_opts:
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+    com.docker.network.bridge.gateway_mode_ipv6: isolated
+
 networks:
-  inner:
-    internal: true
-  inner-b:
-    internal: true
-  inner-d:
-    internal: true
-  toolnet:
-    internal: true
+  inner: *closed-network
+  inner-b: *closed-network
+  inner-d: *closed-network
+  toolnet: *closed-network
   outside: {}
   # Only for publishing the panel on the host's 127.0.0.1; there is no other service on this network.
   admin: {}

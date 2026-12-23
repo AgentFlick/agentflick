@@ -121,10 +121,12 @@ for _ in range(5): server.handle_request()
             s.sendall(body)
             return b"".join(iter(lambda: s.recv(4096), b""))
     here = f"Host: 127.0.0.1:{port}\n"
+    for site in ("cross-site", "same-site"):                 # a picture, a script or a link: the browser names no Origin then
+        assert send(f"GET /health HTTP/1.1\n{here}Sec-Fetch-Site: {site}\n").startswith(b"HTTP/1.1 403")
     for foreign in (here + "Origin: https://evil.example\n", here + "Origin: null\n", here + "Origin: http://localhost:3999\n", here + "Origin: http://localhost\n", f"Host: evil.example:{port}\n", ""):  # a web page
         assert send("POST /v1/chat HTTP/1.1\n" + foreign).startswith(b"HTTP/1.1 403")
     fake = b"POST /v1/chat HTTP/1.1\r\n" + here.strip().encode() + b"\r\n\r\n"
-    answer = send(f"POST /v1/other HTTP/1.1\n{here}Origin: http://localhost:{port}\nContent-Length: {len(fake)}\n", fake)
+    answer = send(f"POST /v1/other HTTP/1.1\n{here}Origin: http://localhost:{port}\nSec-Fetch-Site: same-origin\nContent-Length: {len(fake)}\n", fake)
     assert answer.endswith(fake)                            # handed on, and no new task
     _, events = finish(process)
     assert sum(e.get("reason") == "end_task" for e in events) == 2
@@ -197,10 +199,11 @@ except OSError: seen = b""
 assert b"real-secret" not in seen
 base = os.environ["OPENAI_BASE_URL"]
 assert base.endswith("/v1") and os.environ["MY_KEY"]
-try: urllib.request.urlopen(urllib.request.Request(base + "/chat", b"{}", {"Authorization": "Bearer " + os.environ["MY_KEY"]}), timeout=20); raise SystemExit("answered")
+try: urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", b"{}", {"Authorization": "Bearer " + os.environ["MY_KEY"]}), timeout=20); raise SystemExit("answered")
 except urllib.error.HTTPError as e: assert e.code == 502, e.code        # the door took it; nothing listens there
 assert b"This session has read" in ask("api.provider.localhost")           # with another key, past the door
 """, "--model", "https://api.provider.localhost/v1", "--key", "MY_KEY", zones="trusted: [Provider.Localhost., other.localhost]\n", MY_KEY="real-secret")
     err, _ = finish(process)
     assert "no limit applies to other.localhost (" in err
+    assert "model door: 127.0.0.1" not in err and "the model door refused requests: " in err   # the screen is the agent's
     assert zones.read_text().startswith("trusted: [Provider.Localhost.")     # the person's own file stays as it was

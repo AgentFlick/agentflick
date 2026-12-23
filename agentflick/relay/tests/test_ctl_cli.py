@@ -122,23 +122,28 @@ def test_ctl_without_a_relay_says_so(relay):
     assert "gone.sock" in gone.ctl("mode", code=1)["error"]
 
 
-def hook(relay, tool_input: str) -> int:
-    env = relay.env | {"HTTPS_PROXY": f"http://agent-a:{TOKEN}@127.0.0.1:{relay.port}"}
-    return subprocess.run([str(ROOT / "deploy/claude-code-hook.sh")], input=tool_input, env=env, text=True, timeout=10).returncode
+def hook(relay, tool_input: str, proxy: str | None = None) -> str:
+    env = relay.env | {"HTTPS_PROXY": proxy or f"http://agent-a:{TOKEN}@127.0.0.1:{relay.port}"}
+    done = subprocess.run([str(ROOT / "deploy/claude-code-hook.sh")], input=tool_input, env=env, capture_output=True, text=True, timeout=10)
+    assert done.returncode == 0                              # it never blocks
+    return done.stdout
 
 
 @pytest.mark.parametrize("path", ["/app/.env", "/home/u/.ssh/id_ed25519", "/home/u/.aws/credentials", "server.pem",
                                   "/home/u/.config/gcloud/credentials.json", "/home/u/.git-credentials", "/home/u/.docker/config.json"])
 def test_hook_raises_the_flag_for_sensitive_files(relay, path):
     relay.ctl("reset")
-    assert hook(relay, json.dumps({"tool_name": "Read", "tool_input": {"file_path": path}})) == 0
+    assert hook(relay, json.dumps({"tool_name": "Read", "tool_input": {"file_path": path}})) == ""
     last = relay.events()[-1]
     assert last["reason"] == "signal_sensitive" and last["agent"] == "agent-a"
 
 
 def test_hook_is_silent_for_ordinary_files_and_never_blocks(relay):
     relay.ctl("reset")
-    assert hook(relay, '{"tool_input": {"file_path": "/app/main.py"}}') == 0
+    assert hook(relay, '{"tool_input": {"file_path": "/app/main.py"}}') == ""
     assert relay.events()[-1]["ev"] == "reset"
-    broken = relay.env | {"HTTPS_PROXY": "http://127.0.0.1:1"}
-    assert subprocess.run([str(ROOT / "deploy/claude-code-hook.sh")], input=".env", env=broken, text=True, timeout=10).returncode == 0
+
+
+def test_hook_says_when_the_relay_was_not_told(relay):
+    for broken in ("http://127.0.0.1:1", f"http://agent-a:wrong@127.0.0.1:{relay.port}"):
+        assert "was not told" in json.loads(hook(relay, ".env", broken))["systemMessage"]

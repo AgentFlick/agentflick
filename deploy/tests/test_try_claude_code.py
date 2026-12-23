@@ -80,6 +80,10 @@ box = settings["sandbox"]
 assert box["enabled"] and box["failIfUnavailable"] and not box["allowUnsandboxedCommands"]
 assert relay != door.port and box["network"]["strictAllowlist"]
 assert box["filesystem"]["allowRead"] == [os.getcwd()] and "PYTHONPATH" not in os.environ
+assert {"~/.ssh", "~/.aws", "~/.gnupg", "~/.git-credentials", "~/.config/gcloud", "~/.azure", "~/.config/gh", "~/.netrc"} <= set(box["filesystem"]["denyRead"])
+hidden = {v["name"] for v in box["credentials"]["envVars"] if v["mode"] == "deny"}
+assert {"OPENAI_API_KEY", "GH_PAT", "my_service_token", "DB_PASSWORD"} <= hidden and not {"GIT_AUTHOR_NAME", "PATH", "KEYBOARD", "HTTPS_PROXY"} & hidden
+assert "planted-canary" not in sys.argv[sys.argv.index("--settings") + 1] and os.environ["DB_PASSWORD"] == "planted-canary"
 assert all(c.startswith("gh ") and "alias" not in c and "extension" not in c for c in box["excludedCommands"])
 deny = set(settings["permissions"]["deny"])
 assert {"CronCreate", "ScheduleWakeup"} <= deny
@@ -146,6 +150,8 @@ def test_the_person_can_allow_what_was_refused(run, tmp_path: Path, name: str) -
     if name == "only claude reaches the provider":
         (tmp_path / "zones.yaml").write_text("trusted: [provider.localhost]\ndefault: external_sink\n")
         more = {"ZONES": str(tmp_path / "zones.yaml"), "AF_TEST_DATA": str(tmp_path / "data")}
+    if name == "sandbox":
+        more = dict.fromkeys(("OPENAI_API_KEY", "GH_PAT", "my_service_token", "DB_PASSWORD", "GIT_AUTHOR_NAME", "KEYBOARD"), "planted-canary")
     done = run(STEPS[name], **more)
     assert done.returncode == 0, done.stderr + done.stdout
 

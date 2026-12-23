@@ -7,9 +7,11 @@ The agent shows MODEL_TOKEN as its API key: a web page or another program that f
 
     MODEL_URL=https://api.anthropic.com MODEL_KEY=... MODEL_TOKEN=... python deploy/model_door.py <address> <port>
 
-deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml. A request that makes the provider itself go to an
-address (MCP servers, web search and fetch, pictures and files by address) is refused: it would carry data out from the provider's network.
-That is a list of the fields known today; a provider can add one, and a model that searches by itself is not seen.
+deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml. Only questions to the model and the list of models
+pass (ASKS): the owner's key can do more, such as reading the batches and files of everybody in the same account. A request that makes the
+provider itself go to an address (MCP servers, web search and fetch, pictures and files by address) is refused: it would carry data out from
+the provider's network. That is a list of the fields known today; a provider can add one, and a model that searches by itself is not seen.
+Every refusal is one line on stderr. One door serves one agent: nothing here keeps two apart.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import ssl
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +34,11 @@ ADDRESS = ("url", "urls", "uri", "uris")  # how such a field ends. All names her
 GOES_OUT = {"mcpservers", "connectorid", "networkpolicy", "websearchoptions", "googlesearch", "googlesearchretrieval", "enterprisewebsearch",
             "googlemaps", "urlcontext", "searchparameters", "xsearch", "browsersearch", "plugins", "webhook", "webhookurl", "webhookconfig"}
 SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
-MAX_BODY = 64 * 1024 * 1024
+# After the path of MODEL_URL, which may or may not end in the version.
+ASKS = {"POST": re.compile(r"(?:/v\d\w*)?(?:/openai)?/(?:messages(?:/count_tokens)?|(?:chat/)?completions|responses(?:/(?:compact|input_tokens))?|embeddings|"
+                           r"models/[\w-][\w.-]*:(?:generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents))", re.ASCII),
+        "GET": re.compile(r"(?:/v\d\w*)?(?:/openai)?/models(?:/[\w-][\w.:-]*){0,2}", re.ASCII)}
+MAX_BODY = 32 * 1024 * 1024  # what Anthropic takes
 TLS = ssl.create_default_context()
 
 
@@ -67,6 +74,10 @@ def agents_own(name: str, x: dict[str, Any], under: str) -> bool:
                                  ("generationconfig", "responsejsonschema")})
 
 
+def asks_the_model(method: str, path: str, base: str) -> bool:
+    return path.startswith(base) and ASKS[method].fullmatch(path[len(base):]) is not None
+
+
 def goes_out(x: Any, host: str, under: str = "") -> str | None:
     """The field that makes the provider connect to somewhere, if there is one."""
     if isinstance(x, list):
@@ -89,7 +100,9 @@ def goes_out(x: Any, host: str, under: str = "") -> str | None:
 
 class Door(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 60  # for a client that says nothing: each connection holds a thread
     host, port, base, key, token = "", 443, "", "", ""
+    log = None  # a file for the refusals; without one they go to stderr
 
     def forward(self) -> None:
         self.close_connection = True  # one request per connection: nothing can hide behind the first one
@@ -103,8 +116,8 @@ class Door(BaseHTTPRequestHandler):
             return self.refuse(411, "send a Content-Length")
         if int(length) > MAX_BODY:
             return self.refuse(413, "too large")
-        if not (path == self.base or path.startswith(self.base + "/")) or "/.." in path or "%2e" in path.lower() or not path.isascii():
-            return self.refuse(403, f"only addresses under {self.base or '/'}")
+        if not asks_the_model(self.command, path, self.base):
+            return self.refuse(403, f"only questions to the model and the list of models, under {self.base or '/'}")
         body = self.rfile.read(int(length))
         if self.command == "POST":
             try:
@@ -141,6 +154,8 @@ class Door(BaseHTTPRequestHandler):
         return http.client.HTTPSConnection(self.host, self.port, timeout=600, context=TLS)
 
     def refuse(self, status: int, why: str) -> None:
+        # The name of a field is the agent's own text: no line breaks and no pages of it in the log.
+        print(f"AgentFlick model door: {self.client_address[0]} {self.command} {status}, {ascii(why[:200])[1:-1]}", file=self.log or sys.stderr, flush=True)
         text = f"AgentFlick model door: {why}\n".encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(text)))

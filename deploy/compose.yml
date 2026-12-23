@@ -5,18 +5,28 @@
 # `docker compose ...` command run at the repository root uses this file).
 # Relative paths in this file are relative to this folder (deploy/).
 #
-# Networks (fail-closed):
-#   agents  (internal, NO internet): relay + protected agents. Agents join this network from outside.
+# Networks (fail-closed). Needs Docker Engine 28 or newer:
+#   agents, agents-b (internal, NO internet, NO address of this machine): the relay + one agent each. The agent joins from outside. Two agents
+#                    on one network would reach each other past the relay. For a third: a network here, its alias in RELAY_LISTEN_HOSTS.
 #   egress  (egress to the world):    relay only
 #   publish (port publishing only):   panel only; the relay is NOT on this network
 # The panel and the relay talk not over the network but through the Unix socket in the `ctl` volume and the `events` volume.
 
 name: agentflick-prod
 
+x-agent-network: &agent-network
+  internal: true
+  driver_opts:  # `internal` alone gives this machine an address on the network: a service of it that listens everywhere (sshd) would answer the agent
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+    com.docker.network.bridge.gateway_mode_ipv6: isolated
+
 networks:
   agents:
+    <<: *agent-network
     name: agentflick-agents   # fixed name: the agent's Compose file attaches to this network with `external: true`
-    internal: true
+  agents-b:
+    <<: *agent-network
+    name: agentflick-agents-b
   egress: {}
   publish: {}
 
@@ -60,9 +70,9 @@ services:
       # A name in a zone for outside hosts may not lead to a private address (address_check in agentflick/relay/config.yaml).
       RELAY_DENY_PRIVATE_OUTSIDE: ${RELAY_DENY_PRIVATE_OUTSIDE:-true}
       RELAY_HARDENED: ${RELAY_HARDENED:-false}   # true: strict trusts no session's past (docs/install.md, section 5)
-      # The relay listens only on the interface facing the agent network (and on loopback for the health check);
+      # The relay listens only on the interfaces facing the agent networks (and on loopback for the health check);
       # nobody on the `egress` network can use it. `relay.agents` is a name defined only on the `agentflick-agents` network.
-      RELAY_LISTEN_HOSTS: relay.agents,127.0.0.1
+      RELAY_LISTEN_HOSTS: relay.agents,relay.agents-b,127.0.0.1
       # Agent identity (docs/install.md): the agent-a and agent-b names in agentflick/relay/config.yaml are activated by these keys.
       AGENT_A_TOKEN: ${AGENT_A_TOKEN:-}
       AGENT_B_TOKEN: ${AGENT_B_TOKEN:-}
@@ -80,6 +90,8 @@ services:
     networks:
       agents:
         aliases: [relay.agents]
+      agents-b:
+        aliases: [relay.agents-b]
       egress: {}
     healthcheck:
       <<: *health

@@ -30,6 +30,8 @@ fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
 command -v docker >/dev/null || fail "docker not found. Install: https://docs.docker.com/engine/install/"
 docker compose version >/dev/null 2>&1 || fail "docker compose (v2) not found"
 docker info >/dev/null 2>&1 || fail "Docker is not running, or this user has no access to Docker"
+version="$(docker version --format '{{.Server.Version}}')"
+[ "${version%%.*}" -ge 28 ] 2>/dev/null || fail "Docker Engine 28 or newer is needed, this is ${version:-unknown}: an older one leaves this machine open to the agents"
 
 # --- .env -----------------------------------------------------------------------------------------------
 umask 077
@@ -100,7 +102,7 @@ if [ "$profile" = production ]; then
   info "Connecting an agent: the agent container joins only the 'agentflick-agents' network and uses this proxy:"
   info "  HTTPS_PROXY=http://agent-a:<AGENT_A_TOKEN>@relay:8080"
   info "Test: docker compose --env-file .env -f deploy/example-agent.yml run --rm agent   (expected output: 200)"
-  info "Details: docs/install.md"
+  info "A second agent goes on the network 'agentflick-agents-b'. Details: docs/install.md"
 else
   info "Shop: http://127.0.0.1:8081  ·  Attacker's screen: http://127.0.0.1:8082"
   info "Proof: python3 eval/proof.py"

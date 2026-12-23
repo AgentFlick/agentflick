@@ -7,7 +7,7 @@ AgentFlick installs in two ways. Both are a single command and run from the same
 | `lab` | Relay, panel, two agents, tools, shop, hostile agent, fake outside world | Demonstration, trials, measurement |
 | `production` | Relay and panel only | Protecting real agents (production) |
 
-The only requirements are Docker (Compose v2) and `openssl`. The target server is Ubuntu 24.04; it was tested on
+The only requirements are Docker Engine 28 or newer (Compose v2) and `openssl`. The target server is Ubuntu 24.04; it was tested on
 macOS on the developer's machine.
 
 On Agent Substrate (Kubernetes) follow [substrate.md](substrate.md) instead.
@@ -105,8 +105,9 @@ on separate addresses, choose a provider that enforces the name-to-address match
 Three rules:
 
 1. The agent container joins only the `agentflick-agents` network (Compose:
-   `networks: {agentflick-agents: {external: true}}`). Because this network is `internal`, the agent has no path other
-   than the relay.
+   `networks: {agentflick-agents: {external: true}}`). No packet is routed out of it and this machine has no address on it, so the
+   relay is the agent's only way out. Containers on one network do reach each other: nothing but one agent, the relay and that
+   agent's model door belongs there.
 2. The proxy address carries the agent's name and key: `HTTPS_PROXY=http://agent-a:<AGENT_A_TOKEN>@relay:8080`.
 3. The agent has no published port and no other network.
 
@@ -121,7 +122,9 @@ Monitoring tab.
 
 Ready-made pieces (client settings, zone files, alert rules, a task boundary): [examples/](../examples/README.md).
 
-For a second agent, add `AGENT_B_TOKEN` to `.env`. For other names, add an entry to the relay's configuration
+For a second agent, add `AGENT_B_TOKEN` to `.env` and put it on the network `agentflick-agents-b`: on the first one's network the two could
+pass each other data past the relay, and one of them could send what the other has read. For a third, add a network like these two to
+`deploy/compose.yml` and its alias to `RELAY_LISTEN_HOSTS`. For other names, add an entry to the relay's configuration
 (`agentflick/relay/config.yaml`, `auth.agents`); you write either the name of the environment variable (`token_env`) or a
 digest (`token_sha256`), never the key itself. To generate a digest:
 
@@ -141,8 +144,10 @@ docker compose --env-file .env -f deploy/model-door.yml up -d --wait
 
 In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an OpenAI-compatible provider `OPENAI_BASE_URL`, with the path of
 `MODEL_URL`, such as `/v1`), `MODEL_TOKEN` as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file. An agent that signs in
-with an account instead of a key cannot use the door. The door refuses what makes the provider itself go to an address: remote MCP servers, web search
-and fetch, pictures and files by address. It takes JSON only, so no file uploads.
+with an account instead of a key cannot use the door. The door passes questions to the model and the list of models, nothing else your key can
+do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web search and fetch, pictures and files
+by address. It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
+start a second.
 
 ### On a Mac, without a container
 
@@ -200,7 +205,7 @@ it with `LOCAL_PANEL=18000 deploy/connect.sh ...`. If the server's `.env` has an
 | Relay log | `docker compose logs -f relay` |
 | Change mode | `docker compose exec relay python -m agentflick.relay.ctl mode strict` |
 | Reset the session | `docker compose exec relay python -m agentflick.relay.ctl reset` |
-| Update | `git pull && deploy/agentflick.sh <profile>` |
+| Update | `git pull && deploy/agentflick.sh <profile>`. Stop the agents first: Docker cannot change a network that is in use |
 | Stop | `docker compose down` |
 | Delete everything (log included) | `docker compose down -v` |
 
@@ -255,7 +260,7 @@ docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.repl
 - The panel answers only as `127.0.0.1` or `localhost`. Behind your own TLS proxy or for a Prometheus scrape, list the other names in
   `PANEL_ALLOWED_HOSTS` (comma-separated).
 - The CONNECT request between the agent and the relay is unencrypted. The agent and the relay must be on the same
-  machine, on the `agentflick-agents` network.
+  machine, on that agent's own network.
 - The relay and the panel run with capabilities dropped, a read-only root file system and a memory limit.
 - Outside a container the control socket belongs to your user, and so do your programs: an agent without a sandbox can turn the relay off
   (`relay.ctl mode off`). In the containers and with `deploy/run_agent.py` it cannot reach the socket.
@@ -267,12 +272,13 @@ docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.repl
 
 ## 7. Channels the relay does not see
 
-The relay sees only the TCP CONNECT traffic that comes to it. The production setup (`deploy/compose.yml`) puts the
-agent on the `agentflick-agents` network, which is `internal: true`: no packet is routed out of this network, so UDP,
-direct TCP and external DNS servers are already closed; no extra iptables rule is needed. Verify after installing:
+The relay sees only the TCP CONNECT traffic that comes to it. The production setup (`deploy/compose.yml`) puts each
+agent on a network that is `internal: true`: no packet is routed out of it, so UDP, direct TCP and external DNS servers are already
+closed; no extra iptables rule is needed. `internal` alone would leave this machine itself reachable (measured on Docker 29.6: a service
+that listens on all addresses answered), so the networks are also `isolated`. Verify after installing:
 
 ```bash
-deploy/test-firewall.sh   # external name resolution via DNS, direct UDP/DNS, HTTPS bypassing the relay: all three must be "closed"
+deploy/test-firewall.sh   # names via DNS, direct UDP/DNS, HTTPS past the relay, this machine itself: all must be "closed"
 ```
 
 Tested on Docker 29.6: on an internal network the embedded DNS (127.0.0.11) does not resolve external names, so the
@@ -282,10 +288,12 @@ DNS may resolve external names through the host: the script reports this as "OPE
 On Kubernetes, [deploy/kubernetes/agent-egress.yaml](../deploy/kubernetes/agent-egress.yaml) does the same: agent pods reach the
 relay and nothing else, not even DNS (they find the relay through the Service's environment variable). Check it with
 `deploy/test-firewall.sh kubernetes <namespace>`; a network plugin that ignores NetworkPolicy accepts the file and enforces nothing.
-Tested on kind (Kubernetes 1.37, kindnet): all three channels open without the policy, closed with it, the relay reachable.
+Tested on kind (Kubernetes 1.37, kindnet): every channel open without the policy, closed with it, the relay reachable. The script also tries
+the pod's own node: Kubernetes lets a plugin allow that traffic whatever the policy says.
 
-A secret that does not come over the network (a local file, an environment variable) is invisible to the relay. Three ways to tell
-it: `gate.initial: [sensitive]`; the agent's own hook (`deploy/claude-code-hook.sh`); or a host monitor such as Falco or Tetragon
-running `python -m agentflick.relay.ctl flag <agent> sensitive` when the agent opens a secret file. All of them only raise flags.
+A secret that does not come over the network (a local file, an environment variable) is invisible to the relay. For an agent with private
+data of its own set `gate.initial: [sensitive]`: every session starts guarded. Two other ways only add to it, because they know secrets by
+their usual file names: the agent's own hook (`deploy/claude-code-hook.sh`), and a host monitor such as Falco or Tetragon running
+`python -m agentflick.relay.ctl flag <agent> sensitive` when the agent opens a secret file. All of them only raise flags.
 
 Remaining blind spots and proposed fixes: [invisible-channels.md](invisible-channels.md).

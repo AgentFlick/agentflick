@@ -3,7 +3,7 @@
 An install asks for dozens of packages, far more than the few KB a guarded session may send to a service that also accepts uploads.
 Here nothing can be uploaded: only GET, only addresses in the shape of a package name or a package file, and nothing else of the request
 (query, body, headers, credentials) goes on. The one exception is `npm audit`: names and versions, rebuilt here, to npm only. What is left
-is the choice of the names and versions themselves, so their number per session is limited too (MAX_NAMES, MAX_MISSES).
+is the choice of the names and versions themselves, so their number per session is limited too (MAX_NAMES, MAX_MISSES, MAX_MISS_CHARS).
 
 A package file is refused when OSV (osv.dev, which learns the name and version) lists it as malicious, when OSV cannot be asked, and when
 it was published less than MIN_AGE_DAYS ago: most hostile releases are found and taken down within days.
@@ -43,6 +43,7 @@ MIN_AGE_DAYS = 3
 MAX_NAMES = 3000  # different packages per session, and different versions in its audits
 MAX_MISSES = 50   # packages and files that do not exist: a typo now and then, not a message spelled out in names. Also versions with words
                   # (1.0.0-beta.2) in audits, unless they were downloaded here
+MAX_MISS_CHARS = 4096  # and their addresses together: what one task may send to an approved service
 MAX_AUDIT_BYTES = 1024 * 1024
 TOO_MANY = "this session has asked for too many different packages, or for too many that do not exist"
 
@@ -130,8 +131,8 @@ class Handler(BaseHTTPRequestHandler):
     checked: dict[tuple[str, str, str], bool] = {}
     audited: set[tuple[str, str]] = set()
     odd: set[tuple[str, str]] = set()
-    unsure = 0       # requests under way for something that may not exist
-    waiting = False  # this request is one of them
+    unsure: list[str] = []       # requests under way for something that may not exist
+    waiting: str | None = None  # this request is one of them
     lock = threading.Condition()
 
     def handle(self) -> None:
@@ -140,14 +141,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.settle()
 
-    def settle(self, missed: str | None = None) -> None:
-        """This request's answer is known: the next one may go."""
+    def settle(self, found: bool = False) -> None:
+        """This request's answer is known: the next one may go. All but a package is a miss: whatever the registry says to it, or if it says
+        nothing, a made-up name, version or file has gone out."""
         with self.lock:
-            if missed:
-                self.misses.add(missed)  # a made-up version or file name spells as well as a made-up package
-            if self.waiting:
-                self.waiting = False
-                Handler.unsure -= 1
+            if self.waiting is not None:
+                self.unsure.remove(self.waiting)
+                (self.misses.discard if found else self.misses.add)(self.waiting)
+                self.waiting = None
                 self.lock.notify_all()
 
     def do_GET(self) -> None:
@@ -156,14 +157,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse("this mirror only downloads npm and PyPI packages")
         host, path = target
         ecosystem, name, version = what
+
+        def room(asked: set[str]) -> bool:  # what was asked before says nothing new: after an outage it may be asked again
+            return self.path in self.misses or len(asked) < MAX_MISSES and sum(map(len, asked)) + len(self.path) <= MAX_MISS_CHARS
         with self.lock:
             self.names.add((ecosystem, name))
             # Every request under way may turn out to be a miss, so no more go out at once than misses are left.
-            self.lock.wait_for(lambda: len(self.misses) + Handler.unsure < MAX_MISSES or len(self.misses) >= MAX_MISSES)
-            full = len(self.names) > MAX_NAMES or len(self.misses) >= MAX_MISSES
+            self.lock.wait_for(lambda: room({*self.misses, *self.unsure}) or not room(self.misses))
+            full = len(self.names) > MAX_NAMES or not room(self.misses)
             if not full:
-                self.waiting = True
-                Handler.unsure += 1
+                self.waiting = self.path
+                self.unsure.append(self.path)
         if full:
             return self.refuse(TOO_MANY)
         try:
@@ -187,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn.request("GET", path, headers={"Accept": accept, "User-Agent": "package-mirror"})
             answer = conn.getresponse()
-            self.settle(path if answer.status == 404 else None)
+            self.settle(answer.status == 200)
             if version is not None and answer.status == 200 and not old_enough(answer.getheader("Last-Modified")):
                 return self.refuse(f"{what[1]} {version} was published less than {MIN_AGE_DAYS} days ago. Take an older version")
             # A redirect is not followed and not passed on: it could name any host.

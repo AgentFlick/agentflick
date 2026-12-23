@@ -34,21 +34,25 @@ def test_production_runs_only_relay_and_panel():
     assert set(PROD["services"]) == {"relay", "panel"}
 
 
-def test_agent_network_is_internal_and_named_for_external_agents():
-    assert PROD["networks"]["agents"] == {"name": "agentflick-agents", "internal": True}
+ISOLATED = {f"com.docker.network.bridge.gateway_mode_{ip}": "isolated" for ip in ("ipv4", "ipv6")}   # no address of the Docker host
+
+
+@pytest.mark.parametrize(("network", "name"), [("agents", "agentflick-agents"), ("agents-b", "agentflick-agents-b")])
+def test_every_agent_has_a_closed_network_of_its_own(network, name):
+    assert PROD["networks"][network] == {"name": name, "internal": True, "driver_opts": ISOLATED}
+    assert PROD["services"]["relay"]["networks"][network] == {"aliases": [f"relay.{network}"]}
 
 
 def test_relay_and_panel_share_no_network_and_relay_publishes_no_port():
-    assert nets("relay") == {"agents", "egress"}
+    assert nets("relay") == {"agents", "agents-b", "egress"}
     assert nets("panel") == {"publish"}
     assert "ports" not in PROD["services"]["relay"]
     assert all(str(p).startswith("127.0.0.1:") for p in PROD["services"]["panel"]["ports"])
 
 
-def test_relay_listens_only_on_the_agent_network():
+def test_relay_listens_only_on_the_agent_networks():
     env = PROD["services"]["relay"]["environment"]
-    assert env["RELAY_LISTEN_HOSTS"] == "relay.agents,127.0.0.1"
-    assert PROD["services"]["relay"]["networks"]["agents"]["aliases"] == ["relay.agents"]
+    assert env["RELAY_LISTEN_HOSTS"] == "relay.agents,relay.agents-b,127.0.0.1"
 
 
 @pytest.mark.parametrize("name", ["relay", "panel"])
@@ -92,7 +96,7 @@ def repo_copy(tmp_path):
     bin_dir.mkdir()
     log = tmp_path / "commands.log"
     # Fake docker: records every call's arguments. `ps -q` is empty (the other profile is not running).
-    _exe(bin_dir / "docker", f'echo "docker $*" >> {log}\nexit 0\n')
+    _exe(bin_dir / "docker", f'echo "docker $*" >> {log}\n[ "$1" = version ] && echo 29.6.2\nexit 0\n')
     _exe(bin_dir / "openssl", 'echo "$(date +%s%N)$RANDOM$RANDOM" | shasum -a 256 | cut -c1-48\n')
     _exe(bin_dir / "ssh", f'echo "ssh $*" >> {log}\n')
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
@@ -147,10 +151,19 @@ def test_production_install_selects_compose_file_requires_identity_and_copies_zo
 def test_install_refuses_while_the_other_profile_runs(repo_copy):
     repo, env, log = repo_copy
     _exe(Path(env["PATH"].split(os.pathsep)[0]) / "docker",
-         f'echo "docker $*" >> {log}\n[ "$1" = ps ] && echo abc123\nexit 0\n')
+         f'echo "docker $*" >> {log}\n[ "$1" = version ] && echo 29.6.2\n[ "$1" = ps ] && echo abc123\nexit 0\n')
     out = install(repo, env, "production")
     assert out.returncode != 0 and "the other installation" in out.stderr
     assert "compose up" not in log.read_text()
+
+
+@pytest.mark.parametrize("version", ["27.5.1", "", "none"])
+def test_install_refuses_a_docker_that_leaves_this_machine_open_to_the_agents(repo_copy, version):
+    repo, env, log = repo_copy
+    _exe(Path(env["PATH"].split(os.pathsep)[0]) / "docker", f'echo "docker $*" >> {log}\n[ "$1" = version ] && echo "{version}"\nexit 0\n')
+    out = install(repo, env, "production")
+    assert out.returncode != 0 and "Docker Engine 28 or newer" in out.stderr
+    assert "compose up" not in log.read_text() and not (repo / ".env").exists()
 
 
 def test_unknown_profile_is_rejected(repo_copy):
@@ -222,6 +235,10 @@ def test_ps1_writes_env_without_bom_and_starts_compose():
     assert "docker compose up --build -d --wait" in text
     code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
     assert "Out-File" not in code and "Set-Content" not in code
+
+
+def test_ps1_asks_for_the_same_docker_as_the_shell_script():
+    assert "-lt 28)" in PS1.decode("utf-8") and "-ge 28 ]" in (DEPLOY / "agentflick.sh").read_text(encoding="utf-8")
 
 
 def test_gitattributes_keeps_scripts_runnable():
