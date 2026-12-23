@@ -174,7 +174,8 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 
 | Target | In a guarded session |
 |---|---|
-| Zones that do not send data out (reads) | opened |
+| Hosts that hold private data (`sensitive_source`, `shared_store`) | opened; up to `gate.source_budget_bytes` (256 KB) per task may be sent there, [see below](#a-private-host-can-be-somebody-elses-account) |
+| Other zones that do not send data out | opened |
 | Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session: everything after the TLS opening (record headers included), the name to resolve, and `gate.connection_cost_bytes` per connection |
 | Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte (a client's TLS goodbye is only dropped: no alarm, no approval request) |
 
@@ -214,6 +215,16 @@ tasks each could take over 1 MB to one host. `gate.dest_budget_bytes` (256 KB) c
 entry in the zone list; hosts in no zone share one count. It refills evenly over `dest_budget_seconds` (a day). When it is full there is
 one `anomaly` event with reason `dest_budget`, and the connection is refused and waits for approval. It can be abused the other way round: one
 hostile agent can use up what the others need. `dest_budget_enforce: false` only warns.
+
+#### A private host can be somebody else's account
+
+A CRM or a git server has one name for all its customers. With a key of the attacker's own it is the attacker's account, and 5 MB went there from a
+guarded session without an event. The relay does not see the key, so it counts: once a session is `untrusted` and `sensitive` (whether or
+not it is `egress`: the ticket that fooled it may come from a `shared_store`), all it sends to zones that raise `sensitive` and not `egress` takes from
+`gate.source_budget_bytes`. The counter is per task, is shared by agents that talk, and leaves out TLS openings, which end at the service itself. Past it:
+refused or cut, reason `source_budget`, and the approval queue. A key that the gateway sets does not lift the limit: with the company's key, too, an
+agent can write where strangers read (a public issue, a form, a shared folder). A host in `WRITE_PATHS` has none: the front end checks the address
+of every write there (`open` events say `write_paths`).
 
 **Pages with a fixed address** (Substrate `https` rules, `strict`): a page whose whole address a person or the orchestrator wrote down stays readable
 in a guarded session. The gateway writes the request; the session pays a flat price and is tainted.

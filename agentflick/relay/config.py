@@ -416,6 +416,11 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
         raise ConfigError("gate.dest_budget_seconds: must be a positive number")
     if not isinstance(dest_enforce, bool):
         raise ConfigError("gate.dest_budget_enforce: must be true or false")
+    sources = raw.get("source_budget_bytes", 0)
+    if env := os.environ.get("RELAY_GATE_SOURCE_BUDGET"):
+        sources = int(env) if env.isdigit() else env
+    if not isinstance(sources, int) or isinstance(sources, bool) or sources < 0:
+        raise ConfigError("gate.source_budget_bytes: must be 0 or a positive integer")
     audit = raw.get("audit", False)
     if env := os.environ.get("RELAY_GATE_AUDIT"):
         audit = env.lower() in ("1", "true", "on")
@@ -433,7 +438,7 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
         raise ConfigError("gate.max_pending_per_session: must be a positive integer")
     return GateParams(flags=flags, initial=initial, egress_budget_bytes=budget, connection_cost_bytes=connection, opening_budget_bytes=openings,
                       session_budget_bytes=life, clean_fetch_bytes=fetch, audit=audit,
-                      dest_budget_bytes=dest, dest_budget_seconds=float(dest_seconds), dest_budget_enforce=dest_enforce,
+                      dest_budget_bytes=dest, dest_budget_seconds=float(dest_seconds), dest_budget_enforce=dest_enforce, source_budget_bytes=sources,
                       approval_ttl_seconds=float(ttl), max_pending_per_session=cap, quarantine_after_cuts=quarantine)
 
 

@@ -51,14 +51,14 @@ class Tunnel:
         approved: bool = False,
         paid: bool = False,
         grant: Grant | None = None,
-        fixed_page: bool = False,
+        no_limit: str | None = None,
     ) -> None:
         self.relay = relay
         self.prefix = prefix  # bytes already read from the client, the first outbound data
-        self.approved = approved  # human approval: no budget cut
+        self.no_limit = no_limit  # no budget applies either, because the gateway writes the request (fixed_page) or checks its address (write_paths)
+        self.approved = approved or no_limit is not None  # human approval: no budget cut
         self.paid = paid  # charged with gate.connection_cost_bytes: the budget does not count its TLS opening
         self.grant = grant        # the approval itself: it may carry its own byte and time limit
-        self.fixed_page = fixed_page  # the gateway writes the request: a page whose address was fixed in advance
         self.conn = conn_id
         self.session = session
         self.agent = agent  # authenticated agent's name; written to events (the source IP is not)
@@ -94,7 +94,7 @@ class Tunnel:
         if self.parse:
             self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid)
         self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent,
-                        reason="fixed_page" if self.fixed_page else None)
+                        reason=self.no_limit)
         try:
             await asyncio.gather(
                 self._pump("out", self.client_reader, self.up_writer),
@@ -214,7 +214,7 @@ class Tunnel:
                     self.reason, self._out_ended = "egress_budget", True  # no leak to count, nothing for a human to approve
                     break
                 a = NOOP
-            if a.reason in ("egress_budget", "session_budget", "dest_budget") and self.relay.audit:
+            if a.reason in LIMIT_REASONS and self.relay.audit:
                 # Audit refuses nothing: log the cut once, then judge the record again without the budget.
                 self.relay._would_block(self.conn, self.dest, self.zone, self.agent, a.reason)
                 engine.conns[self.conn].approved = True

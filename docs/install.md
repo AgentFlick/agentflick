@@ -62,12 +62,12 @@ docker compose restart relay
 
 | Zone | What goes in |
 |---|---|
-| `sensitive_source` | Protected data: CRM, file server, database API |
+| `sensitive_source` | Protected data: CRM, file server, database API. If strangers have accounts there too, see [below](#a-private-host-where-strangers-have-accounts-too) |
 | `untrusted_content` | Outside content that could trick the agent: open web, incoming email |
 | `allowed` | SaaS services the company uses |
 | `trusted` | The agent's own infrastructure, such as a log collector. **No limit applies to it.** For the model provider see [below](#the-model-provider-without-trusted). |
 | `agent` | Other agents reached through the relay |
-| `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read (there is no limit on what goes there) |
+| `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read |
 | `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
 | `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
@@ -99,6 +99,15 @@ other one inside (domain fronting). That is why the relay never opens such a con
 logs shared addresses at startup. If both names are in the same zone there is no problem. If you cannot put them
 on separate addresses, choose a provider that enforces the name-to-address match, or turn this check off with
 `address_check.deny_shared_zones: false` (when off, only the startup warning is written).
+
+### A private host where strangers have accounts too
+
+A CRM or a git server often has one name for all its customers, and the relay does not see whose key a request carries. With a key of the
+attacker's own it is the attacker's account, and a fooled agent could send it all it has read. So in `strict`, once a session has seen outside
+content and private data, one task may send all hosts in `sensitive_source` and `shared_store` together 256 KB. More is refused (reason
+`source_budget`) and waits for approval. That bounds a leak; a key or a page of records still fits. Reading needs little, and 99 of 100 single
+commits pushed to a git server fit. For another limit put `RELAY_GATE_SOURCE_BUDGET=1048576` (bytes; `0` = no limit) in `.env`. `shield` has no
+such limit.
 
 ### Connecting an agent
 
@@ -245,7 +254,7 @@ what it saw: which hosts hold private data, which one a page came from. Poison i
 backdoored model or agents that talk past the relay break that. Hardened, every session counts from birth as fooled and as knowing a
 secret, and TLS openings count against the budget. In `eval/attacks.py`, `strict` then stops all 34 attacks (27 without it); data can still go to
 an `allowed` host, up to the budget. The price: every web page, every unlisted host and every internal write needs an approval, and an
-allowed host gets at most 4 KB per task and 64 KB in a session's life. `trusted` hosts, such as the model's API, are not limited. See
+allowed host gets at most 4 KB per task and 64 KB in a session's life, all hosts with private data together 256 KB per task. `trusted` hosts, such as the model's API, are not limited. See
 first what it would stop, on your own log:
 
 ```bash

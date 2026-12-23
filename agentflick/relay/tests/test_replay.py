@@ -43,6 +43,13 @@ def test_large_upload_to_allowed_is_an_egress_budget_cut():
     assert reasons(r.strict) == {("saas.test", "egress_budget"): 1}
 
 
+def test_large_upload_to_a_private_host_is_a_source_budget_cut():
+    big, rest = conn("c3", "tools.test", out=300_000), [conn("c1", "web.test"), conn("c2", "tools.test"), conn("c4", "tools.test")]
+    assert reasons(judge(*rest[:2], big, rest[2]).strict) == {("tools.test", "source_budget"): 2}
+    big[0]["reason"] = "write_paths"                                      # the gateway checked the address of every write
+    assert not judge(*rest[:2], big, rest[2]).strict
+
+
 def test_many_small_connections_cost_what_they_cost_in_strict():
     """The replay paid for every connection twice, so it listed cuts that strict would not make."""
     r = judge(conn("c1", "web.test"), conn("c2", "tools.test"), *(conn(f"s{i}", "saas.test", out=1) for i in range(45)))

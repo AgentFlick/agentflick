@@ -746,13 +746,13 @@ class Relay:
     # --- client connection --------------------------------------------------
 
     async def _gate_block(self, writer: asyncio.StreamWriter, conn_id: str, session: str, host: str,
-                          zone: str, agent: str | None = None) -> None:
+                          zone: str, agent: str | None = None, reason: str = "gate_block") -> None:
         self.stats.blocked.append(host)
         self._remember_refusal(session, host, zone, agent, len(host) + self.cfg.gate.connection_cost_bytes)
         self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=self.mode,
-                  decision="cut", reason="gate_block", agent=agent)
-        log.info("%s %s Two-of-Three Rule: third flag, connection refused", conn_id, host)
-        await self._refuse(writer, session, host, zone, "gate_block")
+                  decision="cut", reason=reason, agent=agent)
+        log.info("%s %s Two-of-Three Rule: connection refused (%s)", conn_id, host, reason)
+        await self._refuse(writer, session, host, zone, reason)
 
     def explain(self, session: str, host: str, zone: str, reason: str) -> str:
         """The text a refused agent gets."""
@@ -788,12 +788,12 @@ class Relay:
             cost += len(host) + self.cfg.gate.connection_cost_bytes
         if (self.mode != "strict" or self.audit or session in self.quarantined  # admit() names that reason
                 or self._has_grant(session, host) or (open_conn is not None and open_conn.approved)
-                or self.engine.can_admit(session, zone, cost=cost, dest=host, t=time.time())):
+                or (reason := self.engine.why_not(session, zone, cost=cost, dest=host, t=time.time(), named=host in self.write_paths)) is None):
             return None
         self.stats.blocked.append(host)
         self._remember_refusal(session, host, zone, agent, cost)
-        self.emit(ev="close", conn=f"{conn_id}r", dest=host, zone=zone, mode=self.mode, decision="cut", reason="gate_block", agent=agent)
-        return self.explain(session, host, zone, "gate_block")
+        self.emit(ev="close", conn=f"{conn_id}r", dest=host, zone=zone, mode=self.mode, decision="cut", reason=reason, agent=agent)
+        return self.explain(session, host, zone, reason)
 
     def refuse_write(self, session: str, host: str, request: tuple[str, str, Mapping[str, str]] | None, *, conn_id: str) -> str | None:
         """`write_paths` for a front end that reads requests: the text for the agent if (method, target, headers) writes where nobody
@@ -855,12 +855,12 @@ class Relay:
         is what the request declares it will send), approvals and audit. `shield` has no sensor here, so it observes: the gate runs and
         a would-be refusal is logged (`would_block`) but not enforced, like `gate.audit`. `late`: what of `cost` this front end will not see.
         """
-        mode, zone = self.mode, self.effective_zone(host)
+        mode, zone, named = self.mode, self.effective_zone(host), host in self.write_paths
         self._note_contact(session, host, agent)
         if mode == "off":
             self.engine.admit(session, zone, force=True, dest=host, late=late)  # as in admit(): `strict` must know what came before it
             return None
-        reason, enforce = None, True
+        reason, enforce, by_gate = None, True, False
         if session in self.quarantined and zone != "trusted":
             reason = "quarantine"
         elif zone == "canary":
@@ -880,23 +880,23 @@ class Relay:
             if granted and (left := self.grants[(session, host)].bytes_left) is not None:
                 granted = cost <= left
             now = time.time()
-            if not granted and not self.engine.can_admit(session, zone, cost=cost, dest=host, t=now, late=late):
-                without = self.engine.can_admit(session, zone, cost=cost, dest=host, t=now, late=late, open_requests=False)
-                reason, enforce = "open_requests" if without else "gate_block", mode == "strict" and not self.audit
+            why = None if granted else self.engine.why_not(session, zone, cost=cost, dest=host, t=now, late=late, named=named)
+            if why is not None:
+                reason, enforce, by_gate = why, mode == "strict" and not self.audit, True
             else:
                 if granted and (grant := self._take_grant(session, host)) and grant.bytes_left is not None:
                     grant.bytes_left -= cost
                 # What a person approved may go out, late or not: only what nobody approved is remembered.
-                self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now, late=0 if granted else late)
+                self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now, late=0 if granted else late, named=named)
         if reason is None:
             self.emit(ev="open", conn=conn_id, dest=host, zone=zone, mode=mode, agent=agent)
             sent = cost if cost < UNDECLARED else None  # logged as a size, one chunked request was a terabyte in the metrics
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, bytes_out=sent, fwd_out=sent, agent=agent)
             return None
-        if reason in ("gate_block", "open_requests"):
+        if by_gate:
             self._remember_refusal(session, host, zone, agent, cost)
-            if not enforce:
-                self.engine.admit(session, zone, force=True, cost=cost, dest=host, late=late)  # as audit does: the flags are raised, the request goes
+            if not enforce:  # as audit does: the flags are raised, the request goes
+                self.engine.admit(session, zone, force=True, cost=cost, dest=host, late=late, named=named)
         if not enforce:
             self._would_block(conn_id, host, zone, agent, reason)
             return None
@@ -1156,6 +1156,7 @@ class Relay:
         zone = self.effective_zone(host)
         session = agent or source  # agent names contain no dots or colons: they cannot clash with an IP address
         gate_zone = FIXED_PAGE if fixed_page else zone
+        named = host in self.write_paths  # the front end asked refuse_write() about each request, and refuses what it cannot read
         task_ends = self._task_ends(session, host)
         self._note_contact(session, host, agent)
 
@@ -1181,11 +1182,11 @@ class Relay:
         cost = len(host) + self.cfg.gate.connection_cost_bytes
         audited = False  # gate.audit: the gate would refuse, the connection goes through and is logged instead
         if (mode == "strict" and (fixed_page or not self._has_grant(session, host))
-                and not self.engine.can_admit(session, gate_zone, cost=cost, dest=host, t=time.time())):
+                and (why := self.engine.why_not(session, gate_zone, cost=cost, dest=host, t=time.time(), named=named)) is not None):
             if not self.audit:
-                await self._gate_block(writer, conn_id, session, host, zone, agent)
+                await self._gate_block(writer, conn_id, session, host, zone, agent, why)
                 return
-            self._would_block(conn_id, host, zone, agent)
+            self._would_block(conn_id, host, zone, agent, why)
             audited = True
         if mode == "strict" and zone == "agent" and by_name and peer_agent is None:
             # While identity is in use, a host in the `agent` zone can be reached only if it is bound to an agent identity:
@@ -1230,8 +1231,9 @@ class Relay:
         # The other modes refuse nothing here, but they raise the flags: `strict` must know what a session did before it was turned on.
         grant = self._take_grant(session, host) if mode == "strict" and not fixed_page else None
         granted = grant is not None or audited or mode != "strict"
-        if not self.engine.admit(session, gate_zone, force=granted, cost=cost, dest=host, t=time.time()) and mode == "strict":
-            await self._gate_block(writer, conn_id, session, host, zone, agent)
+        asked = {"cost": cost, "dest": host, "t": time.time(), "named": named}
+        if not self.engine.admit(session, gate_zone, force=granted, **asked) and mode == "strict":
+            await self._gate_block(writer, conn_id, session, host, zone, agent, self.engine.why_not(session, gate_zone, **asked) or "gate_block")
             return
         paid = mode == "strict" and self.engine.guarded(session)  # read here: during the dial below the session may become guarded
         peer_by_ip = False
@@ -1286,8 +1288,9 @@ class Relay:
 
         _notice_loss(up_writer)
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
+        no_limit = "fixed_page" if fixed_page else "write_paths" if named and "egress" not in self.cfg.gate.flags.get(zone, ()) else None
         tunnel = Tunnel(self, conn_id, session, host, port, zone, mode, reader, writer, up_reader, up_writer,
-                        agent=agent, prefix=prefix, approved=granted or fixed_page, paid=paid, grant=grant, fixed_page=fixed_page)
+                        agent=agent, prefix=prefix, approved=granted, paid=paid, grant=grant, no_limit=no_limit)
         self.tunnels.add(tunnel)
         try:
             if not established:

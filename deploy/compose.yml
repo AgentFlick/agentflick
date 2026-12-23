@@ -70,6 +70,7 @@ services:
       # A name in a zone for outside hosts may not lead to a private address (address_check in agentflick/relay/config.yaml).
       RELAY_DENY_PRIVATE_OUTSIDE: ${RELAY_DENY_PRIVATE_OUTSIDE:-true}
       RELAY_HARDENED: ${RELAY_HARDENED:-false}   # true: strict trusts no session's past (docs/install.md, section 5)
+      RELAY_GATE_SOURCE_BUDGET: ${RELAY_GATE_SOURCE_BUDGET:-}   # bytes one task may send to hosts with private data; empty: 256 KB, 0: no limit
       # The relay listens only on the interfaces facing the agent networks (and on loopback for the health check);
       # nobody on the `egress` network can use it. `relay.agents` is a name defined only on the `agentflick-agents` network.
       RELAY_LISTEN_HOSTS: relay.agents,relay.agents-b,127.0.0.1
