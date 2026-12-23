@@ -73,6 +73,9 @@ Test again on every install:
 deploy/test-firewall.sh
 ```
 
+On Agent Substrate the worker answers the actor's questions itself, for the names its EgressPolicy allows. A rule for every host opens every
+name, so in `strict` an actor with one reaches only its model: [list the hosts by name](substrate.md#list-the-hosts-by-name).
+
 On Kubernetes, `kube-dns` resolves external names: `deploy/kubernetes/agent-egress.yaml` allows the agent pod egress only to
 the relay, without DNS. `deploy/test-firewall.sh kubernetes <namespace>` runs the same check there.
 

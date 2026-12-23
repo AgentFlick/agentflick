@@ -412,7 +412,8 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
 
 
 def passthrough(*names: str) -> list[dict]:
-    return [{"https": {"hostnames": ["*"]}}, {"tls_passthrough": {"hostnames": list(names), "ports": {"numbers": [443]}}}]
+    return [{"https": {"hostnames": ["tools.test", "api.anthropic.com"]}},
+            {"tls_passthrough": {"hostnames": list(names), "ports": {"numbers": [443]}}}]
 
 
 def ask_with_rules(tmp_path, rules, hosts, mode="strict"):
@@ -424,9 +425,15 @@ def ask_with_rules(tmp_path, rules, hosts, mode="strict"):
     return answers, svc.events()
 
 
-@pytest.mark.parametrize("names", [["webhook.test"], ["never-heard-of.example"], ["*"], ["*.test"], ["api.anthropic.com", "webhook.test"]])
-def test_an_actor_with_a_path_the_gate_cannot_watch_gets_nothing_but_its_model(tmp_path, names):
-    (tools, model), events = ask_with_rules(tmp_path, passthrough(*names), ["tools.test", "api.anthropic.com"])
+@pytest.mark.parametrize("rules", [
+    *(passthrough(*names) for names in (["webhook.test"], ["never-heard-of.example"], ["*"], ["*.test"], ["api.anthropic.com", "webhook.test"])),
+    [{"https": {"hostnames": ["tools.test", "*"]}}],  # the worker answers a question about any name, and a name can carry data
+    [{"http": {"hostnames": ["*"]}}],
+    [*passthrough(), {"tcp": {"hostnames": ["db.example"], "ports": {"numbers": [5432]}}}],  # Substrate relays it on another listener
+    [*passthrough(), {}],  # the same rule, read with an interface that does not know its kind yet
+])
+def test_an_actor_with_a_path_the_gate_cannot_watch_gets_nothing_but_its_model(tmp_path, rules):
+    (tools, model), events = ask_with_rules(tmp_path, rules, ["tools.test", "api.anthropic.com"])
     assert refused_with(tools) == "agentflick_unseen_path" and b"https rule" in tools.immediate_response.body
     assert allowed(model) and [e["reason"] for e in events if e.get("decision") == "cut"] == ["unseen_path"]
 
@@ -443,7 +450,7 @@ def test_shield_logs_the_unseen_path_once(tmp_path):
 
 
 KEYED = [{"https": {"hostnames": ["api.anthropic.com"], "effects": {"replace_headers": [{"header": "Authorization", "prefix": "Bearer "}]}}},
-         {"https": {"hostnames": ["*"]}}]
+         {"https": {"hostnames": ["saas.test"]}}]
 
 
 @pytest.mark.parametrize(("mode", "dropped"), [("strict", ["x-api-key", "cookie"]), ("shield", [])])

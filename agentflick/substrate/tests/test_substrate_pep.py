@@ -23,7 +23,7 @@ from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, Upstream, rec
 from agentflick.substrate.tests.simulator import CA, Pki, atunnel, client_hello, worker_for_actor
 
 NS, NAME, UID = "team-a", "buyer", "3f2a-uid"
-POLICY = [{"http": {"hostnames": ["*"], "ports": {"all": {}}}},  # must not authorize TLS
+POLICY = [{"http": {"hostnames": ["evil.example"], "ports": {"all": {}}}},  # must not authorize TLS
           {"https": {"hostnames": ["saas.test", "tools.test", "web.test"]}},
           {"tls_passthrough": {"hostnames": ["*.test"], "ports": {"numbers": [443]}}}]
 
@@ -103,6 +103,25 @@ def test_sni_outside_policy_closed_at_client_hello(tmp_path):
     assert data == TLS_ACCESS_DENIED  # nothing from upstream, and no MITM CA here to answer with a page
     assert all(not s.received for s in env.lab.servers.values())
     assert env.events()[-1]["reason"] == "egress_policy_block"
+
+
+@pytest.mark.parametrize(("mode", "reached", "logged"), [("strict", False, "close"), ("shield", True, "would_block")])
+def test_a_rule_for_every_host_is_a_way_out_nobody_sees(tmp_path, mode, reached, logged):
+    """The worker then answers questions about any name, and a name can carry data."""
+    actors = {(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), [*POLICY, {"https": {"hostnames": ["*"]}}])}
+
+    async def go():
+        env = await Env(tmp_path, actors, mode).start()
+        r, w = await env.tunnel("saas.test")
+        data = await asyncio.wait_for(r.read(305), 3)
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, data
+
+    env, data = asyncio.run(go())
+    assert data == (rec(0x17, 300) if reached else TLS_ACCESS_DENIED) and bool(env.lab.servers["saas.test"].received) == reached
+    assert [e["ev"] for e in env.events() if e.get("reason") == "unseen_path"] == [logged]
 
 
 def test_cleartext_http_is_told_why_it_is_refused(tmp_path):

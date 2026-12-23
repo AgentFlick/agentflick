@@ -191,7 +191,7 @@ What hooks in where, according to the code:
 
 Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 to 23 December 2026
 on a kind cluster with Agent Substrate (commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
-sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 18 scenarios with two actors
+sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 19 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 default, a 40-byte secret did (the sensor cannot see small secrets). Known limits: one replica only (session state is in
 memory; after a restart, actors older than the gateway are treated as tainted), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
@@ -220,8 +220,9 @@ refuses the requests (it fails closed). Tested here against a real Envoy v1.34 c
 egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 21 December 2026 on a kind cluster inside Substrate's own `atenet-egress`
 with two real actors: ten scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
 403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything. Since
-23 December an actor with such a rule is refused the page and the records instead, so it has nothing to send. Installing it:
-[docs/substrate.md](docs/substrate.md).
+23 December an actor with such a rule is refused the page and the records instead, so it has nothing to send. In both setups, list the hosts of
+an actor by name: a rule for every host also lets it look up every name, and
+[a name can carry data](docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](docs/substrate.md).
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
 

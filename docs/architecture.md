@@ -317,7 +317,7 @@ Two front ends feed the same `Relay` state (gate, approvals, quarantine, events,
   applied the EgressPolicy. `Relay.judge` is the gate for a request instead of a connection. Substrate sends the request headers and
   the actor's identity, nothing else, so: the cost of a request is its headers plus the `Content-Length` it declares (a body of
   unknown length is unbounded and cannot spend a guarded session's budget); there are no responses, so no `READ` size and no sensor;
-  `shield` can only observe (it logs `would_block`); and a `tls_passthrough` host never reaches the service. The caller is checked
+  `shield` can only observe (it logs `would_block`); and a `tls_passthrough` host never reaches the service (`UnseenPaths`). The caller is checked
   twice: its certificate against Substrate's pod-identity trust bundle and its SPIFFE ID against `atenet-egress`'s. The
   activation tracking of the replacement gateway (`unknown_past`, new activation) is shared (`ActivationTracker`).
 

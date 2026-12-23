@@ -5,10 +5,11 @@
 Substrate keeps every job it has; this service adds the gate. What it can and cannot do follows from what Substrate sends:
 
 - It sees the **headers** of every request Envoy terminated (`https` rules, cleartext `http` rules) and the actor's identity; not
-  bodies, not responses, and never a `tls_passthrough` connection. In `strict` an actor whose EgressPolicy has such a rule for a host
-  that is not `trusted` therefore gets nothing through this service but its model (see `unseen`). For the rest, the Two-of-Three Rule and the budget work on those requests, with the
-  size the request declares (`Content-Length`; a body of unknown length counts as unbounded). The size sensor cannot work: it
-  needs the bytes of the connection, which only the gateway replacement (agentflick.substrate.pep) sees.
+  bodies, not responses, and never a connection under a `tls_passthrough` or `tcp` rule. In `strict` an actor whose EgressPolicy has such
+  a rule for a host that is not `trusted` therefore gets nothing through this service but its model (see `UnseenPaths`). For the rest, the
+  Two-of-Three Rule and the budget work on those requests, with the size the request declares (`Content-Length`; a body of unknown length
+  counts as unbounded). The size sensor cannot work: it needs the bytes of the connection, which only the gateway replacement
+  (agentflick.substrate.pep) sees.
 - Envoy closes the line once it has the answer about a request's headers. So nobody here can cut a request later, or see that it ended: what
   one could still send counts against the session until the actor's process restarts (`late`, Engine.open_requests).
 - Substrate runs it after the actor is authenticated and the EgressPolicy applied; a refusal here is an HTTP 403 to the actor.
@@ -39,7 +40,7 @@ from agentflick.relay.refusal import explain
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
-from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, clean_source_tags
+from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, UnseenPaths, clean_source_tags
 from agentflick.substrate.policy import agents_keys, host_matches, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.extproc")
@@ -108,7 +109,7 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
                  clean_tags: Iterable[str] = ()) -> None:
         self.relay, self.directory, self.caller = relay, directory, caller
         self.activations = ActivationTracker(relay, clean_tags, requests_outlive=True)
-        self._reported: set[tuple[str, str]] = set()  # (actor, unseen pattern) already logged in `shield`
+        self.unseen = UnseenPaths(relay, ("http", "https"))
         self._ids = itertools.count(1)
 
     async def Process(self, request_iterator, context):  # noqa: N802 (the generated name)
@@ -136,19 +137,6 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         self.activations.track(session, status)
         return None
 
-    def unseen(self, rules: list[dict[str, Any]]) -> str | None:
-        """A hostname pattern of the actor's `tls_passthrough` rules that can lead to a host which is not `trusted`, or None.
-
-        Substrate forwards those connections without asking this service, so whatever the actor reads through it could leave there.
-        shortcut: an actor that uses only such rules never asks here and is not noticed; upgrade when Substrate filters that chain too."""
-        for rule in rules:
-            for pattern in (rule.get("tls_passthrough") or {}).get("hostnames", ()):
-                pattern = pattern.lower()
-                known = [h for h in self.relay.zones.hosts if host_matches(pattern, h)]
-                if pattern == "*" or any(self.relay.effective_zone(h) != "trusted" for h in [pattern.replace("*", "any"), *known]):
-                    return pattern
-        return None
-
     async def decide(self, request: pb.ProcessingRequest) -> pb.ProcessingResponse:
         conn, headers, relay = f"x{next(self._ids)}", header_map(request.request_headers.headers), self.relay
         session = actor_of(request)
@@ -171,16 +159,10 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
                 log.error("ate-api did not give the policy of %s: %s", session, type(exc).__name__)
                 relay.emit(ev="close", conn=conn, dest=host, decision="cut", reason="control_plane_error", agent=session)
                 return refusal("control_plane_error", explain("control_plane_error", host))
-            if zone != "trusted" and (pattern := self.unseen(rules)) is not None:
-                if (session, pattern) not in self._reported:
-                    self._reported.add((session, pattern))
-                    log.warning("%s has a tls_passthrough rule for %s, which AgentFlick cannot watch: make it an https rule", session, pattern)
-                    if relay.mode == "shield" or relay.audit:
-                        relay.emit(ev="would_block", conn=conn, dest=host, zone=zone, mode=relay.mode, reason="unseen_path", agent=session)
-                if enforcing:
-                    relay.stats.blocked.append(host)
-                    relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="unseen_path", agent=session)
-                    return refusal("unseen_path", explain("unseen_path", host))
+            if self.unseen.forbid(session, host, rules, conn):
+                relay.stats.blocked.append(host)
+                relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="unseen_path", agent=session)
+                return refusal("unseen_path", explain("unseen_path", host))
         if text := relay.refuse_write(session, host, (headers.get(":method", ""), headers.get(":path", ""), headers), conn_id=conn):
             return refusal("write_path", text)
         web = [rule.get("http") or rule.get("https") or {} for rule in rules]

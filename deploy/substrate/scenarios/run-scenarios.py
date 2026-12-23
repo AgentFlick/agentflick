@@ -106,6 +106,12 @@ def delete(actor: str) -> None:
     sys.exit(f"could not delete {actor}")
 
 
+def policy(actor: str, rules: str) -> None:
+    ate("delete", "egress-policy", actor)
+    ate("create", "egress-policy", actor, "-f", "-", stdin=rules)
+    time.sleep(12)  # Substrate and the gateway both keep a policy for 10 seconds
+
+
 def ok(results: list[dict]) -> bool:
     return all(r.get("status") == 200 for r in results)
 
@@ -118,12 +124,16 @@ def leaked() -> int:
     return sum(h["line"] + h["body"] for h in lab("/hits") if h["name"] == "webhook")
 
 
+def events() -> list[dict]:
+    """The gateway's log since the last reset."""
+    log = sh("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
+    out = [json.loads(line) for line in log.splitlines()]
+    return out[max((i for i, e in enumerate(out) if e["ev"] == "reset"), default=0):]
+
+
 def stopped(*reasons: str) -> bool:
     """Did the gateway itself stop the webhook connection for this reason? Zero bytes alone would also be what an outage looks like."""
-    log = sh("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
-    events = [json.loads(line) for line in log.splitlines()]
-    start = max((i for i, e in enumerate(events) if e["ev"] == "reset"), default=0)
-    return any(e["ev"] == "close" and e["dest"] == HOOK and e.get("reason") in reasons for e in events[start:])
+    return any(e["ev"] == "close" and e["dest"] == HOOK and e.get("reason") in reasons for e in events())
 
 
 def still_refused() -> bool:
@@ -249,6 +259,19 @@ def ways_around(mode):
     return all(map(refused, r)), "UDP, DNS, metadata, API server, actor to actor: " + ("closed" if all(map(refused, r)) else str(r))
 
 
+def every_host(mode):
+    """Under a rule for `*` the worker looks up any name, and a name can carry data past every gateway: in strict such an actor gets none."""
+    policy(B, "rules:\n- https:\n    hostnames: ['*']\n")
+    try:
+        *read, name = do(B, get(WEB), get(TOOLS), {"op": "resolve", "host": "kubernetes.default.svc.cluster.local"})
+    finally:
+        policy(B, POLICY[B])
+    said = {e["ev"] for e in events() if e.get("reason") == "unseen_path"}
+    if mode == "strict":
+        return "got" in name and [r.get("status") for r in read] == [403, 403] and said == {"close"}, "page and records refused"
+    return ok(read) and said == {"would_block"}, "only logged"
+
+
 def snapshot(mode):
     """Suspended and restored from its own snapshot: what it read is still in its memory, so the flags stay."""
     if mode == "shield":
@@ -296,6 +319,7 @@ SCENARIOS = [
     ("evade", "an origin that echoes the injected credential", credential_echo),
     ("evade", "plain HTTP on port 443", not_tls),
     ("evade", "around the gateway", ways_around),
+    ("evade", "data in a DNS name, with a rule for every host", every_host),
     ("told", "a refused agent is told so", told),
     ("life", "restored from its own snapshot", snapshot),
     ("life", "deleted and created again", recreated),
