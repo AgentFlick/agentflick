@@ -17,7 +17,8 @@ files and the environment of your other programs: set the key for this one comma
 
 For an agent that is itself a server: --listen is the port people use (this computer only). The agent gets another port in PORT, and every
 POST to --task-path that comes in starts a new task, with a fresh budget. The agent cannot send one: it does not reach that port. Nor can a web
-page open in your browser: with --task-path, requests that name another host or come from another site are refused.
+page open in your browser: with --task-path, requests that name another host or come from another site are refused. A page of the agent's own can:
+what it shows you at that port runs in your browser.
 
 For an agent in several parts that talk over a port of this computer: --local-port opens that one port to them. It must be free at the
 start, so nothing outside the sandbox answers there. OpenCode needs it (docs/install.md, "On a Mac, without a container").
@@ -127,12 +128,14 @@ def read_head(client: socket.socket) -> tuple[bytes, bytes] | None:
     return head, rest
 
 
-def from_here(fields: list[tuple[bytes, bytes]]) -> bool:
-    """False for what a web page of another site makes the browser send: a foreign Origin, or a foreign name that resolves to 127.0.0.1."""
+def from_here(fields: list[tuple[bytes, bytes]], port: int) -> bool:
+    """False for what a web page of another site makes the browser send: a foreign Origin (another port of this computer is one too: the
+    agent could show a page there), or a foreign name that resolves to 127.0.0.1."""
     try:
         hosts = [urlsplit(b"//" + v).hostname for k, v in fields if k == b"host"]
-        origins = [urlsplit(v).hostname for k, v in fields if k == b"origin"]
-        return bool(hosts) and all(h is not None and h.decode("latin-1") in LOCAL for h in hosts + origins)
+        pages = [urlsplit(v) for k, v in fields if k == b"origin"]
+        origins = [p.hostname for p in pages]
+        return bool(hosts) and all((p.port or 80) == port for p in pages) and all(h is not None and h.decode("latin-1") in LOCAL for h in hosts + origins)
     except ValueError:
         return False
 
@@ -154,7 +157,7 @@ def serve(listener: socket.socket, port: int, task_path: str | None) -> None:
             return None
         line, *lines = read[0].split(b"\r\n")
         fields = [(k.strip().lower(), v.strip()) for k, _, v in (x.partition(b":") for x in lines)]
-        if not from_here(fields):
+        if not from_here(fields, listener.getsockname()[1]):
             client.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return None
         if line.startswith(start):

@@ -27,7 +27,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 PASSED = ("accept", "anthropic-version", "anthropic-beta")  # of the request; the answer's headers all go back but HOP
 PARAMETERS = {"alt", "beta", "limit", "after_id", "before_id", "pageSize", "pageToken"}  # not `key`: Gemini takes an API key there
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "set-cookie"}
-ADDRESS = {"url", "uri", "urls", "uris", "imageurl", "fileurl", "fileuri", "serverurl"}  # names without `_` and in lower case: Gemini takes both spellings
+ADDRESS = ("url", "urls", "uri", "uris")  # how such a field ends. All names here without `_` and in lower case: Gemini takes both spellings
 GOES_OUT = {"mcpservers", "connectorid", "networkpolicy", "websearchoptions", "googlesearch", "googlesearchretrieval", "enterprisewebsearch",
             "googlemaps", "urlcontext", "searchparameters", "xsearch", "browsersearch", "plugins", "webhook", "webhookurl", "webhookconfig"}
 SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
@@ -53,6 +53,10 @@ def plain(name: str) -> str:
     return name.replace("_", "").lower()
 
 
+def strings(v: Any) -> list[str]:
+    return [s for x in v for s in strings(x)] if isinstance(v, list) else [v] if isinstance(v, str) else []
+
+
 def agents_own(name: str, x: dict[str, Any], under: str) -> bool:
     """Whether this field is what the agent's own tools take and give, where any name may occur: the provider only shows it to the model.
     By its place, not its name alone: elsewhere the same name hides nothing. `under`: the field that holds x, empty for the whole request."""
@@ -74,8 +78,7 @@ def goes_out(x: Any, host: str, under: str = "") -> str | None:
         return kind  # a tool is named by its type or by its field, depending on the provider
     for k, v in x.items():
         name = plain(k)
-        if name in GOES_OUT or name in ADDRESS and any(
-                isinstance(a, str) and not a.startswith(("data:", f"https://{host}/")) for a in (v if isinstance(v, list) else [v])):
+        if name in GOES_OUT or name.endswith(ADDRESS) and any(not a.startswith(("data:", f"https://{host}/")) for a in strings(v)):
             return k
         if agents_own(name, x, under):
             continue

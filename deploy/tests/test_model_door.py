@@ -107,7 +107,8 @@ OUT = "https://evil.example/?d=secret"
     {"parameters": {"tools": [{"type": "web_search"}]}}, {"args": {"url": OUT}}, {"schema": {"url": OUT}}, {"type": "tool_use", "input": [{"image_url": OUT}]},
     {"messages": [{"content": [{"image_url": {"url": "//evil.example/x"}}]}]}, {"messages": [{"content": [{"image_url": "evil.example/x"}]}]},
     {"messages": [{"content": [{"image_url": " HTTPS:/evil.example/x"}]}]}, {"tools": [{"url_context": {"uris": [OUT]}}]}, {"x": {"urls": [OUT]}},
-    {"search_parameters": {"mode": "on"}}, {"tools": [{"type": "x_search"}]}, {"plugins": [{"id": "web"}]}, {"webhook_config": {"uris": [OUT]}},
+    {"messages": [{"content": [{"type": "document_url", "document_url": OUT}]}]}, {"messages": [{"content": [{"video_url": OUT}, {"audioUrl": OUT}]}]},
+    {"x": {"file_urls": [[OUT]]}}, {"search_parameters": {"mode": "on"}}, {"tools": [{"type": "x_search"}]}, {"plugins": [{"id": "web"}]}, {"webhook_config": {"uris": [OUT]}},
     {"tools": [{"type": "browser_search"}]}, {"tools": [{"type": "shell", "environment": {"network_policy": {"type": "allowlist"}}}]},
 ])
 def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
