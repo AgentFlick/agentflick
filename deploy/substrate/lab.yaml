@@ -47,3 +47,8 @@ apiVersion: v1
 kind: Service
 metadata: {name: other, namespace: agentflick-lab}
 spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model, namespace: agentflick-lab}
+spec: {selector: {app: lab}, ports: [{port: 443, targetPort: 8443}]}
