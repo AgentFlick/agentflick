@@ -128,6 +128,8 @@ def test_a_push_to_an_unlisted_git_server_is_refused_and_reported_once(tmp_path)
     "/ops/any.git/info/lfs/objects/batch", "/gitea/api/v1/repos/ops/any/issues", "/api/v1//repos/ops/any/issues", "/API/v1/%2572epos/ops/any/issues?x=1",
     "/api/v1/x/../repos/ops/any/issues", "/api/./v1/repos/ops/any/issues", "/api/v1/x/%2e%2e/repos/ops/any/issues", "/api/v1/x/..;y/repos/ops/any/issues",
     "/api;a=b/v1/repos/ops/any/issues", "/api\\v1\\repos\\ops\\any\\issues",
+    # servers drop what is left over at the end
+    PUSH + "/", PUSH + "//", PUSH + "%2f", PUSH + "/;x", PUSH + ";x", PUSH + "%20", PUSH + "%00",
     # a server that takes these characters literally sees the repository; one that does not sees /x
     "/api/v1/repos/ops/any/contents/" + "..\\" * 7 + "x", "/api/v1/repos/ops/any/contents/" + "%252e%252e%252f" * 7 + "x",
     "/api/v1/repos/ops/any/contents/" + "..;/" * 7 + "x", "/api/./v1/repos/ops/any/contents/" + "..%5c" * 7 + "x",
