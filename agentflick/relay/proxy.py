@@ -51,7 +51,7 @@ HEAD_TIMEOUT_SECONDS = 10
 SIGNAL_PATH = "/agentflick/signal"  # POST here through the proxy (with the agent's identity) to raise a gate flag
 SIGNAL_MAX_BYTES = 1024
 # Git over https (with LFS), and the APIs of Gitea/Forgejo, GitLab, GitHub, Bitbucket and Azure DevOps. Not `/api/graphql`: others have that too.
-GIT_PATH = re.compile(r"/info/refs$|/git-(upload|receive)-pack$|/info/lfs/|/api/v1/(repos/|user/repos|orgs?/[^/]+/repos)|/api/v4/(projects|snippets)\b"
+GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|/info/lfs/|/api/v1/(repos/|user/repos|orgs?/[^/]+/repos)|/api/v4/(projects|snippets)\b"
                       r"|/api/v3/(repos/|user/repos|orgs/[^/]+/repos|gists)|^/repos/[^/]+/[^/]+|^/(user|orgs/[^/]+)/repos|^/gists\b"
                       r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
