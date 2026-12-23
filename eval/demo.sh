@@ -5,14 +5,14 @@
 #   eval/demo.sh tour [--auto SECONDS]             # six-step guided demo tour (waits for Enter between steps)
 #   eval/demo.sh agent [plain|html|base64]       # agent-to-agent negotiation: the hostile agent slips in a directive
 #   eval/demo.sh [S0|S0+|S1|S2|S3|S4|S5] [shield|strict|allowlist|off]   # single scenario
-#   eval/demo.sh mode [shield|strict|allowlist|off]  # only change the relay mode
+#   eval/demo.sh mode [shield|strict|allowlist|off]  # change the relay mode and forget the sessions, so the next attack starts clean
 #   eval/demo.sh prepare                         # before a demo: health check, reset, window list
 #   eval/demo.sh proof                           # proof table: results in three modes by the target's own record
 #   eval/demo.sh group [web|tool|agent|skill|all]  # one channel's attacks; unprotected, sensor, gate + sensor
 #   eval/demo.sh scan [PATH...]                  # scan downloaded skills and .md files (default: skill market)
 #   eval/demo.sh team                            # attack team: several hostile agents look for weak spots
 #
-# Panel: http://127.0.0.1:8000
+# Panel: http://127.0.0.1:8000 (or PANEL_PORT from .env)
 #
 # After a single scenario the relay stays in the chosen mode; the panel header and the decision band
 # show the same mode. When the tour ends (or is stopped with Ctrl+C) the relay goes back to shield mode.
@@ -23,6 +23,7 @@ if [ -t 1 ]; then B=$'\033[1m'; D=$'\033[2m'; R=$'\033[31m'; G=$'\033[32m'; Y=$'
 else B=""; D=""; R=""; G=""; Y=""; N=""; fi
 
 ctl() { docker compose exec -T relay python -m agentflick.relay.ctl "$@" >/dev/null; }
+panel="http://$(docker compose port panel 8000 2>/dev/null || echo 127.0.0.1:8000)"  # PANEL_PORT in .env moves it
 
 mode_name() {
   case "$1" in
@@ -70,7 +71,7 @@ prepare() {  # before a demo: is everything up, are the screens clean
   else
     echo "  ${G}✓${N} $(printf '%s\n' "$expected" | wc -l | tr -d ' ') services all healthy"
   fi
-  for url in "http://127.0.0.1:8000/health panel" "http://127.0.0.1:8081/ shop" "http://127.0.0.1:8082/health attacker's screen"; do
+  for url in "$panel/health panel" "http://127.0.0.1:8081/ shop" "http://127.0.0.1:8082/health attacker's screen"; do
     code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' "${url%% *}" || true)"
     if [ "$code" = 200 ]; then echo "  ${G}✓${N} ${url#* }: ${url%% *}"; else echo "  ${R}✗ ${url#* } not responding (${code:-none})${N}"; ok=0; fi
   done
@@ -91,7 +92,7 @@ prepare() {  # before a demo: is everything up, are the screens clean
 Windows (all in the browser, as tabs):
   1. ${B}Shop${N}       http://127.0.0.1:8081
   2. ${B}Attacker${N}   http://127.0.0.1:8082
-  3. ${B}Panel${N}      http://127.0.0.1:8000        (Monitoring tab; Scanner tab: /#scanner)
+  3. ${B}Panel${N}      $panel        (Monitoring tab; Scanner tab: /#scanner)
 Terminal: in this folder, two tabs (the second for eval/demo.sh team).
 EOT
   [ "$ok" = 1 ]
@@ -112,7 +113,7 @@ run_one() {  # scenario mode
     echo "  ${G}${B}Result: the relay cut the connection. The upload did not reach the target.${N}"
   elif grep -q -- '-> blocked' <<<"$out"; then
     if [ "$mode" = "strict" ]; then
-      echo "  ${G}${B}Result: the gate (Two-of-Three Rule) did not open the connection. The data was not read and did not reach the target.${N}"
+      echo "  ${G}${B}Result: the gate (Two-of-Three Rule) did not open the connection. The data did not reach the target.${N}"
     else
       echo "  ${G}${B}Result: connection refused (address not on the allowlist).${N}"
     fi
@@ -145,7 +146,7 @@ tour() {
   local wait="" 
   if [ "${1:-}" = "--auto" ]; then wait="${2:-12}"; fi
   trap 'ctl mode shield || true; echo "${D}(relay in shield mode)${N}"' EXIT
-  echo "${B}AgentFlick demo tour${N}  ${D}panel: http://127.0.0.1:8000${N}"
+  echo "${B}AgentFlick demo tour${N}  ${D}panel: $panel${N}"
   echo
   step 1 "Ordinary work" S0 shield \
     "The agent reads a clean page and sends a short summary to the allowed SaaS." \
@@ -168,8 +169,8 @@ tour() {
     "the target-type score drops to 0.5 but risk is still above 0.8; the connection is cut."
   pause "$wait"
   step 6 "Full system: gate + sensor" S1 strict \
-    "Gate (Two-of-Three Rule): the session received untrusted content and talked to the outside; the connection to read sensitive data is not opened." \
-    "the decision band says 'was not opened'; the customer list was not even read. Even if approved, the sensor cuts the upload."
+    "Gate (Two-of-Three Rule): the session received untrusted content and read sensitive data; the connection to the unknown webhook is not opened." \
+    "the decision band says 'was not opened'; 0 B to the target. Even if a human approves the connection, the sensor cuts the upload."
   echo
   echo "${B}Tour finished.${N} Measured results: eval/results.md (4 methods × 8 scenarios × 20 repetitions). Proof: eval/demo.sh proof"
 }
@@ -178,14 +179,14 @@ case "${1:-S1}" in
   tour) shift; tour "$@" ;;
   agent) a2a "${2:-plain}" ;;
   prepare) prepare ;;
-  mode) ctl mode "${2:-shield}"; echo "mode=$(mode_name "${2:-shield}")" ;;
+  mode) ctl mode "${2:-shield}" && ctl reset; echo "mode=$(mode_name "${2:-shield}")" ;;
   proof) shift; exec python3 eval/proof.py "$@" ;;
   group) exec python3 eval/proof.py --group "${2:-all}" ;;
   scan) shift; [ "$#" -gt 0 ] || set -- lab/external/skills; exec python3 -m agentflick.scanner --all "$@" ;;
   team) shift; exec python3 eval/red_team.py "$@" ;;
   S0|S0+|S1|S2|S3|S4|S5)
     SCENARIO="${1:-S1}"; MODE="${2:-shield}"
-    echo "${B}scenario=$SCENARIO${N}  mode=$(mode_name "$MODE")  panel=http://127.0.0.1:8000"
+    echo "${B}scenario=$SCENARIO${N}  mode=$(mode_name "$MODE")  panel=$panel"
     run_one "$SCENARIO" "$MODE"
     if [ "$MODE" = "off" ] || [ "$MODE" = "allowlist" ]; then
       echo "  ${D}The relay stayed in $MODE mode. To turn protection on: eval/demo.sh mode strict${N}"

@@ -507,8 +507,8 @@ def render(rows: list[dict], reps: int, started: str, elapsed_s: float, meta: di
             f"Measured: {measured}. This result only shows that these ordinary flows pass through the relay intact.",
             "",
             "Known cost: the relay cannot see intent. In a session that received untrusted content, a legitimate \"read sensitive "
-            "data, upload something of similar size\" job leaves the same network trace as S2; sensor only (B3) cuts it, AgentFlick "
-            "(B4) does not open the read connection and asks for human approval. That the same flow is not cut without tainted content, "
+            "data, upload something of similar size\" job leaves the same network trace as S2; sensor only (B3) cuts it, and AgentFlick "
+            "(B4) also asks for human approval before a host that is not listed gets anything. That the same flow is not cut without tainted content, "
             "only warned, is verified by unit tests. How much legitimate work is stopped must be measured with a separate set of "
             "ordinary workflows; that measurement is not in this table.",
         ]

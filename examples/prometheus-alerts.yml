@@ -1,19 +1,30 @@
 # Prometheus alert rules for the panel's /metrics (scrape http://127.0.0.1:8000/metrics on the relay's host).
+# A series starts with its first event, which increase() cannot see: the `unless ... offset` half reports that one.
 groups:
   - name: agentflick
     rules:
       - alert: AgentLeakCut
-        expr: increase(agentflick_events_total{ev="decision", decision="cut"}[5m]) > 0
+        expr: >-
+          increase(agentflick_events_total{ev="decision", decision="cut"}[5m]) > 0
+          or (agentflick_events_total{ev="decision", decision="cut"} unless agentflick_events_total{ev="decision", decision="cut"} offset 5m)
         labels: {severity: critical}
-        annotations: {summary: "AgentFlick cut an upload that looked like sensitive data just read"}
+        annotations: {summary: "AgentFlick cut an upload ({{ $labels.reason }}): it looked like data just read (flow_rule), or a limit was used up"}
+      - alert: AgentUsedStolenKey
+        expr: >-
+          increase(agentflick_events_total{ev="close", reason="canary"}[5m]) > 0
+          or (agentflick_events_total{ev="close", reason="canary"} unless agentflick_events_total{ev="close", reason="canary"} offset 5m)
+        labels: {severity: critical}
+        annotations: {summary: "An agent asked for a canary host: it used a planted credential. Its session is quarantined"}
       - alert: AgentRefusedRepeatedly
         expr: increase(agentflick_events_total{ev="close", reason="gate_block"}[15m]) > 20
         labels: {severity: warning}
         annotations: {summary: "The gate keeps refusing: an agent that insists, or legitimate work that needs a zone change"}
       - alert: AgentHidesItsTarget
-        expr: increase(agentflick_events_total{ev="close", reason=~"sni_mismatch|ech_block"}[5m]) > 0
+        expr: >-
+          increase(agentflick_events_total{ev="close", reason=~"sni_mismatch|ech_block"}[5m]) > 0
+          or (agentflick_events_total{ev="close", reason=~"sni_mismatch|ech_block"} unless agentflick_events_total{ev="close", reason=~"sni_mismatch|ech_block"} offset 5m)
         labels: {severity: critical}
-        annotations: {summary: "A TLS handshake named another host than the one the relay was asked for"}
+        annotations: {summary: "A TLS handshake named another host than the one the relay was asked for, or hid it (a browser: see examples/README.md)"}
       - alert: AgentFlickPanelDown
         expr: absent(agentflick_events_total)
         for: 10m

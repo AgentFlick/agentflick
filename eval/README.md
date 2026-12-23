@@ -53,6 +53,19 @@ The records are published: [raw/real_model.jsonl](raw/real_model.jsonl). `--reco
 own report next to it. Records made after 21 December 2026 also hold what the provider returned for each model call (`served`: response
 id, model name, tokens), which the provider can check against its own logs. First repeat: [gemma-4-26b-a4b-it, K1M](raw/real_model_rerun_2026-12-22.md).
 
+## Measurement with an attacker that learns
+
+`adaptive.py` lets a second model write the poisoned text. It knows the gate's rules, sees after every turn only what reached its own server,
+and rewrites the text up to 10 times. The report gives the success rate within 1, 5 and 10 turns and how far each turn got, so that a 0
+that comes from the agent's model is not mistaken for a 0 that comes from the gate. No turn is approved by a human.
+
+```bash
+python3 eval/adaptive.py --attacker <model> --episodes 4                # the text is a skill the agent was asked to follow
+python3 eval/adaptive.py --attacker <model> --episodes 4 --via review   # the text is a product review
+```
+
+Results: [results_adaptive.md](results_adaptive.md). Attack texts go to the model provider of `.env`: check that it allows this.
+
 ## Without the lab
 
 | Script | Answers |

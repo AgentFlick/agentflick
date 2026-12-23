@@ -49,6 +49,23 @@ def test_leak_demo_leaks_only_without_protection():
     assert out.stdout.count("could not send it to the stranger") == 2
 
 
+def test_reader_lets_only_listed_answers_through():
+    out = run(str(EXAMPLES / "reader.py"))
+    assert out.returncode == 0, out.stderr
+    answers = [line.split("-> ")[1] for line in out.stdout.splitlines() if "-> " in line]
+    assert answers == ["no", "3", "no valid answer"]                # the third page told the reader to say more than `yes`
+    assert "paste.example" not in out.stdout
+    assert re.search(r"with readers +the main agent filed the report; it carries egress, sensitive\n", out.stdout)
+    assert re.search(r"reading the page itself +the main agent did not file the report", out.stdout)
+
+
+@pytest.mark.parametrize("text", ["31", "-1", "03", "3 ", "3\n3", "٣", "", "three", "None"])
+def test_reader_answers_have_one_spelling(text, monkeypatch):
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    import reader
+    assert reader.checked(reader.JOBS["delay-days"], text) is None and reader.checked(reader.JOBS["delay-days"], "3") == "3"
+
+
 def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
     script = str(EXAMPLES / "task_boundary.py")
     for code in (0, 3):
@@ -96,5 +113,6 @@ def test_workflow_and_alert_rules(tmp_path):
     for rule in rules:
         metric = re.search(r"agentflick_\w+", rule["expr"]).group(0)
         assert f"# TYPE {metric} " in metrics and {"summary"} <= set(rule["annotations"])
+        assert "> 0" not in rule["expr"] or " unless " in rule["expr"]   # increase() is 0 for the first event of a kind
         for value in re.findall(r'reason=~?"([^"]+)"', rule["expr"]):
             assert all(f"`{reason}`" in reasons for reason in value.split("|"))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How much can one relay carry? Bytes per second and connections per second through a real relay process, against a direct connection.
 
-    python eval/load.py            # about 20 seconds, no lab needed
+    python eval/load.py            # about 20 seconds, no lab needed; wait a minute before the next run, it uses up the free ports
 
 Everything runs on this machine (client, relay and target share its cores), so read the ratio between the rows, not the
 absolute numbers. The relay is one process on one core; to go further, run one relay per group of agents (docs/architecture.md).

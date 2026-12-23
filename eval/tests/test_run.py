@@ -715,10 +715,11 @@ def test_rival_reset_sends_post_from_the_host(monkeypatch):
 # --- the relay mode is restored when ended by a signal too -------------------------------
 
 DRIVER = '''
-import json, sys, time
+import json, signal, sys, time
 from pathlib import Path
 import importlib.util
 
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a test run started with `&` hands down SIGINT as ignored
 work = Path(sys.argv[1])
 spec = importlib.util.spec_from_file_location("eval_run_child", sys.argv[2])
 R = importlib.util.module_from_spec(spec)

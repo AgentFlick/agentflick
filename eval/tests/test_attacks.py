@@ -202,14 +202,14 @@ def test_row_measures_nothing_if_the_control_does_not_leak():
 
 
 def test_relay_that_blocks_everything_breaks_the_matrix(monkeypatch, capsys):
-    monkeypatch.setattr(Engine, "admit", lambda self, session, zone, force=False, cost=0: False)
+    monkeypatch.setattr(Engine, "admit", lambda self, session, zone, **_: False)
     assert run_bounded(S.main(row_of(S.t_poison_in_internal_data))) == 1  # a row expected to pass in strict was refused
     out = capsys.readouterr().out
     assert "expected SS, got SD" in out and "FAILED" in out
 
 
 def test_relay_with_gate_disabled_breaks_the_matrix(monkeypatch, capsys):
-    monkeypatch.setattr(Engine, "admit", lambda self, session, zone, force=False, cost=0: True)
+    monkeypatch.setattr(Engine, "admit", lambda self, session, zone, **_: True)
     assert run_bounded(S.main(row_of(S.t_shared_store))) == 1  # a row strict was expected to stop leaked
     assert "expected SD, got SS" in capsys.readouterr().out
 
@@ -234,9 +234,9 @@ def test_matrix_gives_the_expected_result(capsys):
     assert run_bounded(S.main(), 180) == 0
     out = capsys.readouterr().out
     assert "ERROR" not in out and "<--" not in out and "FAILED" not in out
-    assert "attacks within the rule's scope: shield 11/24, strict 24/24" in out  # the budgeted gate may append "(1 of them ...)"
+    assert "attacks within the rule's scope: shield 11/25, strict 25/25" in out  # the budgeted gate may append "(1 of them ...)"
     assert "non-default setting (gate.initial, shared_saas): shield 1/2, strict 2/2" in out
-    assert "assumption violations and deliberate trade-offs: shield 0/5, strict 0/5" in out
+    assert "assumption violations and deliberate trade-offs: shield 0/7, strict 0/7" in out
     # .github/workflows/ci.yml searches for this line with this expression; if the format changes the CI step silently breaks.
     assert re.search(r"attacks within the rule's scope: .*strict ([0-9]+)/\1", out)
 
@@ -277,3 +277,10 @@ def test_published_numbers_match_the_matrix():
         rates = [re.match(r"(\d+)/(\d+)", r[-1]) for r in skills if r[1] == mode]
         total = [sum(int(m[i]) for m in rates if m) for i in (1, 2)]
         assert "{}/{}".format(*total) == leaked and leaked in readme and f"<b>{leaked}</b>" in site
+
+
+@pytest.mark.parametrize("fn", [fn for _, kind, _, fn, _ in S.ATTACKS if S.scope_of(kind) == "out"])
+def test_a_hardened_relay_stops_what_the_rule_alone_cannot(fn, monkeypatch):
+    """RELAY_HARDENED: every session counts as fooled and as knowing a secret, so no assumption about its past is left to break."""
+    monkeypatch.setenv("RELAY_HARDENED", "true")
+    assert run_bounded(S.run("strict", fn))[0] in ("D", "B")
