@@ -3,7 +3,7 @@
 An install asks for dozens of packages, far more than the few KB a guarded session may send to a service that also accepts uploads.
 Here nothing can be uploaded: only GET, only addresses in the shape of a package name or a package file, and nothing else of the request
 (query, body, headers, credentials) goes on. The one exception is `npm audit`: names and versions, rebuilt here, to npm only. What is left
-is the choice of the package names themselves, so their number per session is limited too (MAX_NAMES, MAX_MISSES).
+is the choice of the names and versions themselves, so their number per session is limited too (MAX_NAMES, MAX_MISSES).
 
 A package file is refused when OSV (osv.dev, which learns the name and version) lists it as malicious, when OSV cannot be asked, and when
 it was published less than MIN_AGE_DAYS ago: most hostile releases are found and taken down within days.
@@ -32,6 +32,7 @@ _NAME = r"[A-Za-z0-9_][\w.-]{0,213}"
 _SCOPE = r"@[A-Za-z0-9_~-][\w.~-]{0,213}"
 NPM = re.compile(rf"/((?:{_SCOPE}(?:/|%2[fF]))?({_NAME}))(?:/-/({_NAME})\.tgz)?", re.ASCII)
 VERSION = re.compile(r"\d[\w.+-]{0,63}", re.ASCII)
+PLAIN = re.compile(r"\d{1,5}(\.\d{1,5}){2}", re.ASCII)
 AUDIT = "/-/npm/v1/security/advisories/bulk"
 INDEX = re.compile(rf"/-pypi(/simple/{_NAME}/)", re.ASCII)
 FILE = re.compile(rf"/-pypi/files(/packages/[0-9a-f]{{2}}/[0-9a-f]{{2}}/[0-9a-f]{{60}}/[A-Za-z0-9_][\w.+!-]{{0,254}})", re.ASCII)
@@ -39,8 +40,9 @@ NPM_SHORT = "application/vnd.npm.install-v1+json"  # the short package document;
 JSON_INDEX = "application/vnd.pypi.simple.v1+json"  # with the upload times that pip and uv need for a minimum age
 FILES_HOST, NPM_HOST = b"https://files.pythonhosted.org/", b"https://registry.npmjs.org/"
 MIN_AGE_DAYS = 3
-MAX_NAMES = 3000  # different packages per session
-MAX_MISSES = 50   # packages and files that do not exist: a typo now and then, not a message spelled out in names
+MAX_NAMES = 3000  # different packages per session, and different versions in its audits
+MAX_MISSES = 50   # packages and files that do not exist: a typo now and then, not a message spelled out in names. Also versions with words
+                  # (1.0.0-beta.2) in audits, unless they were downloaded here
 MAX_AUDIT_BYTES = 1024 * 1024
 TOO_MANY = "this session has asked for too many different packages, or for too many that do not exist"
 
@@ -126,7 +128,27 @@ class Handler(BaseHTTPRequestHandler):
     names: set[tuple[str, str]] = set()
     misses: set[str] = set()
     checked: dict[tuple[str, str, str], bool] = {}
-    lock = threading.Lock()
+    audited: set[tuple[str, str]] = set()
+    odd: set[tuple[str, str]] = set()
+    unsure = 0       # requests under way for something that may not exist
+    waiting = False  # this request is one of them
+    lock = threading.Condition()
+
+    def handle(self) -> None:
+        try:
+            super().handle()
+        finally:
+            self.settle()
+
+    def settle(self, missed: str | None = None) -> None:
+        """This request's answer is known: the next one may go."""
+        with self.lock:
+            if missed:
+                self.misses.add(missed)  # a made-up version or file name spells as well as a made-up package
+            if self.waiting:
+                self.waiting = False
+                Handler.unsure -= 1
+                self.lock.notify_all()
 
     def do_GET(self) -> None:
         target, what = upstream(self.path), package(self.path)
@@ -136,8 +158,14 @@ class Handler(BaseHTTPRequestHandler):
         ecosystem, name, version = what
         with self.lock:
             self.names.add((ecosystem, name))
-            if len(self.names) > MAX_NAMES or len(self.misses) >= MAX_MISSES:
-                return self.refuse(TOO_MANY)
+            # Every request under way may turn out to be a miss, so no more go out at once than misses are left.
+            self.lock.wait_for(lambda: len(self.misses) + Handler.unsure < MAX_MISSES or len(self.misses) >= MAX_MISSES)
+            full = len(self.names) > MAX_NAMES or len(self.misses) >= MAX_MISSES
+            if not full:
+                self.waiting = True
+                Handler.unsure += 1
+        if full:
+            return self.refuse(TOO_MANY)
         try:
             if version is not None:
                 if (key := (ecosystem, name, version)) not in self.checked:
@@ -159,8 +187,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn.request("GET", path, headers={"Accept": accept, "User-Agent": "package-mirror"})
             answer = conn.getresponse()
-            if answer.status == 404:
-                self.misses.add(path)  # a made-up version or file name spells as well as a made-up package
+            self.settle(path if answer.status == 404 else None)
             if version is not None and answer.status == 200 and not old_enough(answer.getheader("Last-Modified")):
                 return self.refuse(f"{what[1]} {version} was published less than {MIN_AGE_DAYS} days ago. Take an older version")
             # A redirect is not followed and not passed on: it could name any host.
@@ -195,9 +222,16 @@ class Handler(BaseHTTPRequestHandler):
         if listed is None:
             return self.refuse()
         with self.lock:
+            pairs = {(name, v) for name, versions in listed.items() for v in versions}
+            odd = {(n, v) for n, v in pairs if not PLAIN.fullmatch(v) and ("npm", n.replace("%2F", "/").replace("%2f", "/"), v) not in self.checked}
             self.names.update(("npm", name) for name in listed)
-            if len(self.names) > MAX_NAMES:
-                return self.refuse(TOO_MANY)
+            full = (len(self.names) > MAX_NAMES or len(self.misses) >= MAX_MISSES
+                    or len(self.audited | pairs) > MAX_NAMES or len(self.odd | odd) > MAX_MISSES)
+            if not full:
+                self.audited.update(pairs)
+                self.odd.update(odd)
+        if full:
+            return self.refuse(TOO_MANY)
         conn = connect("registry.npmjs.org")
         try:
             conn.request("POST", AUDIT, json.dumps(listed), {"Content-Type": "application/json", "User-Agent": "package-mirror"})

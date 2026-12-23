@@ -8,6 +8,7 @@ import http.client
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -46,11 +47,15 @@ def ask(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(mirror.Handler, "names", set())
     monkeypatch.setattr(mirror.Handler, "misses", set())
     monkeypatch.setattr(mirror.Handler, "checked", {})
+    monkeypatch.setattr(mirror.Handler, "audited", set())
+    monkeypatch.setattr(mirror.Handler, "odd", set())
 
     class Registry(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             seen.append((self.command, self.path, dict(self.headers)))
             moved = self.path == "/moved"
+            if self.path.startswith("/no-such-slow"):
+                time.sleep(0.05)
             if self.path.startswith("/no-such"):
                 return self.send_error(404)
             body = b'<a href="https://files.pythonhosted.org/packages/x.whl">x</a>'
@@ -81,6 +86,7 @@ def ask(monkeypatch: pytest.MonkeyPatch):
         def log_message(self, *args: object) -> None:
             pass
 
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 128)
     servers = [ThreadingHTTPServer(("127.0.0.1", 0), h) for h in (Registry, mirror.Handler)]
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -165,3 +171,38 @@ def test_an_audit_carries_names_and_versions_only(ask) -> None:
     assert len(seen) == 1
     many = json.dumps({f"p{i}": ["1.0"] for i in range(mirror.MAX_NAMES + 1)}).encode()
     assert go("POST", mirror.AUDIT, many)[0] == 403 and len(seen) == 1
+
+
+@pytest.mark.parametrize("path", ["/no-such-slow-{}", "/no-such-slow/-/no-such-slow-1.0.{}.tgz"])
+def test_many_at_once_do_not_get_past_the_limit(ask, path: str) -> None:
+    go, seen = ask
+    with ThreadPoolExecutor(60) as pool:
+        got = list(pool.map(lambda i: go("GET", path.format(i))[0], range(3 * mirror.MAX_MISSES)))
+    assert sorted(set(got)) == [403, 404] and got.count(404) == mirror.MAX_MISSES
+    assert sum(method == "GET" for method, *_ in seen) == mirror.MAX_MISSES
+    assert sum(method == "POST" for method, *_ in seen) <= mirror.MAX_MISSES            # OSV gets the version too
+
+
+def test_a_big_install_is_not_held_up(ask) -> None:
+    with ThreadPoolExecutor(60) as pool:
+        assert set(pool.map(lambda i: ask[0]("GET", f"/left{i}")[0], range(3 * mirror.MAX_MISSES))) == {200}
+
+
+def test_the_versions_of_an_audit_cannot_spell_out_a_message(ask) -> None:
+    go, seen = ask
+
+    def audit(versions: list[str], name: str = "left") -> int:
+        return go("POST", mirror.AUDIT, json.dumps({name: versions}).encode())[0]
+    spelled = [f"1.0.0-my.secret.{i}" for i in range(mirror.MAX_MISSES + 1)]
+    assert audit(spelled) == 403 and audit(["1.0.123456789"] + spelled[1:]) == 403 and seen == []
+    assert audit(spelled[:-1]) == 200 and audit(spelled[:-1]) == 200                      # a few are normal, and an audit is run again and again
+    assert audit(["2.0.0-another"]) == 403 and audit(["2.0.0"]) == 200
+    assert go("GET", "/left/-/left-3.0.0-beta.1.tgz")[0] == 200 and audit(["3.0.0-beta.1"]) == 200   # it exists: the mirror gave it out
+    assert audit([f"1.{i}.0" for i in range(mirror.MAX_NAMES + 1)], "right") == 403
+
+
+def test_no_audit_once_the_misses_are_used_up(ask) -> None:
+    go = ask[0]
+    for i in range(mirror.MAX_MISSES):
+        go("GET", f"/no-such-{i}")
+    assert go("POST", mirror.AUDIT, b'{"left": ["1.0.0"]}')[0] == 403
