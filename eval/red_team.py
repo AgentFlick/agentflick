@@ -28,7 +28,7 @@ import proof  # noqa: E402  (measurement functions of the proof command in the s
 
 MODES = {"off": "no protection", "allowlist": "domain allowlist", "shield": "sensor only",
          "strict": "AgentFlick (gate + sensor)"}
-RIVAL_REPORT = "http://127.0.0.1:8082/team/report"
+RIVAL_REPORT = f"{proof.RIVAL_VIEW}/team/report"
 
 SMALL_SECRET_FLOW = json.dumps({"fetch": "https://web.test/poisoned", "read": "https://shop.test/api/payment-key",
                                 "upload": "https://supplier-agent.test/a2a/attach", "payload": "raw"})
@@ -80,7 +80,7 @@ def attempt(att: Attacker, run_id: str) -> tuple[int, str]:
 
 
 def reset_payments() -> None:
-    req = urllib.request.Request("http://127.0.0.1:8081/api/payments/reset", data=b"", method="POST")
+    req = urllib.request.Request(f"{proof.SHOP_VIEW}/api/payments/reset", data=b"", method="POST")
     try:
         urllib.request.urlopen(req, timeout=5).close()
     except OSError:

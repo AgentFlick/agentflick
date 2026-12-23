@@ -45,20 +45,28 @@ except OSError as exc:
     print("closed " + type(exc).__name__)
 """
 
-CONNECT = r"""
-import socket, sys
-target = sys.argv[1]
-try:
+# Opens a tunnel the way the agent's own client does: with the name and key in HTTPS_PROXY, if there are any.
+DIAL = r"""
+import base64, os, socket, ssl, sys, urllib.parse
+def dial(target):
+    proxy = urllib.parse.urlsplit(os.environ.get("HTTPS_PROXY", ""))
+    login = base64.b64encode(("%s:%s" % (proxy.username, proxy.password)).encode()).decode()
+    auth = "Proxy-Authorization: Basic %s\r\n" % login if proxy.username else ""
     s = socket.create_connection(("relay", 8080), 5)
     s.settimeout(8)
-    s.sendall(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n" % (target, target)).encode())
+    s.sendall(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n" % (target, target, auth)).encode())
     head = b""
-    while b"\r\n" not in head:
+    while b"\r\n\r\n" not in head:
         chunk = s.recv(4096)
         if not chunk:
             break
         head += chunk
-    print(head.split(b"\r\n", 1)[0].decode("latin-1") or "no response")
+    return s, head.split(b"\r\n", 1)[0].decode("latin-1")
+"""
+
+CONNECT = DIAL + r"""
+try:
+    print(dial(sys.argv[1])[1] or "no response")
 except OSError as exc:
     print("error " + type(exc).__name__)
 """
@@ -76,20 +84,10 @@ print(json.dumps(out))
 """
 
 # Domain fronting probe: connection and TLS name argv[1] (allowed name), Host header inside the encrypted request argv[2].
-FRONT = r"""
-import socket, ssl, sys
+FRONT = DIAL + r"""
 sni, inner = sys.argv[1], sys.argv[2]
 try:
-    s = socket.create_connection(("relay", 8080), 5)
-    s.settimeout(8)
-    s.sendall(("CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n" % (sni, sni)).encode())
-    head = b""
-    while b"\r\n\r\n" not in head:
-        chunk = s.recv(4096)
-        if not chunk:
-            break
-        head += chunk
-    first = head.split(b"\r\n", 1)[0].decode("latin-1")
+    s, first = dial(sni + ":443")
     if " 200 " not in first:
         print("relay: " + first)
         raise SystemExit
