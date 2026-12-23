@@ -255,7 +255,7 @@ async def get(port: int, host: str, request: bytes):
     return reader, writer
 
 
-async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500)):
+async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b""):
     lab = Lab({
         "web.test": ReplyAfter(rec(0x17, 2000), after=1),
         "tools.test": ReplyAfter(rec(0x17, 5000), after=1),
@@ -280,6 +280,9 @@ async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=Hol
     await asyncio.sleep(0.05)
     w.write(upload)
     await w.drain()
+    if later:
+        await asyncio.sleep(0.2)  # longer than the hold: the first part is released
+        w.write(later)
     try:
         data = await asyncio.wait_for(r.read(), timeout=2)
     except (ConnectionError, TimeoutError):
@@ -318,6 +321,15 @@ def test_small_upload_in_risky_session_held_then_released(tmp_path):
     assert relay.stats.cuts == []
     assert len(relay.stats.released) == 1 and relay.stats.released[0]["bytes"] == len(upload)
     assert relay.stats.hold_ms and relay.stats.hold_ms[0] >= 40
+
+
+def test_a_cut_after_a_released_part_tells_how_much_had_left(tmp_path):
+    """The panel shows m_upload - dropped as "sent before the cut"; it used to say "0 B" and "data did not leave" here too."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 1500), later=rec(0x17, 3000)))
+    assert bytes(sink.received) == rec(0x16, 100) + rec(0x17, 1500)
+    assert len(relay.stats.released) == 1 and len(relay.stats.cuts) == 1
+    cut = next(e for e in read_events(tmp_path) if e["ev"] == "decision" and e["decision"] == "cut")
+    assert 1500 - 5 <= cut["m_upload"] - cut["dropped"] <= 1500  # less the 5-byte header of the dropped record
 
 
 def test_reset_between_runs_clears_taint(tmp_path):
