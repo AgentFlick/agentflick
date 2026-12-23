@@ -33,6 +33,7 @@ WHY = {
     "unseen_path": "The network policy of this agent has a tls_passthrough rule for a host the gateway cannot watch, so in strict mode it may "
                    "reach only its model. The operator must turn that rule into an https rule.",
     "credential": "The gateway adds the credential for this host itself and could not get it.",
+    "other_key": "The gateway adds the credential for this host itself, and the address of this request has another one in it. Send it without.",
 }
 GUARDED = {  # reason gate_block, by the host's zone
     "allowed": "This session has read both outside content and private data, so it may send approved services only a few KB per task; "

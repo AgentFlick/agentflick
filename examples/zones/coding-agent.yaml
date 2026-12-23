@@ -3,8 +3,10 @@
 untrusted_content: [docs.python.org, stackoverflow.com]
 sensitive_source: [git.example.com]          # the private code
 allowed: [ci.example.com]
-trusted: [api.anthropic.com, packages.example.com]
+trusted: [packages.example.com]
 default: external_sink
+# The model provider is missing on purpose: `trusted` has no limit, and with an API key of the attacker's own the provider is a place to
+# send data to like any other. Let a door hold the key: docs/install.md, "The model provider without `trusted`".
 # packages.example.com stands for a read-only mirror of PyPI and npm. The public registries accept uploads under the same
 # host names, so as `trusted` they would be a way out, and as `untrusted_content` they are refused once the private code was read.
 # github.com is missing on purpose: it is public content, private code and a place to upload to at the same time, and the relay

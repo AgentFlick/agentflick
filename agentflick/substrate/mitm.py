@@ -35,7 +35,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay.refusal import explain, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
-from agentflick.substrate.policy import decide_request, normalize_hostname
+from agentflick.substrate.policy import agents_keys, decide_request, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.mitm")
 
@@ -399,6 +399,10 @@ class Mitm:
             status = await pep.directory.status(who.atespace, who.name)
             if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
                 return None, forbidden
+        dropped, in_address = agents_keys([rule], (k.decode("latin-1") for k in headers), parts[1].decode("ascii"))
+        if in_address:
+            log.info("%s/%s: a key in the address of a request to %s, where a rule sets the key: refused", who.atespace, who.name, host)
+            return None, page(explain("other_key", host))
         out = [lines[0]]
         injecting = False
         for line in lines[1:]:
@@ -413,6 +417,8 @@ class Mitm:
                 injected.add(value)
                 injecting = True
                 line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value
+            elif key.decode("latin-1") in dropped:
+                continue
             out.append(line)
         if injecting:  # an encoded or partial body would hide an echoed credential from redact()
             out = out[:1] + [x for x in out[1:] if x.split(b":", 1)[0].strip().lower()

@@ -9,8 +9,8 @@ allowed: []              # SaaS services the company uses
 trusted: []              # the agent's own infrastructure (model provider); outside both rules, fill in with care
 agent: []                # other agents reached through the relay
 sensitive_write: []      # internal endpoints that change state
-shared_store: []         # internal data that others also write (ticket, email, note)
-shared_saas: []          # allowed SaaS that outsiders can also write to (issues, mail, comments)
+shared_store: []         # internal data that others also write and outsiders cannot read (notes, internal tickets)
+shared_saas: []          # allowed SaaS that outsiders can also write to or read (issues, mail, comments, a help desk)
 canary: []               # names that exist only in planted fake credentials; one attempt quarantines the session
 
 # Every address not on the list counts as an external target (cautious default).

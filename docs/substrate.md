@@ -40,12 +40,16 @@ A filled-in list looks like this (one zone per host; subdomains are included):
 ```yaml
 untrusted_content: [wikipedia.org, news.example.com]     # pages anyone can write
 sensitive_source: [crm.example.com]                      # your data
-trusted: [api.anthropic.com]                             # the model provider
+trusted: [api.anthropic.com]                             # the model provider: only if a rule sets its key, see below
 allowed: [api.example-saas.com]                          # services you use
 default: external_sink                                   # everything else
 ```
 
 The chart puts it into the ConfigMap `agentflick-zones`.
+
+**A `trusted` host has no limit.** With an API key of the attacker's own, the model provider is a place to send data to like any other. List it
+only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
+AgentFlick then takes every other key out of the requests to it.
 
 **Replace: a service in your own network belongs in a zone for internal ones** (`sensitive_source`, `sensitive_write`, `shared_store`, `trusted`). A name that is in
 no zone, or in one for outside hosts (`untrusted_content`, `external_sink`, `allowed`, `shared_saas`), is refused when it leads to a private
@@ -231,13 +235,15 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 An `https` rule with `replaceHeaders` makes the gateway put the real key into the request. The agent sends a placeholder.
 
 - **What it gives:** a hijacked agent cannot leak a key it does not have, in any encoding or through any channel, and a short key is
-  exactly what the size sensor cannot see. Keys are changed in one place, without touching the agents.
+  exactly what the size sensor cannot see. Keys are changed in one place, without touching the agents. And no other key passes to that
+  host: `x-api-key`, `Authorization`, cookies and the like are dropped unless the rule names them (augment: in `strict` only), so the agent
+  cannot use somebody else's account there. Headers are judged by their name; a key inside the body is not seen.
 - **What it costs:** the gateway decrypts the traffic to that host, so it sees the content and handles the key. Use it only for hosts
   that need a key.
 - **What it does not do:** a hijacked agent can still *use* the key through the gateway. It does not protect data the API returns; the
   gate does that.
 
-**Augment:** this is Substrate's own feature and AgentFlick changes nothing in it. Substrate must be installed with a credential provider
+**Augment:** this is Substrate's own feature; AgentFlick only takes the other keys out. Substrate must be installed with a credential provider
 (`--credential-provider '{"name":"k8s.io"}'` for the bundled one). Skip to the policy below.
 
 **Replace:** AgentFlick injects the key, and needs a CA for the hosts it decrypts and a provider that answers to it. In the Substrate checkout:

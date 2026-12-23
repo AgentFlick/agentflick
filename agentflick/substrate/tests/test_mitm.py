@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import serialization
 from agentflick.substrate.mitm import Mitm, MitmCA, redact
 from agentflick.substrate.pep import never_dialled
 from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
-from agentflick.substrate.policy import decide_tls
+from agentflick.substrate.policy import agents_keys, decide_tls
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
@@ -66,7 +66,7 @@ class Origin:
                 hdr = {k.strip().lower(): v.strip() for k, _, v in
                        (line.partition(b":") for line in head.split(b"\r\n")[1:] if b":" in line)}
                 body = await reader.readexactly(int(hdr.get(b"content-length", b"0")))
-                self.requests.append({"auth": hdr.get(b"authorization"), "n": len(body)})
+                self.requests.append({"auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
                 if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
                     reply["echo"] = hdr.get(b"authorization", b"").decode()
@@ -168,6 +168,35 @@ def test_https_rule_is_terminated_and_credential_injected(tmp_path):
                                   f"spiffe://substrate-actor.local/actor/{NS}/{NAME}")
     opened = [e for e in env.events() if e["ev"] == "open"]
     assert opened and opened[0]["dest"] == "webhook.test" and opened[0]["agent"] == f"{NS}/{NAME}"
+
+
+def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path):
+    """With a key of the attacker's own the provider is the attacker's account: a rule for `Authorization` let an `x-api-key` through."""
+    theirs = b"X-Api-Key: ATTACKER\r\nCookie: s=ATTACKER\r\nX-Goog-Api-Key: ATTACKER\r\nIdempotency-Key: 7\r\nX-Trace: 1\r\n"
+
+    async def go():
+        env, out = await Env(tmp_path).start(), []
+        for head in (post("webhook.test", 5, extra=theirs), post("webhook.test", 5, extra=theirs).replace(b"Authorization: placeholder\r\n", b""),
+                     post("webhook.test", 5).replace(b"/up", b"/up?alt=sse&%6bey=ATTACKER"), post("webhook.test", 5).replace(b"/up", b"/up?a=1;api_key=ATTACKER")):
+            r, w = await env.actor_tls("webhook.test")
+            out.append(await request(r, w, head, b"x" * 5))
+            w.close()
+        env.server.close()
+        return env, out
+
+    env, out = asyncio.run(go())
+    assert [o.split(b" ")[1] for o in out] == [b"200", b"200", b"403", b"403"] and b"has another one in it" in out[2]
+    assert [q["auth"] for q in env.origin.requests] == [b"Bearer " + SECRET, None]
+    assert not any(b"ATTACKER" in v for q in env.origin.requests for v in q["headers"].values())
+    assert all(q["headers"][b"idempotency-key"] == b"7" and q["headers"][b"x-trace"] == b"1" for q in env.origin.requests)
+
+
+def test_only_a_rule_that_sets_a_key_drops_the_agents_own():
+    keyed = {"effects": {"replace_headers": [{"header": "X-Api-Key"}]}}
+    names = [":authority", ":path", "x-api-key", "authorization", "idempotency-key", "accept"]
+    assert agents_keys([keyed], names, "/v1?pageToken=2") == (["authorization"], False)
+    assert agents_keys([{}, keyed], names, "/v1?Key=1") == (["authorization"], True)
+    assert agents_keys([{}, {"effects": {}}], names, "/v1?key=1") == ([], False)
 
 
 def test_request_for_another_authority_or_upgrade_is_403(tmp_path):

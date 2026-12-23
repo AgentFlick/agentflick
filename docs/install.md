@@ -67,8 +67,8 @@ docker compose restart relay
 | `allowed` | SaaS services the company uses |
 | `trusted` | The agent's own infrastructure (model provider). Outside both rules; fill it in with care. |
 | `agent` | Other agents reached through the relay |
-| `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write |
-| `shared_saas` | Allowed SaaS where outsiders can also write (issues, mail, comments). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
+| `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read (there is no limit on what goes there) |
+| `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
 | `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
 **Name at least one host that holds private data** (`sensitive_source`, `sensitive_write` or `shared_store`). The template is empty, and

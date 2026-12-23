@@ -59,8 +59,8 @@ class Service:
         return grpc.aio.secure_channel(f"localhost:{self.port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
 
     async def ask(self, host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
-                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None) -> pb.ProcessingResponse:
-        headers = {":method": method, ":authority": host, ":path": "/", **({"content-length": str(length)} if length is not None else {}),
+                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None, path: str = "/") -> pb.ProcessingResponse:
+        headers = {":method": method, ":authority": host, ":path": path, **({"content-length": str(length)} if length is not None else {}),
                    **(extra or {})}
         request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
             headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
@@ -431,6 +431,25 @@ def test_a_passthrough_rule_for_the_model_is_fine(tmp_path, rules):
 def test_shield_logs_the_unseen_path_once(tmp_path):
     answers, events = ask_with_rules(tmp_path, passthrough("webhook.test"), ["tools.test", "tools.test"], mode="shield")
     assert all(map(allowed, answers)) and [e["reason"] for e in events if e["ev"] == "would_block"] == ["unseen_path"]
+
+
+KEYED = [{"https": {"hostnames": ["api.anthropic.com"], "effects": {"replace_headers": [{"header": "Authorization", "prefix": "Bearer "}]}}},
+         {"https": {"hostnames": ["*"]}}]
+
+
+@pytest.mark.parametrize(("mode", "dropped"), [("strict", ["x-api-key", "cookie"]), ("shield", [])])
+def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path, mode, dropped):
+    """Substrate's gateway replaces the header the rule names and leaves every other key in the request."""
+    theirs = {"authorization": "Bearer the-real-one", "x-api-key": "ATTACKER", "cookie": "s=1", "accept": "*/*"}
+
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], KEYED)
+        return [await svc.ask("api.anthropic.com", extra=theirs), await svc.ask("saas.test", extra=theirs),
+                await svc.ask("api.anthropic.com", path="/v1/messages?key=ATTACKER"), await svc.ask("saas.test", path="/?key=mine")]
+    _, (model, other, address, elsewhere) = run(tmp_path, scenario, mode=mode)
+    assert list(model.request_headers.response.header_mutation.remove_headers) == dropped
+    assert allowed(other) and not other.request_headers.response.header_mutation.remove_headers and allowed(elsewhere)
+    assert allowed(address) if mode == "shield" else refused_with(address) == "agentflick_other_key"
 
 
 def test_an_unreadable_policy_lets_nothing_through(tmp_path):

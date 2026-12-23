@@ -212,6 +212,9 @@ class Relay:
             self._load_sessions(Path(cfg.sessions_state))
         if zones.nothing_sensitive(cfg.gate):  # here, not in main.py: the Substrate front ends build a Relay too
             log.warning(NOTHING_SENSITIVE)
+        if trusted := zones.to_dict()["trusted"]:
+            log.warning("No limit applies to %s (`trusted`): whoever has an API key of their own there can be sent everything the agent read. "
+                        "docs/install.md, \"The model provider without `trusted`\"", ", ".join(trusted))
 
     # --- sessions across a restart --------------------------------------------------
 
