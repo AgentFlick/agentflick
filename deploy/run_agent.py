@@ -10,7 +10,8 @@ connection instead of a direct one. Name lookups, UDP, other local servers, Dock
 
 --model: the agent does not get the API key named by --key but a door that holds it (deploy/model_door.py), and the provider is no `trusted`
 host any more. Without it a program in the sandbox can send data to a `trusted` provider with somebody else's key. For agents that read
-ANTHROPIC_BASE_URL, OPENAI_BASE_URL or GOOGLE_GEMINI_BASE_URL; one that signs in with an account cannot use it.
+ANTHROPIC_BASE_URL, OPENAI_BASE_URL or GOOGLE_GEMINI_BASE_URL; one that signs in with an account cannot use it. The sandbox can read your
+files and the environment of your other programs: set the key for this one command, not with `export` and not in `.env` or `.zshrc`.
 
 For an agent that is itself a server: --listen is the port people use (this computer only). The agent gets another port in PORT, and every
 POST to --task-path that comes in starts a new task, with a fresh budget. The agent cannot send one: it does not reach that port.
@@ -31,6 +32,7 @@ import argparse
 import contextlib
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -48,6 +50,7 @@ from model_door import serve as model_door
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from agentflick.relay.config import ConfigError, Zones, normalize_host, parse_zones  # noqa: E402
 from agentflick.relay.ctl import request  # noqa: E402
 
 SESSION = "127.0.0.1"  # the relay has one client here and knows it by its address
@@ -56,6 +59,23 @@ SESSION = "127.0.0.1"  # the relay has one client here and knows it by its addre
 def free_port() -> int:
     with socket.create_server(("127.0.0.1", 0)) as s:
         return int(s.getsockname()[1])
+
+
+def take_key(name: str) -> str:
+    """The key, out of this process's environment. A program in the sandbox can read the environment a process was started with, whatever is
+    deleted from it later, and no sandbox rule stops that (measured). So the script starts itself again without the key and hands it over in a pipe."""
+    if key := os.environ.pop(name, ""):
+        out, into = os.pipe()
+        os.set_blocking(into, False)
+        if os.write(into, key.encode()) != len(key.encode()):
+            sys.exit(f"{name} is too long for an API key")
+        os.close(into)
+        os.set_inheritable(out, True)
+        os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], os.environ | {"AGENTFLICK_KEY_FD": str(out)})
+    if fd := os.environ.pop("AGENTFLICK_KEY_FD", ""):
+        with open(int(fd), encoding="utf-8") as pipe:
+            return pipe.read()
+    return ""
 
 
 def take_port(port: int) -> socket.socket:
@@ -157,21 +177,30 @@ def main() -> int:
     if shutil.which(command[0]) is None:
         sys.exit(f"not found: {command[0]}")
 
-    zones, door, model = yaml.safe_load(args.zones.read_text(encoding="utf-8")) or {}, None, {}
+    try:
+        zones = parse_zones(yaml.safe_load(args.zones.read_text(encoding="utf-8")) or {})
+    except ConfigError as exc:
+        sys.exit(f"{args.zones}: {exc}")
+    door, model = None, {}
     if args.model:
-        if not args.key or not os.environ.get(args.key):
+        key = take_key(args.key) if args.key else ""
+        if not key:
             ap.error("--model needs --key NAME, the environment variable that holds the API key")
+        token = secrets.token_hex(24)
         try:
-            door = model_door("127.0.0.1", 0, args.model, os.environ.pop(args.key))
+            door = model_door("127.0.0.1", 0, args.model, key, token)
         except ValueError as exc:
             ap.error(str(exc))
         at = urlsplit(args.model)
-        zones["trusted"] = [h for h in zones.get("trusted") or [] if not (at.hostname == h or at.hostname.endswith("." + h))]
+        provider = normalize_host(at.hostname)
+        zones = Zones(hosts={h: z for h, z in zones.hosts.items() if z != "trusted" or not f".{provider}".endswith(f".{h}")}, default=zones.default)
+        if zones.zone_of(provider) == "trusted":
+            ap.error("`default: trusted` in the zone file leaves the provider without a limit")
         base = {"api.anthropic.com": "ANTHROPIC_BASE_URL", "generativelanguage.googleapis.com": "GOOGLE_GEMINI_BASE_URL"}.get(at.hostname, "OPENAI_BASE_URL")
-        model = {args.key: "held-by-agentflick", base: f"http://127.0.0.1:{door.server_address[1]}{at.path.rstrip('/')}"}
+        model = {args.key: token, base: f"http://127.0.0.1:{door.server_address[1]}{at.path.rstrip('/')}"}
         threading.Thread(target=door.serve_forever, daemon=True).start()
-    if zones.get("trusted"):
-        print(f"AgentFlick: no limit applies to {', '.join(zones['trusted'])} (`trusted`): a program in the sandbox can send your data there with "
+    if trusted := zones.to_dict()["trusted"]:
+        print(f"AgentFlick: no limit applies to {', '.join(trusted)} (`trusted`): a program in the sandbox can send your data there with "
               "somebody else's API key. For a model provider use --model.", file=sys.stderr)
 
     listener = take_port(args.listen) if args.listen else None
@@ -191,7 +220,7 @@ def main() -> int:
     cfg["gate"]["session_budget_bytes"] = cfg["gate"]["dest_budget_bytes"]
     cfg["address_check"]["deny_private_outside"] = True
     (folder / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    (folder / "zones.yaml").write_text(yaml.safe_dump(zones), encoding="utf-8")
+    (folder / "zones.yaml").write_text(yaml.safe_dump(zones.to_dict()), encoding="utf-8")
 
     short = Path(tempfile.mkdtemp(prefix="af.", dir="/tmp")).resolve()  # a socket's path must be short
     os.environ["RELAY_CTL_SOCKET"] = str(short / "ctl.sock")  # for request() here; the agent's environment is made below
