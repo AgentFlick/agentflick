@@ -196,6 +196,16 @@ def test_signal_raises_the_callers_own_flags_and_only_raises(tmp_path):
     assert not hasattr(relay.engine, "lower_flag")         # there is no way to lower a flag from the outside
 
 
+def test_a_repeated_signal_does_not_fill_the_audit_list(tmp_path):
+    """The panel keeps the last admin events: an agent that repeats its signal must not push the entries of people out."""
+    async def after(relay, port):
+        for _ in range(5):
+            assert await post_signal(port, b'{"flag": "sensitive"}') == 204
+
+    asyncio.run(run(tmp_path, ["saas.test"], after=after))
+    assert [e["reason"] for e in read_events(tmp_path) if e["ev"] == "admin"] == ["signal_sensitive"]
+
+
 def test_host_monitor_can_raise_a_flag_through_ctl(tmp_path):
     """`ctl flag`: Falco or Tetragon saw the agent open a secret; only the operator's socket can name the session."""
     async def after(relay, port):

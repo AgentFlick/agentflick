@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from agentflick.inference.engine import FIXED_PAGE, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Velocity
-from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, is_internal, is_ip,
+from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
                         system_resolve)
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, readings, save_zones,
                           target_name, validate_host, write_atomically)
@@ -502,12 +502,13 @@ class Relay:
                 raise ValueError("body size")
             body = json.loads(await asyncio.wait_for(reader.readexactly(length), HEAD_TIMEOUT_SECONDS))
             flag = body["flag"]
-            self.engine.raise_flag(session, flag)
+            raised = self.engine.raise_flag(session, flag)
             self.save_sessions()
         except (ValueError, KeyError, TypeError, asyncio.IncompleteReadError, TimeoutError):
             await _respond(writer, 400, "Bad Request")
             return
-        self.emit(ev="admin", conn="-", dest="-", actor="agent", agent=agent, reason=f"signal_{flag}")
+        if raised:  # repeating it is no news, and an agent that repeats it would push the entries of people out of the panel's list
+            self.emit(ev="admin", conn="-", dest="-", actor="agent", agent=agent, reason=f"signal_{flag}")
         await _respond(writer, 204, "No Content")
 
     def _peer_session(self, tunnel: Tunnel) -> str | None:
@@ -515,7 +516,7 @@ class Relay:
         if self.cfg.auth.active:
             return self.cfg.auth.agent_of_host(tunnel.dest)
         peer = tunnel.up_writer.get_extra_info("peername")
-        return str(peer[0]) if peer else None
+        return client_key(str(peer[0])) if peer else None
 
     def reset_zones(self, actor: str = "ctl") -> None:
         if self.zones == self.default_zones:
@@ -960,7 +961,7 @@ class Relay:
 
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         client = writer.get_extra_info("peername")
-        source = str(client[0]) if client else "?"
+        source = client_key(str(client[0])) if client else "?"
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_SECONDS)
         except asyncio.IncompleteReadError as exc:
@@ -1155,12 +1156,12 @@ class Relay:
         if peer_by_ip:
             # The other agent's session = the target's IP. The connection is set up but checked before a single byte is sent.
             peer = up_writer.get_extra_info("peername")
-            merged = bool(peer) and self.engine.admit_peer(session, str(peer[0]), force=granted)
+            merged = bool(peer) and self.engine.admit_peer(session, client_key(str(peer[0])), force=granted)
             if not merged and mode == "strict":
                 if peer and self.audit:
                     self._would_block(conn_id, host, zone, agent)
                     granted = True
-                    self.engine.admit_peer(session, str(peer[0]), force=True)
+                    self.engine.admit_peer(session, client_key(str(peer[0])), force=True)
                 else:
                     up_writer.close()
                     await self._gate_block(writer, conn_id, session, host, zone, agent)

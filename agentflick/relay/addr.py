@@ -77,6 +77,13 @@ def canonical(addr: str) -> str:
     return str(ip)
 
 
+def client_key(addr: str) -> str:
+    """The session of a client without an identity: its address. Every loopback address is one client, because a process may
+    connect from any address of 127.0.0.0/8 (Linux) and would get a second, clean session."""
+    addr = canonical(addr)
+    return "127.0.0.1" if is_ip(addr) and ipaddress.ip_address(addr).is_loopback else addr
+
+
 def is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host)

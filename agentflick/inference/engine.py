@@ -241,14 +241,17 @@ class Engine:
             out["sources"] = {flag: host for flag, host in sorted(s.sources.items()) if flag in s.flags and flag != "egress"}
         return out
 
-    def raise_flag(self, session: str, flag: str) -> None:
-        """The agent reports it touched something sensitive that the network cannot show (a local file).
+    def raise_flag(self, session: str, flag: str) -> bool:
+        """The agent reports it touched something sensitive that the network cannot show (a local file). False: the flag was already up.
 
         Raise-only: nothing here lowers a flag, so a lying or hijacked agent can only make its own session stricter.
         """
         if flag not in GATE_FLAGS:
             raise ValueError(f"unknown flag: {flag}")
-        self.session(session).flags.add(flag)
+        flags = self.session(session).flags
+        raised = flag not in flags
+        flags.add(flag)
+        return raised
 
     def assume_the_worst(self, session: str, t: float) -> None:
         """Nobody knows what this session did before: it counts as tainted and as having read sensitive data."""
