@@ -37,12 +37,13 @@ def activation(st: Any) -> tuple[str, bool]:
 
     Protobuf3 gives a field the server never sent the value 0 / empty, which here would read as "no snapshot, first
     generation" and wipe the session's taint and lifetime budget. So both answers depend on `actor_activation_uid`: a server that
-    does not send it gets no reset at all (instance "") and never counts as fresh.
+    does not send it gets no reset at all (instance "") and never counts as fresh. While an actor is RESUMING the id is missing on every
+    server; ActivationTracker uses that answer only for an actor whose earlier activation had one.
     A Restore of the actor's own snapshot also starts a new activation, so "fresh" needs every snapshot to be a template
     baseline and no volume (measured on a kind cluster: a new actor shows one TAG snapshot, generation 1).
     """
     uid = st.worker_assignment.actor_activation_uid
-    if not uid:
+    if not uid and st.state != ateapi_pb2.ACTOR_STATE_RESUMING:
         return "", False
     # Every actor made from a template starts from the template's golden snapshot (owner TAG, generation 1): that is
     # the template's baseline, not this actor's past. Only a snapshot the actor took of itself (owner ACTOR) can carry
@@ -96,7 +97,8 @@ class AteApiDirectory:
         return ActorStatus(meta.uid, ateapi_pb2.ActorState.Name(st.state), instance, fresh,
                            meta.create_time.ToMilliseconds() / 1000, meta.update_time.ToMilliseconds() / 1000,
                            # set only if the caller of CreateActor named a tag; empty for the template's own golden snapshot
-                           f"{actor.source_tag.atespace}/{actor.source_tag.name}" if actor.HasField("source_tag") else "")
+                           f"{actor.source_tag.atespace}/{actor.source_tag.name}" if actor.HasField("source_tag") else "",
+                           meta.version)
 
     async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
         key = (atespace, name)

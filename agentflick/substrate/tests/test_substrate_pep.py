@@ -434,16 +434,67 @@ def test_stale_status_does_not_reset_again(tmp_path):
     assert [e.get("reason") for e in env.events() if e.get("ev") == "admin"] == ["end_task_clean"]
 
 
+CREATED = time.time() + 3600  # after the gateway started: it knows this actor's whole past
+
+
+def starting(state, instance, version, fresh=True):
+    return ActorStatus(UID, f"ACTOR_STATE_{state}", instance, fresh, CREATED, CREATED, version=version)
+
+
+def test_what_a_starting_process_reads_still_counts_when_its_activation_gets_a_name(tmp_path):
+    """Substrate lets a process out while its actor is RESUMING; the new activation id comes only with RUNNING. The reset belongs before
+    what the new process reads until then: it came after it, and a restarted actor could read a secret and carry it out."""
+    key = (NS, NAME)
+
+    async def go():
+        env = await Env(tmp_path, actors={key: (starting("RUNNING", "i1", 1), POLICY)}, mode="strict").start()
+        await env.tunnel("saas.test")
+        env.actors[key] = (starting("RESUMING", "", 2), POLICY)
+        await env.tunnel("web.test")
+        r, _ = await env.tunnel("tools.test")
+        assert len(await r.readexactly(5005)) == 5005
+        env.actors[key] = (starting("RUNNING", "i2", 3), POLICY)
+        r, _ = await env.tunnel("webhook.test")
+        answer = await closed(r)
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return env, answer
+
+    env, answer = asyncio.run(go())
+    assert answer == TLS_ACCESS_DENIED and not env.lab.servers["webhook.test"].received
+    assert [e["reason"] for e in env.events() if e["ev"] == "admin"] == ["end_task_clean"]
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_a_start_resets_the_session_once_and_a_late_answer_does_not(fresh):
+    relay = Relay(load_config(), load_zones())
+    tracker, flags = ActivationTracker(relay), lambda: relay.engine.session("ns/a").flags
+    tracker.track("ns/a", starting("RUNNING", "act-1", 1))
+    relay.engine.raise_flag("ns/a", "untrusted")
+    tracker.track("ns/a", starting("RESUMING", "", 2, fresh))
+    assert flags() == (set() if fresh else {"untrusted"})     # a snapshot may have carried the old memory over
+    relay.engine.raise_flag("ns/a", "sensitive")
+    tracker.track("ns/a", starting("RESUMING", "", 3, fresh))    # the record changed, the process is the same one
+    tracker.track("ns/a", starting("RUNNING", "act-2", 4, fresh))
+    tracker.track("ns/a", starting("RESUMING", "", 3, fresh))    # this answer was overtaken by the one before it
+    assert "sensitive" in flags()
+    tracker.track("ns/a", starting("RESUMING", "", 5, True))     # the next start
+    assert flags() == set()
+
+
 def test_activation_fails_closed_on_zero_values():
     from types import SimpleNamespace as NS_
 
+    from ateapi.v1 import ateapi_pb2 as pb
     from agentflick.substrate.ateapi_client import activation
 
-    def st(uid, snapshots=(), volumes=(), generation=0):
+    def st(uid, snapshots=(), volumes=(), generation=0, state="RUNNING"):
         return NS_(worker_assignment=NS_(actor_activation_uid=uid), snapshots=snapshots, external_volumes=volumes,
-                   last_assigned_generation=generation)
+                   last_assigned_generation=generation, state=pb.ActorState.Value(f"ACTOR_STATE_{state}"))
 
     assert activation(st("")) == ("", False)                  # server sent no uid: no reset, never fresh
+    assert activation(st("", state="RESUMING")) == ("", True)   # not named yet; ActivationTracker resets only an actor it saw a uid of
+    assert activation(st("", state="RESUMING", volumes=["v"])) == ("", False)
     assert activation(st("u1")) == ("u1", True)
     assert activation(st("u1", generation=2)) == ("u1", False)
 
@@ -460,7 +511,7 @@ def test_template_snapshot_is_fresh_own_snapshot_is_not():
 
     def st(snapshots, generation, volumes=()):
         return NS_(worker_assignment=NS_(actor_activation_uid="u"), snapshots=snapshots, external_volumes=volumes,
-                   last_assigned_generation=generation)
+                   last_assigned_generation=generation, state=pb.ACTOR_STATE_RUNNING)
 
     golden = snap(pb.SNAPSHOT_OWNER_TAG, 1)
     assert activation(st([golden], 1)) == ("u", True)                                    # new actor from a template
