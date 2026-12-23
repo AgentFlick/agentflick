@@ -34,8 +34,8 @@ WHY = {
     "write_path": "This host may be read, but only the addresses that the policy names may be written to, and this is not one of them.",
     "write_paths_unset": "This session has read outside content and private data. This git server may hold public repositories, and the policy does "
                          "not say yet which ones may be written to (WRITE_PATHS).",
-    "unseen_path": "The network policy of this agent has a tls_passthrough rule for a host the gateway cannot watch, so in strict mode it may "
-                   "reach only its model. The operator must turn that rule into an https rule.",
+    "unseen_path": "The network policy of this agent opens a way out that the gateway cannot watch: a rule for every host (`*`), or one that is not "
+                   "an https rule. So in strict mode it may reach only its model. The operator must list the hosts by name, each in an https rule.",
     "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "
                      "could leave through them. A restart of the agent ends them all.",
     "credential": "The gateway adds the credential for this host itself and could not get it.",

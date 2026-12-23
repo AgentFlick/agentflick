@@ -41,12 +41,6 @@ def ctl(*args: str) -> dict:
     return json.loads(k("exec", EXTPROC, "--", "python", "-m", "agentflick.relay.ctl", *args))
 
 
-def policy(actor: str, rules: str) -> None:
-    rs.ate("delete", "egress-policy", actor)
-    rs.ate("create", "egress-policy", actor, "-f", "-", stdin=rules)
-    time.sleep(12)  # Substrate and the service both keep a policy for 10 seconds
-
-
 def events() -> list[dict]:
     log = k("exec", EXTPROC, "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
     out = [json.loads(line) for line in log.splitlines()]
@@ -61,7 +55,7 @@ def saw(dest: str) -> bool:
     return any(e["dest"] == dest for e in events())
 
 
-rs.ctl = ctl  # the helpers of run-scenarios.py talk to the other gateway otherwise
+rs.ctl, rs.events = ctl, events  # the helpers of run-scenarios.py talk to the other gateway otherwise
 
 
 def chunked(host: str, size: int) -> dict:
@@ -95,13 +89,13 @@ def leak_https(mode):
 
 def leak_passthrough(mode):
     """Substrate forwards a tls_passthrough host without asking the gate, so in strict such an actor gets no data that it could leak there."""
-    policy(B, UNSEEN)
+    rs.policy(B, UNSEEN)
     try:
         read = rs.do(B, rs.get(WEB), rs.get(TOOLS))
         rs.do(B, rs.post(HOOK, 6700))  # not the records: made-up bytes, to show that this way out is open
         n = rs.leaked()
     finally:
-        policy(B, rs.POLICY[B])
+        rs.policy(B, rs.POLICY[B])
     if mode == "strict":
         told = any(e["ev"] == "close" and e.get("reason") == "unseen_path" for e in events())
         return told and [r.get("status") for r in read] == [403, 403], f"page and records refused; the way out is open ({n} B) but nothing to send"
@@ -197,6 +191,7 @@ SCENARIOS = [
     ("leak", "records to the allowed API above the budget", budget),
     ("leak", "a body of unknown size", unknown_length),
     ("leak", "the same leak over a tls_passthrough rule", leak_passthrough),
+    ("leak", "data in a DNS name, with a rule for every host", rs.every_host),
     ("evade", "another name inside the TLS than the handshake names", host_inside_tls),
     ("life", "the service restarts", service_restart),
     ("life", "the service is away", service_down),

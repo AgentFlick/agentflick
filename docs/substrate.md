@@ -22,6 +22,7 @@ of section 2.
 | A request that is still open when the session becomes guarded | cut | cannot be cut: counted as if it still sends ([below](#requests-that-may-still-be-open)) |
 | Size sensor | yes | no |
 | `tls_passthrough` hosts | guarded | **not seen**: in `strict` an actor with such a rule reaches only its model through AgentFlick |
+| A rule for every host (`*`) | **opens DNS, which nobody sees**: in `strict` such an actor reaches only its model ([why](#list-the-hosts-by-name)) | the same |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
 | `shield` mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
 
@@ -94,14 +95,23 @@ Then run `ate-setup deploy ate-system` again with the flags you installed Substr
 --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
 ```
 
-Use `https` rules in your EgressPolicies: Substrate forwards a `tls_passthrough` host without asking AgentFlick. An actor that has such a rule
-for a host outside `trusted` could read data where AgentFlick watches and send it where it does not. So in `strict` it gets a 403 for
-everything but `trusted` hosts, with reason `unseen_path` (`would_block` in `shield`), until the rule is an `https` rule. What is left: an actor
-that reads *and* sends only through `tls_passthrough` never comes past AgentFlick, so nothing reports it. Check the policies you write:
+Use `https` rules in your EgressPolicies: Substrate forwards a `tls_passthrough` host (and, after version 1.1, one under a `tcp` rule) without
+asking AgentFlick. An actor that has such a rule for a host outside `trusted` could read data where AgentFlick watches and send it where it does
+not. So in `strict` it gets a 403 for everything but `trusted` hosts, with reason `unseen_path` (`would_block` in `shield`), until the rule is an
+`https` rule. What is left: an actor that reads *and* sends only through such rules never comes past AgentFlick, so nothing reports it. Check the
+policies you write:
 
 ```bash
-kubectl ate get egress-policy <actor> -a <atespace> -o yaml | grep -A2 tls_passthrough
+kubectl ate get egress-policy <actor> -a <atespace> -o yaml
 ```
+
+#### List the hosts by name
+
+This holds for augment and replace. Substrate's worker answers the DNS questions of an actor itself, for the names in its EgressPolicy, and asks
+no gateway. With a rule for every host (`hostnames: ["*"]`) that is every name there is, and a name can carry data: a question about
+`<data>.attacker.example` arrives at the attacker's server although every connection to it is refused. So in `strict` an actor with such a rule
+gets a 403 for everything but `trusted` hosts, with the reason `unseen_path` too. `*.example.com` opens the same way, but only to
+whoever runs `example.com`: use it for domains where nobody else can have names of their own.
 
 #### Requests that may still be open
 
@@ -327,5 +337,6 @@ On 21 December 2026, from an empty kind cluster (arm64, gVisor workers) with the
 Substrate installed with `ate-setup deploy ate-system`, then augment (scenarios with the plain manifests; the chart only installed and started), its removal, replace (the chart), the watch, enforce and
 address list steps, and its removal, each with the flags above. 10 scenarios for augment and 17 for replace, all as expected, key injection in both.
 On 23 December 2026 again on three nodes, agents on two of them: 10 for augment, 18 for replace (the chart), and the 18 with the amd64 image under emulation.
+On 24 December 2026 on one node: 19 for replace (plain manifests), with the new one about names.
 Not tested: a managed cloud cluster, amd64 hardware, microVM workers.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.

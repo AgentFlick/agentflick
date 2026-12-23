@@ -29,7 +29,7 @@ from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
 from agentflick.substrate.identity import ActorIdentity, IdentityError, actor_identity
-from agentflick.substrate.policy import decide_tls, normalize_hostname
+from agentflick.substrate.policy import decide_tls, host_matches, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate")
 
@@ -199,6 +199,46 @@ class ActivationTracker:
             self.relay.unknown_past(agent)
 
 
+class UnseenPaths:
+    """Ways out that an actor's EgressPolicy opens and that no front end sees. In `strict` such an actor reaches only `trusted` hosts.
+
+    - DNS. The worker answers the actor's questions itself and asks no gateway. Under a rule for `*` it passes on a question about any name,
+      and a name can carry data to whoever runs that domain.
+    - Connections under a kind of rule that is not in `watched`: Substrate relays them without asking. A kind newer than this version comes
+      here as an empty rule: nobody can say what it opens, so it counts as one for `*`.
+    shortcut: an actor that uses nothing else never comes past here and is not noticed; upgrade when Substrate asks about names and raw connections.
+    """
+
+    def __init__(self, relay: Relay, watched: tuple[str, ...]) -> None:
+        self.relay, self.watched = relay, watched
+        self._reported: set[tuple[str, str]] = set()  # (actor, pattern) already logged
+
+    def find(self, rules: list[dict[str, Any]]) -> str | None:
+        """A hostname pattern that opens such a way to a host which is not `trusted`, or None."""
+        for rule in rules:
+            kind, body = next(iter(rule.items()), ("", {}))
+            for pattern in map(str.lower, body.get("hostnames", ["*"])):
+                known = [h for h in self.relay.zones.hosts if host_matches(pattern, h)]
+                if pattern == "*" or kind not in self.watched and any(
+                        self.relay.effective_zone(h) != "trusted" for h in [pattern.replace("*", "any"), *known]):
+                    return pattern
+        return None
+
+    def forbid(self, agent: str, host: str, rules: list[dict[str, Any]], conn: str) -> bool:
+        """Logs such a way once, and says whether this actor may not reach `host` because of it."""
+        relay, zone = self.relay, self.relay.effective_zone(host)
+        if zone == "trusted" or (pattern := self.find(rules)) is None:
+            return False
+        enforcing = relay.mode == "strict" and not relay.audit
+        if (agent, pattern) not in self._reported:
+            self._reported.add((agent, pattern))
+            log.warning("%s: its EgressPolicy has a rule for %s that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules",
+                        agent, pattern)
+            if not enforcing:
+                relay.emit(ev="would_block", conn=conn, dest=host, zone=zone, mode=relay.mode, reason="unseen_path", agent=agent)
+        return enforcing
+
+
 def clean_source_tags(env: Mapping[str, str]) -> list[str]:
     """CLEAN_SOURCE_TAGS: comma-separated "atespace/tag" patterns (`*` allowed). One without "/" could never match: refused."""
     tags = [t.strip() for t in env.get("CLEAN_SOURCE_TAGS", "").split(",") if t.strip()]
@@ -217,6 +257,7 @@ class SubstratePEP:
         self.mitm = mitm  # agentflick.substrate.mitm.Mitm, or None: https rules are forwarded as passthrough
         self._ids = itertools.count(1)
         self.activations = ActivationTracker(relay, clean_tags)
+        self.unseen = UnseenPaths(relay, ("http", "https", "tls_passthrough"))
 
     async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
                       who: ActorIdentity | None, http: bool,
@@ -323,6 +364,9 @@ class SubstratePEP:
         decision = decide_tls(rules, host, port) if host else None
         if decision is None:
             await self._refuse(writer, conn, host or target, "egress_policy_block", who, http=False, tell=tell)
+            return
+        if self.unseen.forbid(who.agent, host, rules, conn):
+            await self._refuse(writer, conn, host, "unseen_path", who, http=False, tell=tell)
             return
         if decision[0] == "https" and self.mitm is not None:
             await self.mitm.serve(self, reader, writer, who=who, host=host, port=port, prefix=bytes(received),
