@@ -33,14 +33,14 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from agentflick.inference.engine import FIXED_PAGE, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, AddressBook, AddressVerdict, Resolver, is_internal,
                         system_resolve)
-from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, save_zones,
+from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, readings, save_zones,
                           target_name, validate_host, write_atomically)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
@@ -223,6 +223,7 @@ class Relay:
             data = json.loads(path.read_text(encoding="utf-8"))
             self.engine.load(data["sessions"])
             self.quarantined.update(data["quarantined"])
+            self.git_hosts.update((str(session), str(host)) for session, host in data.get("git_hosts", ()))
             self.engine.dests.update({str(k): [float(x), float(t), float(r)] for k, (x, t, r) in data.get("dests", {}).items()})
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ConfigError(f"cannot read the saved sessions in {path}: {exc!r}. Restore the file, or delete it to start with "
@@ -233,7 +234,8 @@ class Relay:
         """Called when a flag may have changed, and every second for the byte counters (main.py)."""
         if not self.cfg.sessions_state:
             return
-        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests})
+        body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
+                           "git_hosts": sorted(self.git_hosts)})
         if body == self._saved:
             return
         try:
@@ -731,11 +733,10 @@ class Relay:
         if "sensitive" not in flags or "egress" in flags:
             return False
         if request is not None:
-            path = request[1].partition("?")[0]
-            while (decoded := unquote(path)) != path:
-                path = decoded
-            path = posixpath.normpath("/" + re.sub(r";[^/]*", "", path.replace("\\", "/")).lstrip("/"))  # as a lenient server may read it
-            if GIT_PATH.search(re.sub("/+", "/", path)):
+            forms = readings(request[1].partition("?")[0]) or ["/gists"]  # one that cannot be read counts as a git address
+            # Servers differ in what they decode and resolve: any reading that is a git address counts.
+            forms += [posixpath.normpath("/" + re.sub(r";[^/]*", "", p.replace("\\", "/")).lstrip("/")) for p in forms]
+            if any(GIT_PATH.search(re.sub("/+", "/", p)) for p in forms):
                 self.git_hosts.add((session, host))  # not for the others: an agent could stop their work by asking a CRM for `/gists`
             if may_write((), *request):
                 return False

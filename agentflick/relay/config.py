@@ -241,14 +241,25 @@ def write_paths(urls: str) -> dict[str, tuple[str, ...]]:
     return out
 
 
+def readings(path: str) -> list[str] | None:
+    """The path as sent and after each round of decoding. None: still not plain after five, which no honest client sends and which would
+    keep the relay busy for seconds."""
+    forms = [path]
+    while (path := unquote(path)) != forms[-1]:
+        if len(forms) > 5:
+            return None
+        forms.append(path)
+    return forms
+
+
 def may_write(paths: tuple[str, ...], method: str, target: str, headers: Mapping[str, str]) -> bool:
     """Whether this request only reads, or writes at or below one of `paths`. Header names in lower case."""
     path, _, query = target.partition("?")
     if method in ("GET", "HEAD", "OPTIONS") and "git-receive-pack" not in unquote(query) and not any(h in headers for h in _METHOD_OVERRIDE):
         return True
-    plain = path
-    while (decoded := unquote(plain)) != plain:
-        plain = decoded
+    if (forms := readings(path)) is None:
+        return False
+    plain = forms[-1]
     parts = plain.split("/")[1:]
     if "\\" in plain or "" in parts[:-1] or any(p == "." or p.startswith("..") for p in parts):
         return False  # the server may read another path out of it than we do
