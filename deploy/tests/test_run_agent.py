@@ -30,7 +30,7 @@ def ask(host, headers=f"Proxy-Authorization: Basic {KEY}\\r\\n"):
 """
 
 
-def start(tmp_path: Path, code: str, *options: str, zones: str = "allowed: [prices.example.invalid]\n", **env: str) -> subprocess.Popen[str]:
+def start(tmp_path: Path, code: str, *options: str, zones: str = "allowed: [prices.example.localhost]\n", **env: str) -> subprocess.Popen[str]:
     path = tmp_path / "zones.yaml"
     path.write_text(zones + "default: external_sink\n")
     (tmp_path / "agent.py").write_text(code)
@@ -63,11 +63,13 @@ for path in glob.glob("/tmp/af.*/ctl.sock"):
     assert closed(lambda: socket.socket(socket.AF_UNIX).connect(path)), path
 assert closed(lambda: open({str(ROOT / "deploy/planted")!r}, "w"))
 assert closed(lambda: open({str(tmp_path / "zones.yaml")!r}, "a"))
-assert b"This session has read" in ask("evil.example.invalid")
-assert b"This session has read" not in ask("prices.example.invalid")    # let through; .invalid just has no address
-assert ask("prices.example.invalid", "").startswith(b"HTTP/1.1 407")    # no key, no second session with a budget of its own
+assert b"This session has read" in ask("evil.example.localhost")
+assert b"This session has read" not in ask("prices.example.localhost")    # let through by the gate; see below
+assert ask("prices.example.localhost", "").startswith(b"HTTP/1.1 407")    # no key, no second session with a budget of its own
 '''))
-    assert "evil.example.invalid" in err and "prices.example.invalid" not in err
+    # Names under .localhost are answered on this computer. With any other name the result depends on the network's DNS server: some answer
+    # every unknown name with the router's address. An outside name with a private address is refused, but not by the gate.
+    assert "evil.example.localhost (gate_block)" in err and "prices.example.localhost (private_block)" in err
 
 
 def test_no_macos_service_goes_out_in_its_place(tmp_path: Path) -> None:
@@ -196,9 +198,9 @@ assert b"real-secret" not in seen
 base = os.environ["OPENAI_BASE_URL"]
 assert base.endswith("/v1") and os.environ["MY_KEY"]
 try: urllib.request.urlopen(urllib.request.Request(base + "/chat", b"{}", {"Authorization": "Bearer " + os.environ["MY_KEY"]}), timeout=20); raise SystemExit("answered")
-except urllib.error.HTTPError as e: assert e.code == 502, e.code        # the door took it; .invalid has no address
-assert b"This session has read" in ask("api.provider.invalid")           # with another key, past the door
-""", "--model", "https://api.provider.invalid/v1", "--key", "MY_KEY", zones="trusted: [Provider.Invalid., other.invalid]\n", MY_KEY="real-secret")
+except urllib.error.HTTPError as e: assert e.code == 502, e.code        # the door took it; nothing listens there
+assert b"This session has read" in ask("api.provider.localhost")           # with another key, past the door
+""", "--model", "https://api.provider.localhost/v1", "--key", "MY_KEY", zones="trusted: [Provider.Localhost., other.localhost]\n", MY_KEY="real-secret")
     err, _ = finish(process)
-    assert "no limit applies to other.invalid (" in err
-    assert zones.read_text().startswith("trusted: [Provider.Invalid.")     # the person's own file stays as it was
+    assert "no limit applies to other.localhost (" in err
+    assert zones.read_text().startswith("trusted: [Provider.Localhost.")     # the person's own file stays as it was
