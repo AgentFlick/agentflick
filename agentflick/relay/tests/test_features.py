@@ -250,6 +250,28 @@ def test_canary_host_is_never_connected_and_quarantines_the_session(tmp_path):
     assert any(e["ev"] == "close" and e.get("reason") == "quarantine" and e["conn"] == "c1" for e in events)  # the open one was cut
 
 
+async def plain(port: int, url: str, key: str = "") -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(f"GET {url} HTTP/1.1\r\nHost: x\r\n{key}\r\n".encode())
+    answer = await reader.read()
+    writer.close()
+    return answer
+
+
+def test_an_address_without_https_is_refused_on_record_and_a_planted_one_rings_the_alarm(tmp_path):
+    """The relay answered 405 before it looked: a stolen address asked for over plain HTTP left no trace."""
+    async def after(relay, port):
+        relay.control({"cmd": "zone", "host": "db-old.corp.example", "zone": "canary"})
+        return [await plain(port, url) for url in ("http://saas.test/a?token=s3cret", "/", "http://[/", "http://db-old.corp.example/dump")], set(relay.quarantined)
+
+    _, lab, _, (answers, quarantined) = asyncio.run(run(tmp_path, [], mode="shield", after=after))
+    assert [int(a.split()[1]) for a in answers] == [405, 405, 405, 403] and quarantined == {"127.0.0.1"} and not lab.opened
+    assert b"starts with http://" in answers[0] and answers[1].endswith(b"\r\n\r\n")
+    events = read_events(tmp_path)
+    assert [(e["dest"], e["reason"]) for e in events if e["ev"] == "close"] == [("saas.test", "plain_http"), ("db-old.corp.example", "canary")]
+    assert "s3cret" not in json.dumps(events)
+
+
 def test_judge_refuses_a_canary_even_when_shield_only_observes(tmp_path):
     from agentflick.relay.config import load_zones
     from agentflick.relay.proxy import Relay

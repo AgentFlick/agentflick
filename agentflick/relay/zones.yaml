@@ -38,6 +38,7 @@ shared_saas: []
 # reason to connect, so one attempt quarantines the session. The name does not need to resolve.
 canary: []
 
-# Every address that is in no zone. `external_sink` is cautious: data going to an unknown address counts as an upload. Where the agent
-# browses the open web, `untrusted_content` can be chosen; then an unknown page also taints the session (more false alarms).
+# Every address that is in no zone. What comes from there counts as outside content, and what goes there as an upload. `untrusted_content`
+# instead is looser in one point: in `strict`, a session that has read private data may still open one such page, and its address can carry
+# up to 4 KB out.
 default: external_sink

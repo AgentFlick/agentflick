@@ -21,7 +21,7 @@ derives this chain:
 
 | Action | When | Result |
 |---|---|---|
-| FETCH (`FETCH`) | Enough data arrived from the untrusted-content zone | The session is marked "tainted" |
+| FETCH (`FETCH`) | Enough data arrived from the untrusted-content zone or from a host on no list | The session is marked "tainted" |
 | READ (`READ`) | N bytes arrived from a sensitive source | N and the time are recorded |
 | UPLOAD (`UPLOAD`) | M bytes are going to an external target | Risk is computed |
 

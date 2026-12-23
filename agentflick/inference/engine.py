@@ -3,7 +3,8 @@
 The input is TLS record metadata only: connection, direction, record type, record length, time.
 Connections are labelled by the target's zone:
 
-    FETCH          : a response was received from an untrusted_content target  -> the session becomes tainted
+    FETCH          : a response was received from an untrusted_content target, or from a host on no list (external_sink)
+                     -> the session becomes tainted
     READ           : N bytes of response from a sensitive_source target          -> N is recorded. On a kept-open
                      connection every request starts a new READ, so an old or large response does not hide a later one
     UPLOAD         : M bytes were sent to an upload target
@@ -49,6 +50,7 @@ SHARED_SAAS = "shared_saas"  # allowed SaaS others also write to: its content ta
 # any page. The gateway writes the request, so the agent only chooses WHICH page and when: log2(pages) bits, paid for per read.
 FIXED_PAGE = "fixed_page"
 TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS})
+TICKET_BYTES = 1024  # the session tickets a TLS 1.3 server sends on its own; they are not told apart from a response
 NEG_INF = float("-inf")
 
 
@@ -491,6 +493,14 @@ class Engine:
             return not c.first_is_data and c.handshake_in > 0 and length <= self.flow.finished_max_bytes
         return c.opening <= self.flow.handshake_budget_bytes
 
+    def _is_content(self, c: ConnState) -> bool:
+        """Whether this server has sent enough to hold a text that tricks the agent."""
+        if c.zone == "external_sink":
+            # On no list: an attacker's page, because nobody lists those, or a partner who gets a report. Neither the partner's certificate and
+            # tickets nor its answer to one report may make the next report a leak.
+            return c.action != "UPLOAD" and c.in_app >= self.flow.fetch_min_bytes + TICKET_BYTES
+        return c.zone in TAINTING_ZONES and c.handshake_in + c.in_app >= self.flow.fetch_min_bytes
+
     def _taint(self, c: ConnState, s: SessionState, t: float) -> None:
         s.tainted_until = t + self.flow.session_ttl_seconds
         s.taint_source = c.dest
@@ -498,12 +508,12 @@ class Engine:
     def _on_in(self, c: ConnState, s: SessionState, length: int, t: float) -> Assessment:
         if not c.seen_out_app:  # TLS 1.3 server handshake
             c.handshake_in += length
-            if c.zone in TAINTING_ZONES and c.handshake_in >= self.flow.fetch_min_bytes:
+            if self._is_content(c):
                 self._taint(c, s, t)  # content may have come with the handshake flight (0.5-RTT)
             return NOOP
         c.in_app += length
         new = False
-        if c.zone in TAINTING_ZONES and c.handshake_in + c.in_app >= self.flow.fetch_min_bytes:
+        if self._is_content(c):
             self._taint(c, s, t)
             if c.action is None and c.in_app >= self.flow.fetch_min_bytes:
                 c.action, new = "FETCH", True

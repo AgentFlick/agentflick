@@ -23,6 +23,7 @@ WHY = {
     "egress_policy_block": _POLICY,
     "allowlist_block": _POLICY,
     "not_tls": "Only HTTPS may leave this sandbox.",
+    "plain_http": "Only HTTPS may leave this sandbox, and this address starts with http://. If the host has an https:// address, use that one.",
     "quarantine": "This session is quarantined until a person has looked at it.",
     "control_plane_error": "The gateway could not check who is asking, and then it lets nothing through.",
     "state_unsaved": "The gateway cannot write down what this session has read (its disk may be full), and then it lets nothing through.",

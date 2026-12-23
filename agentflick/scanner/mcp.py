@@ -6,6 +6,7 @@ change later ("rug pull"); each tool's SHA-256 is pinned, and a later difference
 
 Input: the JSON a server returns for `tools/list` (`{"tools": [...]}`) or just the list. Exit code 1: a quarantined tool or a
 changed pin. The pin file is yours to keep (git is fine). `--update` pins every tool that is not quarantined: read the new ones first.
+A server can send its list in pages (`nextCursor`): put all of them into one list, because a part of it is an error here.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from .scan import SECRET_PATH, Report, fold, printable, scan_text
 
 MAX_TOOLS = 500
 MAX_NODES = 20_000  # per tool; past this the tool is quarantined, never silently cut short
+GONE = "gone:"  # before the pin of a tool that was missing at the last --update: if it comes back with another text, that is a change
 
 
 def _strings(value: Any) -> tuple[list[str], bool]:
@@ -66,15 +68,15 @@ def check_tools(tools: list[dict[str, Any]], pins: dict[str, str]) -> dict[str, 
         if not complete:  # unscanned text is not clean text
             verdict = "quarantine"
             findings.append(f"schema larger than {MAX_NODES} nodes: not fully scanned")
-        if name in seen:
+        if (looks := fold(name)) in seen:
             verdict = "quarantine"
-            findings.append("another tool has the same name: a client may call either one")
-        seen.add(name)
+            findings.append("another tool has the same name, or one that looks the same: a client may call either one")
+        seen.add(looks)
         digest = fingerprint(tool)
-        pinned = pins.get(name)
+        pinned = pins[name].removeprefix(GONE) if name in pins else None
         status = "new" if pinned is None else "same" if pinned == digest else "CHANGED"
         rows.append({"name": name, "pin": status, "verdict": verdict, "sha256": digest, "findings": findings})
-    removed = sorted(set(pins) - seen)
+    removed = sorted(name for name in set(pins) - {r["name"] for r in rows} if not pins[name].startswith(GONE))
     ok = (not removed and len(tools) <= MAX_TOOLS
           and all(r["pin"] != "CHANGED" and r["verdict"] != "quarantine" for r in rows))
     return {"tools": rows, "removed": removed, "ok": ok, "too_many_tools": len(tools) > MAX_TOOLS}
@@ -85,6 +87,8 @@ def load_tools(path: Path) -> list[dict[str, Any]]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except RecursionError as exc:  # absurdly deep JSON: refuse it instead of crashing or skipping it
         raise ValueError("JSON nested too deeply") from exc
+    if isinstance(data, dict) and data.get("nextCursor"):
+        raise ValueError("only a part of the list: the server has more tools (nextCursor). Ask for the rest and put all of them into one list")
     tools = data.get("tools") if isinstance(data, dict) else data
     if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
         raise ValueError("expected a list of tools or {\"tools\": [...]}")
@@ -113,7 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     result = check_tools(tools, pins)
     if args.update:
         # A quarantined tool keeps the pin it had: without it, its next version would count as new instead of changed.
-        keep = {r["name"]: pins[r["name"]] for r in result["tools"] if r["name"] in pins}
+        offered = {r["name"] for r in result["tools"]}
+        keep = {name: ("" if name in offered else GONE) + pin.removeprefix(GONE) for name, pin in pins.items()}
         keep |= {r["name"]: r["sha256"] for r in result["tools"] if r["verdict"] != "quarantine"}
         args.pins.write_text(json.dumps(keep, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.json:
