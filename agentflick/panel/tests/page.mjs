@@ -27,7 +27,7 @@ const page = vm.createContext({
   setInterval: nothing, clearInterval: nothing, addEventListener: nothing, location: { hash: "#administration" }, sessionStorage: store, localStorage: store, navigator: {},
   fetch: async (url) => { fetched.push(url); throw new Error("offline"); }, EventSource: class { addEventListener() {} close() {} }, URL, performance, console });
 page.window = page.globalThis = page;
-vm.runInContext(`${script}\n;globalThis.page = { handle, verdict, renderReports, renderConns };`, page);
+vm.runInContext(`${script}\n;globalThis.page = { handle, verdict, renderReports, renderConns, renderPending, admin };`, page);
 
 const tick = () => { for (const timer of timers.values()) if (timer.at <= now) { timer.at = Infinity; timer.f(); } };
 fetched.length = 0;
@@ -35,11 +35,13 @@ for (const line of fs.readFileSync(0, "utf8").split("\n").filter(Boolean)) {
   const event = JSON.parse(line);
   now = event.t * 1000;
   tick();
-  page.page.handle(event);
+  if (event.config) page.page.admin.config = event.config;
+  else page.page.handle(event);
 }
 page.page.renderReports();
 page.page.renderConns();
+page.page.renderPending();
 const plain = (id) => element(id).innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 const { tone, title, sub, fact } = page.page.verdict();
-console.log(JSON.stringify({ tone, title, sub, fact, reports: plain("reports"), connections: plain("conns"), fetched }));
+console.log(JSON.stringify({ tone, title, sub, fact, reports: plain("reports"), connections: plain("conns"), pending: plain("pending"), fetched }));
 process.exit(0);

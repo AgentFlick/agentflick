@@ -50,6 +50,7 @@ SHARED_SAAS = "shared_saas"  # allowed SaaS others also write to: its content ta
 # any page. The gateway writes the request, so the agent only chooses WHICH page and when: log2(pages) bits, paid for per read.
 FIXED_PAGE = "fixed_page"
 TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS})
+UNDECLARED = 1 << 40  # bytes of a request that does not say how long it is: no budget covers it
 TICKET_BYTES = 1024  # the session tickets a TLS 1.3 server sends on its own; they are not told apart from a response
 NEG_INF = float("-inf")
 
@@ -76,6 +77,9 @@ class SessionState:
     life: list[int] = field(default_factory=lambda: [0])
     sources: dict[str, str] = field(default_factory=dict)  # flag -> the host that last raised it: for the human who approves
     clean_fetch: int | None = None  # admit() allowed a clean first fetch of this many bytes; open() gives it to the next untrusted_content connection
+    # What requests let through for free may still send, per destination. Only a front end that sees no more than their headers (Substrate's
+    # ext_proc) has any: it can neither cut them nor see their end. As long as there is one, the session keeps its `egress` flag.
+    open_requests: dict[str, int] = field(default_factory=dict)
 
     @property
     def guard_out(self) -> int:
@@ -186,6 +190,7 @@ class Engine:
         it read (`sensitive`) into the next task; these stay, only `egress`, the reads and the budget are reset.
         clean=True is the declaration of an orchestrator that wiped the agent's context and memory: the flags go too.
         Linked sessions keep the old set; this session gets a new one.
+        A request that may still be open does not end with the task, whatever the orchestrator wiped.
         """
         old = self.sessions.pop(key, None)
         if old is None:
@@ -195,6 +200,9 @@ class Engine:
                 c.read = None
         new = self.session(key)
         new.life = old.life  # the lifetime budget is never reset by a claim
+        new.open_requests = old.open_requests
+        if new.open_requests:
+            new.flags.add("egress")
         if not clean:
             new.flags |= old.flags & {"untrusted", "sensitive"}
             new.tainted_until, new.taint_source = old.tainted_until, old.taint_source
@@ -213,7 +221,7 @@ class Engine:
         """
         return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "life": s.life_out,
                       "shared": [id(s.flags), id(s.guard), id(s.life)],
-                      "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None}
+                      "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "open_requests": s.open_requests}
                 for key, s in self.sessions.items()}
 
     def load(self, data: dict[str, dict[str, Any]]) -> None:
@@ -223,7 +231,8 @@ class Engine:
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
                 guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0))]), life=shared.setdefault((2, life), [int(d["life"])]),
-                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]))
+                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]),
+                open_requests={str(k): int(n) for k, n in d.get("open_requests", {}).items()})
 
     def session(self, key: str) -> SessionState:
         s = self.sessions.get(key)
@@ -241,6 +250,8 @@ class Engine:
             out["life_left"] = max(0, g.session_budget_bytes - s.life_out)
         if s and s.sources:
             out["sources"] = {flag: host for flag, host in sorted(s.sources.items()) if flag in s.flags and flag != "egress"}
+        if s and s.open_requests:
+            out["open_requests"] = sorted(s.open_requests)
         return out
 
     def raise_flag(self, session: str, flag: str) -> bool:
@@ -255,10 +266,14 @@ class Engine:
         flags.add(flag)
         return raised
 
-    def assume_the_worst(self, session: str, t: float) -> None:
-        """Nobody knows what this session did before: it counts as tainted and as having read sensitive data."""
+    def assume_the_worst(self, session: str, t: float, open_requests: bool = False) -> None:
+        """Nobody knows what this session did before: it counts as tainted and as having read sensitive data, and with `open_requests` as
+        having some of those too."""
         s = self.session(session)
         s.flags |= {"untrusted", "sensitive"}
+        if open_requests:
+            s.flags.add("egress")
+            s.open_requests["*"] = UNDECLARED
         s.tainted_until = t + self.flow.session_ttl_seconds
 
     # --- Two-of-Three Rule -----------------------------------------------------
@@ -294,27 +309,35 @@ class Engine:
         self.dests[key] = [spent if refused else min(limit, spent + cost), t, float(reported or full)]
         return refused
 
-    def can_admit(self, session: str, zone: str, cost: int = 0, dest: str = "", t: float = 0.0) -> bool:
-        """The same check as admit(), without raising flags.
+    def _pays(self, s: SessionState, zone: str) -> bool:
+        """Whether what open requests may still send has to be paid for now: something new could leave through them, or somebody new steer them."""
+        new = self._flags(zone)
+        return bool(s.open_requests) and (not new <= s.flags or "sensitive" in new)
+
+    def can_admit(self, session: str, zone: str, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0, open_requests: bool = True) -> bool:
+        """The same check as admit(), without raising flags. open_requests=False: as if none were open, to tell why it was refused.
 
         The relay calls this BEFORE the DNS query: for a connection the gate will refuse, the name is not even resolved
         (the name is a channel that can carry data).
         """
         if self.gate is None:
             return True
-        new = self._flags(zone)
-        flags = self.session(session).flags | new
-        if len(flags) < len(GATE_FLAGS):
+        new, s = self._flags(zone), self.session(session)
+        if len(s.flags | new) < len(GATE_FLAGS):
             return True
         if not self.gate.egress_budget_bytes:
             return False
+        if open_requests and self._pays(s, zone):
+            owed = cost + sum(s.open_requests.values())
+            if (s.guard_out + owed > self.gate.egress_budget_bytes or not self._life_ok(s, owed)
+                    or any(n > self.dest_left(d, t) for d, n in s.open_requests.items())):
+                return False
         # Guarded session (budget on): connections that do not send data out, such as reads, open. Egress only to
         # egress-only zones (allowed target) and up to the budget; `cost` is the price of connecting, e.g. the name to resolve.
         if "egress" not in new:
             return True
-        if not _budgeted(zone, new) and not (self._clean_fetch(session, zone) and cost <= self._fetch_limit()):
+        if not _budgeted(zone, new) and not (self._clean_fetch(session, zone) and cost <= self._fetch_limit() and not late):
             return False  # a target the attacker may control, or a write to an internal tool: never opens on the third flag
-        s = self.session(session)
         return s.guard_out + cost <= self.gate.egress_budget_bytes and self._life_ok(s, cost) and cost <= self.dest_left(dest, t)
 
     def _life_ok(self, s: SessionState, extra: int = 0) -> bool:
@@ -342,29 +365,42 @@ class Engine:
         """
         return zone == CLEAN_FETCH_ZONE and self._fetch_limit() > 0 and "untrusted" not in self.session(session).flags
 
-    def admit(self, session: str, zone: str, force: bool = False, cost: int = 0, dest: str = "", t: float = 0.0) -> bool:
+    def admit(self, session: str, zone: str, force: bool = False, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0) -> bool:
         """Called BEFORE a connection is opened: refuses the connection that would raise the third flag.
 
         Flags come from the zone; there is no byte threshold, timeout or handshake exception.
         A refused connection adds no flag to the session. force=True (human approval; also audit and the modes that enforce nothing)
         skips the check but still raises the flag: after the approval the session carries all three flags and every new connection asks
         for approval again. It takes nothing from the budgets: what the gate did not decide must not use up what it may decide later.
+
+        `late`: what of `cost` may come at any time from now on, unseen (SessionState.open_requests). To a host the attacker may control that
+        is without limit, whatever the request declares: HTTP/2 trailers can follow every body, and only that server would read them.
         """
         if self.gate is None:
             return True
-        if not force and not self.can_admit(session, zone, cost, dest, t):
+        if not force and not self.can_admit(session, zone, cost, dest, t, late):
             return False
         s = self.session(session)
         new = self._flags(zone)
+        pays = not force and self._pays(s, zone)
         clean_fetch = not force and bool(self.gate.egress_budget_bytes) and self._clean_fetch(session, zone)
         s.flags |= new  # in place: sessions linked by admit_peer share the same set
         if dest:
             s.sources |= dict.fromkeys(new, dest)
-        if self.gate.egress_budget_bytes and len(s.flags) == len(GATE_FLAGS):
+        guarded = len(s.flags) == len(GATE_FLAGS)
+        if late and "egress" in new and (force or not guarded):  # nothing is paid for it below
+            key = self.dest_key(dest)
+            s.open_requests[key] = min(UNDECLARED, s.open_requests.get(key, 0) + (late if _budgeted(zone, new) else UNDECLARED))
+        if self.gate.egress_budget_bytes and guarded:
+            bill = dict(s.open_requests) if pays else {}
+            if pays:
+                s.open_requests.clear()
             if not force and (_budgeted(zone, new) or clean_fetch):
-                s.guard[0] += cost
-                s.life[0] += cost
-                self._spend_dest(dest, cost, t)
+                bill[dest] = bill.get(dest, 0) + cost
+            for d, n in bill.items():
+                s.guard[0] += n
+                s.life[0] += n
+                self._spend_dest(d, n, t)
             if clean_fetch:
                 s.clean_fetch = self._fetch_limit() - cost
             elif force and not _budgeted(zone, new):

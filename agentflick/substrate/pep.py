@@ -147,9 +147,10 @@ class _Past:
 class ActivationTracker:
     """What the gateway knows about each actor's past, from ate-api: shared by every front end that decides for actors."""
 
-    def __init__(self, relay: Relay, clean_tags: Iterable[str] = ()) -> None:
+    def __init__(self, relay: Relay, clean_tags: Iterable[str] = (), requests_outlive: bool = False) -> None:
         self.relay = relay
         self.clean_tags = tuple(clean_tags)  # "atespace/tag" patterns whose content the operator vouches for
+        self.requests_outlive = requests_outlive  # another process carries them (Substrate's Envoy): they do not end with this one
         self._since = time.time() + OVERLAP  # actors and activations older than this have a past this gateway did not see
         # shortcut: about 1 KB per actor (here and in the engine) stays until a restart; when a pod sees a million actors, drop those ate-api no
         # longer knows.
@@ -169,7 +170,8 @@ class ActivationTracker:
             # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
             # ate-api reports the activation's own start time.
             if inherited or not (status.created > self._since or (fresh and status.instance and status.changed > self._since)):
-                self.relay.unknown_past(agent)
+                ours = status.created > self._since or (status.changed > self._since and (status.instance or status.state == "ACTOR_STATE_RESUMING"))
+                self.relay.unknown_past(agent, open_requests=self.requests_outlive and not ours)
         if (status.created, status.version) < past.newest:
             return  # answers can arrive out of order: this one is about an older record
         past.newest = (status.created, status.version)

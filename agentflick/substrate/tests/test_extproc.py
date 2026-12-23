@@ -260,7 +260,7 @@ def test_an_actor_older_than_this_service_counts_as_tainted(tmp_path):
     async def scenario(svc):
         return [await svc.ask("saas.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
     old = time.time() - 3600
-    svc, answers = run(tmp_path, scenario, status=ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, old))
+    svc, answers = run(tmp_path, scenario, status=ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, FUTURE))
     assert [allowed(a) for a in answers] == [True, True, False]
     assert any(e.get("reason") == "unknown_past" for e in svc.events())
 
@@ -497,3 +497,113 @@ def test_one_actor_cannot_ask_without_end(tmp_path):
     assert {a.immediate_response.status.code for a in mine if not allowed(a)} == {429} and allowed(other)
     slowed = [e for e in svc.events() if e["ev"] == "anomaly"]
     assert [(e["reason"], e["agent"]) for e in slowed] == [("pace", f"{NS}/{NAME}")]
+
+
+# --- requests that may still be open ---------------------------------------------------------------------------------------------------
+# Envoy asks about a request's headers and closes the line. Its body may come later, or never end, and nothing tells this service.
+
+ME = f"{NS}/{NAME}"
+CHUNKED, WEBSOCKET = {"transfer-encoding": "chunked"}, {"upgrade": "websocket"}
+
+
+async def read_private_data_after(svc, *first, page: bool = True):
+    """The answers to the requests of `first`, then to a page and to the protected records."""
+    answers = [await svc.ask(host, method, length, end, extra=extra) for host, method, length, end, extra in first]
+    assert all(map(allowed, answers))
+    if page:
+        assert allowed(await svc.ask("web.test"))
+    return await svc.ask("tools.test")
+
+
+@pytest.mark.parametrize("first", [
+    ("webhook.test", "POST", None, False, CHUNKED),
+    ("webhook.test", "POST", 1, False, None),            # over HTTP/2 up to 60 KB of trailers can follow the one byte
+    ("web.test", "POST", 1, False, None),
+    ("saas.test", "POST", None, False, CHUNKED),
+    ("saas.test", "GET", None, True, WEBSOCKET),
+    ("saas.test", "POST", 5000, False, None)])
+def test_private_data_is_not_read_while_an_earlier_request_could_carry_it_out(tmp_path, first):
+    svc, answer = run(tmp_path, lambda svc: read_private_data_after(svc, first), egress_budget_bytes=4096)
+    assert refused_with(answer) == "agentflick_open_requests" and b"may still be open" in answer.immediate_response.body
+    assert svc.events()[-1]["reason"] == "open_requests" and (ME, "tools.test") in svc.relay.pending
+
+
+@pytest.mark.parametrize("first", [
+    ("webhook.test", "GET", None, True, None), ("webhook.test", "POST", 0, True, None), ("saas.test", "GET", None, True, None),
+    ("api.anthropic.com", "POST", None, False, CHUNKED), ("tools.test", "POST", 900, False, None)])
+def test_a_request_that_ended_or_goes_nowhere_new_stops_nothing(tmp_path, first):
+    assert allowed(run(tmp_path, lambda svc: read_private_data_after(svc, first), egress_budget_bytes=4096)[1])
+
+
+def test_what_an_earlier_request_may_still_send_comes_out_of_the_budget(tmp_path):
+    async def scenario(svc):
+        assert allowed(await read_private_data_after(svc, ("saas.test", "POST", 1000, False, None), ("saas.test", "POST", 1500, False, None)))
+        return [await svc.ask("saas.test", "POST", n) for n in (1700, 1200)]
+    svc, answers = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert [allowed(a) for a in answers] == [False, True]
+    assert svc.relay.engine.dests["saas.test"][0] > 2500 + 1200                     # the limit per destination counts it too
+
+
+def test_the_page_that_could_fool_the_agent_waits_as_well(tmp_path):
+    """The other order: private data, then an open upload to an approved service, then the page."""
+    async def scenario(svc):
+        svc.relay.set_zone("shared.test", "shared_saas")
+        await svc.ask("tools.test"), await svc.ask("saas.test", "POST", None, False)
+        return await svc.ask("web.test"), await svc.ask("shared.test"), await svc.ask("tools.test")
+    _, (page, shared, records) = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert refused_with(page) == refused_with(shared) == "agentflick_open_requests" and allowed(records)
+
+
+def test_the_end_of_a_task_ends_no_request_and_a_new_process_ends_them_all(tmp_path):
+    async def scenario(svc):
+        await svc.ask("webhook.test", "POST", None, False)
+        out = []
+        for clean in (False, True):
+            svc.relay.end_task(ME, clean)
+            await svc.ask("web.test")
+            out.append(await svc.ask("tools.test"))
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", False, FUTURE, FUTURE), None)
+        return *out, await svc.ask("tools.test")
+    _, (after_task, after_clean, restored) = run(tmp_path, scenario)
+    assert refused_with(after_task) == refused_with(after_clean) == "agentflick_open_requests" and allowed(restored)
+
+
+def test_a_person_can_let_one_such_read_through(tmp_path):
+    async def scenario(svc):
+        before = await read_private_data_after(svc, ("webhook.test", "POST", None, False, CHUNKED))
+        svc.relay.approve(ME, "tools.test")
+        return [before, await svc.ask("tools.test"), await svc.ask("tools.test")]
+    assert [allowed(a) for a in run(tmp_path, scenario)[1]] == [False, True, False]
+
+
+def test_shield_says_what_strict_would_refuse_and_strict_knows_what_shield_let_through(tmp_path):
+    async def scenario(svc):
+        first = await read_private_data_after(svc, ("webhook.test", "POST", None, False, CHUNKED))
+        svc.relay.set_mode("strict")
+        return first, await svc.ask("tools.test"), await svc.ask("saas.test", "POST", 900)
+    svc, (watched, enforced, approved_service) = run(tmp_path, scenario, mode="shield")
+    assert allowed(watched) and refused_with(enforced) == "agentflick_open_requests" and allowed(approved_service)
+    assert [e["reason"] for e in svc.events() if e["ev"] == "would_block"] == ["open_requests"]
+
+
+@pytest.mark.parametrize("changed_since", [False, True])
+def test_requests_from_before_this_service_started_may_be_open_until_the_actor_restarts(tmp_path, changed_since):
+    """They end with Substrate's Envoy, not with this process: an actor could keep one open and wait for our next update."""
+    old = time.time() - 3600
+
+    async def scenario(svc):
+        out = [await svc.ask("saas.test", "POST", 900), await svc.ask("tools.test")]
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("u", "ACTOR_STATE_RUNNING", "b", False, old, FUTURE, version=2), None)
+        return *out, await svc.ask("tools.test")
+    status = ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, FUTURE if changed_since else old, version=1)
+    _, (saas, records, resumed) = run(tmp_path, scenario, status=status, egress_budget_bytes=4096)
+    assert allowed(saas) and allowed(records) is changed_since and allowed(resumed)
+
+
+def test_the_first_page_after_private_data_may_not_have_a_body(tmp_path):
+    """The clean first fetch is safe because nothing can be added to it once the page was read."""
+    async def scenario(svc):
+        await svc.ask("tools.test")
+        return await svc.ask("web.test", "POST", 1, False), await svc.ask("web.test")
+    _, (with_body, page) = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert not allowed(with_body) and allowed(page)

@@ -11,8 +11,10 @@ import asyncio
 import http.client
 import os
 import shutil
+import socket
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -178,7 +180,6 @@ def envoy(tmp_path):
                 call(10001, "ready.test")
                 break
             except OSError:
-                import time
                 time.sleep(0.5)
         else:  # never answered: say why (Envoy's own log), instead of a bare connection refusal in every test
             out = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
@@ -213,6 +214,23 @@ def test_the_budget_counts_what_the_request_declares_behind_a_real_envoy(envoy):
     call(10001, "web.test"), call(10001, "tools.test")
     assert [call(10001, "saas.test", "POST", n)[0] for n in (1000, 1000, 5000, 1000)] == [200, 200, 403, 200]
     assert call(10001, "saas.test", "POST", 10, chunked=True)[0] == 403   # length not declared, budget spent
+
+
+def test_private_data_stays_closed_while_an_upload_is_open_behind_a_real_envoy(envoy):
+    """Envoy goes on forwarding what it once let through, and nothing can stop it later: 81,000 records left this way."""
+    svc, origin = envoy
+    with socket.create_connection(("127.0.0.1", 10001), 10) as upload:
+        upload.sendall(b"POST / HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: 5000\r\n\r\nfirst")
+        for _ in range(100):  # until Envoy has asked about it
+            if "egress" in svc.relay.engine.session(f"{NS}/{NAME}").flags:
+                break
+            time.sleep(0.05)
+        assert call(10001, "web.test")[0] == 200
+        status, body = call(10001, "tools.test")
+        assert status == 403 and "may still be open" in body and "tools.test" not in [h[0] for h in origin.hits]
+        assert call(10002, "tools.test")[0] == 200                                           # another actor works on
+        upload.sendall(b"x" * 4995)                                                          # it was open all the time
+        assert upload.recv(100).startswith(b"HTTP/1.1 200") and origin.hits[-1] == ("webhook.test", "POST", 5000)
 
 
 def test_envoy_takes_the_agents_own_key_out(envoy):

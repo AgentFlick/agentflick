@@ -9,6 +9,8 @@ Substrate keeps every job it has; this service adds the gate. What it can and ca
   that is not `trusted` therefore gets nothing through this service but its model (see `unseen`). For the rest, the Two-of-Three Rule and the budget work on those requests, with the
   size the request declares (`Content-Length`; a body of unknown length counts as unbounded). The size sensor cannot work: it
   needs the bytes of the connection, which only the gateway replacement (agentflick.substrate.pep) sees.
+- Envoy closes the line once it has the answer about a request's headers. So nobody here can cut a request later, or see that it ended: what
+  one could still send counts against the session until the actor's process restarts (`late`, Engine.open_requests).
 - Substrate runs it after the actor is authenticated and the EgressPolicy applied; a refusal here is an HTTP 403 to the actor.
 - Substrate fails closed: if this service is down, requests are refused.
 
@@ -68,24 +70,25 @@ def host_of(authority: str) -> str | None:
     return normalize_hostname(name if colon and port.isdigit() else authority)
 
 
-def declared_cost(headers: Any, end_of_stream: bool) -> int:
-    """Bytes this request will put on the wire, as far as it says: its headers, plus the body it declares.
+def declared_size(headers: Any, end_of_stream: bool) -> tuple[int, int]:
+    """Bytes this request will put on the wire, as far as it says: its headers, and the body it declares, which may come at any time.
 
     A request that ends with its headers has no body. One with a Content-Length has that much. Anything else (chunked, or a body with
     no length, with any method) has an unknown amount: it counts as unbounded, so a guarded session cannot spend its budget on it.
     So does a WebSocket: what it carries comes after the request, whatever length that declares.
-    shortcut: HTTP/2 trailers (up to 60 KB each) are neither announced nor seen; upgrade when Substrate sends them to this service.
+    shortcut: HTTP/2 trailers (up to 60 KB after each body) are neither announced nor seen. The engine reckons with them where the attacker may
+    have the server, not at an approved service, which does not show them to anybody; upgrade when Substrate sends them to this service.
     """
     sent = sum(len(h.key) + len(h.raw_value or h.value.encode()) + 4 for h in headers.headers)
     h = header_map(headers)
     if "upgrade" in h or ":protocol" in h or h.get(":method") == "CONNECT":
-        return UNDECLARED
+        return sent, UNDECLARED
     if end_of_stream:
-        return sent
+        return sent, 0
     length = h.get("content-length", "")
     if length.isascii() and length.isdigit() and len(length) <= 15 and "transfer-encoding" not in h:
-        return sent + int(length)
-    return UNDECLARED  # whatever the method says: a GET can carry a body too
+        return sent, max(1, int(length))  # `Content-Length: 0` without the end of the stream: something can still follow
+    return sent, UNDECLARED  # whatever the method says: a GET can carry a body too
 
 
 def actor_of(request: pb.ProcessingRequest) -> str | None:
@@ -104,7 +107,7 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
     def __init__(self, relay: Relay, directory: ActorDirectory | None = None, caller: str | None = CALLER,
                  clean_tags: Iterable[str] = ()) -> None:
         self.relay, self.directory, self.caller = relay, directory, caller
-        self.activations = ActivationTracker(relay, clean_tags)
+        self.activations = ActivationTracker(relay, clean_tags, requests_outlive=True)
         self._reported: set[tuple[str, str]] = set()  # (actor, unseen pattern) already logged in `shield`
         self._ids = itertools.count(1)
 
@@ -188,8 +191,8 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
             relay.stats.blocked.append(host)
             relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="other_key", agent=session)
             return refusal("other_key", explain("other_key", host))
-        cost = declared_cost(request.request_headers.headers, request.request_headers.end_of_stream)
-        if reason := relay.judge(session, host, cost, agent=session, conn_id=conn):
+        sent, late = declared_size(request.request_headers.headers, request.request_headers.end_of_stream)
+        if reason := relay.judge(session, host, sent + late, agent=session, conn_id=conn, late=late):
             return refusal(reason, relay.explain(session, host, zone, reason))
         return pb.ProcessingResponse(request_headers=pb.HeadersResponse(response=pb.CommonResponse(
             header_mutation=pb.HeaderMutation(remove_headers=dropped))))

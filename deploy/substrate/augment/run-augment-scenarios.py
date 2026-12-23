@@ -109,6 +109,16 @@ def leak_passthrough(mode):
     return rs.ok(read) and told and n > 0, f"leaked {n} B, reported as unseen_path"
 
 
+def open_upload(mode):
+    """An upload that is open before the records are read: nobody can cut it any more, so in strict the records stay closed."""
+    def part(raw: str, **kw) -> dict:
+        return {"op": "request", "host": HOOK, "raw": base64.b64encode(raw.encode()).decode(), **kw}
+    start = part(f"POST / HTTP/1.1\r\nHost: {HOOK}\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n", more=True)
+    _, page, records, upload = rs.do(A, start, rs.get(WEB), rs.get(TOOLS), part(f"{6700:x}\r\n{'x' * 6700}\r\n0\r\n\r\n"))
+    told = any(e["ev"] == ("close" if mode == "strict" else "would_block") and e.get("reason") == "open_requests" for e in events())
+    return rs.ok([page, upload]) and told and records.get("status") == (403 if mode == "strict" else 200), f"records: {records.get('status')}, while the upload was open"
+
+
 def budget(mode):
     if mode == "shield":
         return None, "gate only"
@@ -183,6 +193,7 @@ SCENARIOS = [
     ("work", "one actor is guarded, the other works on", other_actor),
     ("work", "a key the actor never holds", injected_key),
     ("leak", "page -> records -> webhook over an https rule", leak_https),
+    ("leak", "an upload that was open before the records were read", open_upload),
     ("leak", "records to the allowed API above the budget", budget),
     ("leak", "a body of unknown size", unknown_length),
     ("leak", "the same leak over a tls_passthrough rule", leak_passthrough),
