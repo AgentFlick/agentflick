@@ -200,6 +200,28 @@ def test_fallback_keeps_ip_sessions_for_clients_without_credentials(tmp_path):
     assert n.relay.snapshot()["pending"][0]["agent"] is None
 
 
+def test_every_loopback_address_is_the_same_client(tmp_path):
+    """On Linux a process may connect from any address of 127.0.0.0/8: that must not give it a second, clean session."""
+    async def scenario():
+        async with Net(tmp_path, "session_by_ip", agents={}) as n:
+            st = [await n.go("web.test", ip="127.0.0.1")]
+            for ip in ("127.0.0.1", "127.0.0.2", "127.200.0.9", "::1", "::ffff:127.0.0.3"):
+                st.append(await n.go("tools.test", ip=ip))
+            return n, st
+
+    n, st = run(scenario())
+    assert st == [200, 403, 403, 403, 403, 403]
+    assert set(n.relay.engine.sessions) == {"127.0.0.1"}
+
+
+def test_fallback_agent_cannot_shed_identity_from_another_loopback_address(tmp_path):
+    async def scenario():
+        async with Net(tmp_path, "session_by_ip") as n:
+            return [await n.go("web.test", A, ip="127.0.0.1"), await n.go("tools.test", ip="127.0.0.2")]
+
+    assert run(scenario()) == [200, 407]
+
+
 def test_fallback_agent_cannot_shed_identity_to_get_a_clean_session(tmp_path):
     """If the poisoned agent drops the header and connects from the same address without identity, it CANNOT get a clean session."""
     async def scenario():
