@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -17,6 +18,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="uses the macOS sandbox")
 PY = os.path.realpath(sys.executable)
+CONNECT = """
+import base64, os, socket
+from urllib.parse import urlsplit
+proxy = urlsplit(os.environ["HTTPS_PROXY"])
+KEY = base64.b64encode(f"{proxy.username}:{proxy.password}".encode()).decode()
+def ask(host, headers=f"Proxy-Authorization: Basic {KEY}\\r\\n"):
+    with socket.create_connection((proxy.hostname, proxy.port)) as s:
+        s.sendall(f"CONNECT {host}:443 HTTP/1.1\\r\\nHost: {host}\\r\\n{headers}\\r\\n".encode())
+        return b"".join(iter(lambda: s.recv(4096), b""))
+"""
 
 
 def start(tmp_path: Path, code: str, *options: str, zones: str = "allowed: [prices.example.invalid]\n", **env: str) -> subprocess.Popen[str]:
@@ -38,12 +49,10 @@ def finish(process: subprocess.Popen[str]) -> tuple[str, list[dict]]:
 
 def test_the_relay_is_the_only_way_out(tmp_path: Path) -> None:
     with socket.create_server(("127.0.0.1", 0)) as other:   # any other server on this computer
-        err, _ = finish(start(tmp_path, f'''
-import os, socket, subprocess
+        err, _ = finish(start(tmp_path, CONNECT + f'''
 def closed(what):
     try: what()
     except OSError: return True
-port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
 assert closed(lambda: socket.create_connection(("1.1.1.1", 443), 3))
 assert closed(lambda: socket.create_connection(("127.0.0.1", {other.getsockname()[1]}), 3))
 assert closed(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("8.8.8.8", 53)))
@@ -54,16 +63,23 @@ for path in glob.glob("/tmp/af.*/ctl.sock"):
     assert closed(lambda: socket.socket(socket.AF_UNIX).connect(path)), path
 assert closed(lambda: open({str(ROOT / "deploy/planted")!r}, "w"))
 assert closed(lambda: open({str(tmp_path / "zones.yaml")!r}, "a"))
-def ask(host):
-    with socket.create_connection(("127.0.0.1", port)) as s:
-        s.sendall(f"CONNECT {{host}}:443 HTTP/1.1\\r\\nHost: {{host}}\\r\\n\\r\\n".encode())
-        answer = b""
-        while chunk := s.recv(4096): answer += chunk
-        return answer
 assert b"This session has read" in ask("evil.example.invalid")
 assert b"This session has read" not in ask("prices.example.invalid")    # let through; .invalid just has no address
+assert ask("prices.example.invalid", "").startswith(b"HTTP/1.1 407")    # no key, no second session with a budget of its own
 '''))
     assert "evil.example.invalid" in err and "prices.example.invalid" not in err
+
+
+def test_no_macos_service_goes_out_in_its_place(tmp_path: Path) -> None:
+    """nsurlsessiond downloads for a program, trustd fetches the address in a certificate: both did, past the relay."""
+    look = """
+import ctypes, pwd, os
+lib = ctypes.CDLL(None)
+def found(name): return lib.bootstrap_look_up(ctypes.c_uint.in_dll(lib, "bootstrap_port"), name, ctypes.byref(ctypes.c_uint())) == 0
+names = [b"com.apple.nsurlsessiond", b"com.apple.trustd", b"com.apple.trustd.agent", b"com.apple.dnssd.service"]
+"""
+    subprocess.run([PY, "-c", look + "assert found(names[0]) and found(names[1])"], check=True)     # the names are right
+    finish(start(tmp_path, look + "assert not [n for n in names if found(n)]; pwd.getpwuid(os.getuid())"))
 
 
 def test_only_what_a_person_asks_for_starts_a_new_task(tmp_path: Path) -> None:
@@ -84,7 +100,7 @@ class H(http.server.BaseHTTPRequestHandler):
 server = http.server.HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), H)
 assert os.environ["HOST"] == "127.0.0.1"
 print("up")
-for _ in range(4): server.handle_request()
+for _ in range(5): server.handle_request()
 ''', "--listen", str(port), "--task-path", "/v1/chat")
     assert process.stdout.readline() == "up\n"
 
@@ -95,6 +111,19 @@ for _ in range(4): server.handle_request()
     big = b"y" * 300_000
     assert call("/v1/chat", big) == big
     assert call("/v1/chat", b"again") == b"again"
+
+    def send(head: str, body: bytes = b"") -> bytes:
+        with socket.create_connection(("127.0.0.1", port), 10) as s:
+            s.sendall(head.replace("\n", "\r\n").encode() + b"\r\n")
+            time.sleep(0.3)                                 # the body comes in a packet of its own
+            s.sendall(body)
+            return b"".join(iter(lambda: s.recv(4096), b""))
+    here = f"Host: 127.0.0.1:{port}\n"
+    for foreign in (here + "Origin: https://evil.example\n", here + "Origin: null\n", f"Host: evil.example:{port}\n", ""):  # a web page
+        assert send("POST /v1/chat HTTP/1.1\n" + foreign).startswith(b"HTTP/1.1 403")
+    fake = b"POST /v1/chat HTTP/1.1\r\n" + here.strip().encode() + b"\r\n\r\n"
+    answer = send(f"POST /v1/other HTTP/1.1\n{here}Origin: http://localhost:{port}\nContent-Length: {len(fake)}\n", fake)
+    assert answer.endswith(fake)                            # handed on, and no new task
     _, events = finish(process)
     assert sum(e.get("reason") == "end_task" for e in events) == 2
 
@@ -152,17 +181,14 @@ tried(lambda: renamed(home / "dotfiles", "zshrc"))
 
 def test_the_agent_uses_the_model_without_holding_the_key(tmp_path: Path) -> None:
     zones = tmp_path / "zones.yaml"
-    process = start(tmp_path, """
-import os, socket, urllib.error, urllib.request
+    process = start(tmp_path, CONNECT + """
+import urllib.error, urllib.request
 assert "real-secret" not in str(os.environ)
 base = os.environ["OPENAI_BASE_URL"]
 assert base.endswith("/v1") and os.environ["MY_KEY"]
 try: urllib.request.urlopen(urllib.request.Request(base + "/chat", b"{}"), timeout=20); raise SystemExit("answered")
 except urllib.error.HTTPError as e: assert e.code == 502, e.code        # the door took it; .invalid has no address
-port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
-with socket.create_connection(("127.0.0.1", port)) as s:                 # with another key, past the door
-    s.sendall(b"CONNECT api.provider.invalid:443 HTTP/1.1\\r\\nHost: api.provider.invalid\\r\\n\\r\\n")
-    assert b"This session has read" in b"".join(iter(lambda: s.recv(4096), b""))
+assert b"This session has read" in ask("api.provider.invalid")           # with another key, past the door
 """, "--model", "https://api.provider.invalid/v1", "--key", "MY_KEY", zones="trusted: [provider.invalid, other.invalid]\n", MY_KEY="real-secret")
     err, _ = finish(process)
     assert "no limit applies to other.invalid (" in err

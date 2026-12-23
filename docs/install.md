@@ -158,6 +158,10 @@ instead of the key. `--kb 16` raises what one task may send to the approved serv
 `$HOST:$PORT` (127.0.0.1), or other devices on your network can reach it past the relay. The sandbox closes the network, not the disk: for hostile
 code use a container.
 
+The sandbox also closes the macOS services that would go out for a program, among them the one that checks certificates. `gh` and other
+programs written in Go need it and fail in here with a certificate error. With `--task-path`, requests from a web page of another site
+are refused with 403.
+
 OpenCode hands its work to a background service outside the sandbox, which cannot be reached from inside, and its `--standalone`
 server takes a random port, which is closed too. Give it one port:
 
