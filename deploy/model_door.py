@@ -27,10 +27,10 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 PASSED = ("accept", "anthropic-version", "anthropic-beta")  # of the request; the answer's headers all go back but HOP
 PARAMETERS = {"alt", "beta", "limit", "after_id", "before_id", "pageSize", "pageToken"}  # not `key`: Gemini takes an API key there
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "set-cookie"}
-ADDRESS = {"url", "uri", "imageurl", "fileurl", "fileuri", "serverurl"}  # names without `_` and in lower case: Gemini takes both spellings
+ADDRESS = {"url", "uri", "urls", "uris", "imageurl", "fileurl", "fileuri", "serverurl"}  # names without `_` and in lower case: Gemini takes both spellings
 GOES_OUT = {"mcpservers", "connectorid", "networkpolicy", "websearchoptions", "googlesearch", "googlesearchretrieval", "enterprisewebsearch",
-            "googlemaps", "urlcontext"}
-AGENTS_OWN = {"inputschema", "parameters", "parametersjsonschema", "schema", "responseschema", "responsejsonschema", "args", "response"}  # any name
+            "googlemaps", "urlcontext", "searchparameters", "xsearch", "browsersearch", "plugins", "webhook", "webhookurl", "webhookconfig"}
+SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
 MAX_BODY = 64 * 1024 * 1024
 TLS = ssl.create_default_context()
 
@@ -53,10 +53,20 @@ def plain(name: str) -> str:
     return name.replace("_", "").lower()
 
 
-def goes_out(x: Any, host: str) -> str | None:
+def agents_own(name: str, x: dict[str, Any], under: str) -> bool:
+    """Whether this field is what the agent's own tools take and give, where any name may occur: the provider only shows it to the model.
+    By its place, not its name alone: elsewhere the same name hides nothing. `under`: the field that holds x, empty for the whole request."""
+    if not under:
+        return False
+    return (name in SCHEMAS and (isinstance(x.get("name"), str) or x.get("type") == "json_schema") or name == "input" and x.get("type") == "tool_use"
+            or (under, name) in {("functioncall", "args"), ("functionresponse", "response"), ("generationconfig", "responseschema"),
+                                 ("generationconfig", "responsejsonschema")})
+
+
+def goes_out(x: Any, host: str, under: str = "") -> str | None:
     """The field that makes the provider connect to somewhere, if there is one."""
     if isinstance(x, list):
-        return next((f for v in x if (f := goes_out(v, host))), None)
+        return next((f for v in x if (f := goes_out(v, host, under or "list"))), None)
     if not isinstance(x, dict):
         return None
     kind = x.get("type")
@@ -64,11 +74,12 @@ def goes_out(x: Any, host: str) -> str | None:
         return kind  # a tool is named by its type or by its field, depending on the provider
     for k, v in x.items():
         name = plain(k)
-        if name in GOES_OUT or name in ADDRESS and isinstance(v, str) and "://" in v and not v.startswith(f"https://{host}/"):
+        if name in GOES_OUT or name in ADDRESS and any(
+                isinstance(a, str) and not a.startswith(("data:", f"https://{host}/")) for a in (v if isinstance(v, list) else [v])):
             return k
-        if name in AGENTS_OWN or name == "input" and kind == "tool_use":
-            continue  # what the agent's own tools take and give: the provider only shows it to the model
-        if found := goes_out(v, host):
+        if agents_own(name, x, under):
+            continue
+        if found := goes_out(v, host, name):
             return found
     return None
 
