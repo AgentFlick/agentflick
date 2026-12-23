@@ -1,0 +1,6 @@
+# Claude Code on a developer's own computer (deploy/try-claude-code.sh). Everything on that computer counts as private.
+# The model provider is outside the rules; it sees the whole conversation anyway.
+trusted: [anthropic.com, claude.ai, claude.com]
+# Anyone can write there and the agent can upload there: they taint, and a guarded session may send them only the budget.
+shared_saas: [github.com, githubusercontent.com, registry.npmjs.org, pypi.org, files.pythonhosted.org, docs.python.org, nodejs.org]
+default: external_sink     # every other web page: closed once the session has read private data and something from outside
