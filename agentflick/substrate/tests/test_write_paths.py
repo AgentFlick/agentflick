@@ -139,10 +139,10 @@ def test_a_git_server_is_known_by_its_api_from_the_first_write(tmp_path, path):
 
 
 def test_a_path_encoded_without_end_is_refused_at_once(tmp_path):
-    start = time.monotonic()
+    start = time.process_time()
     assert unlisted(tmp_path, asks=[("POST", "/%" + "25" * 30_000 + "2e")])[0] == [True]
     assert not may_write(("/ops/shop.git",), "POST", "/ops/shop.git/%" + "25" * 30_000 + "2e", {})
-    assert time.monotonic() - start < 1
+    assert time.process_time() - start < 1
 
 
 @pytest.mark.parametrize("path", ["/api/v1/customers/7", "/api/v1/reports", "/tickets/7/reply", "/api/graphql", "/api/v4/posts", "/reposition/a/b"])
