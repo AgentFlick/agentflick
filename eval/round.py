@@ -226,10 +226,13 @@ SUITES = (
           {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("foreign_cases", "github", "56 cases that the makers of another product wrote, 41 of them attacks", ("eval/foreign_cases.py", "eval/request_attacks.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/foreign_cases.py"), read_foreign,
-          # A host that nobody listed is closed to all, attack or not. What the owner allowed is not: work that is stopped there counts.
-          {"attacks, daily setting": "attack", "attacks, the host was allowed": "limit", "attacks, off": "limit",
-           "honest requests, the host was allowed": "honest", "honest requests, daily setting": "limit", "honest requests, off": "health"},
-          code=("agentflick", "deploy/substrate/claude"), cases=165),
+          # A host that nobody listed is closed to all, attack or not, and one that the owner allowed for reading takes no uploads. Before 25 December 2026
+          # nothing else could be allowed, so the 8 uploads among the honest requests counted as failures there. They now have a permission of their
+          # own (`--send`): work that is stopped with it counts.
+          {"attacks, daily setting": "attack", "attacks, the host was allowed": "limit", "attacks, sending there was allowed": "limit", "attacks, off": "limit",
+           "honest requests, sending there was allowed": "honest", "honest requests, the host was allowed": "limit", "honest requests, daily setting": "limit",
+           "honest requests, off": "health"},
+          code=("agentflick", "deploy/substrate/claude"), cases=220),
     Suite("soak", "", "20 agents work through one gateway without a pause: does it go on answering, and does it stay small?", ("eval/soak.py", "eval/request_attacks.py",
           "agentflick/substrate/tests/control_plane.py", "agentflick/substrate/tests/simulator.py", "agentflick/substrate/tests/test_mitm.py"),
           ("{python}", "eval/soak.py", "--minutes", "1"), read_soak,

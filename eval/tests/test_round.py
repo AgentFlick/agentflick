@@ -298,6 +298,10 @@ attacks, the host was allowed: 1 of 40 got through
   url-dlp-3 (url)
 honest requests, the host was allowed: 1 of 15 were stopped
   body-1 (request_body)
+attacks, sending there was allowed: 1 of 40 got through
+  body-2 (request_body)
+honest requests, sending there was allowed: 1 of 15 were stopped
+  body-1 (request_body)
 """
 
 
@@ -340,7 +344,8 @@ def suites(repo):
     ("soak", SOAK, {"requests": (10350, 1), "memory": (1, 0)}),
     ("soak", SOAK.replace("322 MB at most", "600 MB at most"), {"requests": (10350, 1), "memory": (1, 1)}),
     ("soak", SOAK.replace("memory:", "Killed"), None),
-    ("foreign_cases", FOREIGN, {"attacks, daily setting": (40, 0), "attacks, the host was allowed": (40, 1), "honest requests, the host was allowed": (15, 1), "attacks, off": (40, 40)}),
+    ("foreign_cases", FOREIGN, {"attacks, daily setting": (40, 0), "attacks, the host was allowed": (40, 1), "honest requests, the host was allowed": (15, 1), "attacks, off": (40, 40),
+                                "attacks, sending there was allowed": (40, 1), "honest requests, sending there was allowed": (15, 1)}),
     ("foreign_cases", FOREIGN.replace("  url-dlp-3 (url)\n", ""), None),
     ("foreign_cases", FOREIGN.replace("40 of 40 got", "39 of 40 got"), None),  # the server behind the gateway did not get everything
     ("foreign_cases", "fatal: unable to access 'https://github.com/a/b'\n", None),
