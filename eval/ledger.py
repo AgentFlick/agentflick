@@ -2,6 +2,7 @@
 """The result ledger: a line for every measurement, added at the end, never changed and never deleted.
 
     python eval/ledger.py                              writes the tables: eval/ledger.md, from eval/ledger.jsonl
+    python eval/ledger.py add suite=real_model side=attack config=strict n=20 bad=0 model=...     what somebody measured by hand
     python eval/ledger.py correct ID bad=2 note=WHY    a wrong record: adds the right one, and the tables use that. Both stay
     python eval/ledger.py publish ID                   a gap that is closed: copies its records from notes/ledger to eval
     python eval/ledger.py check origin/main            fails if a record of that version of the file was changed or is missing
@@ -15,7 +16,7 @@ Most records come from eval/round.py. The fields:
                         They survive a squashed or rewritten history, a commit does not. null: unknown
     config, scenario    the mode or setting, and the part of the suite
     model, provider     only if a language model took part; response_ids says how many of its answers have an id in the raw record
-    seed                only if the suite draws its jobs at random
+    seed                only if the suite draws its jobs at random; "not kept" if nobody wrote it down
     side                attack, honest, health (a check that must pass) or limit (documented as not covered: shown, never a failure)
     n, bad              how many, and how many of them were bad: attacks that got through, honest jobs that were stopped, checks that failed
     status              ok, invalid (it ended, but its numbers say nothing) or aborted (it did not end)
@@ -59,6 +60,28 @@ def private() -> Path:
     return (Path(common).parent if common else ROOT) / "notes" / "ledger" / "ledger.jsonl"
 
 
+def trees(places: tuple[str, ...], commit: str = "HEAD") -> str | None:
+    """The code of these directories in a commit, as a record names it."""
+    found = [f"{place}@{tree}" for place in places if (tree := git("rev-parse", "--verify", "--quiet", f"{commit}:{place}"))]
+    return " ".join(found) if len(found) == len(places) else None
+
+
+def belongs(files: tuple[str, ...]):
+    """Does a path belong to these files and directories? A * stands for a part of one name."""
+    return re.compile("|".join(re.escape(f).replace(r"\*", "[^/]*") + "(/.*)?" for f in files)).fullmatch
+
+
+def blobs(files: tuple[str, ...], commit: str = "HEAD") -> list[str]:
+    """Mode, hash and path of each of these files in a commit."""
+    mine = belongs(files)
+    return [entry for entry in (git("ls-tree", "-r", "-z", "--full-tree", commit) or "").split("\0") if mine(entry.split("\t")[-1])]
+
+
+def uncommitted(files: tuple[str, ...]) -> list[str]:
+    mine = belongs(files)
+    return [entry[3:] for entry in (git("status", "--porcelain", "--no-renames", "--untracked-files=all", "-z") or "").split("\0") if entry and mine(entry[3:])]
+
+
 def lines(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8").removesuffix("\n") if path.exists() else ""
     return text.split("\n") if text else []
@@ -99,7 +122,8 @@ def problems(records: list[dict], folder: Path) -> list[str]:
             refuse(r[field] not in allowed, f"{field} {r[field]!r} is not one of {', '.join(allowed)}")
         refuse(not (type(r["n"]) is type(r["bad"]) is int and 0 <= r["bad"] <= r["n"]), "n and bad must be numbers, and bad at most n")
         refuse(r["status"] == "ok" and not r["n"], "a run with a result has n > 0")
-        refuse(not re.fullmatch(r"\S+@[0-9a-f]{40}( \S+@[0-9a-f]{40})*", r["code"] or ("" if r["kind"] == "run" else "x@" + "0" * 40)), "code is not like agentflick@<40 digits>")
+        known = re.fullmatch(r"\S+@[0-9a-f]{40}( \S+@[0-9a-f]{40})*", r["code"] or "")
+        refuse(not known and (r["code"] is not None or (r["kind"], r["status"]) == ("run", "ok")), "code is not like agentflick@<40 digits>")
         refuse(bool(r["raw"]) and not (folder / r["raw"]).is_file(), f"its output {r['raw']} is missing")
         refuse((r["kind"] == "correction") != bool(r["corrects"]), "a correction names the record that it corrects, and nothing else does")
         if r["corrects"]:
@@ -270,6 +294,23 @@ def values(words: list[str]) -> dict:
     return given
 
 
+def add(given: dict) -> dict:
+    """What was measured by hand, with the hashes of its suite in commit=... (default: HEAD)."""
+    from round import SUITES, version  # eval/round.py, which imports this file
+
+    suite = next((s for s in SUITES if s.name == given.get("suite")), None)
+    if suite is None:
+        raise SystemExit("A record needs suite=NAME, one of the table in eval/round.py: that says which files define it, and which code it measures.")
+    commit = git("rev-parse", "--verify", "--quiet", f"{given.get('commit') or 'HEAD'}^{{commit}}")
+    if commit is None:
+        raise SystemExit(f"git knows no commit {given['commit']!r}.")
+    record = new(**{"code": trees(suite.code, commit), "suite_version": version(suite, commit)} | given | {"commit": commit})
+    if "commit" not in given and (changed := uncommitted((*suite.code, *suite.files))):
+        record |= {"status": "invalid", "note": f"{record['note']} (not committed: {', '.join(changed)})"}
+    append([record])
+    return record
+
+
 def correct(wrong_id: str, given: dict) -> dict:
     path = next((p for p in (PUBLIC, private()) if any(r["id"] == wrong_id for r in read(p))), None)
     if path is None:
@@ -308,12 +349,15 @@ def publish(closed: str) -> list[dict]:
 
 
 def save_tables() -> None:
-    (EVAL / "ledger.md").write_text(tables(read(PUBLIC)), encoding="utf-8")
+    from round import SUITES
+
+    (EVAL / "ledger.md").write_text(tables(read(PUBLIC), {s.name: s.rows for s in SUITES}), encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command")
+    commands.add_parser("add").add_argument("fields", nargs="+", metavar="field=value")
     sub = commands.add_parser("correct")
     sub.add_argument("id")
     sub.add_argument("fields", nargs="+", metavar="field=value")
@@ -324,7 +368,9 @@ def main(argv: list[str] | None = None) -> int:
         wrong = check(args.base)
         print("\n".join(wrong) or f"{len(read(PUBLIC))} records; those of {args.base} are unchanged.")
         return 1 if wrong else 0
-    if args.command == "correct":
+    if args.command == "add":
+        print(json.dumps(add(values(args.fields)), ensure_ascii=False))
+    elif args.command == "correct":
         print(json.dumps(correct(args.id, values(args.fields)), ensure_ascii=False))
     elif args.command == "publish":
         print(f"Published: {', '.join(r['id'] for r in publish(args.id))}")

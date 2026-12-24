@@ -120,6 +120,13 @@ def test_old_code_never_counts_for_new_code(repo):
     assert history.count("0 of 25") == 2 and "0 of 51" not in text
 
 
+def test_only_a_run_without_a_result_may_have_unknown_code(repo):
+    add(repo, code=None, status="invalid", note="not committed at that time")
+    with pytest.raises(ValueError, match="code"):
+        add(repo, code=None)
+    assert "| unknown | invalid |" in line(repo, "not committed at that time", part="Runs without a result")
+
+
 def test_a_run_of_unknown_code_is_never_the_newest(repo):
     add(repo, code=None, kind="baseline", time="2026-12-30T10:00:00Z", n=99)
     add(repo)
@@ -217,7 +224,7 @@ def test_the_command_writes_the_tables(repo, capsys):
     add(repo)
     assert repo.ledger.main([]) == 0
     text = (repo.ledger.EVAL / "ledger.md").read_text()
-    assert text == repo.ledger.tables(public(repo)) and "0 of 25" in text
+    assert "0 of 25" in text
     assert repo.ledger.main([]) == 0 and (repo.ledger.EVAL / "ledger.md").read_text() == text
     assert "other code" in capsys.readouterr().out  # HEAD is not what was measured
 

@@ -34,7 +34,7 @@ def repo(tmp_path, monkeypatch):
 
     here = SimpleNamespace(top=top, git=git, commit=commit)
     (top / "eval").mkdir(parents=True)
-    for name in ("run", "legit_work", "ledger"):  # in the order in which they import each other
+    for name in ("run", "legit_work", "ledger", "round"):  # in the order in which they import each other
         shutil.copy(EVAL / f"{name}.py", top / "eval")
         spec = importlib.util.spec_from_file_location(name, top / "eval" / f"{name}.py")
         module = importlib.util.module_from_spec(spec)
