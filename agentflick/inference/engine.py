@@ -110,6 +110,7 @@ class ConnState:
     first_out_app_t: float | None = None  # fetch_only: when the client's first 0x17 record (Finished) arrived
     approved: bool = False  # a human approved this connection: no budget cut applies
     paid: bool = False  # charged with gate.connection_cost_bytes: at admit() if the session was guarded then, else at its opening
+    ours: bool = False  # the front end speaks TLS here itself (Substrate's `https` rules): nothing in the opening is the agent's
     answered: bool = False  # the server has sent something
     first_is_data: bool = False  # the first 0x17 record may be a request, not Finished: 0-RTT was announced, or TLS 1.2
     opening: int = 0  # bytes of non-0x17 records before the first 0x17 one, headers included (see _opening)
@@ -169,8 +170,8 @@ class Engine:
     def guarded(self, session: str) -> bool:
         return self.gate is not None and len(self.session(session).flags) == len(GATE_FLAGS)
 
-    def open(self, conn: str, session: str, dest: str, zone: str, approved: bool = False, paid: bool = False) -> None:
-        c = self.conns[conn] = ConnState(conn=conn, session=session, dest=dest, zone=zone, approved=approved, paid=paid)
+    def open(self, conn: str, session: str, dest: str, zone: str, approved: bool = False, paid: bool = False, ours: bool = False) -> None:
+        c = self.conns[conn] = ConnState(conn=conn, session=session, dest=dest, zone=zone, approved=approved, paid=paid, ours=ours)
         s = self.sessions.get(session)
         if not approved and s is not None and s.clean_fetch is not None and zone == CLEAN_FETCH_ZONE:
             c.fetch_only, c.fetch_left, s.clean_fetch = True, s.clean_fetch, None
@@ -483,7 +484,7 @@ class Engine:
             else:               # ClientHello and after: the part beyond a real handshake's size is counted
                 before, c.out_other = c.out_other, c.out_other + length
                 budget = self.flow.handshake_budget_bytes
-                extra = max(0, c.out_other - budget) - max(0, before - budget)
+                extra = 0 if c.ours else max(0, c.out_other - budget) - max(0, before - budget)
             return self._count_out(c, self.session(c.session), extra, t) if extra else NOOP
         s = self.session(c.session)
         if direction == "in":
@@ -525,8 +526,8 @@ class Engine:
             return nothing
         cost = length + RECORD_HEADER_BYTES
         if self._opening(c, length, rec_type):
-            s.guard[1] += cost
-            cost = min(cost, max(0, s.guard[1] - gate.opening_budget_bytes))  # only what is past the task's allowance
+            s.guard[1] += 0 if c.ours else cost
+            cost = 0 if c.ours else min(cost, max(0, s.guard[1] - gate.opening_budget_bytes))  # only what is past the task's allowance
             if not c.paid:
                 # Admitted while the session was still clean (agents connect to several hosts at once): it pays now. Free, a
                 # thousand connections opened in advance would carry a thousand client randoms.
@@ -551,7 +552,7 @@ class Engine:
             return False
         if rec_type == APPLICATION_DATA:
             return not c.first_is_data and c.handshake_in > 0 and length <= self.flow.finished_max_bytes
-        return c.opening <= self.flow.handshake_budget_bytes
+        return c.ours or c.opening <= self.flow.handshake_budget_bytes
 
     def _is_content(self, c: ConnState) -> bool:
         """Whether this server has sent enough to hold a text that tricks the agent."""

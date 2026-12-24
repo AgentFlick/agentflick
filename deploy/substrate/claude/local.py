@@ -6,6 +6,7 @@
     local.py fetch [DIR]                         bring the agent's work into your repository, as branches `agentflick/...`
     local.py why                                 what was refused lately
     local.py allow HOST | https://ADDRESS        let the agents read a host, or this one page
+    local.py allow HOST --send                   let them send something there too, about ten small messages at a time
     local.py stop                                put everything to sleep; `start` goes on from there
     local.py remove                              delete everything that was made here
 """
@@ -43,6 +44,7 @@ SPACE = "claude"  # atespace, and the namespace of the workers
 GATEWAY = ("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--")
 SSH = ("ssh", "-F", str(HOME / "ssh_config"))
 SAVE_EVERY = 120  # seconds
+SEND = "+send"  # behind a host on the owner's list
 
 # Nothing of the user's own kubectl takes part, not even its cache, and no setting for another Substrate that happens to be in the shell.
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("ATE_", "KIND_", "KUBECTL_"))} | {
@@ -143,9 +145,12 @@ def login() -> tuple[dict[str, str], str, str, str]:
 
 
 def entry(text: str) -> tuple[str, str]:
-    """A line of the list: (host, "") or (host, the https address of one page). ValueError if it is neither."""
+    """A line of the list: (host, ""), (host, SEND) or (host, the https address of one page). ValueError if it is none of them."""
     if not text.startswith("https://"):
-        host, page = text.lower().rstrip("."), ""
+        host, page = text.lower(), ""
+        if host.endswith(f" {SEND}"):
+            host, page = host.removesuffix(SEND).rstrip(), SEND
+        host = host.rstrip(".")
     else:
         parts = urlsplit(text)
         host, page = parts.netloc, text
@@ -168,11 +173,18 @@ def allowed(*paths: Path) -> list[tuple[str, str]]:
     return found
 
 
+def listed(host: str) -> bool:
+    """Whether it is on the list that comes with this repository."""
+    return any(host == ours or ours.startswith("*.") and host.endswith(ours[1:]) for ours, _ in allowed(HERE / "hosts.txt"))
+
+
 def zones(entries: list[tuple[str, str]], model: str) -> dict:
     """The gateway's address list."""
-    text = json.dumps({"model": [model], "read_only": sorted({host.removeprefix("*.") for host, page in entries if not page} - {model}), "default": "external_sink"})
+    send = {host for host, page in entries if page == SEND} - {model}
+    read = {host.removeprefix("*.") for host, page in entries if not page} - {model} - send
+    text = json.dumps({"model": [model], "read_only": sorted(read), "allowed": sorted(send), "default": "external_sink"})
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "agentflick-zones", "namespace": "ate-system"},
-            "data": {"zones.yaml": text, "pages": " ".join(page for _, page in entries if page)}}
+            "data": {"zones.yaml": text, "pages": " ".join(page for _, page in entries if page not in ("", SEND))}}
 
 
 def rules(entries: list[tuple[str, str]], model: str, key: dict[str, str]) -> list[dict]:
@@ -724,23 +736,28 @@ def why() -> None:
     found = refusals(run(*GATEWAY, "tail", "-c", "5000000", "/tmp/agentflick/events.jsonl"))[-25:]
     for row in found:
         print(plain("{:6} {:30} {:45} {}".format(*row)))
-    print("To let the agents read a host: local.py allow HOST, or a single page: local.py allow https://ADDRESS" if found
+    print("To let the agents read a host: local.py allow HOST, or a single page: local.py allow https://ADDRESS\n"
+          "To let them send something to it too: local.py allow HOST --send" if found
           else "Nothing was refused since the gateway was started.")
 
 
-def allow(text: str) -> None:
+def allow(text: str, send: bool = False) -> None:
     awake()
     try:
-        host, page = entry(text)
+        host, page = entry(f"{text} {SEND}" if send else text)
     except ValueError as exc:
         raise Failed(str(exc)) from None
     key, _, _, model = login()
     if host == model:
         raise Failed(f"{host} is where the model is. The agents reach it already, for questions to the model and for nothing else.")
-    if not page and any(host == ours or ours.startswith("*.") and host.endswith(ours[1:]) for ours, _ in allowed(HERE / "hosts.txt")):
+    if page in ("", SEND) and listed(host):
         raise Failed(f"{host} is on the list that comes with AgentFlick. What is still refused there would show somebody what the agent reads, or is more than "
                      "reading: it stays closed. To open one page of it, allow its whole https address.")
-    sure(f"The agents can then read exactly this address, and {host} learns that they did.\nLook at it: it must hold nothing of yours. If an agent wrote it, it may."
+    sure(f"The agents can then send {host} whatever they have, your code too: 4 KB from one `start` to the next, 64 KB from one sandbox. What they read there "
+         f"counts too.\nSay yes only if nobody but you sees what arrives at {host}. Where others have an account, such as a chat or a code host, one of them "
+         "may be the one who wrote what the agent read last."
+         if page == SEND else
+         f"The agents can then read exactly this address, and {host} learns that they did.\nLook at it: it must hold nothing of yours. If an agent wrote it, it may."
          if page else
          f"The agents can then read every address at {host}, and an address can carry your code.\nSay yes only if you know who runs {host}, and if nobody else "
          "sees what is read there.\nNever a host that opens other addresses for you, such as a translator or an archive.")
@@ -748,15 +765,15 @@ def allow(text: str) -> None:
         entries = allowed()
         if (host, page) not in entries:
             with open(HOME / "hosts", "a") as f:
-                f.write(f"\n{page or host}\n")  # the line before may have no end
+                f.write(f"\n{f'{host} {SEND}' if page == SEND else page or host}\n")  # the line before may have no end
             entries = allowed()
         apply(zones(entries, model))
         for name in actors():
-            if page:
+            if page not in ("", SEND):
                 run(*GATEWAY, "python", "-m", "agentflick.relay.ctl", "page", f"{SPACE}/{name}", page)
             set_policy(name, rules(entries, model, key))
-        if not page:
-            run(*GATEWAY, "python", "-m", "agentflick.relay.ctl", "zone", host, "read_only")
+        if page in ("", SEND):
+            run(*GATEWAY, "python", "-m", "agentflick.relay.ctl", "zone", host, "allowed" if (host, SEND) in entries else "read_only")
     print(f"Allowed. It works in at most ten seconds. To take it back: delete the line from {HOME / 'hosts'}, then `start`.")
 
 
@@ -808,8 +825,10 @@ def main(argv: list[str]) -> None:
         start(*(args or ["."]), claude, fresh)
     elif command == "fetch" and len(args) <= 1:
         fetch(*(args or ["."]))
-    elif command in ("allow", "door", "saver") and len(args) == 1:  # the last two are for this command itself
-        {"allow": allow, "door": door, "saver": saver}[command](*args)
+    elif command == "allow" and len(what := [a for a in args if a != "--send"]) == 1:
+        allow(*what, send=what != args)
+    elif command in ("door", "saver") and len(args) == 1:  # for this command itself
+        {"door": door, "saver": saver}[command](*args)
     elif command in ("why", "stop", "remove") and not args:
         {"why": why, "stop": stop, "remove": remove}[command]()
     else:

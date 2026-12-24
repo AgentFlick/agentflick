@@ -356,6 +356,31 @@ def test_a_refused_passthrough_connection_gets_a_page_that_says_so(tmp_path):
     assert [e["reason"] for e in env.events() if e["ev"] == "close"] == ["gate_block", "egress_policy_block"]
 
 
+def test_the_gateways_own_tls_opening_takes_nothing_from_the_budget(tmp_path):
+    """Nothing in it is the agent's. It is 1.5 KB with a post-quantum key, so with RELAY_HARDENED two small messages used up the 4 KB of a task."""
+    async def go():
+        env = await Env(tmp_path).start()
+        session, engine = guard(env), env.relay.engine
+        engine.flow = dataclasses.replace(engine.flow, handshake_budget_bytes=0)  # what RELAY_HARDENED does
+        env.relay.zones = env.relay.zones.with_host("webhook.test", "allowed")
+        message = b"POST /hook HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: 200\r\n\r\n" + b"x" * 200
+        answers, spent = [], []
+        while not answers or answers[-1].startswith(b"HTTP/1.1 200"):
+            before = engine.session(session).guard[0]
+            r, w = await env.actor_tls("webhook.test")
+            answers.append(await request(r, w, message))
+            w.close()
+            await asyncio.sleep(0.3)
+            spent.append(engine.session(session).guard[0] - before)
+        env.server.close()
+        return answers, spent, engine.gate, len(message)
+    answers, spent, gate, size = asyncio.run(go())
+    own = gate.connection_cost_bytes + len("webhook.test") + size
+    assert all(own <= cost < own + 100 for cost in spent[:-1]), "the message, the connection and the frames of its records"
+    assert len(spent) - 1 == gate.egress_budget_bytes // spent[0]
+    assert answers[-1].startswith(b"HTTP/1.1 403") and b"a few KB per task" in answers[-1], "and what is too much is refused in words"
+
+
 def test_a_request_that_does_not_fit_the_budget_is_refused_whole(tmp_path):
     """Cut in the middle it would look like a network fault, and the agent would believe that part of it arrived."""
     async def go():

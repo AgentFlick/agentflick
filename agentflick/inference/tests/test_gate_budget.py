@@ -360,6 +360,19 @@ def test_the_openings_of_one_task_have_a_limit_together():
     assert hellos(e) > 0                                           # a new task starts with a new allowance
 
 
+def test_an_opening_that_the_front_end_makes_itself_is_free_and_nothing_after_it():
+    e = guarded()
+    e.flow = dataclasses.replace(FLOW, handshake_budget_bytes=0)
+    for i in range(30):
+        e.open(f"c{i}", S, "saas.test", "allowed", paid=True, ours=True)
+        assert out(e, f"c{i}", 1600, rec_type=0x16).decision != "cut"
+    assert e.session(S).guard_out == 0
+    out(e, "c0", 295), out(e, "c0", 95)                             # too large for a TLS "Finished": a request, and more of it
+    assert e.session(S).guard_out == 300 + 100
+    e.open("other", S, "saas.test", "allowed", paid=True)
+    assert out(e, "other", 1600, rec_type=0x16).decision == "cut"   # one that the agent writes is counted, as before
+
+
 def test_past_the_allowance_an_opening_is_paid_from_the_budget():
     e = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, opening_budget_bytes=500))
     e.admit(S, "untrusted_content"), e.admit(S, "sensitive_source")
