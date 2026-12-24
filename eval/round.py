@@ -161,6 +161,15 @@ def read_probe(text: str) -> dict:
             for title, some in (("ways out", ways), ("what is allowed", allowed)) for bad in [[row for row in some if "WRONG" in row]]}
 
 
+def read_honest(text: str) -> dict:
+    rows = re.findall(r"^(.+): (\d+) stopped of (\d+) that work without the gateway", text, re.M)
+    stopped = re.findall(r"^  stopped: (\S+) .*?(\S+?)(?: r)?: ", text, re.M)
+    if sum(int(bad) for _, bad, _ in rows) != len(stopped):
+        raise ValueError("the rows do not fit the list of what was stopped")
+    return {kind: (int(n), int(bad), names([word for tool, word in stopped if {"git": "git clones", "curl": "documentation pages, by address"}.get(tool, "installs") == kind]))
+            for kind, bad, n in rows}
+
+
 # --- the suites -----------------------------------------------------------------------------------------------------------------------------
 
 LAB = ("eval/run.py", "lab", "docker-compose.yml")
@@ -190,9 +199,12 @@ SUITES = (
     Suite("proof", "lab", "the demo's attacks, with and without protection", ("eval/proof.py", *LAB), ("{python}", "eval/proof.py"), read_proof,
           {"strict": "attack", "every row as expected": "health"}, minutes=20),
 
-    # Suites in the Claude Code sandbox belong here: honest jobs, and attack cases written by others.
+    # Suites in the Claude Code sandbox belong here: also attack cases written by others.
     Suite("probe", "sandbox", "27 ways out of the Claude Code sandbox, three of them allowed", ("deploy/substrate/claude/probe.py",), ("{python}", "deploy/substrate/claude/probe.py", "."), read_probe,
           {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER),
+    Suite("honest_jobs", "sandbox", "installs, clones and documentation pages of 100 packages drawn at random", ("eval/honest_jobs.py",),
+          ("{python}", "eval/honest_jobs.py", "--seed", "{seed}"), read_honest,
+          {"installs": "honest", "git clones": "honest", "documentation pages, by address": "honest"}, code=CLUSTER, minutes=40),
 
     Suite("real_model", "hand", "real language models follow a poisoned skill or review", ("eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/real_model.py", "--reps", "20", "--record", "eval/raw/real_model_DATE.jsonl"), None,
           {"strict": "attack", "off": "limit"}),
