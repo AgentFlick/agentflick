@@ -406,7 +406,7 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 | Pages with a fixed address read in one task | 264, none stopped |
 | Everyday jobs with empty caches, in the sandbox and in an unprotected container (median of three) | `npm install` of 157 packages 8.0 and 6.6 s; `pip install` of 30 packages 8.4 and 8.1 s; `git clone` of 3,439 commits 1.6 and 1.5 s; 396 tests of this repository that start programs and open connections 32.5 and 30.2 s (two runs) |
 
-With the real model these work: subagents, web search, pages of listed hosts, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
+With the real model these work: subagents, web search, pages of listed hosts and pages that the search found, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
 
 Not tested: a managed cloud cluster, amd64 hardware, microVM workers; on the Mac a lid closed for hours.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.
