@@ -162,6 +162,13 @@ def test_only_comparable_runs_are_added_up(repo, other):
     assert sorted(row["n"] for row in repo.ledger.pooled(public(repo))) == [20, 40]
 
 
+@pytest.mark.parametrize("unknown", [{"code": None, "kind": "baseline"}, {"suite_version": None}])
+def test_what_nobody_knows_to_be_comparable_is_not_added_up(repo, unknown):
+    add(repo, n=20, model="m1", **unknown)
+    add(repo, n=20, model="m1", **unknown)
+    assert [row["n"] for row in repo.ledger.pooled(public(repo))] == [20, 20]
+
+
 def test_the_bound_is_wilsons_and_only_where_chance_takes_part(repo):
     add(repo, suite="drawn", side="honest", seed=1, n=100, bad=1)
     add(repo, suite="drawn", side="honest", seed=2, n=100, bad=2)
@@ -229,6 +236,14 @@ def test_a_gap_that_another_suite_calls_closed_needs_a_reason(repo, other):
         repo.ledger.main(["publish", leak["id"]])
     assert repo.ledger.main(["publish", leak["id"], "note=row 26 is the test of this gap"]) == 0
     assert public(repo)[-1] == leak | {"note": "row 7; published: row 26 is the test of this gap"} and hidden(repo) == [leak]
+
+
+def test_a_wrong_number_is_published_with_its_correction(repo):
+    leak = add(repo, bad=5, code=OLD)
+    assert repo.ledger.main(["correct", leak["id"], "bad=2", "note=three were counted twice"]) == 0
+    add(repo, code=NEW, time="2099-01-01T00:00:00Z")
+    assert repo.ledger.main(["publish", leak["id"]]) == 0
+    assert "2 of 25" in line(repo, "attacks", "aaaa", part="Every version") and "three were counted twice" in line(repo, "5 of 25", part="Corrections")
 
 
 def test_the_whole_run_stays_private_with_its_output(repo):

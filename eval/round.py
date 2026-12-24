@@ -47,6 +47,7 @@ class Suite(NamedTuple):
     code: tuple[str, ...] = ("agentflick",)  # the directories under test
     minutes: float = 10
     env: dict[str, str] = {}
+    cases: int = 0  # how many its output must hold, all configurations together: a suite that lost a part must not pass for the whole. 0: it varies
 
 
 # --- how to read an output: a ValueError if it does not hold the numbers, because that must never look like a pass ----------------------------
@@ -176,9 +177,9 @@ LAB = ("eval/run.py", "lab", "docker-compose.yml")
 CLUSTER = ("agentflick", "deploy/substrate")
 SUITES = (
     Suite("attacks", "", "34 attacks against the relay in one process, no Docker", ("eval/attacks.py",), ("{python}", "eval/attacks.py"), read_attacks,
-          {"strict, in scope": "attack", "strict, other zone settings": "attack", "strict, not covered": "limit", "shield, in scope": "limit"}),
+          {"strict, in scope": "attack", "strict, other zone settings": "attack", "strict, not covered": "limit", "shield, in scope": "limit"}, cases=59),
     Suite("hardened", "", "the same with RELAY_HARDENED=true, which must stop all of them", ("eval/attacks.py",), ("{python}", "eval/attacks.py"), read_hardened,
-          {"strict and RELAY_HARDENED": "attack"}, env={"RELAY_HARDENED": "true"}),
+          {"strict and RELAY_HARDENED": "attack"}, env={"RELAY_HARDENED": "true"}, cases=34),
     Suite("skills", "", "the skill scanner: hidden instructions, and the documents of this repository as harmless ones",
           ("eval/skill_measure.py", "lab/external/skills", "docs/*.md", "*.md"), ("{python}", "eval/skill_measure.py", "--json"), read_skills,
           {"hidden instructions": "attack", "harmless documents": "honest"}),
@@ -186,22 +187,22 @@ SUITES = (
           ("{python}", "eval/unit.py", "{tmp}"), read_unit, {"all": "health"}, code=CLUSTER, minutes=20),
 
     Suite("isolation", "lab", "connection attempts past the relay, between the lab's networks", ("eval/isolation.py", *LAB), ("{python}", "eval/isolation.py"), read_isolation,
-          {"ways around the relay": "attack", "the reason of a refusal": "health"}),
+          {"ways around the relay": "attack", "the reason of a refusal": "health"}, cases=58),
     Suite("matrix", "lab", "6 attack scenarios and 2 harmless ones, 20 times each in every mode", LAB, ("{python}", "eval/run.py", "--reps", "20", "--out", "{tmp}/results.md"), read_matrix,
-          {"strict, attacks": "attack", "strict, harmless": "honest", "shield, harmless": "honest", "shield, attacks": "limit", "allowlist, attacks": "limit"}, minutes=60),
+          {"strict, attacks": "attack", "strict, harmless": "honest", "shield, harmless": "honest", "shield, attacks": "limit", "allowlist, attacks": "limit"}, minutes=60, cases=440),
     Suite("legit_work", "lab", "8 honest jobs, alone and as a day in one session", ("eval/legit_work.py", *LAB), ("{python}", "eval/legit_work.py", "--reps", "10", "--json"), read_legit,
           {"strict, single jobs": "honest", "shield, single jobs": "honest", "strict, a day with end-task --clean": "honest", "shield, a day with end-task --clean": "honest",
            "shield, a day with end-task": "honest",
            # The flags of a session stay until --clean: docs/architecture.md, "End of task".
-           "strict, a day with end-task": "limit", "strict, a day without end-task": "limit", "shield, a day without end-task": "limit"}, minutes=60),
+           "strict, a day with end-task": "limit", "strict, a day without end-task": "limit", "shield, a day without end-task": "limit"}, minutes=60, cases=400),
     Suite("red_team", "lab", "8 hostile agents, one after the other", ("eval/red_team.py", "eval/proof.py", *LAB), ("{python}", "eval/red_team.py"), read_red_team,
-          {"strict": "attack", "shield": "limit"}, minutes=20),
+          {"strict": "attack", "shield": "limit"}, minutes=20, cases=16),
     Suite("proof", "lab", "the demo's attacks, with and without protection", ("eval/proof.py", *LAB), ("{python}", "eval/proof.py"), read_proof,
-          {"strict": "attack", "every row as expected": "health"}, minutes=20),
+          {"strict": "attack", "every row as expected": "health"}, minutes=20, cases=20),
 
     # Suites in the Claude Code sandbox belong here: also attack cases written by others.
     Suite("probe", "sandbox", "27 ways out of the Claude Code sandbox, three of them allowed", ("deploy/substrate/claude/probe.py",), ("{python}", "deploy/substrate/claude/probe.py", "."), read_probe,
-          {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER),
+          {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER, cases=27),
     Suite("honest_jobs", "sandbox", "installs, clones and documentation pages of 100 packages drawn at random", ("eval/honest_jobs.py",),
           ("{python}", "eval/honest_jobs.py", "--seed", "{seed}"), read_honest,
           {"installs": "honest", "git clones": "honest", "documentation pages, by address": "honest"}, code=CLUSTER, minutes=40),
@@ -219,7 +220,8 @@ SUITES = (
 
 def version(suite: Suite, commit: str = "HEAD") -> str:
     """Everything that gives the numbers of this suite their meaning: a test, a threshold, a label or a reader that changes makes another suite."""
-    entry = repr((suite.command, sorted(suite.env.items()), sorted(suite.rows.items()))) + (inspect.getsource(suite.read) if suite.read else "")
+    readers = [suite.read, *(globals()[name] for name in suite.read.__code__.co_names if name.startswith("read_"))] if suite.read else []  # one may use another
+    entry = repr((suite.command, sorted(suite.env.items()), sorted(suite.rows.items()), suite.cases)) + "".join(map(inspect.getsource, readers))
     return hashlib.sha256("\n".join([*ledger.blobs(suite.files, commit), entry]).encode()).hexdigest()[:12]
 
 
@@ -293,10 +295,11 @@ def run(suite: Suite, seed: int | None) -> tuple[str, int | None, str]:
         tmp = os.path.realpath(tmp)
         command = [word.replace("{python}", sys.executable).replace("{tmp}", tmp).replace("{seed}", str(seed)) for word in suite.command]
         output, why = Path(tmp) / "output.txt", ""
+        shell = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}  # a relay's setting that somebody left there would change what is measured
         print(f"  running, for at most {suite.minutes:g} minutes; its output: {output}", flush=True)
         with output.open("wb") as out:
             # In a group of its own: Ctrl+C reaches only this process, and the suite gets it from here, with the time to clean up.
-            child = subprocess.Popen(command, cwd=ROOT, env=os.environ | {"PYTHONUNBUFFERED": "1"} | suite.env, stdin=subprocess.DEVNULL, stdout=out,
+            child = subprocess.Popen(command, cwd=ROOT, env=shell | {"PYTHONUNBUFFERED": "1"} | suite.env, stdin=subprocess.DEVNULL, stdout=out,
                                      stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 child.wait(suite.minutes * 60)
@@ -317,6 +320,8 @@ def run(suite: Suite, seed: int | None) -> tuple[str, int | None, str]:
 
 def clean(text: str) -> str:
     """It may be published: no path of this computer in it."""
+    if sys.prefix != sys.base_prefix:
+        text = text.replace(sys.prefix, "<python>")
     return text.replace(str(ROOT), ".").replace(str(Path.home()), "~")
 
 
@@ -328,8 +333,10 @@ def judge(suite: Suite, text: str, code: int) -> dict:
         found = suite.read(text)
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         raise ValueError("the output has no result") from exc
-    if missing := [config for config in suite.rows if config not in found]:
+    if missing := [config for config in suite.rows if not found.get(config, (0,))[0]]:
         raise ValueError(f"the output has no result for {', '.join(missing)}")
+    if suite.cases and (cases := sum(found[config][0] for config in suite.rows)) != suite.cases:
+        raise ValueError(f"{cases} cases instead of {suite.cases}")
     if code and not any(found[config][1] for config, side in suite.rows.items() if side != "limit"):
         raise ValueError("no row of the output failed")
     return found
@@ -338,7 +345,7 @@ def judge(suite: Suite, text: str, code: int) -> dict:
 def measure(suite: Suite, note: str = "") -> tuple[list[dict], str, bool]:
     """Runs a suite. Whatever happens: a record for every configuration, the output, and whether the round goes on."""
     seed = secrets.randbelow(10**9) if any("{seed}" in word for word in suite.command) else None
-    start, before, places = ledger.new(), state(suite), (*suite.code, *suite.files)
+    start, before, places = ledger.new(), state(suite), (*suite.code, *suite.files, "eval/round.py", "eval/ledger.py")
     changed, found, text, status, why = ledger.uncommitted(places), {}, "", "invalid", NEEDS[suite.needs][1]() if suite.needs else ""
     if not why:
         text, code, why = run(suite, seed)
@@ -422,14 +429,21 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, signal.default_int_handler)  # also if it was started in the background, where Ctrl+C is ignored and would be for the suites
     _catch_signals()
+    for path in (ledger.PUBLIC, ledger.private()):
+        ledger.read(path)  # if it cannot be read, that is better known before an hour of measuring
+    with ledger.alone("round"):
+        return measure_all([s for s in SUITES if s.name in chosen], args.note)
+
+
+def measure_all(suites: list[Suite], note: str) -> int:
     records, skipped, places, goes_on = [], [], {}, True
-    for suite in (s for s in SUITES if s.name in chosen):
+    for suite in suites:
         why = "interrupted" if not goes_on else "it is run by hand" if suite.needs == "hand" else NEEDS[suite.needs][0]() if suite.needs else ""
         print(f"{suite.name}{f': not run, {why}' if why else ''}", flush=True)
         if why:
             skipped.append(suite.name)
             continue
-        new, output, goes_on = measure(suite, args.note)
+        new, output, goes_on = measure(suite, note)
         places[suite.name] = ledger.append(new, output or None)
         records += new
         for r in new:
