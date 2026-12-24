@@ -99,7 +99,8 @@ edge) and the names are in different zones, the agent can open the connection wi
 other one inside (domain fronting). That is why the relay never opens such a connection (`shared_zone_block`) and
 logs shared addresses at startup. If both names are in the same zone there is no problem. If you cannot put them
 on separate addresses, choose a provider that enforces the name-to-address match, or turn this check off with
-`address_check.deny_shared_zones: false` (when off, only the startup warning is written).
+`address_check.deny_shared_zones: false` (when off, only the startup warning is written). This does not concern the zones `model` and `read_only`
+([substrate.md](substrate.md)): there the gateway writes the requests itself, `Host` included.
 
 ### A private host where strangers have accounts too
 

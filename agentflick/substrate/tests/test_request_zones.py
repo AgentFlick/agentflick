@@ -9,6 +9,7 @@ import ssl
 
 import pytest
 
+from agentflick.relay.addr import AddressBook
 from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, HoldConfig, Zones, _read_yaml, load_config, parse_config, parse_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
@@ -276,6 +277,25 @@ def test_a_page_the_owner_named_passes_whatever_the_zone_takes(tmp_path):
     _, seen, env, _ = ask(tmp_path, "read_only", req("GET", "/a"), req("GET", "/b"),
                           before=lambda env, session: env.relay.allow_page(session, "https://webhook.test/a"))
     assert len(seen) == 2 and [e["reason"] for e in env.events() if e["ev"] == "open"] == ["fixed_page", "read_only"]
+
+
+@pytest.mark.parametrize("zone, other, status, reasons", [
+    ("model", "read_only", b"200", ["egress_policy_block"]),                         # api.anthropic.com and code.claude.com have one address
+    ("read_only", "model", b"200", ["egress_policy_block"]),
+    ("allowed", "model", b"403", ["shared_zone_block", "egress_policy_block"]),      # there the agent writes the headers itself
+])
+def test_a_shared_address_is_no_way_around_where_the_gateway_writes_the_request(tmp_path, zone, other, status, reasons):
+    def one_address(env, session):
+        async def resolve(host, port):
+            return ["93.184.216.34"]
+        relay = env.relay
+        relay.zones = Zones({"webhook.test": zone, "saas.test": other}, "external_sink")
+        relay.resolve, relay.addresses, relay.zone_addresses = resolve, AddressBook(resolve, 60, 1), AddressBook(resolve, 60, 1)
+    (answer, second), seen, env, _ = ask(tmp_path, zone, asked() if zone == "model" else req("GET", "/x"), req("GET", "/v1/models", Host="saas.test", Authorization="x"),
+                                         before=one_address)
+    assert answer[9:12] == status and second[9:12] == b"403"                         # the other name inside the connection is refused by itself
+    assert len(seen) == (status == b"200") and all(b"saas.test" not in head for head, _ in seen)
+    assert [e["reason"] for e in env.events() if e["ev"] == "close" and e.get("decision") == "cut"] == reasons
 
 
 def test_no_key_is_added_and_a_read_taints(tmp_path):

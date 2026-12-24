@@ -463,12 +463,15 @@ def test_startup_reports_zones_sharing_one_address(tmp_path, caplog):
     assert "will not be opened" in caplog.text
 
 
-def test_startup_is_quiet_when_every_zone_has_its_own_address(tmp_path, caplog):
-    net = Net()
+@pytest.mark.parametrize("together", [{}, {"model.test": "model", "docs.test": "read_only"}])  # the gateway writes these requests itself
+def test_startup_is_quiet_when_every_zone_has_its_own_address(tmp_path, caplog, together):
+    net = Net(TABLE | dict.fromkeys(together, ["198.51.100.7"]))
 
     async def scenario():
         await net.start()
         relay, server, _ = await start(tmp_path, net, "strict")
+        for name, zone in together.items():
+            relay.zones = relay.zones.with_host(name, zone)
         await relay.warm_addresses()
         server.close()
 
