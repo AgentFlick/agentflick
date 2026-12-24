@@ -300,7 +300,7 @@ FETCH = "/info/refs?service=git-upload-pack"
     ("gitlab.com", "/o/r/-/releases/SECRET/downloads" + FETCH, False), ("gitlab.com", "/api/v4/projects/1/dependency_proxy/packages/maven/SECRET" + FETCH, False),
     ("gitlab.com", "/o/../api/v4/SECRET" + FETCH, False), ("gitlab.com", "/o/./r" + FETCH, False), ("gitlab.com", "/%61pi/v4/SECRET" + FETCH, False),
     ("gitlab.com", "//api/v4/SECRET" + FETCH, False), ("gitlab.com", "/v2/o/dependency_proxy/containers/o/SECRET/manifests" + FETCH, False), ("gitlab.com", "/o/r" + FETCH + "&x=SECRET", False),
-    ("a.readthedocs.io", "/", True), ("a.readthedocs.org", "/en/3.x/", True), ("a.readthedocs.io", "/en/latest/_modules/a/b.html", True),
+    ("a.readthedocs.io", "/", True), ("a.readthedocs.org", "/en/3.x/", True), ("a.rtfd.io", "/", True), ("a.rtfd.io", "/_/api/v3/search/", False), ("a.readthedocs.io", "/en/latest/_modules/a/b.html", True),
     ("a.readthedocs.io", "/en/latest/?badge=latest", True), ("a.readthedocs.io", "/en/latest/?q=SECRET", False),
     ("a.readthedocs.io", "/_/api/v2/analytics/?project=a&absolute_uri=SECRET", False), ("a.readthedocs.io", "/_/api/v3/search/", False),
     ("a.readthedocs.io", "/%5f/api/v3/search/", False), ("a.readthedocs.io", "//_/api/v3/search/", False), ("a.readthedocs.io", "/en/../_/api/v3/search/", False),

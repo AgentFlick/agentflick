@@ -37,7 +37,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay.config import REQUEST_ZONES, may_write
 from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
-from agentflick.relay.refusal import page
+from agentflick.relay.refusal import moved, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import agents_keys, decide_request, normalize_hostname
 
@@ -74,7 +74,7 @@ PARTS = (
      "Single files, such as the README.md or README.rst of a folder, are at raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH"),
     (re.compile(r"codeberg\.org"), re.compile(rf"(?:/(?!\.\.?/)[\w.-]+){{2}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
     (re.compile(r"gitlab\.com"), re.compile(rf"(?!/(?:api|v2)/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
-    (re.compile(r"(?:.+\.)?readthedocs\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
+    (re.compile(r"(?:.+\.)?(?:readthedocs|rtfd)\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
      "Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass"),
 )
 # What github.com has elsewhere too, where the owner is not shown who read it: the agent is sent there, and GitHub does not hear of it.
@@ -350,7 +350,7 @@ class Mitm:
                         forward = written if pep.relay.mode == "strict" else forward
                     elif pep.relay.mode == "strict" and host == "github.com" and (to := next(
                             (m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)):
-                        refusal = _moved(to)
+                        refusal = moved(to)
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
                 if fixed:
@@ -783,11 +783,6 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
         if sent.get(b"content-encoding") == b"gzip":
             out.append(b"Content-Encoding: gzip")
     return b"\r\n".join(out) + b"\r\n\r\n"
-
-
-def _moved(address: str) -> bytes:
-    text = f"AgentFlick: read this file at {address}\n"
-    return (f"HTTP/1.1 302 Found\r\nLocation: {address}\r\nContent-Type: text/plain\r\nContent-Length: {len(text)}\r\nConnection: close\r\n\r\n{text}").encode("latin-1")
 
 
 def _wire_size(head: bytes) -> int:

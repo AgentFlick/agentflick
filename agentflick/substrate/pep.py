@@ -14,6 +14,7 @@ import itertools
 import logging
 import math
 import os
+import re
 import ssl
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -24,7 +25,7 @@ from typing import Any, Protocol
 from agentflick.relay.addr import Resolver, canonical
 from agentflick.relay.config import OWN_ZONES
 from agentflick.relay.proxy import Relay
-from agentflick.relay.refusal import SEARCH_FIRST, TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.refusal import SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
@@ -253,6 +254,9 @@ def loggable(asked: str) -> str:
     return ascii(asked.rpartition("@")[2])[1:-1][:256] or "?"
 
 
+HTTP_READ = re.compile(rb"(?:GET|HEAD) http://([A-Za-z0-9.-]+)(?::80)?(/[\x21-\x7e]*)? HTTP/1\.[01]\r\n")  # as a proxy is asked
+
+
 def cleartext_target(received: bytes) -> str | None:
     """The address in a cleartext HTTP request, which is refused but can be told why. None: this is something else."""
     parts = received.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
@@ -384,6 +388,10 @@ class SubstratePEP:
                     records = parser.feed(data)
         except (TLSParseError, TimeoutError, ConnectionError):
             # not TLS: AgentFlick forwards nothing it cannot parse ("http" rules are not supported)
+            if read := HTTP_READ.match(received):  # it is judged when it comes back, as nearly every host would have it
+                writer.write(moved(f"https://{read[1].decode()}{(read[2] or b'/').decode()}"))
+                writer.close()
+                return
             asked, reason = cleartext_target(bytes(received)), "not_tls"
             if asked and asked.startswith("http://"):  # as a proxy is asked
                 target, reason = loggable(asked[7:].split("/")[0].split("?")[0].split("#")[0]), "plain_http"

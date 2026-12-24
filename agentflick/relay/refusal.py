@@ -78,3 +78,9 @@ def page(text: str) -> bytes:
     body = text.encode()
     return (b"HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\n"
             b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
+
+
+def moved(address: str) -> bytes:
+    """Sends the agent on, instead of a refusal: the same thing is at this address, and nothing has left for the one that it asked for."""
+    text = f"AgentFlick: this is at {address}\n"
+    return (f"HTTP/1.1 302 Found\r\nLocation: {address}\r\nContent-Type: text/plain\r\nContent-Length: {len(text)}\r\nConnection: close\r\n\r\n{text}").encode("latin-1")
