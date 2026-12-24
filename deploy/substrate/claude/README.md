@@ -25,7 +25,7 @@ Then, in the git project you want to work on:
 <this repository>/deploy/substrate/claude/local.py start
 ```
 
-The first time takes about five minutes with a fast connection. After that it takes seconds, or two to three minutes if Docker was closed in between
+The first time takes four to six minutes with a fast connection. After that it takes seconds, or two to three minutes if Docker was closed in between
 or everything slept for a day.
 
 | Command | What it does |
@@ -38,6 +38,9 @@ or everything slept for a day.
 | `stop` | Puts everything to sleep, with whatever runs in it, in a second. `start` goes on from there |
 | `remove` | Deletes everything that was made here |
 
+If Claude says `Please run /login`, the key in `.env` is wrong or has run out. Put a new one there, leave with `/exit`, and `start`. `/login` itself
+does not work in the sandbox.
+
 Leave Claude with `/exit`: the sandbox then sleeps. Close the window, or press `Ctrl-b d`, and Claude goes on working. The cluster around it takes a
 fifth of one processor core and about 2 GB of Docker's memory all the time: `stop` frees the processor, and closing Docker after it the memory too.
 
@@ -49,15 +52,16 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
   minutes and at the end. Nothing is checked out or merged: `git diff ...agentflick/main` shows the work, `git merge agentflick/main` takes it.
   What git ignores in there stays in there, and so do a git repository that the agent makes inside the project, and files over 50 MB until they are
   committed.
-- `start` and `fetch` name the files that could run something on your Mac or in your CI once you merge them. Read those first. The list knows the usual
+- `start` and `fetch` name the files that could run something on your Mac or in your CI once you merge or push them. Read those first. The list knows the usual
   names only, and any code you run runs with your rights.
-- Push from your Mac. The sandbox has no login for GitHub or anything else, and needs none.
+- Push from your Mac: what you have merged, or one of the agent's branches as it is, `git push origin agentflick/BRANCH:refs/heads/BRANCH`. The sandbox
+  has no login for GitHub or anything else, and needs none.
 - In a worktree of git, and if you have a remote called `agentflick`, the names begin with `agentflick-` and six characters instead.
 
 ## When the Mac sleeps, and when Docker is closed
 
 - **The Mac sleeps:** everything stands still and goes on afterwards. After more than five minutes of it the sandbox is put to sleep and woken up once,
-  within half a minute: it needs a new certificate for its way out. Claude goes on, but a download that was under way breaks off.
+  within half a minute: it needs a new certificate for its way out. Claude goes on, but a download or an answer that was under way breaks off: tell it to go on.
 - **Docker is closed after `stop` or after `/exit`:** nothing is lost.
 - **Docker is closed, or crashes, while Claude works:** the sandbox goes back to its last sleep. The conversation since then is lost, and so is
   what changed in the files in the last two minutes. The rest is in your repository as `agentflick/kept-...`; `git update-ref -d refs/agentflick/kept-...`
@@ -70,7 +74,7 @@ Assume that the agent was fooled by something it read. Then it still
 - **cannot send your code or your key out.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and only to read. It cannot use other ports or
   protocols, name servers, your home network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the
   sandbox. To the model go only questions, and none that makes the provider open an address.
-- **can put something harmful into the code it gives you.** Read before you merge.
+- **can put something harmful into the code it gives you.** Read before you merge or push.
 - **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in hosts.txt were
   chosen so that nobody but their owners sees that. Their owners do see it, and npm and PyPI publish how often a package was downloaded.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
@@ -92,8 +96,13 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 
 - **A page the agent started:** `ssh -N -F ~/.agentflick/ssh_config -L 3000:localhost:3000 NAME`, where `NAME` is the sandbox's name in `why` or in
   `~/.agentflick/known_hosts`. To your browser this page is `localhost`, so it can read the cookies of your own pages there. Use a private window.
-- **Your own Claude settings, skills and MCP servers** are not copied. Those in the project's `.claude` directory are there.
-- **Languages:** Node, Python and a C++ compiler are in there. What else you need goes into the [Dockerfile](Dockerfile), before its last line. Then
+- **Your own Claude settings, skills and MCP servers** are not copied. Those in the project's `.claude` directory are there. If yours leave
+  `Co-Authored-By` out of commits, put `{"attribution": {"commit": "", "pr": ""}}` into the project's `.claude/settings.json` too. What Claude is told
+  about the sandbox is in [sandbox.md](sandbox.md).
+- **To copy text from Claude's screen,** hold `fn` in Terminal, or Option in iTerm2, while you select it with the mouse.
+- **What needs more of Anthropic than the model is off,** such as artifacts, remote control and `/ultrareview`; `/status` names more.
+- **A file that git does not carry,** such as a screenshot: `scp -F ~/.agentflick/ssh_config FILE NAME:`, and tell Claude that it is in its home directory.
+- **Languages:** Node 24, Python 3.13 and a C++ compiler are in there. What else you need goes into the [Dockerfile](Dockerfile), before its last line. Then
   `allow` the host its packages come from, and `start --fresh`. These two lines add Flutter (3 GB), whose packages come from `pub.dev`. It can then
   analyze and test; an app for a phone is still built on your Mac.
 

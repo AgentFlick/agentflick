@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import itertools
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -116,6 +118,8 @@ def test_the_manifests_still_fit(local, monkeypatch):
     assert template["metadata"]["name"] == "claude-0a1b" and template["containers"][0]["image"] == "localhost:5001/agentflick-claude@sha256:0a"
     assert env["ANTHROPIC_API_KEY"] == "placeholder" and env["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com" and env["SSH_KEY"].endswith("agentflick")
     assert set(env["PASS"].split()) == set(env) - {"SSH_KEY", "PASS"} | {"PATH"}  # that one comes from the Dockerfile
+    copied = " ".join(re.findall(r"(?m)^COPY (?:--\S+ )?(.+) \S+$", (HERE / "Dockerfile").read_text())).split()
+    assert len(copied) == 5 and all(f'"{name}"' in inspect.getsource(local.install) for name in copied)  # a change in one of them makes a new image
 
 
 def test_the_key_comes_from_env_and_says_what_kind_it_is(local, tmp_path, monkeypatch):

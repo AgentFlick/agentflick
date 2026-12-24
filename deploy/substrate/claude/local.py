@@ -320,7 +320,7 @@ def install() -> tuple[dict[str, str], str]:
                                   "data": {"token": base64.b64encode(secret.encode()).decode()}})
     parts = (HERE.parent / name for name in ("Dockerfile", "pep.yaml", "relay-config.yaml", "worker-egress.yaml"))
     once("gateway", fingerprint(REPO / "agentflick", *parts), "AgentFlick, the gateway", gateway)
-    mine = fingerprint(*(HERE / name for name in ("Dockerfile", "start.sh", "door.sh", "sshd_config", "tmux.conf", "template.yaml")), HOME / "id.pub", more=variable + model)
+    mine = fingerprint(*(HERE / name for name in ("Dockerfile", "start.sh", "door.sh", "sshd_config", "tmux.conf", "sandbox.md", "template.yaml")), HOME / "id.pub", more=variable + model)
     until("Substrate (up to three minutes, if Docker was closed or everything slept for a day)", 300, "kubectl", "ate", "get", "actors", "-a", SPACE)
     once("actor", mine, "the sandbox's image (about a minute)", lambda: actor_template(variable, model, mine))
     note("template", f"claude-{mine}")
@@ -375,6 +375,7 @@ def set_policy(actor: str, its_rules: list[dict]) -> None:
 
 def ssh_config() -> str:
     """The agent runs the other end: nothing of the user's own SSH setup (keys, agent, forwarding) may take part."""
+    zone = os.path.realpath("/etc/localtime").partition("/zoneinfo/")[2] or "UTC"  # Claude and git show the user's time
     return f"""Host *
   User dev
   ProxyCommand "{sys.executable}" "{Path(__file__).resolve()}" door %n
@@ -385,7 +386,7 @@ def ssh_config() -> str:
   StrictHostKeyChecking accept-new
   ControlPath "{HOME}/run/%n"
   ServerAliveInterval 15
-  SetEnv TERM=xterm-256color
+  SetEnv TERM=xterm-256color TZ={zone}
   LogLevel ERROR
 """
 
@@ -611,7 +612,7 @@ def report(top: Path) -> None:
         return
     print("  Look at them with `git diff ...BRANCH`, take them with `git merge BRANCH`.")
     if risky := sorted(f for f in files if RUNS.search(f.strip('"'))):
-        print("  These can run something on your Mac or in your CI, or steer an agent there. Read them before you merge:")
+        print("  These can run something on your Mac or in your CI, or steer an agent there. Read them before you merge or push:")
         for name in risky[:30]:
             print(plain(f"    {name}"))
         if len(risky) > 30:
