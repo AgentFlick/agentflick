@@ -209,6 +209,14 @@ ISOLATION = """3. A zone cannot be evaded with another name or by IP (mode: sens
 
 3/3 attempts gave the expected result. Mode restored: shield.
 """
+HONEST = """seed 7: 97 installs, 71 git clones, 90 documentation pages, by address
+installs: 0 stopped of 95 that work without the gateway (2 more fail there too, 1 worked at the second try)
+git clones: 1 stopped of 70 that work without the gateway (1 more fail there too, 0 worked at the second try)
+documentation pages, by address: 2 stopped of 88 that work without the gateway (2 more fail there too, 0 worked at the second try)
+  stopped: git clone -q --depth 1 https://git.example/a r: fatal: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.example/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://old.example/x: curl: (56) CONNECT tunnel failed, response 403 000
+"""
 PROBE = """                                              unprotected   login         empty env     no login
 allowed: read a listed host                   host          host          host          host
 a host that is not listed                     host          AgentFlick    nobody        AgentFlick
@@ -255,6 +263,8 @@ def suites(repo):
     ("probe", PROBE.replace("host          nobody        nobody        nobody", "host          nobody        OUT           nobody        WRONG").replace("3 of 3", "2 of 3"), {"ways out": (2, 1), "what is allowed": (1, 0)}),
     ("probe", PROBE.replace("ping                                          host  ", "ping                                          nobody").replace("nobody        nobody        nobody\n", "nobody        nobody        nobody        proves nothing\n"), None),
     ("probe", "The sandbox was cut off. `local.py start` comes first.\n", None),
+    ("honest_jobs", HONEST, {"installs": (95, 0), "git clones": (70, 1), "documentation pages, by address": (88, 2)}),
+    ("honest_jobs", HONEST.replace("  stopped: git clone -q --depth 1 https://git.example/a r: fatal: 403\n", ""), None),
     ("proof", PROOF, {"strict": (2, 0), "every row as expected": (3, 0)}),
     ("proof", PROOF.replace("0 TRY payment  ", "48,000 TRY     ").replace("pay refused          yes", "pay ok               NO").replace("3/3 rows as", "1/3 rows not as"), {"strict": (2, 1), "every row as expected": (3, 1)}),
     ("red_team", RED, {"strict": (8, 0), "shield": (8, 4)}),
