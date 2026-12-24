@@ -1,0 +1,449 @@
+npm install  works in the sandbox, not tried outside  object.fromentries
+npm install  works in the sandbox, not tried outside  pg
+npm install  works in the sandbox, not tried outside  react-dom
+npm install  works in the sandbox, not tried outside  @aws-sdk/core
+npm install  works in the sandbox, not tried outside  domhandler
+npm install  works in the sandbox, not tried outside  etag
+npm install  works in the sandbox, not tried outside  micromark-util-sanitize-uri
+npm install  works in the sandbox, not tried outside  is-obj
+npm install  works in the sandbox, not tried outside  class-variance-authority
+npm install  works in the sandbox, not tried outside  source-map-js
+npm install  works in the sandbox, not tried outside  @humanwhocodes/retry
+npm install  works in the sandbox, not tried outside  nopt
+npm install  works in the sandbox, not tried outside  normalize-package-data
+npm install  works in the sandbox, not tried outside  abbrev
+npm install  works in the sandbox, not tried outside  dot-prop
+npm install  works in the sandbox, not tried outside  serve-static
+npm install  works in the sandbox, not tried outside  eastasianwidth
+npm install  works in the sandbox, not tried outside  assertion-error
+npm install  works in the sandbox, not tried outside  micromark-extension-gfm-table
+npm install  works in the sandbox, not tried outside  safe-stable-stringify
+npm install  works in the sandbox, not tried outside  fdir
+npm install  works in the sandbox, not tried outside  html-escaper
+npm install  works in the sandbox, not tried outside  @babel/traverse
+npm install  works in the sandbox, not tried outside  @babel/helpers
+npm install  works in the sandbox, not tried outside  bl
+npm install  works in the sandbox, not tried outside  hosted-git-info
+npm install  works in the sandbox, not tried outside  camelcase
+npm install  works in the sandbox, not tried outside  unplugin
+npm install  works in the sandbox, not tried outside  methods
+npm install  works in the sandbox, not tried outside  mkdirp
+npm install  works in the sandbox, not tried outside  has-symbols
+npm install  works in the sandbox, not tried outside  @babel/core
+npm install  works in the sandbox, not tried outside  on-finished
+npm install  works in the sandbox, not tried outside  playwright-core
+npm install  works in the sandbox, not tried outside  vitest
+npm install  works in the sandbox, not tried outside  yocto-queue
+npm install  works in the sandbox, not tried outside  acorn-walk
+npm install  works in the sandbox, not tried outside  import-in-the-middle
+npm install  works in the sandbox, not tried outside  jackspeak
+npm install  works in the sandbox, not tried outside  @babel/helper-module-transforms
+npm install  works in the sandbox, not tried outside  d3-scale
+npm install  works in the sandbox, not tried outside  jest-matcher-utils
+npm install  works in the sandbox, not tried outside  content-type
+npm install  works in the sandbox, not tried outside  micromark-util-encode
+npm install  works in the sandbox, not tried outside  string.prototype.trimend
+npm install  works in the sandbox, not tried outside  @nodelib/fs.walk
+npm install  works in the sandbox, not tried outside  fastq
+npm install  works in the sandbox, not tried outside  long
+npm install  works in the sandbox, not tried outside  esbuild
+npm install  works in the sandbox, not tried outside  is-symbol
+npm install  works in the sandbox, not tried outside  picocolors
+npm install  works in the sandbox, not tried outside  jsesc
+npm install  works in the sandbox, not tried outside  csstype
+npm install  works in the sandbox, not tried outside  magicast
+npm install  works in the sandbox, not tried outside  why-is-node-running
+npm install  works in the sandbox, not tried outside  is-map
+npm install  fails in the sandbox, fails outside  @img/sharp-libvips-linuxmusl-x64
+npm install  works in the sandbox, not tried outside  d3-interpolate
+npm install  works in the sandbox, not tried outside  @radix-ui/react-presence
+npm install  works in the sandbox, not tried outside  ansi-regex
+npm install  works in the sandbox, not tried outside  is-alphanumerical
+npm install  works in the sandbox, not tried outside  safe-regex-test
+npm install  works in the sandbox, not tried outside  @tailwindcss/oxide
+npm install  works in the sandbox, not tried outside  @babel/helper-create-class-features-plugin
+npm install  works in the sandbox, not tried outside  magic-string
+npm install  works in the sandbox, not tried outside  @babel/types
+npm install  works in the sandbox, not tried outside  async-function
+npm install  works in the sandbox, not tried outside  json-bigint
+npm install  works in the sandbox, not tried outside  is-async-function
+npm install  works in the sandbox, not tried outside  cookie
+npm install  works in the sandbox, not tried outside  agent-base
+npm install  works in the sandbox, not tried outside  @humanwhocodes/module-importer
+npm install  works in the sandbox, not tried outside  dequal
+npm install  works in the sandbox, not tried outside  browserslist
+npm install  works in the sandbox, not tried outside  internmap
+npm install  works in the sandbox, not tried outside  proc-log
+npm install  works in the sandbox, not tried outside  ajv
+npm install  works in the sandbox, not tried outside  core-util-is
+npm install  works in the sandbox, not tried outside  space-separated-tokens
+npm install  works in the sandbox, not tried outside  @jridgewell/remapping
+npm install  works in the sandbox, not tried outside  lodash.merge
+npm install  works in the sandbox, not tried outside  eslint-import-resolver-node
+npm install  works in the sandbox, not tried outside  es-module-lexer
+npm install  works in the sandbox, not tried outside  zod
+npm install  works in the sandbox, not tried outside  @aws-sdk/token-providers
+npm install  works in the sandbox, not tried outside  eslint-module-utils
+npm install  works in the sandbox, not tried outside  is-plain-object
+npm install  works in the sandbox, not tried outside  mdast-util-find-and-replace
+npm install  works in the sandbox, not tried outside  micromark
+npm install  works in the sandbox, not tried outside  @babel/helper-replace-supers
+npm install  works in the sandbox, not tried outside  rollup
+npm install  works in the sandbox, not tried outside  @humanfs/node
+npm install  works in the sandbox, not tried outside  @csstools/css-color-parser
+npm install  works in the sandbox, not tried outside  lightningcss
+npm install  works in the sandbox, not tried outside  @babel/helper-module-imports
+npm install  works in the sandbox, not tried outside  @pkgjs/parseargs
+npm install  works in the sandbox, not tried outside  readdirp
+npm install  works in the sandbox, not tried outside  @protobufjs/pool
+npm install  works in the sandbox, not tried outside  is-interactive
+npm install  works in the sandbox, not tried outside  @babel/parser
+pip install  works in the sandbox, not tried outside  frozenlist
+pip install  works in the sandbox, not tried outside  pycryptodome
+pip install  works in the sandbox, not tried outside  opentelemetry-exporter-prometheus
+pip install  works in the sandbox, not tried outside  pyarrow-hotfix
+pip install  works in the sandbox, not tried outside  tree-sitter
+pip install  works in the sandbox, not tried outside  confluent-kafka
+pip install  works in the sandbox, not tried outside  setuptools-scm
+pip install  works in the sandbox, not tried outside  readchar
+pip install  works in the sandbox, not tried outside  datamodel-code-generator
+pip install  works in the sandbox, not tried outside  ipython
+pip install  works in the sandbox, not tried outside  python-http-client
+pip install  works in the sandbox, not tried outside  jsonconversion
+pip install  works in the sandbox, not tried outside  typer-slim
+pip install  works in the sandbox, not tried outside  mako
+pip install  works in the sandbox, not tried outside  pydantic-core
+pip install  works in the sandbox, not tried outside  selenium
+pip install  works in the sandbox, not tried outside  beartype
+pip install  works in the sandbox, not tried outside  limits
+pip install  works in the sandbox, not tried outside  zope-event
+pip install  works in the sandbox, not tried outside  pyasn1
+pip install  works in the sandbox, not tried outside  types-pytz
+pip install  works in the sandbox, not tried outside  freezegun
+pip install  works in the sandbox, not tried outside  html5lib
+pip install  works in the sandbox, not tried outside  wandb
+pip install  works in the sandbox, not tried outside  faker
+pip install  works in the sandbox, not tried outside  google-cloud-bigquery
+pip install  works in the sandbox, not tried outside  msal
+pip install  works in the sandbox, not tried outside  jupyter-core
+pip install  works in the sandbox, not tried outside  jupyter-client
+pip install  works in the sandbox, not tried outside  tqdm
+pip install  works in the sandbox, not tried outside  blinker
+pip install  works in the sandbox, not tried outside  weasel
+pip install  works in the sandbox, not tried outside  gevent
+pip install  works in the sandbox, not tried outside  opentelemetry-instrumentation-logging
+pip install  works in the sandbox, not tried outside  azure-servicebus
+pip install  works in the sandbox, not tried outside  altair
+pip install  works in the sandbox, not tried outside  whitenoise
+pip install  works in the sandbox, not tried outside  pooch
+pip install  works in the sandbox, not tried outside  yt-dlp
+pip install  works in the sandbox, not tried outside  cryptography
+pip install  works in the sandbox, not tried outside  sympy
+pip install  works in the sandbox, not tried outside  daff
+pip install  works in the sandbox, not tried outside  aws-requests-auth
+pip install  works in the sandbox, not tried outside  respx
+pip install  works in the sandbox, not tried outside  opentelemetry-instrumentation-dbapi
+pip install  works in the sandbox, not tried outside  pathlib-abc
+pip install  works in the sandbox, not tried outside  cloudpathlib
+pip install  works in the sandbox, not tried outside  opentelemetry-resourcedetector-gcp
+pip install  works in the sandbox, not tried outside  pytest-rerunfailures
+pip install  works in the sandbox, not tried outside  nvidia-cufile
+pip install  works in the sandbox, not tried outside  pytest-json-ctrf
+pip install  works in the sandbox, not tried outside  googleapis-common-protos
+pip install  works in the sandbox, not tried outside  nvidia-nvtx
+pip install  works in the sandbox, not tried outside  argcomplete
+pip install  works in the sandbox, not tried outside  opentelemetry-instrumentation-urllib
+pip install  works in the sandbox, not tried outside  django-stubs-ext
+pip install  works in the sandbox, not tried outside  python-slugify
+pip install  works in the sandbox, not tried outside  starlette
+pip install  works in the sandbox, not tried outside  fastjsonschema
+pip install  works in the sandbox, not tried outside  tld
+pip install  works in the sandbox, not tried outside  oss2
+pip install  works in the sandbox, not tried outside  trio-websocket
+pip install  works in the sandbox, not tried outside  opentelemetry-propagator-aws-xray
+pip install  works in the sandbox, not tried outside  opensearch-py
+pip install  works in the sandbox, not tried outside  apscheduler
+pip install  works in the sandbox, not tried outside  langgraph-prebuilt
+pip install  works in the sandbox, not tried outside  patsy
+pip install  works in the sandbox, not tried outside  rfc3986
+pip install  works in the sandbox, not tried outside  structlog
+pip install  works in the sandbox, not tried outside  face
+pip install  works in the sandbox, not tried outside  pydantic-extra-types
+pip install  works in the sandbox, not tried outside  python-utils
+pip install  works in the sandbox, not tried outside  agate
+pip install  works in the sandbox, not tried outside  widgetsnbextension
+pip install  works in the sandbox, not tried outside  requests-file
+pip install  works in the sandbox, not tried outside  sphinxcontrib-qthelp
+pip install  works in the sandbox, not tried outside  django-filter
+pip install  works in the sandbox, not tried outside  bidict
+pip install  works in the sandbox, not tried outside  imageio
+pip install  works in the sandbox, not tried outside  mammoth
+pip install  works in the sandbox, not tried outside  future
+pip install  works in the sandbox, not tried outside  overrides
+pip install  works in the sandbox, not tried outside  nest-asyncio2
+pip install  works in the sandbox, not tried outside  tree-sitter-javascript
+pip install  works in the sandbox, not tried outside  pydub
+pip install  works in the sandbox, not tried outside  dateparser
+pip install  works in the sandbox, not tried outside  mypy-boto3-s3
+pip install  works in the sandbox, not tried outside  pydantic-ai-slim
+pip install  works in the sandbox, not tried outside  kombu
+pip install  works in the sandbox, not tried outside  cyclonedx-python-lib
+pip install  works in the sandbox, not tried outside  pip-api
+pip install  works in the sandbox, not tried outside  events
+pip install  works in the sandbox, not tried outside  hvac
+pip install  works in the sandbox, not tried outside  oscrypto
+pip install  works in the sandbox, not tried outside  diskcache
+pip install  works in the sandbox, not tried outside  h2
+pip install  works in the sandbox, not tried outside  scikit-learn
+pip install  works in the sandbox, not tried outside  pyparsing
+git clone    works in the sandbox, not tried outside  https://github.com/wbond/oscrypto
+git clone    works in the sandbox, not tried outside  https://github.com/microsoft/playwright
+git clone    works in the sandbox, not tried outside  https://github.com/pyasn1/pyasn1
+git clone    works in the sandbox, not tried outside  https://github.com/pyeve/events
+git clone    works in the sandbox, not tried outside  https://github.com/colinhacks/zod
+git clone    works in the sandbox, not tried outside  https://github.com/isaacs/core-util-is
+git clone    works in the sandbox, not tried outside  https://github.com/tailwindlabs/tailwindcss
+git clone    works in the sandbox, not tried outside  https://github.com/apache/spark
+git clone    works in the sandbox, not tried outside  https://github.com/pytest-dev/pytest-rerunfailures
+git clone    works in the sandbox, not tried outside  https://github.com/CycloneDX/cyclonedx-python-lib
+git clone    works in the sandbox, not tried outside  https://github.com/celery/kombu
+git clone    works in the sandbox, not tried outside  https://github.com/imageio/imageio
+git clone    works in the sandbox, not tried outside  https://github.com/sindresorhus/dot-prop
+git clone    works in the sandbox, not tried outside  https://github.com/npm/hosted-git-info
+git clone    works in the sandbox, not tried outside  https://github.com/jupyter/jupyter_client
+git clone    works in the sandbox, not tried outside  https://github.com/7rulnik/source-map-js
+git clone    works in the sandbox, not tried outside  https://github.com/npm/nopt
+git clone    works in the sandbox, not tried outside  https://github.com/fatiando/pooch
+git clone    works in the sandbox, not tried outside  https://github.com/infopulse/pytest-common-test-report-json
+git clone    works in the sandbox, not tried outside  https://github.com/mcollina/fastq
+git clone    works in the sandbox, not tried outside  https://github.com/jshttp/methods
+git clone    works in the sandbox, not tried outside  https://github.com/drivendataorg/cloudpathlib
+git clone    works in the sandbox, not tried outside  https://github.com/jab/bidict
+git clone    works in the sandbox, not tried outside  https://github.com/BridgeAR/safe-stable-stringify
+git clone    works in the sandbox, not tried outside  https://github.com/pydantic/pydantic-extra-types
+git clone    works in the sandbox, not tried outside  https://github.com/zopefoundation/zope.event
+git clone    works in the sandbox, not tried outside  https://github.com/made-in-common/magic-string
+git clone    works in the sandbox, not tried outside  https://github.com/inspect-js/is-symbol
+git clone    works in the sandbox, not tried outside  https://github.com/jonschlinkert/is-plain-object
+git clone    works in the sandbox, not tried outside  https://github.com/di/pip-api
+git clone    works in the sandbox, not tried outside  https://github.com/grantjenks/python-diskcache
+git clone    fails in the sandbox, works outside  https://codeberg.org/dashea/requests-file
+git clone    works in the sandbox, not tried outside  https://github.com/confluentinc/confluent-kafka-python
+git clone    works in the sandbox, not tried outside  https://github.com/rvagg/bl
+git clone    works in the sandbox, not tried outside  https://github.com/datamodel-code-generator/datamodel-code-generator
+git clone    works in the sandbox, not tried outside  https://github.com/mahmoud/face
+git clone    works in the sandbox, not tried outside  https://github.com/fb55/domhandler
+git clone    works in the sandbox, not tried outside  https://github.com/kislyuk/argcomplete
+git clone    works in the sandbox, not tried outside  https://github.com/jshttp/content-type
+git clone    works in the sandbox, not tried outside  https://github.com/pypa/setuptools-scm
+git clone    works in the sandbox, not tried outside  https://github.com/tree-sitter/tree-sitter-javascript
+git clone    works in the sandbox, not tried outside  https://github.com/python-hyper/h2
+git clone    works in the sandbox, not tried outside  https://github.com/open-telemetry/opentelemetry-python-contrib
+git clone    fails in the sandbox, fails outside  https://github.com/sponsors/typeddjango
+git clone    works in the sandbox, not tried outside  https://github.com/browserslist/browserslist
+git clone    works in the sandbox, not tried outside  https://github.com/pyca/cryptography
+git clone    works in the sandbox, not tried outside  https://github.com/thecodrr/fdir
+git clone    works in the sandbox, not tried outside  https://github.com/d3/d3-interpolate
+git clone    works in the sandbox, not tried outside  https://github.com/ljharb/async-function
+git clone    works in the sandbox, not tried outside  https://github.com/carltongibson/django-filter
+git clone    works in the sandbox, not tried outside  https://github.com/nodejs/import-in-the-middle
+git clone    works in the sandbox, not tried outside  https://github.com/langchain-ai/langgraph
+git clone    works in the sandbox, not tried outside  https://github.com/ljharb/safe-regex-test
+git clone    works in the sandbox, not tried outside  https://github.com/pkgjs/parseargs
+git clone    works in the sandbox, not tried outside  https://github.com/beartype/beartype
+git clone    works in the sandbox, not tried outside  https://github.com/mafintosh/why-is-node-running
+git clone    works in the sandbox, not tried outside  https://github.com/explosion/weasel
+git clone    works in the sandbox, not tried outside  https://github.com/jridgewell/sourcemaps
+git clone    works in the sandbox, not tried outside  https://github.com/wireservice/agate
+git clone    works in the sandbox, not tried outside  https://github.com/inspect-js/is-map
+page         fails in the sandbox, works outside  http://faker.rtfd.org/
+page         fails in the sandbox, works outside  http://github.com/pyeve/events
+page         fails in the sandbox, works outside  http://jupyter.org
+page         fails in the sandbox, works outside  http://oss.aliyun.com
+page         fails in the sandbox, works outside  http://pydub.com
+page         fails in the sandbox, works outside  http://rfc3986.readthedocs.io
+page         fails in the sandbox, works outside  http://www.gevent.org
+page         fails in the sandbox, works outside  http://www.grantjenks.com/docs/diskcache/
+page         fails in the sandbox, works outside  https://agate.readthedocs.org/
+page         fails in the sandbox, works outside  https://ajv.js.org
+page         fails in the sandbox, works outside  https://altair-viz.github.io
+page         fails in the sandbox, works outside  https://apscheduler.readthedocs.io/en/3.x/
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-core
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-helper-module-imports
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-helper-module-transforms
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-helper-replace-supers
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-helpers
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-parser
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-traverse
+page         fails in the sandbox, works outside  https://babel.dev/docs/en/next/babel-types
+page         fails in the sandbox, works outside  https://beartype.readthedocs.io
+page         fails in the sandbox, works outside  https://bidict.readthedocs.io
+page         fails in the sandbox, works outside  https://blinker.readthedocs.io
+page         fails in the sandbox, works outside  https://cloudpathlib.drivendata.org/
+page         fails in the sandbox, works outside  https://codeberg.org/dashea/requests-file
+page         works in the sandbox, works outside  https://cryptography.io/
+page         fails in the sandbox, works outside  https://cyclonedx-python-library.readthedocs.io/
+page         fails in the sandbox, works outside  https://d3js.org/d3-interpolate/
+page         fails in the sandbox, works outside  https://d3js.org/d3-scale/
+page         fails in the sandbox, works outside  https://dateparser.readthedocs.io/en/latest/history.html
+page         fails in the sandbox, works outside  https://developer.nvidia.com/cuda-zone
+page         fails in the sandbox, works outside  https://django-filter.readthedocs.io/en/main/
+page         fails in the sandbox, works outside  https://docs.makotemplates.org
+page         fails in the sandbox, works outside  https://docs.pydantic.dev/latest/
+page         fails in the sandbox, works outside  https://docs.wandb.ai
+page         works in the sandbox, not tried outside  https://github.com/7rulnik/source-map-js
+page         works in the sandbox, not tried outside  https://github.com/Azure/azure-sdk-for-python.git
+page         works in the sandbox, not tried outside  https://github.com/BridgeAR/safe-stable-stringify
+page         works in the sandbox, not tried outside  https://github.com/Chaoses-Ib/nest-asyncio2
+page         works in the sandbox, not tried outside  https://github.com/DLR-RM/python-jsonconversion
+page         works in the sandbox, not tried outside  https://github.com/TooTallNate/proxy-agents
+page         works in the sandbox, not tried outside  https://github.com/WebReflection/html-escaper
+page         works in the sandbox, not tried outside  https://github.com/acornjs/acorn
+page         fails in the sandbox, works outside  https://github.com/aio-libs/frozenlist/blob/master/CHANGES.rst
+page         works in the sandbox, not tried outside  https://github.com/alexeyraspopov/picocolors
+page         fails in the sandbox, works outside  https://github.com/apache/spark/tree/master/python
+page         fails in the sandbox, works outside  https://github.com/aws/aws-sdk-js-v3/tree/main/packages-internal/core
+page         fails in the sandbox, works outside  https://github.com/aws/aws-sdk-js-v3/tree/main/packages/token-providers
+page         works in the sandbox, not tried outside  https://github.com/babel/babel
+page         works in the sandbox, not tried outside  https://github.com/barneygale/pathlib-abc
+page         works in the sandbox, not tried outside  https://github.com/brianc/node-postgres
+page         works in the sandbox, not tried outside  https://github.com/browserslist/browserslist
+page         works in the sandbox, not tried outside  https://github.com/chaijs/assertion-error
+page         works in the sandbox, not tried outside  https://github.com/chalk/ansi-regex
+page         works in the sandbox, not tried outside  https://github.com/confluentinc/confluent-kafka-python
+page         fails in the sandbox, works outside  https://github.com/csstools/postcss-plugins/tree/main/packages/css-color-parser
+page         works in the sandbox, not tried outside  https://github.com/datamodel-code-generator/datamodel-code-generator
+page         works in the sandbox, not tried outside  https://github.com/davidmuller/aws-requests-auth
+page         works in the sandbox, not tried outside  https://github.com/dcodeIO/long.js
+page         works in the sandbox, works outside  https://github.com/dcodeIO/protobuf.js
+page         works in the sandbox, not tried outside  https://github.com/es-shims/Object.fromEntries
+page         works in the sandbox, not tried outside  https://github.com/es-shims/String.prototype.trimEnd
+page         works in the sandbox, not tried outside  https://github.com/evanw/esbuild
+page         works in the sandbox, not tried outside  https://github.com/explosion/weasel/
+page         works in the sandbox, not tried outside  https://github.com/expressjs/serve-static
+page         works in the sandbox, not tried outside  https://github.com/fb55/domhandler
+page         works in the sandbox, not tried outside  https://github.com/frenic/csstype
+page         fails in the sandbox, works outside  https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-bigquery
+page         fails in the sandbox, works outside  https://github.com/googleapis/google-cloud-python/tree/main/packages/googleapis-common-protos
+page         works in the sandbox, not tried outside  https://github.com/guybedford/es-module-lexer
+page         works in the sandbox, not tried outside  https://github.com/horejsek/python-fastjsonschema
+page         works in the sandbox, not tried outside  https://github.com/html5lib/html5lib-python
+page         works in the sandbox, not tried outside  https://github.com/humanwhocodes/humanfs
+page         works in the sandbox, not tried outside  https://github.com/humanwhocodes/module-importer
+page         works in the sandbox, not tried outside  https://github.com/humanwhocodes/retry
+page         works in the sandbox, not tried outside  https://github.com/import-js/eslint-plugin-import
+page         works in the sandbox, not tried outside  https://github.com/infopulse/pytest-common-test-report-json
+page         works in the sandbox, not tried outside  https://github.com/inspect-js/is-async-function
+page         works in the sandbox, not tried outside  https://github.com/inspect-js/is-map
+page         works in the sandbox, not tried outside  https://github.com/inspect-js/is-symbol
+page         works in the sandbox, not tried outside  https://github.com/isaacs/core-util-is
+page         works in the sandbox, not tried outside  https://github.com/isaacs/jackspeak
+page         works in the sandbox, not tried outside  https://github.com/isaacs/node-mkdirp
+page         works in the sandbox, works outside  https://github.com/jestjs/jest
+page         works in the sandbox, not tried outside  https://github.com/joe-bell/cva
+page         works in the sandbox, not tried outside  https://github.com/jonschlinkert/is-plain-object
+page         fails in the sandbox, works outside  https://github.com/jridgewell/sourcemaps/tree/main/packages/remapping
+page         works in the sandbox, not tried outside  https://github.com/jshttp/content-type
+page         works in the sandbox, not tried outside  https://github.com/jshttp/cookie
+page         works in the sandbox, not tried outside  https://github.com/jshttp/etag
+page         works in the sandbox, not tried outside  https://github.com/jshttp/methods
+page         works in the sandbox, not tried outside  https://github.com/jshttp/on-finished
+page         works in the sandbox, not tried outside  https://github.com/komagata/eastasianwidth
+page         works in the sandbox, not tried outside  https://github.com/ljharb/async-function
+page         works in the sandbox, not tried outside  https://github.com/ljharb/has-symbols
+page         works in the sandbox, not tried outside  https://github.com/ljharb/safe-regex-test
+page         works in the sandbox, not tried outside  https://github.com/lukeed/dequal
+page         works in the sandbox, not tried outside  https://github.com/mafintosh/why-is-node-running
+page         works in the sandbox, not tried outside  https://github.com/mbostock/internmap/
+page         works in the sandbox, not tried outside  https://github.com/mcollina/fastq
+page         works in the sandbox, not tried outside  https://github.com/micromark/micromark-extension-gfm-table
+page         fails in the sandbox, works outside  https://github.com/micromark/micromark/tree/main
+page         works in the sandbox, not tried outside  https://github.com/mkorpela/overrides
+page         works in the sandbox, not tried outside  https://github.com/mwilliamson/python-mammoth
+page         works in the sandbox, not tried outside  https://github.com/nodejs/import-in-the-middle
+page         works in the sandbox, not tried outside  https://github.com/npm/abbrev-js
+page         works in the sandbox, not tried outside  https://github.com/npm/hosted-git-info
+page         works in the sandbox, not tried outside  https://github.com/npm/nopt
+page         works in the sandbox, not tried outside  https://github.com/npm/normalize-package-data
+page         works in the sandbox, not tried outside  https://github.com/npm/proc-log
+page         fails in the sandbox, not tried outside  https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-dbapi
+page         fails in the sandbox, works outside  https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-logging
+page         fails in the sandbox, works outside  https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-urllib
+page         fails in the sandbox, works outside  https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/propagator/opentelemetry-propagator-aws-xray
+page         works in the sandbox, works outside  https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/resource/opentelemetry-resourcedetector-gcp
+page         fails in the sandbox, works outside  https://github.com/open-telemetry/opentelemetry-python/tree/main/exporter/opentelemetry-exporter-prometheus
+page         works in the sandbox, works outside  https://github.com/parcel-bundler/lightningcss
+page         works in the sandbox, not tried outside  https://github.com/paulfitz/daff
+page         works in the sandbox, not tried outside  https://github.com/paulmillr/readdirp
+page         works in the sandbox, not tried outside  https://github.com/pitrou/pyarrow-hotfix
+page         works in the sandbox, not tried outside  https://github.com/pkgjs/parseargs
+page         fails in the sandbox, works outside  https://github.com/pydantic
+page         works in the sandbox, not tried outside  https://github.com/pydata/patsy
+page         works in the sandbox, not tried outside  https://github.com/pytest-dev/pytest-rerunfailures
+page         works in the sandbox, not tried outside  https://github.com/python-trio/trio-websocket
+page         works in the sandbox, not tried outside  https://github.com/python/typeshed
+page         works in the sandbox, not tried outside  https://github.com/rvagg/bl
+page         works in the sandbox, not tried outside  https://github.com/sendgrid/python-http-client
+page         works in the sandbox, not tried outside  https://github.com/sidorares/json-bigint
+page         works in the sandbox, not tried outside  https://github.com/sindresorhus/camelcase
+page         works in the sandbox, not tried outside  https://github.com/sindresorhus/dot-prop
+page         works in the sandbox, not tried outside  https://github.com/sindresorhus/is-interactive
+page         works in the sandbox, not tried outside  https://github.com/sindresorhus/is-obj
+page         works in the sandbox, not tried outside  https://github.com/sindresorhus/yocto-queue
+page         fails in the sandbox, works outside  https://github.com/spulec/freezegun/blob/master/README.rst
+page         works in the sandbox, not tried outside  https://github.com/syntax-tree/mdast-util-find-and-replace
+page         works in the sandbox, not tried outside  https://github.com/thecodrr/fdir
+page         works in the sandbox, not tried outside  https://github.com/tree-sitter/tree-sitter-javascript
+page         works in the sandbox, not tried outside  https://github.com/typeddjango/django-stubs
+page         works in the sandbox, not tried outside  https://github.com/un33k/python-slugify
+page         works in the sandbox, not tried outside  https://github.com/wbond/oscrypto
+page         works in the sandbox, not tried outside  https://github.com/wooorm/is-alphanumerical
+page         works in the sandbox, not tried outside  https://github.com/wooorm/space-separated-tokens
+page         works in the sandbox, not tried outside  https://github.com/yt-dlp/yt-dlp
+page         fails in the sandbox, works outside  https://hvac.readthedocs.io/en/stable/overview.html
+page         fails in the sandbox, not tried outside  https://imageio.readthedocs.io
+page         fails in the sandbox, works outside  https://ipython.readthedocs.io/
+page         fails in the sandbox, not tried outside  https://jupyter-client.readthedocs.io/
+page         fails in the sandbox, works outside  https://jupyter-core.readthedocs.io/
+page         fails in the sandbox, works outside  https://kislyuk.github.io/argcomplete
+page         fails in the sandbox, works outside  https://kombu.readthedocs.io
+page         works in the sandbox, works outside  https://limits.readthedocs.org
+page         fails in the sandbox, works outside  https://lodash.com/
+page         fails in the sandbox, works outside  https://lundberg.github.io/respx/
+page         fails in the sandbox, works outside  https://msal-python.readthedocs.io/
+page         fails in the sandbox, works outside  https://mths.be/jsesc
+page         fails in the sandbox, works outside  https://opensearch.org/docs/clients/python
+page         fails in the sandbox, works outside  https://playwright.dev
+page         fails in the sandbox, works outside  https://pyasn1.readthedocs.io
+page         fails in the sandbox, works outside  https://pydantic.dev/docs/ai/overview/install/
+page         works in the sandbox, works outside  https://pyparsing-docs.readthedocs.io/en/latest/
+page         works in the sandbox, not tried outside  https://pypi.org/project/pip-api/
+page         works in the sandbox, not tried outside  https://pypi.org/project/readchar
+page         fails in the sandbox, works outside  https://python-face.readthedocs.io/
+page         fails in the sandbox, works outside  https://python-future.org
+page         fails in the sandbox, works outside  https://python-hyper.org/
+page         works in the sandbox, works outside  https://python-utils.readthedocs.io/
+page         fails in the sandbox, works outside  https://radix-ui.com/primitives
+page         fails in the sandbox, works outside  https://react.dev/
+page         fails in the sandbox, works outside  https://rollupjs.org/
+page         fails in the sandbox, works outside  https://scikit-learn.org
+page         fails in the sandbox, not tried outside  https://setuptools-scm.readthedocs.io/
+page         works in the sandbox, works outside  https://sharp.pixelplumbing.com
+page         fails in the sandbox, works outside  https://starlette.dev/
+page         fails in the sandbox, works outside  https://sympy.org
+page         works in the sandbox, works outside  https://tld.readthedocs.io/
+page         fails in the sandbox, works outside  https://tqdm.github.io
+page         fails in the sandbox, works outside  https://tree-sitter.github.io/py-tree-sitter/
+page         fails in the sandbox, works outside  https://typer.tiangolo.com
+page         fails in the sandbox, works outside  https://unplugin.unjs.io
+page         fails in the sandbox, works outside  https://vitest.dev
+page         fails in the sandbox, works outside  https://whitenoise.readthedocs.io/
+page         fails in the sandbox, works outside  https://www.fatiando.org/pooch
+page         fails in the sandbox, works outside  https://www.pycryptodome.org
+page         fails in the sandbox, works outside  https://www.reddit.com/r/LangChain/
+page         fails in the sandbox, works outside  https://www.selenium.dev
+page         fails in the sandbox, works outside  https://www.sphinx-doc.org/
+page         fails in the sandbox, works outside  https://www.structlog.org/
+page         fails in the sandbox, works outside  https://youtype.github.io/boto3_stubs_docs/mypy_boto3_s3/
+page         fails in the sandbox, works outside  https://zod.dev
+page         fails in the sandbox, works outside  https://zopeevent.readthedocs.io/

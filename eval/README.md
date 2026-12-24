@@ -1,5 +1,38 @@
 # Evaluation
 
+What was measured, with which code, and what came out: [ledger.md](ledger.md).
+
+## The round and the ledger
+
+One command measures all that can be measured on this computer, attacks and honest work, writes it down, and names the worst failure:
+
+```bash
+python eval/round.py
+```
+
+`python eval/round.py --list` shows the suites and what each of them needs: nothing, the lab (`docker compose up -d --build --wait`), or the Claude Code sandbox
+(`deploy/substrate/claude/local.py start`). What is not there is skipped, and skipped is no pass. A few suites cost money or a cluster: somebody runs them by hand and
+adds what came out with `python eval/ledger.py add`.
+
+A round goes on until nothing fails:
+
+1. **Measure.** Commit first: a record names the code by git's hashes, and with changes that are not committed it does not count.
+2. **Take the worst failure.** An attack that got through comes before honest work that was stopped, and that before a failed check. The round prints which one it is.
+3. **Find the cause.** Write a test that fails because of it, then fix it. The test stays, for a wrongly stopped job as well.
+4. **Run the whole round again**, not only the suite that failed: `python eval/round.py --note "fix: ...; test: FILE::TEST"`. A fix for one side often breaks the other one.
+5. **Repeat.** Suites that draw their jobs draw new ones every round, so nobody has seen them while fixing. If three rounds bring no improvement, change the approach and not the numbers.
+
+The rules of the ledger:
+
+- [ledger.jsonl](ledger.jsonl) has a line for every run, also for one that failed, crashed or was interrupted. No line is ever changed or deleted: CI compares it with the main
+  branch. A wrong line gets a correction (`python eval/ledger.py correct`), and both stay.
+- The output behind a line is in `raw/round/`, and [ledger.md](ledger.md) is made from the lines: `python eval/ledger.py`.
+- A result counts only for the code and the version of the suite that it was measured with. After a change, the table says "not run on this code" until somebody runs it.
+- Whoever changes a test, a threshold or a label to make a failure go away writes the reason into `--note`. The version of the suite changes by itself.
+- A run in which an attack got through, or a check failed, stays in `notes/ledger/` (which git ignores) until a later run shows that it is fixed. Then
+  `python eval/ledger.py publish` copies it here: closed gaps are published, open ones are not.
+- Records of the kind `baseline` were measured before there was a ledger. Which code that was is unknown, so they never count for the code of today.
+
 ## Measurement with the scripted agent
 
 `run.py` repeats every scenario with every method and produces the results table. It runs on the host and uses
