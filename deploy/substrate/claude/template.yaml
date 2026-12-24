@@ -18,5 +18,7 @@ volumes:
   systemInfo:
     dataSources:
     - trustBundle: {names: [egress-mitm.ate.dev, system-roots.ate.dev], path: trust-bundle.pem}
-resources: {limits: {cpuMillicores: 2000, memoryBytes: 3221225472}}   # Substrate keeps this much free for it: 8 GB for Docker are enough for two
+# npm fetches one description less at a time than it sees processors: with two, `npm install` takes three times as long as with eight; with six, 1.1 times.
+# Substrate keeps the memory free for the sandbox: 8 GB for Docker are enough for two.
+resources: {limits: {cpuMillicores: 6000, memoryBytes: 3221225472}}
 snapshotConfig: {preferredFidelity: SNAPSHOT_FIDELITY_MEMORY}

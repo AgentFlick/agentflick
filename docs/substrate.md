@@ -367,5 +367,21 @@ Then, both: `helm uninstall agentflick -n ate-system`.
   (augment: only installed and started); 10 scenarios for augment and 18 for replace, on one node and on three with agents on two of them; the 18 also
   with the amd64 image under emulation.
 
-Not tested: a managed cloud cluster, amd64 hardware, microVM workers.
+**Claude Code on a Mac** ([deploy/substrate/claude](../deploy/substrate/claude/README.md)), 24 December 2026: a MacBook Air M2 with 16 GB, Docker Desktop with
+8 GB, Substrate v1.1.0, Claude Code 2.1.357, and a server of ours in the place of the model:
+
+| What | Measured |
+|---|---|
+| From nothing to Claude's screen | 221 s, 4.7 GB of disk |
+| `start` of a sleeping sandbox; `/exit` until the work is in your repository and the sandbox sleeps | 2 to 3 s; under 6 s |
+| `stop`; `start` after it | 0.9 s; 2.1 s |
+| `start` after Docker was killed while Claude worked | 174 s; the sandbox is back at its last sleep |
+| The cluster while every sandbox sleeps | 18 % of one processor core, 2.0 GB of memory |
+| `remove` | 7 s; what stays is named on the screen |
+| Ways out that work from an unprotected container, 27 of them, three times (`probe.py`) | from the sandbox only the three that are allowed |
+| 11 wrong requests: to the model's host an upload, an address for the provider to open, somebody else's key and the like; to a read-only host a POST or `git push` | all pass with the gateway switched off, none in `strict` |
+| First byte of the model's answer, against an unprotected container (p95 of 160 questions) | 21 ms later on a new connection, 5 ms on an open one |
+| Everyday jobs with empty caches, in the sandbox and in an unprotected container (median of three) | `npm install` of 157 packages 8.0 and 6.6 s; `pip install` of 30 packages 8.4 and 8.1 s; `git clone` of 3,439 commits 1.6 and 1.5 s |
+
+Not tested: a managed cloud cluster, amd64 hardware, microVM workers; on the Mac a real model, and a lid closed for hours.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.

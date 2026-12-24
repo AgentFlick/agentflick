@@ -252,7 +252,9 @@ def substrate() -> None:
           *({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}} for name in (SPACE, "agentflick-keys")))
     run("bash", HERE.parent / "credential-provider.sh", SUBSTRATE, f"{IMAGES}/kubernetes-secrets:{RELEASE}")
     apply({"apiVersion": "ate.dev/v1", "kind": "WorkerPool", "metadata": {"name": SPACE, "namespace": SPACE, "labels": {"workload": SPACE}},
-           "spec": {"replicas": 1, "workerImage": f"{IMAGES}/ateworker-gvisor:{RELEASE}", "sandboxClasses": [{"name": "gvisor"}]}})
+           "spec": {"replicas": 1, "workerImage": f"{IMAGES}/ateworker-gvisor:{RELEASE}", "sandboxClasses": [{"name": "gvisor"}],
+                    # Sandboxes share the processors: only memory decides how many fit. Without a limit Substrate counts those of the machine, and books them.
+                    "template": {"resources": {"limits": {"cpu": "100"}, "requests": {"cpu": "100m"}}}}})
     run("kubectl", "ate", "create", "atespace", SPACE, check=False)
     # Half a gigabyte of telemetry nobody would look at. Its senders must not look for it by name: they would ask outside, and some networks answer every name.
     run("kubectl", "delete", "namespace", "otel-system", "--ignore-not-found", "--wait=false")
