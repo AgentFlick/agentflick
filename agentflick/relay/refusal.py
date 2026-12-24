@@ -81,6 +81,6 @@ def page(text: str) -> bytes:
 
 
 def moved(address: str) -> bytes:
-    """Sends the agent on, instead of a refusal: the same thing is at this address, and nothing has left for the one that it asked for."""
-    text = f"AgentFlick: this is at {address}\n"
+    """Sends the agent on, instead of a refusal: the same thing, or a folder's README, is at this address, and nothing has left for the other one."""
+    text = f"AgentFlick: read {address} instead\n"
     return (f"HTTP/1.1 302 Found\r\nLocation: {address}\r\nContent-Type: text/plain\r\nContent-Length: {len(text)}\r\nConnection: close\r\n\r\n{text}").encode("latin-1")

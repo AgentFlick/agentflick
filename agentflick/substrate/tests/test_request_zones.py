@@ -335,7 +335,8 @@ RAW, LOAD = b"raw.githubusercontent.com", b"codeload.github.com"
     ("/o/r/blob/main/SECRET", b"302", RAW + b"/o/r/main/SECRET"),                   # GitHub does not hear of it; the other host shows it to nobody
     ("/o/r/archive/refs/tags/v1.0.tar.gz", b"302", LOAD + b"/o/r/tar.gz/refs/tags/v1.0"), ("/o/r/archive/main.zip", b"302", LOAD + b"/o/r/zip/main"),
     ("/o/r?tab=readme-ov-file", b"302", b"github.com/o/r"), ("/o/r?tab=x&q=SECRET", b"403", None),
-    ("/o/r/tree/main/docs", b"403", None), ("/o/r/issues/1", b"403", None), ("/o/r/blob", b"403", None), ("/o/r/blob/main", b"403", None)])
+    ("/o/r/tree/main/docs", b"302", RAW + b"/o/r/main/docs/README.md"), ("/o/r/tree/v1/a/b/?x=1", b"302", RAW + b"/o/r/v1/a/b/README.md"),  # a folder
+    ("/o/r/tree/main", b"302", b"github.com/o/r"), ("/o/r/tree/v1", b"403", None), ("/o/r/issues/1", b"403", None), ("/o/r/blob", b"403", None), ("/o/r/blob/main", b"403", None)])
 def test_the_agent_is_sent_to_a_file_of_github_where_its_owner_does_not_see_it(tmp_path, target, status, to):
     async def go():
         env = await Env(tmp_path, [{"https": {"hostnames": ["github.com"]}}]).start()

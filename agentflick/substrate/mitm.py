@@ -84,6 +84,8 @@ GITHUB_ELSEWHERE = (
     (re.compile(r"((?:/[\w.-]+){2})/(?:blob|raw)(/[^?/]+/[^?]+)(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2"),
     (re.compile(r"((?:/[\w.-]+){2})/archive/([^?]+)\.(zip|tar\.gz)"), r"https://codeload.github.com\1/\3/\2"),
     (re.compile(r"((?:/[\w.-]+){2})/?\?tab=[\w-]+"), r"https://github.com\1"),
+    (re.compile(r"((?:/[\w.-]+){2})/tree/(?:main|master)/?(?:\?.*)?"), r"https://github.com\1"),
+    (re.compile(r"((?:/[\w.-]+){2})/tree(/[^?/]+/[^?]+?)/?(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2/README.md"),  # a folder; most have one
 )
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
