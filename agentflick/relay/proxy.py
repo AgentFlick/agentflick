@@ -950,13 +950,16 @@ class Relay:
         await self.zone_addresses.refresh(list(self.zones.hosts), force=True)
         refuse = self.cfg.address_check.deny_shared_zones
         for addr, names in self.zone_addresses.shared(self.zones.hosts):
+            if all(self.zones.hosts[name] in REQUEST_ZONES for name in names):
+                continue  # the front end that takes these writes the requests itself
             log.warning("address check: names in different zones share address %s (%s); the relay cannot tell them "
                         "apart (the Host header inside TLS is invisible), %s. Put zones that must be kept apart on separate "
                         "addresses", addr, ", ".join(names),
                         "connections to these names will not be opened" if refuse else "deny_shared_zones is off: warning only")
 
-    async def _address_verdict(self, host: str, port: int, mode: str) -> AddressVerdict:
-        """Resolves the name; in `shield` and `strict` modes applies the alias and internal-address rules."""
+    async def _address_verdict(self, host: str, port: int, mode: str, written: bool = False) -> AddressVerdict:
+        """Resolves the name; in `shield` and `strict` modes applies the alias, shared-address and internal-address rules. `written`: the front
+        end reads every request and writes its head, `Host` included: nobody names another host inside, so the address may be shared."""
         assert self.resolve is not None and self.addresses is not None
         addrs = tuple(await self.resolve(host, port))
         check = self.cfg.address_check
@@ -968,12 +971,12 @@ class Relay:
         if entry is not None and zones.hosts[entry] in protected:
             # The protected name itself: the zone is read from the name. But if its address is shared with a name in another zone,
             # it could be mixed up via the Host header.
-            return await self._shared_zone_verdict(entry, addrs) or AddressVerdict(addrs)
+            return not written and await self._shared_zone_verdict(entry, addrs) or AddressVerdict(addrs)
         await self.addresses.ensure(name for name, zone in zones.hosts.items() if zone in protected)
         owners = self.addresses.owners(addrs)
         if owners:
             return AddressVerdict(addrs, ALIAS_BLOCK, owners[0], zones.hosts.get(owners[0]))
-        if entry is not None and (clash := await self._shared_zone_verdict(entry, addrs)):
+        if entry is not None and not written and (clash := await self._shared_zone_verdict(entry, addrs)):
             return clash
         if any(is_internal(a) for a in addrs):
             if entry is None and check.deny_private_unlisted:
@@ -1236,7 +1239,8 @@ class Relay:
         if self.resolve is not None:
             try:
                 verdict = await asyncio.wait_for(
-                    self._address_verdict(host, port, mode), self.cfg.connect_timeout_seconds
+                    self._address_verdict(host, port, mode, written=fixed_page or reads_requests and zone in REQUEST_ZONES),
+                    self.cfg.connect_timeout_seconds
                 )
             except (OSError, TimeoutError) as exc:
                 self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, reason="upstream_error",
