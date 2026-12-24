@@ -391,7 +391,7 @@ class Mitm:
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
             up, admit = (await self._judge(pep, who, host, port, head, set(), conn))[1], None  # again: while it waited, the policy may have changed
             if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
-                up = page(pep.explain("egress_policy_block", host))
+                up = self._refused(pep, who, host, conn, "egress_policy_block")
             if up is None:
                 up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
             if admit is None:
@@ -464,16 +464,19 @@ class Mitm:
         return [http.exactly(n)] if n else []
 
     async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: set[bytes], conn: str) -> tuple[bytes | None, bytes | None]:
-        """_authorize(), and the refusal in the log and as the answer for the agent: (head for the origin, None) or (None, answer)."""
+        """_authorize(), with the refusal as the answer for the agent: (head for the origin, None) or (None, answer)."""
         try:
             forward, why = await self._authorize(pep, who, host, port, head, injected)
         except Exception as exc:  # ate-api did not answer: the request is not forwarded
             log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
             forward, why = None, "control_plane_error"
-        if why is None:
-            return forward, None
+        return (forward, None) if why is None else (None, self._refused(pep, who, host, conn, why))
+
+    @staticmethod
+    def _refused(pep: Any, who: Any, host: str, conn: str, why: str) -> bytes:
+        """The refusal: a line in the log, and the answer for the agent."""
         pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
-        return None, {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
+        return {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
 
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
                          injected: set[bytes]) -> tuple[bytes, None] | tuple[None, str]:

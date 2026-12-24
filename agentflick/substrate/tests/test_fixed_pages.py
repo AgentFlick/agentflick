@@ -95,7 +95,7 @@ def test_reads_are_paid_for_so_choosing_pages_is_no_channel(tmp_path):
 
 
 def serve(tmp_path, size, clients, ends=True, meanwhile=lambda env, session: None):
-    """An actor asks for a page of `size` bytes with these clients at the same time: (what they return, sent to the end, most at once).
+    """An actor asks for a page of `size` bytes with these clients at the same time: (what they return, sent to the end, most at once, env).
     Not `ends`: a site that never closes, whatever it is told. `meanwhile` happens when the first ones have asked and have no answer yet."""
     async def go():
         env, sent, now, asked = await Env(tmp_path, RULES).start(), [], [0, 0], []
@@ -132,7 +132,7 @@ def serve(tmp_path, size, clients, ends=True, meanwhile=lambda env, session: Non
             if not asked or len(sent) < len(asked):
                 await asyncio.sleep(0.05)
         env.server.close()
-        return got, sent, now[1]
+        return got, sent, now[1], env
     return asyncio.run(go())
 
 
@@ -161,7 +161,7 @@ def test_the_site_cannot_see_how_the_agent_reads(tmp_path, client):
 def test_a_page_has_a_limit_and_so_has_their_number(tmp_path, monkeypatch):
     """They wait in the memory of the gateway."""
     monkeypatch.setattr("agentflick.substrate.mitm.FIXED_PAGE_MAX", 100_000)
-    got, _, most = serve(tmp_path, 1_000_000, [reads] * 6)
+    got, _, most, _ = serve(tmp_path, 1_000_000, [reads] * 6)
     assert most == 4 and all(100_000 <= n < 200_000 for n in got)
 
 
@@ -177,8 +177,9 @@ def without_rules(env, session):
 
 @pytest.mark.parametrize("meanwhile", [lambda env, session: env.relay.end_task(session), without_rules])
 def test_a_read_that_waited_for_its_turn_is_judged_again(tmp_path, meanwhile):
-    got, sent, _ = serve(tmp_path, 1000, [status] * 5, meanwhile=meanwhile)
+    got, sent, _, env = serve(tmp_path, 1000, [status] * 5, meanwhile=meanwhile)
     assert got.count(b"403") == 1 and len(sent) == 4
+    assert [e["reason"] for e in env.events() if e["ev"] == "close" and e.get("decision") == "cut"][-1] == "egress_policy_block"
 
 
 def test_the_site_cannot_see_that_the_agent_is_slowed_elsewhere(tmp_path):
