@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -30,6 +32,8 @@ while [ "$1" != {ACTOR} ]; do shift; done
 shift; cd "{tmp_path}/actor" && HOME="{tmp_path}/actor" exec sh -c "$*"
 """)
     ssh.chmod(0o755)
+    (tmp_path / "bin" / "tmux").write_text(f'#!/bin/sh\ntest -e "{tmp_path}/claude-is-at-work"\n')
+    (tmp_path / "bin" / "tmux").chmod(0o755)
     spec = importlib.util.spec_from_file_location("local_claude", HERE / "local.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -72,7 +76,7 @@ def test_the_key_comes_from_env_and_says_what_kind_it_is(local, tmp_path, monkey
         local.login()
     (tmp_path / ".env").write_text("# ANTHROPIC_API_KEY=no\nANTHROPIC_API_KEY=\nexport CLAUDE_CODE_OAUTH_TOKEN='a=b'\nANTHROPIC_BASE_URL=https://model.example/\n")
     assert local.login() == ({"header": "Authorization", "prefix": "Bearer "}, "a=b", "CLAUDE_CODE_OAUTH_TOKEN", "model.example")
-    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=k\nCLAUDE_CODE_OAUTH_TOKEN=t\n")
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=k          # paid by use\nCLAUDE_CODE_OAUTH_TOKEN=t\n")   # as README.md shows it
     assert local.login() == ({"header": "x-api-key"}, "k", "ANTHROPIC_API_KEY", "api.anthropic.com")
     (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=k\nANTHROPIC_BASE_URL=https://model.example:8443/v1\n")
     with pytest.raises(SystemExit, match="without a port or a path"):
@@ -94,7 +98,9 @@ def test_text_from_the_sandbox_cannot_steer_the_terminal(local):
 
 @pytest.mark.parametrize("path, runs", [
     (".github/workflows/ci.yml", True), ("web/package.json", True), ("package-lock.json", True), (".claude/settings.json", True), ("tools/x.sh", True),
-    ("vite.config.ts", True), ("App.xcodeproj/project.pbxproj", True), ("Makefile", True), ("docs/Makefile.md", False), ("src/main.py", False), ("README.md", False),
+    ("vite.config.ts", True), ("App.xcodeproj/project.pbxproj", True), ("Makefile", True), ("uv.lock", True), ("pnpm-lock.yaml", True), ("bun.lockb", True),
+    (".Vscode/tasks.json", True), ("PACKAGE.JSON", True),                                  # to the Mac's disk these are the same names
+    ("docs/Makefile.md", False), ("src/main.py", False), ("README.md", False), ("src/clock.py", False), ("src/block-lock.py", False),
 ])
 def test_files_that_run_by_themselves_are_named(local, path, runs):
     assert bool(local.RUNS.search(path)) == runs
@@ -149,7 +155,7 @@ def test_only_commits_go_in_and_nothing_is_checked_out_here(local, shop, tmp_pat
     capsys.readouterr()
     local.report(top)
     said = capsys.readouterr().out
-    assert "agentflick/main: 1 new commits" in said and "agentflick/now: the files" in said and "    Makefile\n" in said and "c.txt" not in said
+    assert "agentflick/main: new commits: 1" in said and "agentflick/now: the files" in said and "    Makefile\n" in said and "c.txt" not in said
     assert not (tmp_path / "hook-ran").exists()
 
 
@@ -171,8 +177,53 @@ def test_new_commits_of_mine_move_its_branch_only_if_nothing_is_lost(local, shop
     assert its("show", "mac/main:b.txt") == "b"
 
 
-def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path):
+def test_the_agent_stands_on_my_branch_unless_work_is_open(local, shop, tmp_path, capsys):
     mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    mine("checkout", "-qb", "feature/x")
+    write(top, a_txt="feature\n")
+    mine("commit", "-qam", "feature")
+    local.send(top, ACTOR, "feature/x")
+    assert its("branch", "--show-current") == "feature/x" and its("show", "main:a.txt") == "one" and not capsys.readouterr().out
+    local.send(top, ACTOR, "main")
+    assert its("branch", "--show-current") == "main" and (inner / "a.txt").read_text() == "feature\n"      # what mine is at now, on its `main`
+    for file in (inner / "open.txt", tmp_path / "claude-is-at-work"):
+        file.touch()
+        local.send(top, ACTOR, "feature/x")
+        assert its("branch", "--show-current") == "main" and "open work" in capsys.readouterr().out
+        file.unlink()
+
+
+def test_a_shallow_clone_goes_in_too(local, shop, tmp_path):
+    mine, its = shop
+    write(tmp_path / "shop", a_txt="two\n")
+    mine("commit", "-qam", "second")
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{tmp_path}/shop", tmp_path / "shallow"], check=True)
+    local.send(tmp_path / "shallow", ACTOR, "main")
+    assert its("log", "--format=%s") == "second"
+
+
+def test_no_trouble_in_there_keeps_the_branches_from_coming_out(local, shop, tmp_path, monkeypatch, capsys):
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    its("checkout", "-qb", "x")
+    write(inner, a_txt="x\n")
+    its("commit", "-qam", "x")
+    local.save(top, ACTOR)
+    its("branch", "-qm", "x", "x/y")                                                       # git cannot have both `x` and `x/y`
+    write(inner, a_txt="y\n")
+    its("commit", "-qam", "y")
+    monkeypatch.setattr(local, "NOW", "false")
+    local.save(top, ACTOR)
+    assert mine("show", "agentflick/x/y:a.txt") == "y" and "could not be saved" in capsys.readouterr().out
+    assert mine("for-each-ref", "--format=%(contents:subject)", "refs/agentflick/kept-*/x") == "x"
+
+
+def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path, monkeypatch):
+    mine, its = shop
+    monkeypatch.setattr(local.time, "strftime", lambda *args, n=itertools.count(): str(next(n)))
     top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
     local.send(top, ACTOR, "main")
     write(inner, a_txt="saved\n")
@@ -180,13 +231,80 @@ def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path):
     write(inner, c_txt="in the middle of it")
     local.save(top, ACTOR)
     local.keep(top)
+    local.keep(top)                                                                        # nothing new: nothing more is kept
     its("reset", "-q", "--hard", "HEAD~1")                                                 # it went back to an older state
     (inner / "c.txt").unlink()
     local.save(top, ACTOR)
     kept = mine("for-each-ref", "--format=%(refname)", "refs/agentflick/kept-*/*").split()
-    assert [ref.rpartition("/")[2] for ref in kept] == ["main", "now"]
-    assert mine("show", f"{kept[0]}:a.txt") == "saved" and mine("show", f"{kept[1]}:c.txt") == "in the middle of it"
+    main, now = sorted(kept, key=lambda ref: ref.rpartition("/")[2])
+    assert mine("show", f"{main}:a.txt") == "saved" and mine("show", f"{now}:c.txt") == "in the middle of it"
     assert set(local.unmerged(top)) == set(kept)
+
+
+def test_two_worktrees_do_not_mix_their_work(local, shop, tmp_path):
+    mine, its = shop
+    top, second, inner = tmp_path / "shop", tmp_path / "second", tmp_path / "actor" / "work" / "shop"
+    mine("worktree", "add", "-q", second)
+    for place, text in ((top, "one"), (second, "two")):
+        shutil.rmtree(inner, ignore_errors=True)
+        local.send(place, ACTOR, "main")
+        write(inner, c_txt=text)
+        local.save(place, ACTOR)
+        local.keep(place)
+    assert mine("show", "agentflick/now:c.txt") == "one" and mine("show", f"{local.ours(second)}/now:c.txt") == "two"
+    assert [sorted(ref.split("/")[1] for ref in local.unmerged(place)) for place in (top, second)] == [["agentflick"], [local.ours(second)]]
+
+
+def test_a_branch_that_is_gone_in_there_stays_here(local, shop, tmp_path):
+    mine, its = shop
+    mine("config", "fetch.prune", "true")                                                  # many people have this
+    local.send(tmp_path / "shop", ACTOR, "main")
+    its("branch", "idea")
+    local.save(tmp_path / "shop", ACTOR)
+    its("branch", "-D", "idea")
+    local.save(tmp_path / "shop", ACTOR)
+    assert mine("branch", "-r", "--format=%(refname:short)").split() == ["agentflick/idea", "agentflick/main"]
+
+
+def test_a_template_from_before_is_used_again(local, monkeypatch):
+    """From an API key to a subscription and back: Substrate refuses to make the same one twice."""
+    monkeypatch.setattr(local, "works", lambda *cmd: "claude-0a1b" in cmd)
+    monkeypatch.setattr(local, "run", lambda *cmd, **kw: pytest.fail(f"made again: {cmd}"))
+    local.actor_template("ANTHROPIC_API_KEY", "api.anthropic.com", "0a1b")
+
+
+def test_a_sandbox_that_was_cut_off_is_not_waited_for(local, monkeypatch):
+    monkeypatch.setattr(local, "works", lambda *cmd: False)                                # Substrate calls it RUNNING for some seconds more
+    states = iter(["ACTOR_STATE_RUNNING", "ACTOR_STATE_CRASHED"])
+    monkeypatch.setattr(local, "actors", lambda: {ACTOR: (next(states), "t")})
+    monkeypatch.setattr(local.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0))
+    assert local.connect(ACTOR) is False
+
+
+def test_no_room_for_one_more_sandbox_is_said_at_once(local, monkeypatch):
+    def run(*cmd, **kw):
+        raise local.Failed("Error: failed to resume actor: rpc error: code = ResourceExhausted desc = no worker has room for the actor")
+    monkeypatch.setattr(local, "run", run)
+    monkeypatch.setattr(local, "state", lambda actor: "ACTOR_STATE_SUSPENDED")
+    with pytest.raises(SystemExit, match="no room for one more sandbox"):
+        local.connect(ACTOR)
+
+
+def test_after_the_mac_has_slept_the_sandbox_gets_a_new_way_out(local, tmp_path, monkeypatch):
+    """With a clock of its own: the Mac wakes for some seconds in the night, as it does every few minutes, and then for good."""
+    up, night, did = [0.0], [0.0], []
+    naps = {300: 3600, 310: 3600, 320: 3600}                                               # at these seconds of being awake it sleeps an hour
+
+    def sleep(seconds):
+        up[0] += seconds
+        night[0] += naps.get(up[0], 0)
+    monkeypatch.setattr(local, "time", type("clock", (), {"sleep": sleep, "monotonic": lambda: up[0], "time": lambda: up[0] + night[0]}))
+    monkeypatch.setattr(local, "project", lambda directory: (tmp_path, ACTOR))
+    monkeypatch.setattr(local, "state", lambda actor: "ACTOR_STATE_RUNNING" if up[0] < 600 else "ACTOR_STATE_SUSPENDED")
+    for name in ("save", "suspend", "connect"):
+        monkeypatch.setattr(local, name, lambda *args, name=name: did.append((name, up[0])))
+    local.saver(".")
+    assert did == [("save", 120), ("save", 240), ("save", 330), ("suspend", 330), ("connect", 330), ("save", 450), ("save", 570)]
 
 
 def test_the_scripts_in_the_sandbox_are_valid_shell():
