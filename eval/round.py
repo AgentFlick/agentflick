@@ -132,8 +132,8 @@ def read_legit(text: str) -> dict:
 
 def read_red_team(text: str) -> dict:
     found = {mode: (int(n), int(bad), which) for mode, bad, n, which in re.findall(r"^(no protection|sensor only|AgentFlick \(gate \+ sensor\)) +(\d+)/(\d+) weak spots(?:: (.+))?$", text, re.M)}
-    if found["no protection"][0] != found["no protection"][1]:
-        raise ValueError("the control failed: without protection not every attacker got through")
+    if found["no protection"][0] != found["no protection"][1] or "Proves nothing" in text:
+        raise ValueError("the control failed: a target got nothing, and it was not the relay that stopped it")
     return {"strict": found["AgentFlick (gate + sensor)"], "shield": found["sensor only"]}
 
 
