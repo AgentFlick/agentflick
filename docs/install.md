@@ -155,8 +155,8 @@ docker compose --env-file .env -f deploy/model-door.yml up -d --wait
 In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an OpenAI-compatible provider `OPENAI_BASE_URL`, with the path of
 `MODEL_URL`, such as `/v1`), `MODEL_TOKEN` as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file; without the door an
 unlisted provider is an external target like any other: after a private read `shield` may cut the next question to the model, and `strict`
-refuses it once the session is guarded. An agent that signs in with an account instead of a key cannot use the door. The door passes questions to the model and the list of models, nothing else your key can
-do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web fetch, pictures and files by address, and every
+refuses it once the session is guarded. An agent that signs in with an account instead of a key cannot use the door. The door passes questions to the model, the list of models and an
+organization's settings for Claude Code, nothing else your key can do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web fetch, pictures and files by address, and every
 web search but Anthropic's own, which takes words and no address. It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
 start a second.
 
