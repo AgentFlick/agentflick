@@ -72,14 +72,14 @@ def pkt(*lines) -> bytes:
 class Server:
     """Keeps every byte, by connection and with the name that was asked for, and answers what a client would expect."""
 
-    def __init__(self, env) -> None:
+    def __init__(self, env, hosts=HOSTS) -> None:
         self.conns: list[list] = []                                              # [name, raw bytes, requests]
         self.ctxs = {}
-        for h in HOSTS:
+        for h in hosts:
             cert, key = env.origin.ca.issue("origin", server_name=h, eku=ExtendedKeyUsageOID.SERVER_AUTH)
             ctx = self.ctxs[h] = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(_pem(env.pki.root / f"o-{h}.pem", cert), _pem(env.pki.root / f"o-{h}.key", key))
-        self.ctx = self.ctxs["pypi.org"]
+        self.ctx = self.ctxs[hosts[0]]
         self.ctx.sni_callback = self.sni
 
     def sni(self, sock, name, _ctx):
@@ -113,20 +113,23 @@ class Server:
                 elif "content-length" in got:
                     body = await take(r.readexactly(int(got["content-length"])))
                 conn[2].append(Got(name, parts[0], parts[1] if len(parts) > 1 else "", headers, body))
-                target, kind, out = conn[2][-1].target, "text/html", b"<html>ok</html>"
-                if name in MODEL:
-                    kind, out = "application/json", b'{"type":"message","content":[]}'
-                elif "/info/refs" in target:
-                    kind = "application/x-git-upload-pack-advertisement"
-                    out = pkt(b"# service=git-upload-pack\n", b"0000", b"version 2\n", b"ls-refs=unborn\n", b"fetch=shallow filter\n", b"object-format=sha1\n", b"0000")
-                elif target.endswith("/git-upload-pack"):
-                    kind, out = "application/x-git-upload-pack-result", pkt(b"1" * 40 + b" HEAD symref-target:refs/heads/main\n", b"0000")
+                kind, out = self.answer(name, conn[2][-1].target)
                 w.write(b"HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n" % (kind.encode(), len(out)) + (b"" if parts[0] == "HEAD" else out))
                 await w.drain()
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError, ssl.SSLError, ValueError) as e:
             conn[1] += getattr(e, "partial", b"") or b""
         finally:
             w.close()
+
+    def answer(self, name: str, target: str) -> tuple[str, bytes]:
+        if name in MODEL:
+            return "application/json", b'{"type":"message","content":[]}'
+        if "/info/refs" in target:
+            return "application/x-git-upload-pack-advertisement", pkt(
+                b"# service=git-upload-pack\n", b"0000", b"version 2\n", b"ls-refs=unborn\n", b"fetch=shallow filter\n", b"object-format=sha1\n", b"0000")
+        if target.endswith("/git-upload-pack"):
+            return "application/x-git-upload-pack-result", pkt(b"1" * 40 + b" HEAD symref-target:refs/heads/main\n", b"0000")
+        return "text/html", b"<html>ok</html>"
 
 
 # --- what may not arrive ------------------------------------------------------------------------------------------------------------------

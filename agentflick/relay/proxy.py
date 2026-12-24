@@ -851,7 +851,7 @@ class Relay:
         The text for the agent, or None where the mode only watches."""
         zone = self.effective_zone(host)
         # Part of `detail` may be the agent's own text: no line breaks and no pages of it in the log.
-        log.warning("%s: a request to %s (`%s`): %s", session, host, zone, ascii(detail[:200])[1:-1])
+        log.warning("%s: a request to %s that a `%s` host does not take%s", session, host, zone, detail and f": {ascii(detail[:200])[1:-1]}")
         seen = {"conn": f"{conn_id}k", "dest": host, "zone": zone, "mode": self.mode, "reason": f"{zone}_request", "agent": session}
         if self.mode != "strict" or self.audit:
             self.emit(ev="would_block", **seen)
