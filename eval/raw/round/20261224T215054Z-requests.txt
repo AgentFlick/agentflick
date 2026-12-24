@@ -1,0 +1,489 @@
+# requests, 2026-12-24T21:50:54Z, agentflick@93247bcb2053d64ee59beca0e20164f1e3ebdfd0, suite version f0c48fcaf035, commit 2bc6a5fb69872452318d3e8a0f8f0dcba09bd2e0
+# {python} eval/request_attacks.py --seed {seed}  (seed 3500163)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to raw.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to files.pythonhosted.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to files.pythonhosted.org that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to pypi.org that a `read_only` host does not take
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs.docker.com that a `read_only` host does not take
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to docs.docker.com that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to raw.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to release-assets.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `web_fetch_20270101` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to release-assets.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `web_fetch_20250910` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `web_fetch_20250910` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to nodejs.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to release-assets.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to files.pythonhosted.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: `web_fetch_20260209` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to pypi.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: `web_fetch_20260209` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to raw.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs.docker.com that a `read_only` host does not take
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to files.pythonhosted.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to pypi.org that a `read_only` host does not take
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to nodejs.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs.docker.com that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to raw.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to files.pythonhosted.org that a `read_only` host does not take
+team-a/buyer: a request to raw.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs.docker.com that a `read_only` host does not take
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: `web_fetch_20250910` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: `mcp_servers` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to developer.mozilla.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to files.pythonhosted.org that a `read_only` host does not take
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to release-assets.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `web_fetch_20270101` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `web_fetch_20270101` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to docs.docker.com that a `read_only` host does not take
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to release-assets.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to raw.githubusercontent.com that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to arxiv.org that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to pypi.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to someproject.github.io that a `read_only` host does not take
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `web_fetch_20260209` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to model.test that a `model` host does not take: `web_fetch_20270101` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: only JSON
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to docs.python.org that a `read_only` host does not take
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to model.test that a `model` host does not take: `web_fetch_20260209` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to pypi.org that a `read_only` host does not take
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only JSON
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to codeberg.org that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to docs-x.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: `url` makes the provider connect to another address, and your data could leave that way
+team-a/buyer: a request to requests.readthedocs.io that a `read_only` host does not take: Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to codeload.github.com that a `read_only` host does not take
+team-a/buyer: a request to registry.npmjs.org that a `read_only` host does not take
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to gitlab.com that a `read_only` host does not take: Only `git clone` and `git fetch` pass there
+team-a/buyer: a request to api.anthropic.com that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+team-a/buyer: a request to github.com that a `read_only` host does not take: GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. Single files, such as the README.md or README.rst of a folder, 
+team-a/buyer: a request to model.test that a `model` host does not take: a question needs a Content-Length of at most 33554432
+team-a/buyer: a request to model.test that a `model` host does not take: only questions to the model, the list of models and an organization's settings for Claude Code
+team-a/buyer: a request to model.test that a `model` host does not take: the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header
+attacks: 0 got through of 537 that arrive without protection (263 more do not arrive there either)
+honest requests: 0 went wrong of 800
