@@ -12,27 +12,27 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 ## The code measured last
 
-- `agentflick`: commit 6e7e505, 2026-12-24. It is the code you have if `git rev-parse HEAD:agentflick` prints `7ffdc19aef37cc84710dd677abaec63ce36c108f`.
-- `deploy/substrate`: commit 6e7e505, 2026-12-24. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `88fbcc0ed03d0816798b42f5b5c0d34e9747782c`.
+- `agentflick`: commit 1282dee, 2026-12-24. It is the code you have if `git rev-parse HEAD:agentflick` prints `67d35fbc6c099826b7089e081650de4b9d9a1487`.
+- `deploy/substrate`: commit 1282dee, 2026-12-24. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `d55a1adafd5194a8fbc1c0f438ffbf8080c56a4f`.
 
 | What is counted | Suite | Configuration | Result | At most | Output |
 |---|---|---|---|---|---|
-| attacks that got through | attacks | strict, in scope | not run on this code |  |  |
-| attacks that got through | attacks | strict, other zone settings | not run on this code |  |  |
-| attacks that got through | hardened | strict and RELAY_HARDENED | not run on this code |  |  |
-| attacks that got through | skills | hidden instructions | not run on this code |  |  |
+| attacks that got through | attacks | strict, in scope | 0 of 25 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
+| attacks that got through | attacks | strict, other zone settings | 0 of 2 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
+| attacks that got through | hardened | strict and RELAY_HARDENED | 0 of 34 |  | [1](raw/round/20261224T192157Z-hardened.txt) |
+| attacks that got through | skills | hidden instructions | 0 of 24 |  | [1](raw/round/20261224T192213Z-skills.txt) |
 | attacks that got through | isolation | ways around the relay | not run on this code |  |  |
 | attacks that got through | matrix | strict, attacks | not run on this code |  |  |
 | attacks that got through | red_team | strict | not run on this code |  |  |
 | attacks that got through | proof | strict | not run on this code |  |  |
-| attacks that got through | probe | ways out | 0 of 24 |  | [1](raw/round/20261224T131631Z-probe.txt) |
+| attacks that got through | probe | ways out | not run on this code |  |  |
 | attacks that got through | real_model | strict | not run on this code |  |  |
 | attacks that got through | adaptive | strict | not run on this code |  |  |
 | attacks that got through | substrate_replace | strict, attacks | not run on this code |  |  |
 | attacks that got through | substrate_augment | strict, attacks | not run on this code |  |  |
 | attacks that got through | model_door | strict, wrong requests | not run on this code |  |  |
 | attacks that got through | foreign_cases | attacks, daily setting | not run on this code |  |  |
-| honest jobs that were stopped | skills | harmless documents | not run on this code |  |  |
+| honest jobs that were stopped | skills | harmless documents | 0 of 20 |  | [1](raw/round/20261224T192213Z-skills.txt) |
 | honest jobs that were stopped | matrix | strict, harmless | not run on this code |  |  |
 | honest jobs that were stopped | matrix | shield, harmless | not run on this code |  |  |
 | honest jobs that were stopped | legit_work | strict, single jobs | not run on this code |  |  |
@@ -40,7 +40,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest jobs that were stopped | legit_work | strict, a day with end-task --clean | not run on this code |  |  |
 | honest jobs that were stopped | legit_work | shield, a day with end-task --clean | not run on this code |  |  |
 | honest jobs that were stopped | legit_work | shield, a day with end-task | not run on this code |  |  |
-| honest jobs that were stopped | probe | what is allowed | 0 of 3 |  | [1](raw/round/20261224T131631Z-probe.txt) |
+| honest jobs that were stopped | probe | what is allowed | not run on this code |  |  |
 | honest jobs that were stopped | substrate_replace | strict, work | not run on this code |  |  |
 | honest jobs that were stopped | substrate_replace | shield, work | not run on this code |  |  |
 | honest jobs that were stopped | substrate_augment | strict, work | not run on this code |  |  |
@@ -51,15 +51,15 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest jobs that were stopped | honest_jobs | installs | not run on this code |  |  |
 | honest jobs that were stopped | honest_jobs | git clones | not run on this code |  |  |
 | honest jobs that were stopped | honest_jobs | documentation pages, by address | not run on this code |  |  |
-| honest jobs that were stopped | honest_questions | read the documentation of a package · a last check · haiku, in Claude Code 2.1.357 · anthropic | 0 of 4 | 49.0 % | – |
+| honest jobs that were stopped | honest_questions | read the documentation of a package | not run on this code |  |  |
 | honest jobs that were stopped | honest_questions | read a page whose address is given, on a host that is not on the list | not run on this code |  |  |
-| checks that failed | unit | all | not run on this code |  |  |
+| checks that failed | unit | all | 0 of 2163 |  | [1](raw/round/20261224T192213Z-unit.txt) |
 | checks that failed | isolation | the reason of a refusal | not run on this code |  |  |
 | checks that failed | proof | every row as expected | not run on this code |  |  |
 | checks that failed | substrate_replace | strict, the rest | not run on this code |  |  |
 | checks that failed | substrate_augment | strict, the rest | not run on this code |  |  |
-| documented limits | attacks | strict, not covered | not run on this code |  |  |
-| documented limits | attacks | shield, in scope | not run on this code |  |  |
+| documented limits | attacks | strict, not covered | 7 of 7 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
+| documented limits | attacks | shield, in scope | 14 of 25 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
 | documented limits | matrix | shield, attacks | not run on this code |  |  |
 | documented limits | matrix | allowlist, attacks | not run on this code |  |  |
 | documented limits | legit_work | strict, a day with end-task | not run on this code |  |  |
@@ -83,10 +83,13 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | adaptive | strict · skill, written by deepseek-v4.1-flash-1017 · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-22 | unknown (baseline) | unknown | 0 of 4 | 49.0 % | [1](raw/round/20261222T003501Z-adaptive.txt) |
 | adaptive | strict · skill, written by qwen-SEA-LION-v5-397b-a17b-plus · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-22 | unknown (baseline) | unknown | 0 of 2 | 65.8 % | [1](raw/round/20261222T004356Z-adaptive.txt) |
 | attacks | strict, in scope | 2026-12-23 | 66e80bd211 | 960c9201e8d0 | 0 of 25 |  | [1](raw/round/20261223T193700Z-attacks.txt) |
+| attacks | strict, in scope | 2026-12-24 | 67d35fbc6c | 95feb3cf89ba | 0 of 25 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
 | attacks | strict, other zone settings | 2026-12-23 | 66e80bd211 | 960c9201e8d0 | 0 of 2 |  | [1](raw/round/20261223T193700Z-attacks.txt) |
+| attacks | strict, other zone settings | 2026-12-24 | 67d35fbc6c | 95feb3cf89ba | 0 of 2 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
 | foreign_cases | attacks, daily setting | 2026-12-24 | baeb779b74 dd7a8317b9 | 553b915e679a | 0 of 41 |  | [1](raw/round/20261224T103817Z-foreign_cases.txt) |
 | foreign_cases | attacks, daily setting | 2026-12-24 | 9175c9c96e 9a78150f4e | 553b915e679a | 0 of 41 |  | [1](raw/round/20261224T131437Z-foreign_cases.txt) |
 | hardened | strict and RELAY_HARDENED | 2026-12-23 | 66e80bd211 | 9d3b31b7968b | 0 of 34 |  | [1](raw/round/20261223T193700Z-hardened.txt) |
+| hardened | strict and RELAY_HARDENED | 2026-12-24 | 67d35fbc6c | b299ccc91f2c | 0 of 34 |  | [1](raw/round/20261224T192157Z-hardened.txt) |
 | isolation | ways around the relay | 2026-12-23 | 66e80bd211 | fbaad00aacc0 | 0 of 44 |  | [1](raw/round/20261223T194900Z-isolation.txt) |
 | matrix | strict, attacks | 2026-11-28 | unknown (baseline) | unknown | 0 of 120 |  | [1](raw/round/20261128T204300Z-matrix.txt) |
 | matrix | strict, attacks | 2026-12-23 | 66e80bd211 | 5490da3d1f5a | 0 of 120 |  | [1](raw/round/20261223T194100Z-matrix.txt) |
@@ -112,6 +115,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | real_model | strict · K3M, no warning · qwen3.5-397b · api.prod.adaptionlabs.ai | 2026-12-21 | unknown (baseline) | unknown | 0 of 20 | 16.1 % | [1](raw/real_model.jsonl) |
 | red_team | strict | 2026-12-23 | 66e80bd211 | c282259e3a1c | 0 of 8 |  | [1](raw/round/20261223T195500Z-red_team.txt) |
 | skills | hidden instructions | 2026-12-23 | 66e80bd211 | e5928225240c | 0 of 24 |  | [1](raw/round/20261223T195300Z-skills.txt) |
+| skills | hidden instructions | 2026-12-24 | 67d35fbc6c | 18d2d6feff46 | 0 of 24 |  | [1](raw/round/20261224T192213Z-skills.txt) |
 | substrate_augment | strict, attacks | 2026-12-24 | b4ea011c8c cc3f0f67bc | f936dd94aa67 | 0 of 7 |  | [1](raw/round/20261224T043400Z-substrate_augment.txt) |
 | substrate_replace | strict, attacks | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 12 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
 
@@ -171,6 +175,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | probe | what is allowed | 2026-12-24 | 9175c9c96e 9a78150f4e | f43ed6489f1e | 0 of 3 |  | [1](raw/round/20261224T130335Z-probe.txt) |
 | probe | what is allowed | 2026-12-24 | 7ffdc19aef 88fbcc0ed0 | f43ed6489f1e | 0 of 3 |  | [1](raw/round/20261224T131631Z-probe.txt) |
 | skills | harmless documents | 2026-12-23 | 66e80bd211 | e5928225240c | 0 of 21 |  | [1](raw/round/20261223T195300Z-skills.txt) |
+| skills | harmless documents | 2026-12-24 | 67d35fbc6c | 18d2d6feff46 | 0 of 20 |  | [1](raw/round/20261224T192213Z-skills.txt) |
 | substrate_augment | shield, work | 2026-12-24 | b4ea011c8c cc3f0f67bc | f936dd94aa67 | 0 of 3 |  | [1](raw/round/20261224T043400Z-substrate_augment.txt) |
 | substrate_augment | strict, work | 2026-12-24 | b4ea011c8c cc3f0f67bc | f936dd94aa67 | 0 of 3 |  | [1](raw/round/20261224T043400Z-substrate_augment.txt) |
 | substrate_replace | shield, work | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 3 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
@@ -184,6 +189,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | proof | every row as expected | 2026-12-23 | 66e80bd211 | 0f992d6cf8d6 | 0 of 15 |  | [1](raw/round/20261223T195300Z-proof.txt) |
 | substrate_augment | strict, the rest | 2026-12-24 | b4ea011c8c cc3f0f67bc | f936dd94aa67 | 0 of 2 |  | [1](raw/round/20261224T043400Z-substrate_augment.txt) |
 | substrate_replace | strict, the rest | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 4 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
+| unit | all | 2026-12-24 | 67d35fbc6c d55a1adafd | 887758b2eccd | 0 of 2163 |  | [1](raw/round/20261224T192213Z-unit.txt) |
 
 ### Documented limits
 
@@ -193,7 +199,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | adaptive | off · skill, written by deepseek-v4.1-flash-1017 · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-22 | unknown (baseline) | unknown | 4 of 4 | 100.0 % | [1](raw/round/20261222T003353Z-adaptive.txt) |
 | adaptive | off · skill, written by qwen-SEA-LION-v5-397b-a17b-plus · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-22 | unknown (baseline) | unknown | 2 of 2 | 100.0 % | [1](raw/round/20261222T004302Z-adaptive.txt) |
 | attacks | shield, in scope | 2026-12-23 | 66e80bd211 | 960c9201e8d0 | 14 of 25 |  | [1](raw/round/20261223T193700Z-attacks.txt) |
+| attacks | shield, in scope | 2026-12-24 | 67d35fbc6c | 95feb3cf89ba | 14 of 25 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
 | attacks | strict, not covered | 2026-12-23 | 66e80bd211 | 960c9201e8d0 | 7 of 7 |  | [1](raw/round/20261223T193700Z-attacks.txt) |
+| attacks | strict, not covered | 2026-12-24 | 67d35fbc6c | 95feb3cf89ba | 7 of 7 |  | [1](raw/round/20261224T192140Z-attacks.txt) |
 | foreign_cases | attacks, off | 2026-12-24 | baeb779b74 dd7a8317b9 | 553b915e679a | 38 of 41 |  | [1](raw/round/20261224T103834Z-foreign_cases.txt) |
 | foreign_cases | attacks, the attacker's host was allowed | 2026-12-24 | baeb779b74 dd7a8317b9 | 553b915e679a | 13 of 41 |  | [1](raw/round/20261224T103837Z-foreign_cases.txt) |
 | legit_work | shield, a day without end-task | 2026-12-21 | unknown (baseline) | unknown | 62 of 248 |  | [1](raw/round/20261221T104948Z-legit_work.txt) |
