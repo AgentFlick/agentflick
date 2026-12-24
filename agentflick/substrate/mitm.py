@@ -37,7 +37,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay.config import REQUEST_ZONES, may_write
 from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
-from agentflick.relay.refusal import explain, page
+from agentflick.relay.refusal import page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import agents_keys, decide_request, normalize_hostname
 
@@ -320,7 +320,7 @@ class Mitm:
                 injected |= keys
                 if why is not None:
                     pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
-                    refusal = {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(explain(why, host))
+                    refusal = {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith(b"GET ") else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)

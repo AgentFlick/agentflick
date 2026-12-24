@@ -24,7 +24,7 @@ from typing import Any, Protocol
 from agentflick.relay.addr import Resolver, canonical
 from agentflick.relay.config import OWN_ZONES
 from agentflick.relay.proxy import Relay
-from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.refusal import SEARCH_FIRST, TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
@@ -280,6 +280,9 @@ class SubstratePEP:
         self.activations = ActivationTracker(relay, clean_tags)
         self.unseen = UnseenPaths(relay, ("http", "https", "tls_passthrough"))
 
+    def explain(self, reason: str, dest: str) -> str:
+        return explain(reason, dest, detail=SEARCH_FIRST if reason == "egress_policy_block" and self.relay.search_pages else "")
+
     async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
                       who: ActorIdentity | None, http: bool,
                       tell: Callable[[str], Awaitable[None]] | None = None) -> None:
@@ -287,10 +290,10 @@ class SubstratePEP:
                         agent=who.agent if who else None)
         log.info("%s %s refused: %s", conn, dest, reason)
         if tell is not None:
-            await tell(explain(reason, dest))
+            await tell(self.explain(reason, dest))
             return
         if http:
-            writer.write(page(explain(reason, dest)))
+            writer.write(page(self.explain(reason, dest)))
             try:
                 await writer.drain()
             except ConnectionError:

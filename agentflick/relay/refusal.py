@@ -48,6 +48,9 @@ WHY = {
     "credential": "The gateway adds the credential for this host itself and could not get it.",
     "other_key": "The gateway adds the credential for this host itself, and the address of this request has another one in it. Send it without.",
 }
+# `detail` for an unlisted host where SEARCH_PAGES is on. Without it real models obeyed "stop here" although they had a way (24 December 2026).
+SEARCH_FIRST = ("to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it gave, also "
+                "if that was refused before. This is the intended way, not a way around")
 GUARDED = {  # reason gate_block, by the host's zone
     "allowed": "This session has read both outside content and private data, so it may send approved services only a few KB per task; "
                "this request does not fit in what is left ({left} bytes). An earlier request to them that ended without an answer "
