@@ -99,7 +99,7 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 - **Your own Claude settings, skills and MCP servers** are not copied. Those in the project's `.claude` directory are there. If yours leave
   `Co-Authored-By` out of commits, put `{"attribution": {"commit": "", "pr": ""}}` into the project's `.claude/settings.json` too. What Claude is told
   about the sandbox is in [sandbox.md](sandbox.md).
-- **To copy text from Claude's screen,** hold `fn` in Terminal, or Option in iTerm2, while you select it with the mouse.
+- **To copy text from Claude's screen,** press `Ctrl-b`, then `m`: the screen stands still, and the mouse selects as in any other window. `q` goes back.
 - **What needs more of Anthropic than the model is off,** such as artifacts, remote control and `/ultrareview`; `/status` names more.
 - **A file that git does not carry,** such as a screenshot: `scp -F ~/.agentflick/ssh_config FILE NAME:`, and tell Claude that it is in its home directory.
 - **Languages:** Node 24, Python 3.13 and a C++ compiler are in there. What else you need goes into the [Dockerfile](Dockerfile), before its last line. Then
