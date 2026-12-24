@@ -301,6 +301,26 @@ def test_where_strangers_have_a_place_only_what_nobody_is_shown_passes(host, tar
     assert (_read_head(req(method, target, **headers).split(b"\r\n\r\n")[0] + b"\r\n\r\n", host) is not None) == passes
 
 
+@pytest.mark.parametrize("target, status, to", [
+    ("/o/r/blob/main/docs/a.md", b"302", b"/o/r/main/docs/a.md"), ("/o/r/raw/main/a.png?raw=true", b"302", b"/o/r/main/a.png"),
+    ("/o/r/blob/main/SECRET", b"302", b"/o/r/main/SECRET"),                         # GitHub does not hear of it; the other host shows it to nobody
+    ("/o/r/tree/main/docs", b"403", None), ("/o/r/issues/1", b"403", None), ("/o/r/blob", b"403", None), ("/o/r/blob/main", b"403", None)])
+def test_the_agent_is_sent_to_a_file_of_github_where_its_owner_does_not_see_it(tmp_path, target, status, to):
+    async def go():
+        env = await Env(tmp_path, [{"https": {"hostnames": ["github.com"]}}]).start()
+        dialled = []
+        env.origin.open = lambda *where: dialled.append(where)
+        env.relay.zones = env.relay.zones.with_host("github.com", "read_only")
+        guard(env, "strict")
+        r, w = await env.actor_tls("github.com")
+        answer = await request(r, w, req("GET", target, Host="github.com"))
+        env.server.close()
+        return answer, dialled
+    answer, dialled = asyncio.run(go())
+    assert answer[9:12] == status and dialled == []
+    assert to is None or b"\r\nLocation: https://raw.githubusercontent.com" + to + b"\r\n" in answer
+
+
 def test_a_page_the_owner_named_passes_whatever_the_zone_takes(tmp_path):
     _, seen, env, _ = ask(tmp_path, "read_only", req("GET", "/a"), req("GET", "/b"),
                           before=lambda env, session: env.relay.allow_page(session, "https://webhook.test/a"))
