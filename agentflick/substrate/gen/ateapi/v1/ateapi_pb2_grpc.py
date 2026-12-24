@@ -135,31 +135,6 @@ class ControlStub:
                 request_serializer=ateapi_dot_v1_dot_ateapi__pb2.ListExternalVolumesRequest.SerializeToString,
                 response_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ListExternalVolumesResponse.FromString,
                 _registered_method=True)
-        self.ListUsableExternalVolumes = channel.unary_unary(
-                '/substrate.ateapi.v1.Control/ListUsableExternalVolumes',
-                request_serializer=ateapi_dot_v1_dot_ateapi__pb2.ListUsableExternalVolumesRequest.SerializeToString,
-                response_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ListUsableExternalVolumesResponse.FromString,
-                _registered_method=True)
-        self.GetExternalVolumeReferencePolicy = channel.unary_unary(
-                '/substrate.ateapi.v1.Control/GetExternalVolumeReferencePolicy',
-                request_serializer=ateapi_dot_v1_dot_ateapi__pb2.GetExternalVolumeReferencePolicyRequest.SerializeToString,
-                response_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-                _registered_method=True)
-        self.CreateExternalVolumeReferencePolicy = channel.unary_unary(
-                '/substrate.ateapi.v1.Control/CreateExternalVolumeReferencePolicy',
-                request_serializer=ateapi_dot_v1_dot_ateapi__pb2.CreateExternalVolumeReferencePolicyRequest.SerializeToString,
-                response_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-                _registered_method=True)
-        self.UpdateExternalVolumeReferencePolicy = channel.unary_unary(
-                '/substrate.ateapi.v1.Control/UpdateExternalVolumeReferencePolicy',
-                request_serializer=ateapi_dot_v1_dot_ateapi__pb2.UpdateExternalVolumeReferencePolicyRequest.SerializeToString,
-                response_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-                _registered_method=True)
-        self.DeleteExternalVolumeReferencePolicy = channel.unary_unary(
-                '/substrate.ateapi.v1.Control/DeleteExternalVolumeReferencePolicy',
-                request_serializer=ateapi_dot_v1_dot_ateapi__pb2.DeleteExternalVolumeReferencePolicyRequest.SerializeToString,
-                response_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-                _registered_method=True)
         self.ListWorkers = channel.unary_unary(
                 '/substrate.ateapi.v1.Control/ListWorkers',
                 request_serializer=ateapi_dot_v1_dot_ateapi__pb2.ListWorkersRequest.SerializeToString,
@@ -490,45 +465,6 @@ class ControlServicer:
 
     def ListExternalVolumes(self, request, context):
         """List ExternalVolumes.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ListUsableExternalVolumes(self, request, context):
-        """List the ExternalVolumes that resources in an atespace may reference:
-        the ones it owns and the ones other atespaces share with it through a
-        ReferencePolicy.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetExternalVolumeReferencePolicy(self, request, context):
-        """Get the reference policy nested under an ExternalVolume. Not preview
-        gated, so a policy stays readable while ExternalVolumes is disabled.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def CreateExternalVolumeReferencePolicy(self, request, context):
-        """Create the reference policy nested under an ExternalVolume.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def UpdateExternalVolumeReferencePolicy(self, request, context):
-        """Replace the reference policy nested under an ExternalVolume.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def DeleteExternalVolumeReferencePolicy(self, request, context):
-        """Delete the reference policy nested under an ExternalVolume. Not preview
-        gated, so a policy stays revocable while ExternalVolumes is disabled.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -892,31 +828,6 @@ def add_ControlServicer_to_server(servicer, server):
                     servicer.ListExternalVolumes,
                     request_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ListExternalVolumesRequest.FromString,
                     response_serializer=ateapi_dot_v1_dot_ateapi__pb2.ListExternalVolumesResponse.SerializeToString,
-            ),
-            'ListUsableExternalVolumes': grpc.unary_unary_rpc_method_handler(
-                    servicer.ListUsableExternalVolumes,
-                    request_deserializer=ateapi_dot_v1_dot_ateapi__pb2.ListUsableExternalVolumesRequest.FromString,
-                    response_serializer=ateapi_dot_v1_dot_ateapi__pb2.ListUsableExternalVolumesResponse.SerializeToString,
-            ),
-            'GetExternalVolumeReferencePolicy': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetExternalVolumeReferencePolicy,
-                    request_deserializer=ateapi_dot_v1_dot_ateapi__pb2.GetExternalVolumeReferencePolicyRequest.FromString,
-                    response_serializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.SerializeToString,
-            ),
-            'CreateExternalVolumeReferencePolicy': grpc.unary_unary_rpc_method_handler(
-                    servicer.CreateExternalVolumeReferencePolicy,
-                    request_deserializer=ateapi_dot_v1_dot_ateapi__pb2.CreateExternalVolumeReferencePolicyRequest.FromString,
-                    response_serializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.SerializeToString,
-            ),
-            'UpdateExternalVolumeReferencePolicy': grpc.unary_unary_rpc_method_handler(
-                    servicer.UpdateExternalVolumeReferencePolicy,
-                    request_deserializer=ateapi_dot_v1_dot_ateapi__pb2.UpdateExternalVolumeReferencePolicyRequest.FromString,
-                    response_serializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.SerializeToString,
-            ),
-            'DeleteExternalVolumeReferencePolicy': grpc.unary_unary_rpc_method_handler(
-                    servicer.DeleteExternalVolumeReferencePolicy,
-                    request_deserializer=ateapi_dot_v1_dot_ateapi__pb2.DeleteExternalVolumeReferencePolicyRequest.FromString,
-                    response_serializer=ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.SerializeToString,
             ),
             'ListWorkers': grpc.unary_unary_rpc_method_handler(
                     servicer.ListWorkers,
@@ -1630,141 +1541,6 @@ class Control:
             '/substrate.ateapi.v1.Control/ListExternalVolumes',
             ateapi_dot_v1_dot_ateapi__pb2.ListExternalVolumesRequest.SerializeToString,
             ateapi_dot_v1_dot_ateapi__pb2.ListExternalVolumesResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ListUsableExternalVolumes(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/substrate.ateapi.v1.Control/ListUsableExternalVolumes',
-            ateapi_dot_v1_dot_ateapi__pb2.ListUsableExternalVolumesRequest.SerializeToString,
-            ateapi_dot_v1_dot_ateapi__pb2.ListUsableExternalVolumesResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetExternalVolumeReferencePolicy(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/substrate.ateapi.v1.Control/GetExternalVolumeReferencePolicy',
-            ateapi_dot_v1_dot_ateapi__pb2.GetExternalVolumeReferencePolicyRequest.SerializeToString,
-            ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def CreateExternalVolumeReferencePolicy(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/substrate.ateapi.v1.Control/CreateExternalVolumeReferencePolicy',
-            ateapi_dot_v1_dot_ateapi__pb2.CreateExternalVolumeReferencePolicyRequest.SerializeToString,
-            ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def UpdateExternalVolumeReferencePolicy(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/substrate.ateapi.v1.Control/UpdateExternalVolumeReferencePolicy',
-            ateapi_dot_v1_dot_ateapi__pb2.UpdateExternalVolumeReferencePolicyRequest.SerializeToString,
-            ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def DeleteExternalVolumeReferencePolicy(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/substrate.ateapi.v1.Control/DeleteExternalVolumeReferencePolicy',
-            ateapi_dot_v1_dot_ateapi__pb2.DeleteExternalVolumeReferencePolicyRequest.SerializeToString,
-            ateapi_dot_v1_dot_ateapi__pb2.ReferencePolicy.FromString,
             options,
             channel_credentials,
             insecure,

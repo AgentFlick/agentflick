@@ -9,6 +9,7 @@ of section 2.
 | Question | Answer |
 |---|---|
 | Not using Substrate? | You need neither. Use the Docker setup: [install.md](install.md). |
+| Only you, with Claude Code on a Mac? | One command installs all of it: [deploy/substrate/claude](../deploy/substrate/claude/README.md) |
 | Must Substrate's own egress gateway stay? | **Augment** |
 | Do agents reach hosts through `tls_passthrough` rules that must be guarded? | **Replace** |
 | Do you want the size sensor (cuts an upload that looks like what was just read)? | **Replace** |
@@ -344,7 +345,9 @@ rules:
         credentialUri: ate-secret://k8s.io/default/team-a-keys/example-api/token   # namespace / Secret / key
 ```
 
-The agent must send the header with any placeholder value, and must trust Substrate's egress CA (`egress-mitm.ate.dev` trust bundle).
+The agent must send the header with any placeholder value, and must trust Substrate's egress CA (`egress-mitm.ate.dev` trust bundle). Programs look
+for it in different places: most read a variable (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...), Dart and what is built on libcurl
+read only the file `/etc/ssl/certs/ca-certificates.crt`. [deploy/substrate/claude/start.sh](../deploy/substrate/claude/start.sh) sets both.
 
 ## 6. Remove
 
@@ -356,10 +359,13 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 
 ## What was tested
 
-On 21 December 2026, from an empty kind cluster (arm64, gVisor workers) with the Substrate commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`:
-Substrate installed with `ate-setup deploy ate-system`, then augment (scenarios with the plain manifests; the chart only installed and started), its removal, replace (the chart), the watch, enforce and
-address list steps, and its removal, each with the flags above. 10 scenarios for augment and 17 for replace, all as expected, key injection in both.
-On 23 December 2026 again on three nodes, agents on two of them: 10 for augment, 18 for replace (the chart), and the 18 with the amd64 image under emulation.
-On 24 December 2026 on one node: 19 for replace (plain manifests), with the new one about names.
+**Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
+
+- 24 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
+  augment, 19 for replace, and the demo.
+- 21 and 23 December 2026, an earlier commit of Substrate (`251fe267`): the chart, from an empty cluster through every step above to its removal
+  (augment: only installed and started); 10 scenarios for augment and 18 for replace, on one node and on three with agents on two of them; the 18 also
+  with the amd64 image under emulation.
+
 Not tested: a managed cloud cluster, amd64 hardware, microVM workers.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.
