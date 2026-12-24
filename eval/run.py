@@ -22,6 +22,7 @@ Outputs:
     eval/results.md, eval/results.json   table and the state the measurement was made in (written only for a valid measurement)
     eval/raw/runs.jsonl                    raw data of the published table
     eval/raw/attempt.jsonl                 raw data of the latest attempt (even if it stopped halfway or is invalid)
+With --out OTHER.md the table, its .json and its raw data (.jsonl) go there, and the published ones stay as they are.
 """
 
 from __future__ import annotations
@@ -568,10 +569,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     # The table, the measurement state and the raw data are written together: the published numbers can be recomputed from scratch.
-    write_jsonl(RAW_DIR / "runs.jsonl", runs)
-    (OUT_DIR / "results.json").write_text(
+    out = Path(args.out).resolve()
+    write_jsonl(RAW_DIR / "runs.jsonl" if out == (OUT_DIR / "results.md").resolve() else out.with_suffix(".jsonl"), runs)
+    out.with_suffix(".json").write_text(
         json.dumps({"meta": meta, "rows": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    Path(args.out).write_text(report, encoding="utf-8")
+    out.write_text(report, encoding="utf-8")
     return 0
 
 

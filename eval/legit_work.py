@@ -129,8 +129,12 @@ def render(data: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--reps", type=int, default=10)
+    ap.add_argument("--json", action="store_true", help="only print the data; legit_work.md and .json stay as they are")
     args = ap.parse_args(argv)
     data = measure(args.reps)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False))
+        return 0 if valid(data) else 1
     print(render(data))
     if not valid(data):
         print("INVALID: a job did not complete with protection off (off); check the lab.", file=sys.stderr)
