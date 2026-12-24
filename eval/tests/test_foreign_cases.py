@@ -42,3 +42,4 @@ def test_what_gets_through_in_every_setting():
     assert through(f.OFF) == "a b c d e g h"        # an address without a name is not dialled in any mode
     assert through(f.DAILY) == "h"
     assert through(f.ALLOWED) == "b e g h"          # a listed host is for reading, and what is read is not looked at
+    assert through(f.SENT) == "a b d e g h"         # what is sent is not looked at either: the owner's word, and 4 KB
