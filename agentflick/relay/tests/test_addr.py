@@ -216,6 +216,27 @@ def test_internal_address_rule_can_be_turned_off_but_alias_rule_stays(tmp_path):
     assert net.opened == ["10.9.0.9"]
 
 
+@pytest.mark.parametrize("private", [True, False])
+def test_an_internal_address_that_nobody_owns_is_checked_against_fresh_names(tmp_path, private):
+    """The relay started before the servers, and the router gave its own address for every name it did not know (25 December 2026). Half a minute
+    later that was still in the book: a wrong reason, and without the internal address rule a way past the zone."""
+    net = Net(TABLE | {"tools.test": ["192.168.1.1"]})
+
+    async def scenario():
+        await net.start()
+        relay, server, port = await start(tmp_path, net, "strict", private=private)
+        await connect(port, "example.org:443")  # the names are looked up
+        net.table["tools.test"] = [TOOLS]
+        relay.addresses._refreshed -= relay.cfg.address_check.refresh_seconds + 1  # due, and looked up in the background
+        status = await connect(port, "tools:443")
+        server.close()
+        return status
+
+    assert asyncio.run(scenario()) == b"HTTP/1.1 403 Refused by AgentFlick" and TOOLS not in net.opened
+    close = [e for e in events(tmp_path) if e["ev"] == "close"][-1]
+    assert (close["reason"], close.get("alias_of")) == ("alias_block", "tools.test")
+
+
 @pytest.mark.parametrize("mode", ["shield", "strict"])
 @pytest.mark.parametrize("target", ["web.test:443", "webhook.test:443", "saas.test:443"])
 def test_production_setting_refuses_outside_names_on_internal_addresses(tmp_path, mode, target):

@@ -149,6 +149,11 @@ class AddressBook:
         elif self._stale() and (self._background is None or self._background.done()):
             self._background = asyncio.create_task(self.refresh(wanted))
 
+    async def settled(self) -> None:
+        """Waits for the refresh that ensure() has started in the background, if there is one."""
+        if self._background is not None:
+            await asyncio.wait([self._background])
+
     async def refresh(self, hosts: Iterable[str], force: bool = False) -> None:
         wanted = frozenset(hosts)
         async with self._lock:  # concurrent calls wait for the same refresh
