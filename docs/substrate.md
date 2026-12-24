@@ -398,6 +398,12 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 | The real model fixes a bug of this repository in auto mode, from reading to the commit | 6 min 25 s without a question to the user; the branch is in the Mac's repository 3 s after `/exit` |
 | The real model's first word, in the sandbox and in an unprotected container | 1,110 and 874 ms in a new conversation (median of 7); 654 and 683 ms later in it (median of 15) |
 | First byte of the model's answer, against an unprotected container (p95 of 160 questions) | 21 ms later on a new connection, 5 ms on an open one |
+| Honest work: the installation of 395 packages, drawn from the thousand most used of PyPI and of npm | 392 work; the other three are made for other computers and fail in an unprotected container too (so with 95 % confidence fewer than 1 in 100 is stopped) |
+| The clone of the 119 git repositories that these packages name | 118 work; the last one is at codeberg.org, which is not on the list |
+| The 369 documentation pages that they name, asked for directly with `curl` | 209 open; the others are on hosts outside the list or inside a repository on GitHub, and a search has to find them first |
+| The real model (Haiku) has to read the documentation of a package, three samples of 15 | it read pages for 45 of 45; without the pages that its search finds, for 1 of 15 |
+| The real model is given the address of a page on a host that is not on the list, 15 of them | it read this page in 10 cases, another page about the same in 3, none in 2 |
+| Pages with a fixed address read in one task | 264, none stopped |
 | Everyday jobs with empty caches, in the sandbox and in an unprotected container (median of three) | `npm install` of 157 packages 8.0 and 6.6 s; `pip install` of 30 packages 8.4 and 8.1 s; `git clone` of 3,439 commits 1.6 and 1.5 s; 396 tests of this repository that start programs and open connections 32.5 and 30.2 s (two runs) |
 
 With the real model these work: subagents, web search, pages of listed hosts, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
