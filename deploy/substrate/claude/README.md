@@ -97,6 +97,9 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 
 ## Good to know
 
+- **Web pages:** Claude reads what its own web search finds, on any host. It treats an address that you give it the same way, and searches first. A page
+  that no search finds is refused: `allow https://ADDRESS` opens this one page, `allow HOST` its whole host.
+- **Git hosts other than GitHub,** such as gitlab.com or codeberg.org, need `allow HOST` before Claude can clone from them.
 - **A page the agent started:** `ssh -N -F ~/.agentflick/ssh_config -L 3000:localhost:3000 NAME`, where `NAME` is the sandbox's name in `why` or in
   `~/.agentflick/known_hosts`. To your browser this page is `localhost`, so it can read the cookies of your own pages there. Use a private window.
 - **Your own Claude settings, skills and MCP servers** are not copied. Those in the project's `.claude` directory are there. If yours leave
