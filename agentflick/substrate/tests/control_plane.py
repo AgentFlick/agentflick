@@ -47,14 +47,14 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         self.peers: list[str] = []      # serial number of the client certificate of every call
         self.secrets: list[tuple[str, str]] = []
 
-    async def start(self) -> ControlPlane:
+    async def start(self, port: int = 0) -> ControlPlane:
         cert, key = self.ca.issue("api", server_name="localhost", eku=ExtendedKeyUsageOID.SERVER_AUTH)
         pem = [Path(_pem(self.root / f"api.{kind}", obj)).read_bytes() for kind, obj in (("key", key), ("pem", cert))]
         creds = grpc.ssl_server_credentials([(pem[0], pem[1])], Path(self.ca_file).read_bytes(), require_client_auth=True)
         self.server = grpc.aio.server()
         ateapi_pb2_grpc.add_ControlServicer_to_server(self, self.server)
         credprovider_pb2_grpc.add_CredentialProviderServicer_to_server(self, self.server)
-        self.port = self.server.add_secure_port("localhost:0", creds)
+        self.port = self.server.add_secure_port(f"localhost:{port}", creds)
         await self.server.start()
         return self
 

@@ -23,6 +23,8 @@ from agentflick.substrate.pep import ActorStatus  # noqa: E402
 
 RPC_TIMEOUT = 5.0
 POLICY_TTL = 10.0  # like atenet-egress --egress-policy-cache-ttl
+# The pods behind the name change, and gRPC tries a dead address for 20 s by default. So: 2 s for one try, and a call waits for the next, within its timeout.
+RECONNECT = [("grpc.min_reconnect_backoff_ms", 2000), ("grpc.service_config", '{"methodConfig": [{"name": [{}], "waitForReady": true}]}')]
 
 
 def _split_bundle(pem: bytes) -> tuple[bytes, bytes]:
@@ -62,7 +64,7 @@ class RotatingChannel:
 
     def __init__(self, stub_cls: Any, address: str, ca_file: str, client_bundle: str,
                  options: list[tuple[str, str]] | None = None) -> None:
-        self.stub_cls, self.target, self.options = stub_cls, address.removeprefix("dns:///"), options
+        self.stub_cls, self.target, self.options = stub_cls, address.removeprefix("dns:///"), [*RECONNECT, *(options or [])]
         self.ca_file, self.client_bundle = ca_file, client_bundle
         self._mtimes: tuple[float, float] | None = None
         self._stub: Any = None
@@ -79,15 +81,16 @@ class RotatingChannel:
 
 
 class AteApiDirectory:
-    def __init__(self, address: str, ca_file: str, client_bundle: str) -> None:
+    def __init__(self, address: str, ca_file: str, client_bundle: str, timeout: float = RPC_TIMEOUT) -> None:
         self._control = RotatingChannel(ateapi_pb2_grpc.ControlStub, address, ca_file, client_bundle).stub
+        self.timeout = timeout
         # shortcut: one entry per actor name stays until a restart; drop the expired ones when ActivationTracker drops its actors.
         self._policies: dict[tuple[str, str], tuple[float, list[dict[str, Any]] | None]] = {}
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
         req = ateapi_pb2.GetActorRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name))
         try:
-            actor = await self._control().GetActor(req, timeout=RPC_TIMEOUT)
+            actor = await self._control().GetActor(req, timeout=self.timeout)
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.NOT_FOUND:
                 return None
@@ -109,7 +112,7 @@ class AteApiDirectory:
         req = ateapi_pb2.GetActorEgressPolicyRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
                                                      name="default")
         try:
-            policy = await self._control().GetActorEgressPolicy(req, timeout=RPC_TIMEOUT)
+            policy = await self._control().GetActorEgressPolicy(req, timeout=self.timeout)
             rules = MessageToDict(policy, preserving_proto_field_name=True).get("rules", [])
         except grpc.aio.AioRpcError as exc:
             if exc.code() != grpc.StatusCode.NOT_FOUND:
@@ -122,7 +125,7 @@ class AteApiDirectory:
         req = ateapi_pb2.MintActorJwtRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
                                              audiences=audiences, expiration_seconds=expiration_seconds)
         try:
-            return (await self._control().MintActorJwt(req, timeout=RPC_TIMEOUT)).actor_jwt
+            return (await self._control().MintActorJwt(req, timeout=self.timeout)).actor_jwt
         except grpc.aio.AioRpcError as exc:
             raise LookupError(f"ateapi refused to mint an actor JWT: {exc.code().name}") from exc
 
