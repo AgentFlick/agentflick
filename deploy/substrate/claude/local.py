@@ -267,6 +267,7 @@ def gateway() -> None:
         "{name: RELAY_MODE, value: shield}": "{name: RELAY_MODE, value: strict}",
         '{name: RELAY_HARDENED, value: "false"}': '{name: RELAY_HARDENED, value: "true"}',  # your code came in over SSH: the gateway did not see it
         '{name: FIXED_PAGES, value: ""}': "{name: FIXED_PAGES, valueFrom: {configMapKeyRef: {name: agentflick-zones, key: pages}}}",
+        '{name: SEARCH_PAGES, value: "false"}': '{name: SEARCH_PAGES, value: "true"}',
     }.items():
         if text.count(old) != 1:
             raise Failed(f"pep.yaml has changed: no `{old}` in it")

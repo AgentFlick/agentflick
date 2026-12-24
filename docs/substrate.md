@@ -67,11 +67,11 @@ A `read_only` host learns which addresses the agent reads, and an address can ca
 
 - **Never a host that opens other addresses for you**: `proxy.golang.org`, `web.archive.org`, a translator, an image proxy. What the agent asks
   there arrives at a server the attacker chose.
-- **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone` and
-  `git fetch` pass there. Single files are at `raw.githubusercontent.com`, and a page that you name yourself passes (`fixedPages`,
-  [section 4](#4-watch-then-enforce)).
-- **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, and GitHub counts clones,
-  so a fooled agent can tell the owner of a package or repository a few bits with every download.
+- **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone`,
+  `git fetch` and a repository's main page pass there. Single files are at `raw.githubusercontent.com`, and a page that you name yourself or that a
+  search has found passes (`fixedPages`, `searchPages`, [section 4](#4-watch-then-enforce)).
+- **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, and GitHub counts clones and
+  views, so a fooled agent can tell the owner of a package or repository a few bits with every download.
 
 **A private host where strangers have accounts too**, such as a CRM or a git server with one name for all its customers, is the attacker's account
 with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)):
@@ -254,6 +254,18 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 
 Whoever *writes* the address decides whether this is safe: a person, or the orchestrator from the text of the task. Never pass on one
 that the agent wrote; it would carry what the agent knows.
+
+**Pages that a web search found** (replace only, `strict`, after version 0.0.3, off until you set `--set searchPages=true`; plain manifests: `SEARCH_PAGES`).
+An agent that researches ends up at hosts nobody listed. With this switch every page that Anthropic's own web search returned to an actor is such a
+page with a fixed address for it, on any host, and so are that site's main page and the address to which such a page sends its reader on. The gateway
+takes the addresses from the search results in the provider's answer, never from what the model or the agent writes. The provider has to be in the zone
+`model`, and the answer streamed.
+
+- **It goes beyond the EgressPolicy:** the actor needs no rule for these hosts. Any other address there stays closed. Substrate's DNS does not know
+  the names, so set `https_proxy` in the actor as described above. Leave `denyPrivateOutside` on: a page could otherwise send the agent on to a
+  service in your network.
+- **What is left:** the owner of a page learns that it was read. Somebody with many pages in the search engine's index also learns which one the agent
+  chose, a few bits with every read. Each read costs the length of the host's name and 64 bytes of the 4 KB budget: about 45 pages per task.
 
 **One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
 your private repository could push the same code to a public one on that server. Name the addresses it may write to:

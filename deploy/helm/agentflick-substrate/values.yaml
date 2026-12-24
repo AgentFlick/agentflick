@@ -17,6 +17,10 @@ cleanSourceTags: []
 # ["https://status.example.com/today"]
 fixedPages: []
 
+# replace only, strict. true: an actor may also read the pages that Anthropic's own web search returned to it, at exactly these addresses and
+# on any host, also one that its EgressPolicy does not have (docs/substrate.md, section 4).
+searchPages: false
+
 # Hosts that hold both private and public places, such as a git server: only these addresses, and what is below them, may be written to;
 # the rest of the host stays readable. The host needs an `https` rule: ["https://git.example.com/team/shop.git"]
 writePaths: []

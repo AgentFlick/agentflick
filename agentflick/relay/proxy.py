@@ -35,7 +35,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from agentflick.inference.engine import FIXED_PAGE, UNDECLARED, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
@@ -60,6 +60,7 @@ GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|
                       r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
+FOUND_PAGES_MAX = 100_000          # pages and their hosts that web searches found, for all sessions together: about 40 MB
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 # What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
 # single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
@@ -214,6 +215,10 @@ class Relay:
         # end that writes the request itself can use them: Substrate's `https` rules.
         self.fixed_pages: set[tuple[str, int, str]] = set()
         self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
+        # Pages that the model provider's own web search returned to a session (session, host, port, target), and their hosts (session, host).
+        # Only a front end that reads the provider's answers fills this: Substrate's `https` rules, with SEARCH_PAGES.
+        self.search_pages = False
+        self.found_pages: dict[tuple, None] = {}  # the newest at the end
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
@@ -348,6 +353,7 @@ class Relay:
         self.quarantined.clear()
         self.cut_counts.clear()
         self.task_pages.clear()
+        self.found_pages.clear()
         self.git_hosts.clear()
         self.discovered.clear()
         self.discovered_by.clear()
@@ -429,10 +435,25 @@ class Relay:
         self.task_pages.setdefault(session, set()).add(page)
         self.emit(ev="admin", conn="-", dest=page[0], actor=actor, agent=self._label(session), reason="fixed_page")  # never the path
 
-    def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
-        """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
+    def found_page(self, session: str, url: str, sent_from: str = "") -> None:
+        """A web search, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
+        reads, as with every fixed page. The site's main page comes with it: agents go there by themselves, and its address says nothing more.
+        They stay when a task ends, because what the search said stays in the conversation."""
+        try:
+            host, port, target = parse_page(urljoin(sent_from, url).partition("#")[0])
+        except ValueError:
+            return  # not https, not plain ASCII, or no address
+        for key in ((session, host), (session, host, port, "/"), (session, host, port, target)):
+            self.found_pages.pop(key, None)
+            self.found_pages[key] = None
+        while len(self.found_pages) > FOUND_PAGES_MAX:
+            del self.found_pages[next(iter(self.found_pages))]
+
+    def is_fixed_page(self, session: str, host: str, port: int, target: str, found: bool = False) -> bool:
+        """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised. `found`: only found_page() counts."""
         return (self.mode == "strict" and self.effective_zone(host) in ("untrusted_content", "external_sink", "read_only")
-                and any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ()))))
+                and ((session, host, port, target) in self.found_pages
+                     or not found and any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))))
 
     def new_instance(self, session: str, fresh: bool, actor: str = "substrate") -> None:
         """The platform says the agent's process restarted (Substrate: new actor activation): its memory is not the old one.

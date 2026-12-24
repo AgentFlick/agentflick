@@ -55,6 +55,14 @@ def test_fixed_pages_reach_the_container():
     assert env["FIXED_PAGES"] == "https://a.test/x?y=1 https://b.test/"
 
 
+def test_the_switch_for_pages_of_web_searches_reaches_the_container():
+    for args, value in (([], "false"), (["--set", "searchPages=true"], "true")):
+        done = helm("--set", "way=replace", "--set-file", f"zones={ZONES}", *args)
+        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+        env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert env["SEARCH_PAGES"] == value
+
+
 @pytest.mark.parametrize("way", ["replace", "augment"])
 def test_write_paths_reach_the_container(way):
     done = helm("--set", f"way={way}", "--set", "writePaths={https://a.test/x.git,https://b.test/y}", "--set-file", f"zones={ZONES}")
@@ -77,6 +85,8 @@ def test_worker_namespaces_get_the_policy():
     ["--set", "way=replace,relayMode=off", "--set-file", f"zones={ZONES}"],            # would run without protection
     ["--set", "way=augment,workerNamespaces={a}", "--set-file", f"zones={ZONES}"],
     ["--set", "way=augment,fixedPages={https://a.test/}", "--set-file", f"zones={ZONES}"],   # ext_proc cannot write the request
+    ["--set", "way=augment,searchPages=true", "--set-file", f"zones={ZONES}"],         # nor read the provider's answers
+    ["--set", "way=replace,searchPages=yes", "--set-file", f"zones={ZONES}"],
     ["--set", "way=replace,denyPrivateOutside=no-thanks", "--set-file", f"zones={ZONES}"],
 ])
 def test_incomplete_values_are_refused(args):

@@ -111,7 +111,7 @@ def test_the_manifests_still_fit(local, monkeypatch):
     pod = next(o for o in yaml.safe_load_all(sent[0]) if o["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]
     env = {e["name"]: e.get("value") or e["valueFrom"]["configMapKeyRef"] for e in pod["env"] if e.get("value") or "valueFrom" in e}
     assert pod["image"] == "localhost:5001/agentflick-egress@sha256:0a" and env["RELAY_MODE"] == "strict" and env["RELAY_HARDENED"] == "true"
-    assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true" and env["FIXED_PAGES"] == {"name": "agentflick-zones", "key": "pages"}
+    assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true" and env["FIXED_PAGES"] == {"name": "agentflick-zones", "key": "pages"} and env["SEARCH_PAGES"] == "true"
     local.actor_template("ANTHROPIC_API_KEY", "api.anthropic.com", "0a1b")
     template = yaml.safe_load(sent[-1])
     env = {e["name"]: e["value"] for e in template["containers"][0]["env"]}

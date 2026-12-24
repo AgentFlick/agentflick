@@ -1,4 +1,4 @@
-{{- /* The manifests are the ones in deploy/substrate (files/ holds links to them); only the image, the mode, the clean tags, the fixed pages, the write paths, the address check, the hardened switch and the source budget change. */ -}}
+{{- /* The manifests are the ones in deploy/substrate (files/ holds links to them); only the image, the mode, the clean tags, the fixed pages, the pages of web searches, the write paths, the address check, the hardened switch and the source budget change. */ -}}
 {{- if not (has .Values.way (list "augment" "replace")) }}{{ fail "set way to augment or replace: docs/substrate.md, section 1" }}{{ end }}
 {{- if not (has .Values.relayMode (list "shield" "strict")) }}{{ fail "relayMode must be shield or strict" }}{{ end }}
 {{- if and .Values.workerNamespaces (ne .Values.way "replace") }}{{ fail "workerNamespaces is only for way=replace" }}{{ end }}
@@ -6,6 +6,9 @@
 {{- $mode := printf "{name: RELAY_MODE, value: %s}" .Values.relayMode }}
 {{- if and .Values.fixedPages (ne .Values.way "replace") }}{{ fail "fixedPages is only for way=replace" }}{{ end }}
 {{- $pages := printf "{name: FIXED_PAGES, value: %s}" (join " " .Values.fixedPages | quote) }}
+{{- if not (has (toString .Values.searchPages) (list "true" "false")) }}{{ fail "searchPages must be true or false" }}{{ end }}
+{{- if and (eq (toString .Values.searchPages) "true") (ne .Values.way "replace") }}{{ fail "searchPages is only for way=replace" }}{{ end }}
+{{- $search := printf "{name: SEARCH_PAGES, value: %q}" (toString .Values.searchPages) }}
 {{- $writes := printf "{name: WRITE_PATHS, value: %s}" (join " " .Values.writePaths | quote) }}
 {{- if not (has (toString .Values.denyPrivateOutside) (list "true" "false")) }}{{ fail "denyPrivateOutside must be true or false" }}{{ end }}
 {{- $outside := printf "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: %q}" (toString .Values.denyPrivateOutside) }}
@@ -22,7 +25,7 @@ metadata: {name: agentflick-zones, namespace: ate-system}
 data:
   zones.yaml: {{ required "pass your address list: --set-file zones=my-zones.yaml" .Values.zones | quote }}
 ---
-{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: FIXED_PAGES, value: \"\"}" $pages | replace "{name: WRITE_PATHS, value: \"\"}" $writes | replace "{name: CLEAN_SOURCE_TAGS, value: \"\"}" $tags | replace "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: \"true\"}" $outside | replace "{name: RELAY_HARDENED, value: \"false\"}" $hardened | replace "{name: RELAY_GATE_SOURCE_BUDGET, value: \"\"}" $sources | replace "{name: RELAY_MODE, value: shield}" $mode | replace "{name: RELAY_MODE, value: strict}" $mode }}
+{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: FIXED_PAGES, value: \"\"}" $pages | replace "{name: SEARCH_PAGES, value: \"false\"}" $search | replace "{name: WRITE_PATHS, value: \"\"}" $writes | replace "{name: CLEAN_SOURCE_TAGS, value: \"\"}" $tags | replace "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: \"true\"}" $outside | replace "{name: RELAY_HARDENED, value: \"false\"}" $hardened | replace "{name: RELAY_GATE_SOURCE_BUDGET, value: \"\"}" $sources | replace "{name: RELAY_MODE, value: shield}" $mode | replace "{name: RELAY_MODE, value: strict}" $mode }}
 {{- range .Values.workerNamespaces }}
 ---
 {{ $.Files.Get "files/worker-egress.yaml" | replace "metadata: {name: agentflick-egress}" (printf "metadata: {name: agentflick-egress, namespace: %s}" .) }}
