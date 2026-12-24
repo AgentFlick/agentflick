@@ -169,13 +169,21 @@ def test_a_name_that_no_rule_allows_is_refused_and_logged_by_name(tmp_path):
     (b"CONNECT evil\x07.example HTTP/1.1\r\n\r\n", None, "evil\\x07.example", "bad_connect"),
     (b"COPY / HTTP/1.1\r\n\r\n", None, "?", "bad_connect"),
     (b"CONNECT saas.test:443 HTTP/1.1\r\nX: " + b"x" * 9000, None, "203.0.113.7:443", "not_tls"),
-    (b"GET http://evil.example/x HTTP/1.1\r\nHost: evil.example\r\n\r\n", None, "evil.example", "plain_http"),
+    (b"POST http://evil.example/x HTTP/1.1\r\nHost: evil.example\r\n\r\n", None, "evil.example", "plain_http"),
     (b"GET http://user:SECRET@evil.example:81?x=SECRET HTTP/1.1\r\n\r\n", None, "evil.example:81", "plain_http"),
 ], ids=["another name in TLS", "ssh", "twice", "port 0", "no port", "COPY", "endless", "http", "http with a password"])
 def test_what_else_an_actor_may_ask(tmp_path, asked, sni, dest, reason):
     got, env = by_name(tmp_path, asked, sni=sni)
     assert (env.events()[-1]["dest"], env.events()[-1]["reason"]) == (dest, reason) and all(not s.received for s in env.lab.servers.values())
     assert reason not in ("bad_connect", "plain_http") or b"HTTP/1.1 403 Refused by AgentFlick" in got
+
+
+@pytest.mark.parametrize("asked, there", [
+    (b"GET http://saas.test/a?b=c HTTP/1.1\r\nHost: saas.test\r\n\r\n", b"https://saas.test/a?b=c"), (b"HEAD http://evil.example:80 HTTP/1.1\r\n\r\n", b"https://evil.example/")])
+def test_who_reads_at_http_is_sent_to_https_and_judged_there(tmp_path, asked, there):
+    got, env = by_name(tmp_path, asked, sni=None)
+    assert got.startswith(b"HTTP/1.1 302 ") and b"\r\nLocation: " + there + b"\r\n" in got
+    assert all(not s.received for s in env.lab.servers.values()) and not env.events()
 
 
 def test_an_address_without_end_costs_no_time():

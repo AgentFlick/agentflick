@@ -28,7 +28,8 @@ docs.docker.com
 code.claude.com
 platform.claude.com
 arxiv.org
-# Sites of many owners, who are not shown what is read there. At Read the Docs only plain pages pass; .org leads to .io
+# Sites of many owners, who are not shown what is read there. At Read the Docs only plain pages pass; .org and rtfd.io lead to readthedocs.io
 *.github.io
 *.readthedocs.io
 *.readthedocs.org
+*.rtfd.io

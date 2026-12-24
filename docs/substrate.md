@@ -244,7 +244,8 @@ rule: a request that does not fit the budget is then refused whole and explained
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, after
 version 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
-variables then ask the gateway by name. It decides as before, but it explains the refusal, and the log has the name.
+variables then ask the gateway by name. It decides as before, but it explains the refusal, and the log has the name. An address that begins with
+`http://` is answered with the one that begins with `https://`; nothing leaves in plain HTTP.
 
 **Pages everybody may read** (release notes, status pages, documentation) count as `untrusted_content`: closed to a session that has read
 private data and outside content. If you know the site and its owner is not the attacker, list it as `shared_saas`: it still taints, and
