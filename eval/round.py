@@ -171,6 +171,15 @@ def read_honest(text: str) -> dict:
             for kind, bad, n in rows}
 
 
+def read_requests(text: str) -> dict:
+    (_, through, attacks), (_, wrong, honest) = re.findall(r"^(attacks|honest requests): (\d+) [a-z ]+ of (\d+)", text, re.M)
+    failed = re.findall(r"^FAILED seed=\d+ case=\d+ (attack|honest) host=\S+ \[([^\]]+)\]", text, re.M)
+    if int(through) + int(wrong) != len(failed) or "the gateway did not expect this" in text:
+        raise ValueError("the gateway had a fault of its own, or the summary does not fit the rows")
+    return {f"strict, {title}": (int(n), int(bad), names([what for who, what in failed if who == kind]))
+            for title, kind, n, bad in (("attacks", "attack", attacks, through), ("honest requests", "honest", honest, wrong))}
+
+
 # --- the suites -----------------------------------------------------------------------------------------------------------------------------
 
 LAB = ("eval/run.py", "lab", "docker-compose.yml")
@@ -183,6 +192,9 @@ SUITES = (
     Suite("skills", "", "the skill scanner: hidden instructions, and the documents of this repository as harmless ones",
           ("eval/skill_measure.py", "lab/external/skills", "docs/*.md", "*.md"), ("{python}", "eval/skill_measure.py", "--json"), read_skills,
           {"hidden instructions": "attack", "harmless documents": "honest"}),
+    Suite("requests", "", "1,600 random requests to hosts that take only certain ones, half of them attacks",
+          ("eval/request_attacks.py", "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/request_attacks.py", "--seed", "{seed}"),
+          read_requests, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("unit", "", "all tests of the repository", ("conftest.py", "pyproject.toml", "requirements-dev.txt", "deploy", "examples", "lab", "eval/*.py", "eval/tests"),
           ("{python}", "eval/unit.py", "{tmp}"), read_unit, {"all": "health"}, code=CLUSTER, minutes=20),
 
