@@ -81,11 +81,12 @@ def run(tmp_path, *heads: bytes, on: bool = True, mode: str = "strict", host: st
         answer = await asyncio.wait_for(r.readuntil(b"0\r\n\r\n"), 5)
         assert answer == chunked(ANSWER, 700)                                         # the actor gets it as it came
         w.close()
-        lines = []
+        lines, env.said = [], []
         for head in heads:
             r, w = await env.actor_tls(host)
             w.write(head.replace(b"webhook.test", host.encode()))
             lines.append((await asyncio.wait_for(r.readline(), 5))[9:12].decode())
+            env.said.append((await asyncio.wait_for(r.read(), 5)).decode())
             w.close()
         await asyncio.sleep(0.05)
         env.server.close()
@@ -122,6 +123,13 @@ def test_where_the_page_sends_the_reader_can_be_read_too(tmp_path):
 def test_without_the_setting_or_the_find_the_policy_stands(tmp_path, how):
     (line,), got, *_ = run(tmp_path, req("GET", "/guide?v=2"), **how)
     assert line == "403" and got == []
+
+
+@pytest.mark.parametrize("on, host, says", [(True, SITE, True), (True, "other.found.test", True), (False, "other.found.test", False)])
+def test_the_refusal_names_the_way_that_is_open(tmp_path, on, host, says):
+    """Four of 15 times a real Claude that was given an address stopped at the refusal, though a search would have opened the page."""
+    _, _, env, _ = run(tmp_path, req("GET", "/another"), on=on, host=host)
+    assert "REFUSED" in env.said[0] and ("search the web for it first" in env.said[0]) == says
 
 
 def test_an_answer_can_arrive_in_any_pieces():
