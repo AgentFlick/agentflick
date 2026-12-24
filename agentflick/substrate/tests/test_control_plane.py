@@ -67,6 +67,25 @@ def test_policy_is_cached_but_an_outage_is_not_an_answer(tmp_path):
     run(tmp_path, scenario)
 
 
+def test_a_call_outlives_an_address_that_died(tmp_path):
+    """The control service's pods were replaced: the address the gateway knows takes the connection and never says a word."""
+    async def go():
+        dead = socket.create_server(("127.0.0.1", 0))
+        dead.setblocking(False)
+        api = ControlPlane(tmp_path)
+        api.port = dead.getsockname()[1]
+        call = asyncio.create_task(directory(api).status("team-a", "buyer"))
+        silent, _ = await asyncio.wait_for(asyncio.get_running_loop().sock_accept(dead), 5)
+        dead.close()
+        await api.start(api.port)
+        try:
+            assert (await call).uid == UID
+        finally:
+            silent.close()
+            await api.server.stop(None)
+    asyncio.run(go())
+
+
 def test_both_clients_pick_up_a_rotated_certificate(tmp_path):
     """The pod certificate is short-lived and replaced in place: a client that keeps the old one stops working when it expires."""
     async def scenario(api):

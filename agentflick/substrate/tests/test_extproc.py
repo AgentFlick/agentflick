@@ -397,9 +397,11 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
             svc = Service.__new__(Service)
             svc.tmp, svc.ca, svc.bind = tmp_path, ca, "localhost"
             answers = [await svc.ask(host, channel=channel) for host in ("saas.test", "web.test")]
+            await api.server.stop(None)
+            away = await asyncio.wait_for(svc.ask("saas.test", channel=channel), 2)  # Envoy waits no longer, and the agent would not learn why
             await channel.close(None)
             events = [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines()]
-            return answers, events
+            return answers, away, events
         finally:
             proc.terminate()
             log += (await proc.communicate())[0]
@@ -407,8 +409,9 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
             assert b"Traceback" not in log, log.decode()
             await api.server.stop(None)
 
-    answers, events = asyncio.run(asyncio.wait_for(scenario(), 60))
+    answers, away, events = asyncio.run(asyncio.wait_for(scenario(), 60))
     assert all(map(allowed, answers)) and [e["dest"] for e in events if e["ev"] == "open"] == ["saas.test", "web.test"]
+    assert refused_with(away) == "agentflick_control_plane_error"
 
 
 def passthrough(*names: str) -> list[dict]:

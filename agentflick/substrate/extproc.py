@@ -47,7 +47,7 @@ log = logging.getLogger("agentflick.substrate.extproc")
 
 IDENTITY_ATTRIBUTE = "filter_state['dev.ate.actor.identity']"  # what ate-setup asks Envoy to send (request_attributes)
 CALLER = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"  # the only client: Substrate's egress Envoy
-# For a request's turn (proxy.REQUESTS_PACE). Envoy waits two seconds for an answer, so one that would have to wait longer is refused instead.
+# For a request's turn (proxy.REQUESTS_PACE), and for ate-api. Envoy waits two seconds for an answer, so one that would have to wait longer is refused instead.
 LONGEST_WAIT = 1.5
 
 
@@ -203,7 +203,7 @@ async def main() -> None:
     cfg = load_config()
     relay = Relay(cfg, load_zones(), open_event_log(cfg))
     relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
-    directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"), env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"])
+    directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"), env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"], LONGEST_WAIT)
     server = grpc.aio.server()
     pb_grpc.add_ExternalProcessorServicer_to_server(ExtProcGate(relay, directory, env.get("CALLER_SPIFFE_ID", CALLER), clean_source_tags(env)), server)
     port = server.add_secure_port(f"[::]:{env.get('EXTPROC_PORT', '50051')}", credentials(env["SERVING_BUNDLE"], env["CALLER_CA_FILE"]))
