@@ -651,9 +651,10 @@ def start(directory: str, claude: list[str], fresh: bool) -> None:
                 keep(top)
                 run("kubectl", "ate", "revert", "actor", actor, "-a", SPACE)
         run(*GATEWAY, "python", "-m", "agentflick.relay.ctl", "end-task", f"{SPACE}/{actor}", check=False)
+    with alone(actor):
+        send(top, actor, branch)
     if left := git(top, "status", "--porcelain").splitlines():
         print(f"  Only commits go in. Changed files that stay here: {len(left)}")
-    send(top, actor, branch)
 
     subprocess.Popen([sys.executable, __file__, "saver", top], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     command = shlex.join(["claude", *claude]) + " || { echo; echo 'Claude ended with an error. Enter closes this window.'; read _; }"
@@ -761,8 +762,9 @@ def rest() -> None:
 
 def stop() -> None:
     awake()
-    rest()
-    run("docker", "pause", NODE)  # not `docker stop`: Substrate needs two to three minutes to come up again
+    with alone("start"):  # one that is still coming up in another window would wait minutes for a cluster that sleeps
+        rest()
+        run("docker", "pause", NODE)  # not `docker stop`: Substrate needs two to three minutes to come up again
     print("Everything is asleep and uses no processor. `start` goes on from here. To get its memory back too, close Docker: nothing is lost now.")
 
 
