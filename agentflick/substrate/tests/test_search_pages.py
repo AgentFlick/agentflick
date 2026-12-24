@@ -85,8 +85,9 @@ def run(tmp_path, *heads: bytes, on: bool = True, mode: str = "strict", host: st
         for head in heads:
             r, w = await env.actor_tls(host)
             w.write(head.replace(b"webhook.test", host.encode()))
-            lines.append((await asyncio.wait_for(r.readline(), 5))[9:12].decode())
-            env.said.append((await asyncio.wait_for(r.read(), 5)).decode())
+            got_back = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+            lines.append(got_back[9:12].decode())
+            env.said.append((await r.readexactly(int(got_back.lower().split(b"content-length: ")[1].split(b"\r\n")[0]))).decode())
             w.close()
         await asyncio.sleep(0.05)
         env.server.close()
@@ -98,7 +99,13 @@ def test_a_page_the_search_returned_can_be_read_and_the_gateway_writes_the_reque
     lines, got, env, session = run(tmp_path, req("GET", "/guide?v=2", Cookie="SECRET", User_Agent="SECRET", Accept="SECRET"), req("GET", "/guide?v=2"), req("GET", "/en/stable/api.html"))
     assert lines == ["200"] * 3 and got[0] == got[1] and b"SECRET" not in got[0]
     assert [(e["dest"], e["reason"]) for e in env.events() if e["ev"] == "open"] == [("webhook.test", "model"), *[(SITE, "fixed_page")] * 3]
-    assert env.relay.engine.session(session).guard_out == 3 * (len(SITE) + 64)        # which page it reads is a choice, and that is paid for
+    assert env.relay.engine.session(session).guard_out == 3 * 8                       # which page it reads, and when, is a choice, and that is paid for
+
+
+def test_a_long_day_of_reading_fits_in_one_task(tmp_path):
+    """An honest run stopped at its 50th page: each read cost 64 bytes and the length of the name, though not a byte of them is the agent's."""
+    lines, *_ = run(tmp_path, *[req("GET", "/guide?v=2")] * 60)
+    assert lines == ["200"] * 60
 
 
 @pytest.mark.parametrize("raw", [

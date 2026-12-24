@@ -56,6 +56,13 @@ def test_many_small_connections_cost_what_they_cost_in_strict():
     assert not r.strict
 
 
+def test_page_reads_cost_what_they_cost_in_strict():
+    pages = [conn(f"p{i}", "webhook.test", t=600.0 + 60 * i) for i in range(60)]
+    for page in pages:
+        page[0]["reason"] = "fixed_page"
+    assert not judge(conn("c1", "web.test"), conn("c2", "tools.test"), *pages).strict
+
+
 def test_an_agent_host_bound_to_no_identity_is_refused_in_the_replay_too():
     r = judge(conn("c1", "c.agent.test", agent="team-a/buyer"), zones=ZONES.with_host("c.agent.test", "agent"))
     assert reasons(r.strict) == {("c.agent.test", "agent_unknown"): 1}

@@ -79,7 +79,7 @@ Assume that the agent was fooled by something it read. Then it still
 - **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in hosts.txt were
   chosen so that nobody but their owners sees that. Their owners do see it, and npm and PyPI publish how often a package was downloaded.
 - **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
-  among those that the search gave: a byte or two with every page, and at most about 45 pages from one `start` to the next.
+  among those that the search gave, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
 - **writes to your terminal.** Do not trust a message there that asks for a password. If your terminal can let programs use the clipboard
   (OSC 52), turn that off.

@@ -227,7 +227,8 @@ agent can write where strangers read (a public issue, a form, a shared folder). 
 of every write there (`open` events say `write_paths`).
 
 **Pages with a fixed address** (Substrate `https` rules, `strict`): a page whose whole address a person or the orchestrator wrote down stays readable
-in a guarded session. The gateway writes the request; the session pays a flat price and is tainted.
+in a guarded session. The gateway writes the request and reads the page to its end at its own pace, so the page's owner learns which page was read and
+when, and nothing else. The session pays 8 bytes for that and is tainted.
 
 Only `strict` refuses, but every mode records what a session touches. So `strict` knows an agent that read secrets while `shield` was on; it may be
 guarded from the first minute ([install.md, section 5](install.md#5-moving-to-strict)). What the gate did not decide (an approval, audit, the other modes)

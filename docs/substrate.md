@@ -265,8 +265,9 @@ zone `model`, and the answer streamed.
 - **It goes beyond the EgressPolicy:** the actor needs no rule for these hosts. Any other address there stays closed. Substrate's DNS does not know
   the names, so set `https_proxy` in the actor as described above. Leave `denyPrivateOutside` on: a page could otherwise send the agent on to a
   service in your network.
-- **What is left:** the owner of a page learns that it was read. Somebody with many pages in the search engine's index also learns which one the agent
-  chose, a byte or two with every read. Each read costs the length of the host's name and 64 bytes of the 4 KB budget: about 45 pages per task.
+- **What is left:** the owner of a page learns that it was read, and when. Somebody with many pages in the search engine's index also learns which one
+  the agent chose. That is a few bytes with every read, and each read takes 8 from the 4 KB budget: at most 512 pages per task. How fast and how far
+  the agent reads stays in the gateway, which reads every page to its end, up to 20 MB.
 
 **One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
 your private repository could push the same code to a public one on that server. Name the addresses it may write to:
