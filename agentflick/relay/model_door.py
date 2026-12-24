@@ -10,11 +10,11 @@ The agent shows MODEL_TOKEN as its API key: a web page or another program that f
 deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml, which mounts this one file: it needs nothing but
 Python. Under Substrate the gateway asks the same questions about a host in the zone `model` (agentflick/substrate/mitm.py).
 
-Only questions to the model and the list of models pass (ASKS): the owner's key can do more, such as reading the batches and files of
-everybody in the same account. A request that makes the provider itself go to an address (MCP servers, web fetch, pictures and files by
-address) is refused: it would carry data out from the provider's network. That is a list of the fields known today; a provider can add
-one, and a model that searches by itself is not seen. Of the web searches only Anthropic's passes (SEARCH): there the model gives words,
-and whoever runs the search reads them.
+Only questions to the model, the list of models and an organization's settings for Claude Code pass (ASKS): the owner's key can do more,
+such as reading the batches and files of everybody in the same account. A request that makes the provider itself go to an address (MCP
+servers, web fetch, pictures and files by address) is refused: it would carry data out from the provider's network. That is a list of the
+fields known today; a provider can add one, and a model that searches by itself is not seen. Of the web searches only Anthropic's passes
+(SEARCH): there the model gives words, and whoever runs the search reads them.
 Every refusal is one line on stderr. One door serves one agent: nothing here keeps two apart.
 """
 
@@ -45,10 +45,11 @@ SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
 # After the path of MODEL_URL, which may or may not end in the version.
 ASKS = {"POST": re.compile(r"(?:/v\d\w*)?(?:/openai)?/(?:messages(?:/count_tokens)?|(?:chat/)?completions|responses(?:/(?:compact|input_tokens))?|embeddings|"
                            r"models/[\w-][\w.-]*:(?:generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents))", re.ASCII),
-        "GET": re.compile(r"(?:/v\d\w*)?(?:/openai)?/models(?:/[\w-][\w.:-]*){0,2}", re.ASCII)}
+        # The last two: what an organization sets for Claude Code. Without an answer it asks before every step instead of using its auto mode.
+        "GET": re.compile(r"(?:/v\d\w*)?(?:/openai)?/models(?:/[\w-][\w.:-]*){0,2}|/api/claude_code/(?:settings|policy_limits)", re.ASCII)}
 MAX_BODY = 32 * 1024 * 1024  # what Anthropic takes
 MAX_PARTS = 1_000_000  # commas and brackets. A question of a million tokens has fewer; 32 MB of nothing else took 3.5 s and 490 MB to read
-ONLY_JSON, ONLY_QUESTIONS = "only JSON", "only questions to the model and the list of models"
+ONLY_JSON, ONLY_QUESTIONS = "only JSON", "only questions to the model, the list of models and an organization's settings for Claude Code"
 TLS = ssl.create_default_context()
 
 

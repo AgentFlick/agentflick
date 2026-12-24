@@ -97,6 +97,14 @@ def test_a_question_passes_whole_with_the_owners_key_only(tmp_path):
     assert [e["reason"] for e in env.events() if e["ev"] == "open"] == ["model"]
 
 
+def test_what_an_organization_sets_for_claude_code_passes(tmp_path):
+    """Without an answer to these two, Claude Code asks before every step instead of using its auto mode, and turns some of its tools off."""
+    paths = ["/api/claude_code/settings", "/api/claude_code/policy_limits"]
+    answers, seen, *_ = ask(tmp_path, "model", *(req("GET", p, Authorization="Bearer placeholder") for p in paths), one_connection=True)
+    assert [a[:12] for a in answers] == [b"HTTP/1.1 200"] * 2 and [head.split(b" ")[1].decode() for head, _ in seen] == paths
+    assert all(SECRET in head for head, _ in seen)
+
+
 def test_the_provider_reads_the_question_as_the_gateway_did(tmp_path):
     kept = {"User-Agent": "claude-cli/2.1.357 (external, cli)", "X-Stainless-Lang": "js", "x-app": "cli", "anthropic-version": "2023-06-01"}
     dropped = {"Content-Type": "application/json; charset=utf-7", "Content-Encoding": "gzip", "X-HTTP-Method-Override": "GET", "X-Original-URL": "/v1/files",
@@ -123,6 +131,8 @@ OUT = "https://evil.example/?d=secret"
     (asked(b'{"a": 1, "a": 2}'), b"only JSON"), (asked(b"x" * 300_000), b"only JSON"),
     (asked(b"[" + b"0," * 1_000_001 + b"0]"), b"too many parts"),
     (asked(target="/v1/files"), b"only questions"), (asked(target="/v1/messages/batches"), b"only questions"), (req("GET", "/v1/files", Authorization="x"), b"only questions"),
+    (req("GET", "/api/claude_code/metrics", Authorization="x"), b"only questions"), (req("GET", "/api/claude_code/settings/x", Authorization="x"), b"only questions"),
+    (req("POST", "/api/claude_code/settings", b"{}", Authorization="x"), b"only questions"),
     (req("DELETE", "/v1/models/x", Authorization="x"), b"only questions"), (req("PUT", "/v1/messages", b"{}", Authorization="x"), b"only questions"),
     (req("POST", "/v1/messages", Authorization="x", Transfer_Encoding="chunked") + b"2\r\n{}\r\n0\r\n\r\n", b"Content-Length"),
     (req("POST", "/v1/messages", Authorization="x", Content_Length=str(32 * 1024 * 1024 + 1)), b"Content-Length"),
