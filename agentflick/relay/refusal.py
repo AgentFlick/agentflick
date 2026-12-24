@@ -30,6 +30,8 @@ WHY = {
     "dest_budget": "The agents of this company have together sent this service as much as the policy allows for now. It will accept more later.",
     "source_budget": "This session has read outside content, which may have been written to mislead you, and private data. A host like this one may have "
                      "an account of somebody else too, so one task may send only so much to all of them together, and this is more.",
+    "private_block": "The name of this host leads to an internal network address, and the policy does not list it as an internal host. On some networks a "
+                     "name that does not exist looks like this too.",
     "unlisted_ip": "Hosts are judged by their name here, and this is an IP address that the policy does not list. Connect by the host's name.",
     "write_path": "This host may be read, but only the addresses that the policy names may be written to, and this is not one of them.",
     "write_paths_unset": "This session has read outside content and private data. This git server may hold public repositories, and the policy does "

@@ -114,8 +114,7 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 - `~/.agentflick`: Substrate's tools, an SSH key for the sandboxes only, the hosts you allowed, a log.
 - In your projects: git refs under `refs/remotes/agentflick/` and `refs/agentflick/`.
 
-It does not touch `~/.kube`, `~/.ssh`, your network settings or your shell. Everything listens for this Mac only (`127.0.0.1`, the registry on `::1`
-too). `remove` deletes the first two. The registry stays if you have another kind cluster, and in it a copy of the images. The refs stay, because they
-hold work.
+It does not touch `~/.kube`, `~/.ssh`, your network settings or your shell. Everything listens for this Mac only (`127.0.0.1` and `::1`). `remove`
+deletes the first two. The registry stays if you have another kind cluster, and in it a copy of the images. The refs stay, because they hold work.
 
 The key lies in the cluster's own store, inside Docker, and is replaced by every `start`. After `remove` it is gone from there.

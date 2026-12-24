@@ -359,6 +359,23 @@ def test_a_branch_that_is_gone_in_there_stays_here(local, shop, tmp_path):
     assert mine("branch", "-r", "--format=%(refname:short)").split() == ["agentflick/idea", "agentflick/main"]
 
 
+def test_branches_that_a_mac_takes_for_one(local, shop, tmp_path, capsys):
+    """Its disk does not tell `Main` from `main`: every second fetch would put the one in the place of the other."""
+    mine, its = shop
+    local.send(tmp_path / "shop", ACTOR, "main")
+    old = its("rev-parse", "HEAD").strip()
+    its("commit", "--allow-empty", "-m", "work")
+    its("branch", "other")
+    its("pack-refs", "--all")
+    packed = tmp_path / "actor/work/shop/.git/packed-refs"                                 # a Mac makes no such branches; Linux does
+    lines = packed.read_text().splitlines()[1:] + [f"{old} refs/heads/{name}" for name in ("Idea", "Main", "idea")]
+    packed.write_text("".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split()[1])))
+    for _ in range(3):
+        local.save(tmp_path / "shop", ACTOR)
+        assert mine("rev-parse", "agentflick/main") == mine("rev-parse", "agentflick/other") == its("rev-parse", "main")
+    assert "tell their names apart: Idea, Main, idea" in capsys.readouterr().out
+
+
 def test_an_update_of_substrate_lets_nobody_be_cut_off(local, monkeypatch):
     calls = []
     monkeypatch.setattr(local, "run", lambda *cmd, **kw: calls.append(" ".join(map(str, cmd))) or "")
