@@ -60,7 +60,7 @@ still ask the model, install packages and read documentation.
 
 | Zone | What passes | For |
 |---|---|---|
-| `model` | Questions to the model, the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and every field that makes the provider itself connect to an address (MCP servers, `web_fetch`, a picture by URL). Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
+| `model` | Questions to the model, the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
 | `read_only` | `GET` and `HEAD` without a body, and `git fetch`. The gateway writes the request itself, so only the address is the agent's, and in a `git fetch` the ids of commits and the names of branches; no key is added. What comes back counts as outside content | package registries, documentation, public code |
 
 A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if they are shown to nobody but whoever
@@ -240,7 +240,7 @@ hosts and internal writes are always refused (fixed pages, write paths and appro
 **What a refused agent sees.** An HTTP 403 that says that AgentFlick refused the request, that nothing was sent, why, and what to do
 instead. For a `tls_passthrough` host the gateway answers with its own certificate from the egress MITM CA; the host is not decrypted.
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
-rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
+rule: a request that says how long it is and does not fit the budget is then refused whole and explained, instead of cut in the middle.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, after
 version 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
@@ -291,8 +291,8 @@ not write to one in `sensitive_source` or `shared_store` (reason `write_paths_un
 private host: there it only sends that event, and **the write goes through**. The same holds for a server that has only been written to in ways other
 services share (GraphQL, a web form). So name your git server in `WRITE_PATHS`; the rest is a safety net.
 
-**All agents together** may send one approved service 256 KB a day once they are guarded (`gate.dest_budget_bytes`). Then it is refused with reason
-`dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.
+**All agents together** may send one approved service 256 KB at once and 256 KB more spread evenly over a day once they are guarded
+(`gate.dest_budget_bytes`). Past that it is refused with reason `dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.
 
 **Pages nobody knows in advance:** a throwaway reader. One fresh actor per page (`kubectl ate create actor`), with an EgressPolicy for that host
 and the model only and no secrets; it answers one question from a closed list (yes/no, a number, a choice), your program checks the answer,
@@ -401,6 +401,7 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 | `start` after Docker was killed while Claude worked | 174 s; the sandbox is back at its last sleep |
 | The cluster while every sandbox sleeps | 18 % of one processor core, 2.0 GB of memory |
 | `remove` | 7 s; what stays is named on the screen |
+| The Mac asleep for 7.5 minutes while Claude works | the way out works 1 s after waking, a question is answered after 5 s, new work is in the repository after 58 s |
 | Ways out that work from an unprotected container, 27 of them, three times (`probe.py`) | from the sandbox only the three that are allowed |
 | 11 wrong requests: to the model's host an upload, an address for the provider to open, somebody else's key and the like; to a read-only host a POST or `git push` | all pass with the gateway switched off, none in `strict` |
 | The real model's host: three right requests, seven wrong ones | the right ones are answered, the wrong ones never leave |
@@ -417,5 +418,5 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 
 With the real model these work: subagents, web search, pages of listed hosts and pages that the search found, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
 
-Not tested: a managed cloud cluster, amd64 hardware, microVM workers; on the Mac a lid closed for hours.
+Not tested: a managed cloud cluster, amd64 hardware, microVM workers; a Mac asleep for hours.
 Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.

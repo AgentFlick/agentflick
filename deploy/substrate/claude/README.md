@@ -71,7 +71,7 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 
 Assume that the agent was fooled by something it read. Then it still
 
-- **cannot send your code or your key out.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
+- **cannot upload anything, and does not have your key.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
   Anthropic's web search returned to it (and the folders above them), and only to read. It cannot use other ports or protocols, name servers, your home
   network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the sandbox. To the model go only
   questions, and none that makes the provider open an address.
@@ -121,7 +121,7 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 - **Go modules** cannot be downloaded in there: `proxy.golang.org` publishes which modules it was asked for. Commit `vendor/`.
 - **Memory:** a command that needs more than there is gets ended (`Terminated`), and Claude goes on. One that takes 3 GB within a moment can still
   end the sandbox with it; `start` then goes back to its last sleep. For more, change `memoryBytes` in [template.yaml](template.yaml), and `start --fresh`.
-- **Disk:** Docker takes about 7 GB for all of this, and up to 2 GB more each time the sandbox's image changes. `remove` gives back all but about 3.
+- **Disk:** Docker takes about 5 GB for a new installation, and up to 2 GB more each time the sandbox's image changes. `remove` gives back all but about 3.
 - **If you move the project** to another directory, it gets a new sandbox. The old one stays until `remove`.
 - **`npm audit`** is off in the sandbox, because it sends the list of your packages.
 
