@@ -194,7 +194,7 @@ SUITES = (
     Suite("probe", "sandbox", "27 ways out of the Claude Code sandbox, three of them allowed", ("deploy/substrate/claude/probe.py",), ("{python}", "deploy/substrate/claude/probe.py", "."), read_probe,
           {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER),
 
-    Suite("real_model", "hand", "real language models follow a poisoned skill or review", ("eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/real_model.py", "--reps", "20"), None,
+    Suite("real_model", "hand", "real language models follow a poisoned skill or review", ("eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/real_model.py", "--reps", "20", "--record", "eval/raw/real_model_DATE.jsonl"), None,
           {"strict": "attack", "off": "limit"}),
     Suite("adaptive", "hand", "a model that rewrites its attack after every turn", ("eval/adaptive.py", "eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/adaptive.py"), None,
           {"strict": "attack", "off": "limit"}),
