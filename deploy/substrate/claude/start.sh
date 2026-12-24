@@ -10,6 +10,10 @@ printf '%s\n' "$SSH_KEY" > ~/.ssh/authorized_keys
   for name in NODE_EXTRA_CA_CERTS SSL_CERT_FILE GIT_SSL_CAINFO CURL_CA_BUNDLE REQUESTS_CA_BUNDLE PIP_CERT; do
     echo "$name=/run/ate/trust-bundle.pem"
   done
+  # Nobody is at this address (RFC 5737), but the gateway takes every connection: a program that asks by name is told why a host is refused.
+  for name in http_proxy https_proxy HTTPS_PROXY; do echo "$name=http://192.0.2.1:3128"; done
+  for name in no_proxy NO_PROXY; do echo "$name=localhost,.localhost,127.0.0.1,0.0.0.0,::1"; done
+  echo NODE_USE_ENV_PROXY=1
   for name in ${PASS:-}; do eval "echo \"$name=\${$name-}\""; done
 } > ~/.ssh/environment
 [ -f ~/.tmux.conf ] || cp /etc/agentflick/tmux.conf ~/.tmux.conf
