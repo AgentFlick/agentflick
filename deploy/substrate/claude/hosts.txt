@@ -2,7 +2,8 @@
 # lines that `local.py allow` or you have added. A line that is deleted, here or there, counts from the next `local.py start` on.
 #
 # An address can carry data, so a host belongs here only if nobody but its owner sees which addresses are read there. Never a host that
-# opens other addresses for you (proxy.golang.org, web.archive.org, a translator).
+# opens other addresses for you (proxy.golang.org, web.archive.org, a translator). A page on any other host needs no line here once the agent's
+# web search has returned it.
 
 # packages
 registry.npmjs.org
@@ -17,5 +18,10 @@ release-assets.githubusercontent.com
 
 # documentation; nodejs.org also has the headers that npm needs to compile an addon
 docs.python.org
+devguide.python.org
 developer.mozilla.org
 nodejs.org
+docs.docker.com
+code.claude.com
+platform.claude.com
+arxiv.org

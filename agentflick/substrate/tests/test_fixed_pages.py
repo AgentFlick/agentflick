@@ -72,11 +72,12 @@ def test_the_gateway_writes_the_request_itself(tmp_path):
     events = env.events()
     assert [e["reason"] for e in events if e["ev"] == "open"] == ["fixed_page"] * 3
     assert not any("day=today" in str(e) for e in events)               # the log never holds a path
+    assert not env.relay.found_pages                                    # the redirect opens nothing without SEARCH_PAGES
 
 
 @pytest.mark.parametrize("head", [
     get("/status?day=today&leak=SECRET"), get("/status?day=SECRET"), get("/status"), get("/status/SECRET?day=today"),
-    get("/STATUS?day=today"), get("/%73tatus?day=today"), get("/next?leak=1"),   # the last one: following the redirect
+    get("/STATUS?day=today"), get("/%73tatus?day=today"), get("/"), get("/next?leak=1"),   # the last one: following the redirect
     get("/status?day=today", b"Content-Length: 0\r\n", b"POST"), get("/status?day=today", method=b"HEAD"),
 ])
 def test_anything_else_on_that_host_is_refused(tmp_path, head):

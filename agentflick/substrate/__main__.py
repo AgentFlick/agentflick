@@ -29,6 +29,7 @@ async def main() -> None:
     cfg = load_config()
     relay = Relay(cfg, load_zones(), open_event_log(cfg), resolve=pep_resolver(system_resolve))
     relay.fixed_pages = {parse_page(url) for url in env.get("FIXED_PAGES", "").split()}
+    relay.search_pages = env.get("SEARCH_PAGES") == "true"
     relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
     directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"),
                                 env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"])

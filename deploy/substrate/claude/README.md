@@ -71,12 +71,15 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 
 Assume that the agent was fooled by something it read. Then it still
 
-- **cannot send your code or your key out.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and only to read. It cannot use other ports or
-  protocols, name servers, your home network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the
-  sandbox. To the model go only questions, and none that makes the provider open an address.
+- **cannot send your code or your key out.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
+  Anthropic's web search returned to it (and these sites' main pages), and only to read. It cannot use other ports or protocols, name servers, your home
+  network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the sandbox. To the model go only
+  questions, and none that makes the provider open an address.
 - **can put something harmful into the code it gives you.** Read before you merge or push.
 - **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in hosts.txt were
   chosen so that nobody but their owners sees that. Their owners do see it, and npm and PyPI publish how often a package was downloaded.
+- **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
+  among those that the search gave: a few bits with every page, and at most about 45 pages from one `start` to the next.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
 - **writes to your terminal.** Do not trust a message there that asks for a password. If your terminal can let programs use the clipboard
   (OSC 52), turn that off.

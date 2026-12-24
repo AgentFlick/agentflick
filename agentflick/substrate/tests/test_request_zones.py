@@ -265,10 +265,12 @@ def test_what_is_more_than_a_read_is_refused(tmp_path, raw):
 @pytest.mark.parametrize("raw, passes", [
     (req("GET", "/o/r/info/refs?service=git-upload-pack"), True), (req("GET", "/o/r.git/info/refs?service=git-upload-pack"), True),
     (req("POST", "/o/r.git/git-upload-pack", b"0000", **PACK), True),
-    (req("GET", "/o/r/blob/main/SECRET"), False), (req("GET", "/o/r/issues?q=SECRET"), False), (req("GET", "/o/r"), False), (req("GET", "/o/r/SECRET/info/refs"), False),
+    (req("GET", "/o/r"), True), (req("GET", "/o/r/"), True),                         # a repository's main page: its owner sees a count, as with a clone
+    (req("GET", "/o/r?q=SECRET"), False), (req("GET", "/o/r/SECRET"), False), (req("GET", "/o"), False),
+    (req("GET", "/o/r/blob/main/SECRET"), False), (req("GET", "/o/r/issues?q=SECRET"), False), (req("GET", "/o/r/SECRET/info/refs"), False),
     (req("GET", "/o/r/info/refs?service=git-upload-pack&x=SECRET"), False), (req("POST", "/o/r/SECRET/git-upload-pack", b"0000", **PACK), False),
 ])
-def test_github_shows_who_read_what_so_only_git_fetch_passes(raw, passes):
+def test_github_shows_who_read_what_so_only_fetches_and_main_pages_pass(raw, passes):
     head = raw.split(b"\r\n\r\n")[0] + b"\r\n\r\n"
     assert _read_head(head, "raw.githubusercontent.com") is not None and (_read_head(head, "github.com") is not None) == passes
 

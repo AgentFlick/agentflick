@@ -25,6 +25,7 @@ import socket
 import ssl
 import tempfile
 import weakref
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Protocol
 from urllib.parse import urlencode, urlsplit
@@ -60,16 +61,19 @@ OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
 FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
                  b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
 # The owner of a repository on GitHub is shown which addresses in it were read, also those that do not exist (Insights, Traffic): an address there
-# can be a message to a stranger. So of that site only what `git fetch` asks for passes.
-GITHUB_FETCH = re.compile(r"(?:/[\w.-]+){2}/(?:info/refs\?service=git-upload-pack|git-upload-pack)")
-GITHUB_PAGES = ("GitHub shows the owner of a repository which of its pages were read, so only `git clone` and `git fetch` pass. "
-                "Single files are at raw.githubusercontent.com")
+# can be a message to a stranger. So of that site only what `git fetch` asks for passes, and a repository's main page: that is one address per
+# repository, and its owner sees a count, as with a clone.
+GITHUB_OPEN = re.compile(r"(?:/[\w.-]+){2}(?:/|/info/refs\?service=git-upload-pack|/git-upload-pack)?")
+GITHUB_PAGES = ("GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page "
+                "pass. Single files are at raw.githubusercontent.com")
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
 ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*"),
            (b"application/vnd.pypi.simple.v1+json", b"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"))
 FIXED_PAGE_IDLE = 30.0
+MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e]+)[ \t]*\r\n", re.I)
+BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in it has no CR
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
@@ -346,7 +350,8 @@ class Mitm:
                         refusal, upstream = upstream, None
                         await _last_answer(tls, refusal)
                         return
-                    pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected))
+                    found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
+                    pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected, found))
                 up_w = upstream[1]
                 up_w.write(forward)
                 if question is not None:
@@ -383,7 +388,8 @@ class Mitm:
     async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, target: str, source: str, conn: str, tls: BioTLS) -> None:
         """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
         agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
-        to the agent as it is; following it is a new request, which has to be a fixed page too. One page per connection."""
+        to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES it is one, for the
+        site knew nothing but this request when it named the address. One page per connection."""
         up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
         if admit is None:
             await _last_answer(tls, up)
@@ -391,9 +397,13 @@ class Mitm:
         try:
             up[1].write(FIXED_REQUEST % (target.encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
             await up[1].drain()
+            answer = await asyncio.wait_for(up[0].readuntil(b"\r\n\r\n"), FIXED_PAGE_IDLE)
+            if pep.relay.search_pages and (moved := MOVED.match(answer)):
+                pep.relay.found_page(who.agent, moved[1].decode(), f"https://{host}:{port}{target}")
+            await tls.write(answer)
             while data := await asyncio.wait_for(up[0].read(65536), FIXED_PAGE_IDLE):
                 await tls.write(data)
-        except (TimeoutError, ConnectionError, ssl.SSLError) as exc:
+        except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
         finally:
             up[1].close()
@@ -469,7 +479,8 @@ class Mitm:
         rules = await pep.directory.egress_policy(who.atespace, who.name)
         rule = decide_request(rules or [], host, port)
         if rule is None:
-            return None, forbidden
+            found = method == b"GET" and pep.relay.is_fixed_page(who.agent, host, port, parts[1].decode("ascii"), found=True)
+            return (head, None) if found else (None, forbidden)  # the head is not sent: _fixed_page() writes its own
         replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
             # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
@@ -623,10 +634,15 @@ class Mitm:
             writer.close()
 
     @staticmethod
-    async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes]) -> None:
+    async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None) -> None:
         held = b""  # tail that may be the start of a secret split across reads
+        line = b""  # the event of a model's answer that has not ended yet
         try:
             while data := await up_r.read(65536):
+                if found is not None:  # before the agent has them: it may ask at once
+                    pages, line = found_pages(line + data)
+                    for url in pages:
+                        found(url)
                 out, held = redact(held + data, injected)
                 if out:
                     await tls.write(out)
@@ -634,6 +650,23 @@ class Mitm:
                 await tls.write(held)
         finally:
             tls.w.close()  # origin closed (or was cut): end the actor's connection too
+
+
+def found_pages(data: bytes) -> tuple[list[str], bytes]:
+    """From what has arrived of a model provider's answers: the addresses that its own web search returned, and the rest, which is no whole line
+    yet. An event is one line of JSON. What the model writes, and what it repeats of the agent's, are strings in there: they cannot pass for one.
+    shortcut: streamed answers only, which is what Claude Code asks for; upgrade when an agent's search does not stream."""
+    *lines, rest = re.split(rb"(?<!\r)\n", BETWEEN_CHUNKS.sub(b"", data))
+    pages = []
+    for line in lines:
+        if line.startswith(b"data: ") and b'"web_search_tool_result"' in line:
+            try:
+                block = json.loads(line[6:])["content_block"]
+                if block["type"] == "web_search_tool_result":
+                    pages += [str(result["url"]) for result in block["content"]]
+            except (ValueError, KeyError, TypeError):
+                continue  # another event, or the search's error
+    return pages, rest if len(rest) <= MAX_BODY else b""
 
 
 async def _last_answer(tls: BioTLS, answer: bytes) -> None:
@@ -664,7 +697,7 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
     if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):
         return None
-    if authority == "github.com" and not GITHUB_FETCH.fullmatch(target):
+    if authority == "github.com" and not GITHUB_OPEN.fullmatch(target):
         return None
     if not fetch and (b"transfer-encoding" in sent or int(sent.get(b"content-length", b"0"))):
         return None
