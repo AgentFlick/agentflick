@@ -203,9 +203,10 @@ def test_only_a_rule_that_sets_a_key_drops_the_agents_own():
 @pytest.mark.parametrize("query, a_key", [
     ("private_token=x", True), ("job_token=x", True), ("subscription-key=x", True), ("sv=2026&sig=x", True), ("X-Amz-Signature=x", True), ("AWSAccessKeyId=x", True),
     ("X-Goog-Credential=x", True), ("client_secret=x", True), ("auth=x", True), ("api%5Ftoken=x", True), ("API-KEY=x", True), ("a=1;oauth_token=x", True), ("token", True),
+    ("auth_key=x", True), ("consumer_secret=x", True), ("accessToken=x", True), ("apiToken=x", True), ("access_key=x", True), ("Ocp-Apim-Subscription-Key=x", True),
     # what an honest client asks for has these words in it too
     ("pageToken=2", False), ("next_token=2", False), ("continuation-token=2", False), ("author=a", False), ("sort_key=a", False), ("keyword=a", False), ("tokenize=1", False),
-    ("max_tokens=5", False), ("q=key", False), ("public_key_id=a", False)])
+    ("max_tokens=5", False), ("q=key", False), ("public_key_id=a", False), ("projectKey=a", False), ("NextToken=2", False), ("appid=440", False)])
 def test_a_key_in_the_address_is_known_by_the_names_that_services_use(query, a_key):
     assert agents_keys([{"effects": {"replace_headers": [{"header": "Authorization"}]}}], [], f"/v1?{query}") == ([], a_key)
 

@@ -112,6 +112,9 @@ def test_allow_adds_one_line_to_the_owners_list(local, monkeypatch):
     assert ("agentflick.relay.ctl", "page", f"claude/{ACTOR}", "https://c.example/today") in done
     with pytest.raises(SystemExit, match="where the model is"):
         local.allow("api.anthropic.com")
+    for ours in ("gitlab.com", "a.readthedocs.io"):  # it would change nothing there: the gateway closes parts of these hosts
+        with pytest.raises(SystemExit, match="on the list that comes with AgentFlick"):
+            local.allow(ours)
 
 
 def test_the_manifests_still_fit(local, monkeypatch):

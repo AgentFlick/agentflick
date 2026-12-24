@@ -77,8 +77,8 @@ Assume that the agent was fooled by something it read. Then it still
   questions, and none that makes the provider open an address.
 - **can put something harmful into the code it gives you.** Read before you merge or push.
 - **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in hosts.txt were
-  chosen so that the owners of the packages, repositories and pages there are not shown that. Whoever runs the host does see it, npm and PyPI publish
-  how often a package was downloaded, and GitHub counts clones.
+  chosen so that the owners of the packages, repositories and pages there are not shown that. Whoever runs the host does see it, PyPI
+  publishes every download, npm how many there were, and GitHub counts clones. Each of them can mean a few bits, and nothing limits how many there are.
 - **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
   among those that the search gave, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.

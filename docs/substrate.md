@@ -70,13 +70,15 @@ runs it:
   there arrives at a server the attacker chose.
 - **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone`,
   `git fetch` and a repository's main page pass there. For a single file the gateway answers with its address at `raw.githubusercontent.com`, where
-  the owner is not shown who read it, and a page that you name yourself or that a search has found passes (`fixedPages`, `searchPages`,
+  the owner is not shown who read it, for `/archive/` with the one at `codeload.github.com`, and a page that you name yourself or that a search has found passes (`fixedPages`, `searchPages`,
   [section 4](#4-watch-then-enforce)).
 - **Other hosts where strangers have a place of their own:** at `gitlab.com` and `codeberg.org` only `git clone` and `git fetch` pass. At
   `readthedocs.io` plain pages pass, but nothing below `/_/`, where the pages report who read them. `github.io` passes as it is. For a host like these
   that AgentFlick does not know, ask first what it shows to the owners of its pages.
-- **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, and GitHub counts clones and
-  views, so a fooled agent can tell the owner of a package or repository a few bits with every download.
+- **What is left:** hosts that show how often something was read. PyPI publishes a line for every download (when, which file, from which country), npm
+  a count, and GitHub shows the owner of a repository how often it was cloned. An attacker can own many files, so a fooled agent can say a few bits with
+  every download, and no budget limits how many there are: a key takes some hundred of them. Nothing else in the request helps it, because the gateway
+  writes every address in one spelling: PyPI publishes the path as it was sent, and `%63` for `c` would be a bit for every letter.
 
 **A private host where strangers have accounts too**, such as a CRM or a git server with one name for all its customers, is the attacker's account
 with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)):

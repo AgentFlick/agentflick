@@ -106,9 +106,10 @@ class AteApiDirectory:
                            f"{actor.source_tag.atespace}/{actor.source_tag.name}" if actor.HasField("source_tag") else "",
                            meta.version)
 
-    async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
+    async def egress_policy(self, atespace: str, name: str, uid: str = "") -> list[dict[str, Any]] | None:
+        """`uid`: of the actor that asks, as its certificate has it. Without one it is the actor that status() saw last."""
         key = (atespace, name)
-        uid, hit = self._uids.get(key, ""), self._policies.get(key)
+        uid, hit = uid or self._uids.get(key, ""), self._policies.get(key)
         if hit and hit[1] == uid and time.monotonic() - hit[0] < POLICY_TTL:
             return hit[2]
         req = ateapi_pb2.GetActorEgressPolicyRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),

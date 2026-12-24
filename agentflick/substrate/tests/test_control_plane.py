@@ -82,6 +82,16 @@ def test_the_policy_of_a_deleted_actor_is_not_the_one_of_the_next_with_that_name
     run(tmp_path, scenario)
 
 
+def test_the_uid_in_the_certificate_decides_whose_policy_it_is(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.status("team-a", "buyer")
+        assert (await d.egress_policy("team-a", "buyer", UID))[0]["tls_passthrough"]["hostnames"] == ["saas.test", "localhost"]
+        api.actors[("team-a", "buyer")], api.hostnames = "the-next-life", ["model.test"]  # and an old answer was the last one to arrive
+        assert (await d.egress_policy("team-a", "buyer", "the-next-life"))[0]["tls_passthrough"]["hostnames"] == ["model.test"]
+    run(tmp_path, scenario)
+
+
 def test_an_answer_that_was_on_its_way_is_not_kept_for_the_next_actor(tmp_path):
     async def scenario(api):
         d = directory(api)
