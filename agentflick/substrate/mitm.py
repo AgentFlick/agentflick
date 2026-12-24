@@ -74,6 +74,8 @@ ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.instal
 FIXED_PAGE_IDLE = 30.0
 MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e]+)[ \t]*\r\n", re.I)
 BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in it has no CR
+EVENT_END = re.compile(rb"(?<!\r)\n")
+EVENT_MAX = 2_000_000  # bytes of one event of a model's answer; whole connections with several searches brought 150 KB at most
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
@@ -479,7 +481,8 @@ class Mitm:
         rules = await pep.directory.egress_policy(who.atespace, who.name)
         rule = decide_request(rules or [], host, port)
         if rule is None:
-            found = method == b"GET" and pep.relay.is_fixed_page(who.agent, host, port, parts[1].decode("ascii"), found=True)
+            page = who.agent, host, port, parts[1].decode("ascii")
+            found = method == b"GET" and pep.relay.was_found(*page) and pep.relay.is_fixed_page(*page)
             return (head, None) if found else (None, forbidden)  # the head is not sent: _fixed_page() writes its own
         replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
@@ -640,9 +643,13 @@ class Mitm:
         try:
             while data := await up_r.read(65536):
                 if found is not None:  # before the agent has them: it may ask at once
-                    pages, line = found_pages(line + data)
-                    for url in pages:
-                        found(url)
+                    line += data
+                    if EVENT_END.search(data):  # not with every piece: one event can have many
+                        pages, line = found_pages(line)
+                        for url in pages:
+                            found(url)
+                    elif len(line) > EVENT_MAX:
+                        line = b""
                 out, held = redact(held + data, injected)
                 if out:
                     await tls.write(out)
@@ -656,7 +663,7 @@ def found_pages(data: bytes) -> tuple[list[str], bytes]:
     """From what has arrived of a model provider's answers: the addresses that its own web search returned, and the rest, which is no whole line
     yet. An event is one line of JSON. What the model writes, and what it repeats of the agent's, are strings in there: they cannot pass for one.
     shortcut: streamed answers only, which is what Claude Code asks for; upgrade when an agent's search does not stream."""
-    *lines, rest = re.split(rb"(?<!\r)\n", BETWEEN_CHUNKS.sub(b"", data))
+    *lines, rest = EVENT_END.split(BETWEEN_CHUNKS.sub(b"", data))
     pages = []
     for line in lines:
         if line.startswith(b"data: ") and b'"web_search_tool_result"' in line:
@@ -666,7 +673,7 @@ def found_pages(data: bytes) -> tuple[list[str], bytes]:
                     pages += [str(result["url"]) for result in block["content"]]
             except (ValueError, KeyError, TypeError):
                 continue  # another event, or the search's error
-    return pages, rest if len(rest) <= MAX_BODY else b""
+    return pages, rest
 
 
 async def _last_answer(tls: BioTLS, answer: bytes) -> None:

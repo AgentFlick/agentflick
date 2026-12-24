@@ -60,7 +60,8 @@ GIT_PATH = re.compile(r"/info/refs(?![\w-])|/git-(upload|receive)-pack(?![\w-])|
                       r"|/rest/api/[^/]+/(projects/[^/]+|user)/repos|^/2\.0/(repositories|snippets)\b|/_apis/git/", re.IGNORECASE)
 MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's discovery list
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
-FOUND_PAGES_MAX = 100_000          # pages and their hosts that web searches found, for all sessions together: about 40 MB
+FOUND_PAGES_EACH = 1000            # pages that a session's web searches found: the newest are kept
+FOUND_PAGES_SESSIONS = 1000        # and of so many sessions: about 200 MB if all are full
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 # What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
 # single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
@@ -218,7 +219,7 @@ class Relay:
         # Pages that the model provider's own web search returned to a session (session, host, port, target), and their hosts (session, host).
         # Only a front end that reads the provider's answers fills this: Substrate's `https` rules, with SEARCH_PAGES.
         self.search_pages = False
-        self.found_pages: dict[tuple, None] = {}  # the newest at the end
+        self.found_pages: dict[str, dict[str, None]] = {}  # session -> addresses, in both the newest at the end
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
@@ -421,6 +422,8 @@ class Relay:
                 tunnel.end("end_task")  # also the tunnel a peer agent opened to this session: the link breaks at both ends
         self.engine.end_task(session, clean)
         self.task_pages.pop(session, None)
+        if clean:
+            self.found_pages.pop(session, None)
         for key in [k for k in self.pending if k[0] == session]:
             del self.pending[key]
         self.grants = {k: g for k, g in self.grants.items() if k[0] != session}
@@ -437,23 +440,32 @@ class Relay:
 
     def found_page(self, session: str, url: str, sent_from: str = "") -> None:
         """A web search, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
-        reads, as with every fixed page. The site's main page comes with it: agents go there by themselves, and its address says nothing more.
-        They stay when a task ends, because what the search said stays in the conversation."""
+        reads, as with every fixed page. They stay when a task ends, because what the search said stays in the conversation."""
         try:
             host, port, target = parse_page(urljoin(sent_from, url).partition("#")[0])
         except ValueError:
             return  # not https, not plain ASCII, or no address
-        for key in ((session, host), (session, host, port, "/"), (session, host, port, target)):
-            self.found_pages.pop(key, None)
-            self.found_pages[key] = None
-        while len(self.found_pages) > FOUND_PAGES_MAX:
+        if len(target) > 2000:
+            return
+        pages = self.found_pages[session] = self.found_pages.pop(session, {})
+        page = f"https://{host}:{port}{target}"
+        pages.pop(page, None)
+        pages[page] = None
+        if len(pages) > FOUND_PAGES_EACH:
+            del pages[next(iter(pages))]
+        if len(self.found_pages) > FOUND_PAGES_SESSIONS:
             del self.found_pages[next(iter(self.found_pages))]
 
-    def is_fixed_page(self, session: str, host: str, port: int, target: str, found: bool = False) -> bool:
-        """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised. `found`: only found_page() counts."""
+    def was_found(self, session: str, host: str, port: int, target: str = "/") -> bool:
+        """The page itself, or a folder above one, up to the site's main page: agents go there by themselves, and that address is no message either."""
+        page, pages = f"https://{host}:{port}{target}", self.found_pages.get(session, {})
+        return page in pages or page.endswith("/") and any(known.startswith(page) for known in pages)
+
+    def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
+        """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
         return (self.mode == "strict" and self.effective_zone(host) in ("untrusted_content", "external_sink", "read_only")
-                and ((session, host, port, target) in self.found_pages
-                     or not found and any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))))
+                and (any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))
+                     or self.was_found(session, host, port, target)))
 
     def new_instance(self, session: str, fresh: bool, actor: str = "substrate") -> None:
         """The platform says the agent's process restarted (Substrate: new actor activation): its memory is not the old one.
