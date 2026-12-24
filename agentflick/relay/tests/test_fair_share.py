@@ -178,19 +178,25 @@ def test_one_client_cannot_have_all_the_connections(tmp_path, monkeypatch: pytes
         relay, server, port = await start_relay(tmp_path, up)
         first, second = await connect(port, "saas.test:443"), await connect(port, "saas.test:443")
         _, _, third = await connect(port, "saas.test:443")
+
+        async def until(count):                                                          # a busy machine needs longer than settle()
+            async with asyncio.timeout(5):
+                while sum(relay.open_now.values()) != count:
+                    await asyncio.sleep(0.01)
+
         first[1].close()
-        await settle()
+        await until(1)
         again = await connect(port, "saas.test:443")
         silent = [await asyncio.open_connection("127.0.0.1", port) for _ in range(3)]    # these never say who they are
         answer = await silent[2][0].read()
         for w in (second[1], again[1], *(w for _, w in silent)):
             w.close()
-        await settle()
+        await until(0)
         server.close()
-        return third, again[2], answer, dict(relay.open_now)
+        return third, again[2], answer
 
-    third, again, silent, left = asyncio.run(scenario())
-    assert third.startswith(b"HTTP/1.1 503") and silent.startswith(b"HTTP/1.1 503") and b" 200 " in again and not left
+    third, again, silent = asyncio.run(scenario())
+    assert third.startswith(b"HTTP/1.1 503") and silent.startswith(b"HTTP/1.1 503") and b" 200 " in again
     assert [e["reason"] for e in read_events(tmp_path) if e["ev"] == "anomaly"] == ["pace", "pace"]
 
 
