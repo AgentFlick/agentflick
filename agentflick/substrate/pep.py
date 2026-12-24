@@ -399,7 +399,7 @@ class SubstratePEP:
 
         # 6: EgressPolicy over the actor-claimed name; we dial that name, never the dialled IP
         decision = decide_tls(rules, host, port) if host else None
-        if decision is None and self.mitm is not None and (who.agent, host) in self.relay.found_pages:
+        if decision is None and self.mitm is not None and self.relay.was_found(who.agent, host, port):
             decision = "https", {}  # its policy does not have this host: Mitm._authorize() lets only the pages through that a search has found there
         if decision is None:
             await self._refuse(writer, conn, host or target, "egress_policy_block", who, http=False, tell=tell)

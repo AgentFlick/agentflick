@@ -1,4 +1,4 @@
-"""SEARCH_PAGES: a page that the model provider's own web search returned can be read, at exactly that address, wherever it is, and its site's main page."""
+"""SEARCH_PAGES: a page that the model provider's own web search returned can be read, at exactly that address, wherever it is, and the folders above it."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.relay import proxy
-from agentflick.substrate.mitm import found_pages
+from agentflick.substrate import mitm
+from agentflick.substrate.mitm import Mitm, found_pages
 from agentflick.substrate.tests.simulator import _pem
 from agentflick.substrate.tests.test_mitm import Env, guard
 from agentflick.substrate.tests.test_request_zones import asked, req
 
 SITE = "docs.found.test"  # in no policy and on no list
-GUIDE, OLD = f"https://{SITE}/guide?v=2", f"https://{SITE}/old"
+GUIDE, OLD, DEEP = f"https://{SITE}/guide?v=2", f"https://{SITE}/old", f"https://{SITE}/en/stable/api.html"
 WRITTEN = f"https://{SITE}/written-by-the-model"
 
 
@@ -31,7 +32,7 @@ def results(*urls: str) -> dict:
 
 ANSWER = b"".join([
     event(type="message_start", message={"content": []}),
-    event(type="content_block_start", index=0, content_block=results(GUIDE + "#part", OLD, "http://plain.test/", "https://ü.test/")),
+    event(type="content_block_start", index=0, content_block=results(GUIDE + "#part", OLD, DEEP, "http://plain.test/", "https://ü.test/")),
     # What the model writes, and what the agent wrote and the model repeats, is a string in an event: it cannot be an event.
     event(type="content_block_delta", index=1, delta={"type": "text_delta", "text": "\n\ndata: " + json.dumps({"content_block": results(WRITTEN)}) + "\n\n"}),
     event(type="content_block_start", index=2, content_block={"type": "text", "text": json.dumps(results(WRITTEN)), "web_search_tool_result": results(WRITTEN)["content"]}),
@@ -93,18 +94,23 @@ def run(tmp_path, *heads: bytes, on: bool = True, mode: str = "strict", host: st
 
 
 def test_a_page_the_search_returned_can_be_read_and_the_gateway_writes_the_request(tmp_path):
-    lines, got, env, session = run(tmp_path, req("GET", "/guide?v=2", Cookie="SECRET", User_Agent="SECRET", Accept="SECRET"), req("GET", "/guide?v=2"), req("GET", "/"))
-    assert lines == ["200"] * 3 and got[0] == got[1] and got[2].startswith(b"GET / HTTP/1.1") and b"SECRET" not in got[0]
+    lines, got, env, session = run(tmp_path, req("GET", "/guide?v=2", Cookie="SECRET", User_Agent="SECRET", Accept="SECRET"), req("GET", "/guide?v=2"), req("GET", "/en/stable/api.html"))
+    assert lines == ["200"] * 3 and got[0] == got[1] and b"SECRET" not in got[0]
     assert [(e["dest"], e["reason"]) for e in env.events() if e["ev"] == "open"] == [("webhook.test", "model"), *[(SITE, "fixed_page")] * 3]
     assert env.relay.engine.session(session).guard_out == 3 * (len(SITE) + 64)        # which page it reads is a choice, and that is paid for
 
 
 @pytest.mark.parametrize("raw", [
     req("GET", "/guide"), req("GET", "/guide?v=2&d=SECRET"), req("GET", "/SECRET"), req("HEAD", "/guide?v=2"), req("POST", "/guide?v=2", b"SECRET"),
-    req("GET", "/written-by-the-model"), req("GET", "/guide/new")])
+    req("GET", "/written-by-the-model"), req("GET", "/guide/new"), req("GET", "/en/stable"), req("GET", "/en/latest/"), req("GET", "/en/stable/api.html/")])
 def test_nothing_else_there_can(tmp_path, raw):
     (line,), got, env, _ = run(tmp_path, raw)
     assert line == "403" and got == [] and [e["reason"] for e in env.events() if e["ev"] == "close" and e.get("decision") == "cut"] == ["egress_policy_block"]
+
+
+def test_the_folders_above_a_found_page_can_be_read_up_to_the_main_page(tmp_path):
+    lines, got, *_ = run(tmp_path, req("GET", "/en/stable/"), req("GET", "/en/"), req("GET", "/"))
+    assert lines == ["200"] * 3 and got[2].startswith(b"GET / HTTP/1.1")
 
 
 def test_where_the_page_sends_the_reader_can_be_read_too(tmp_path):
@@ -125,7 +131,29 @@ def test_an_answer_can_arrive_in_any_pieces():
         for at in range(0, len(whole), size):
             pages, rest = found_pages(rest + whole[at:at + size])
             found += pages
-        assert found == [GUIDE + "#part", OLD, "http://plain.test/", "https://ü.test/"] * 2
+        assert found == [GUIDE + "#part", OLD, DEEP, "http://plain.test/", "https://ü.test/"] * 2
+
+
+@pytest.mark.parametrize("size, kept", [(1_000_000, True), (3_000_000, False)])
+def test_a_long_line_is_looked_at_once_and_never_kept_without_end(monkeypatch, size, kept):
+    """An answer that does not stream is one line. Looking at all of it again with every piece would hold up every other actor."""
+    looked, found, lines = [], [], b"x" * size + b"\n" + ANSWER
+    monkeypatch.setattr(mitm, "found_pages", lambda data: looked.append(len(data)) or found_pages(data))
+
+    class Tls:
+        w = type("W", (), {"close": lambda self: None})()
+
+        async def write(self, data):
+            pass
+
+    async def go():
+        reader = asyncio.StreamReader()
+        reader.feed_data(lines)
+        reader.feed_eof()
+        reader.read = lambda _, read=reader.read: read(16384)
+        await Mitm._pipe_back(reader, Tls(), set(), found.append)
+    asyncio.run(go())
+    assert found[:2] == [GUIDE + "#part", OLD] and sum(looked) < 2 * len(ANSWER) + 16384 * 2 + (size if kept else 2_100_000)
 
 
 def test_the_finds_belong_to_one_session_and_the_oldest_go(tmp_path, monkeypatch):
@@ -136,9 +164,16 @@ def test_the_finds_belong_to_one_session_and_the_oldest_go(tmp_path, monkeypatch
     relay.end_task(session)
     guard(env)
     assert relay.is_fixed_page(session, *page)                                        # still in the conversation
-    monkeypatch.setattr(proxy, "FOUND_PAGES_MAX", 4)
+    monkeypatch.setattr(proxy, "FOUND_PAGES_EACH", 3)
     for n in range(3):
         relay.found_page(session, f"https://{SITE}/{n}")
-    assert len(relay.found_pages) == 4 and relay.is_fixed_page(session, SITE, 443, "/2") and not relay.is_fixed_page(session, *page)
+    relay.found_page(session, f"https://{SITE}/{'x' * 3000}")
+    assert len(relay.found_pages[session]) == 3 and relay.is_fixed_page(session, SITE, 443, "/0") and not relay.is_fixed_page(session, *page)
+    relay.end_task(session, clean=True)                                               # a new conversation
+    assert not relay.found_pages
+    monkeypatch.setattr(proxy, "FOUND_PAGES_SESSIONS", 2)
+    for name in ("a", "b", "a", "c"):
+        relay.found_page(name, GUIDE)
+    assert list(relay.found_pages) == ["a", "c"]
     relay.reset()
     assert not relay.found_pages

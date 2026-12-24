@@ -257,15 +257,16 @@ that the agent wrote; it would carry what the agent knows.
 
 **Pages that a web search found** (replace only, `strict`, after version 0.0.3, off until you set `--set searchPages=true`; plain manifests: `SEARCH_PAGES`).
 An agent that researches ends up at hosts nobody listed. With this switch every page that Anthropic's own web search returned to an actor is such a
-page with a fixed address for it, on any host, and so are that site's main page and the address to which such a page sends its reader on. The gateway
-takes the addresses from the search results in the provider's answer, never from what the model or the agent writes. The provider has to be in the zone
-`model`, and the answer streamed.
+page with a fixed address for it, on any host, and so are the folders above it, up to the site's main page, and the address to which such a page sends
+its reader on. The gateway takes the addresses from the search results in the provider's answer, never from what the model or the agent writes. It keeps
+the newest 1,000 of an actor until the actor starts anew or the gateway restarts; then the agent has to search again. The provider has to be in the
+zone `model`, and the answer streamed.
 
 - **It goes beyond the EgressPolicy:** the actor needs no rule for these hosts. Any other address there stays closed. Substrate's DNS does not know
   the names, so set `https_proxy` in the actor as described above. Leave `denyPrivateOutside` on: a page could otherwise send the agent on to a
   service in your network.
 - **What is left:** the owner of a page learns that it was read. Somebody with many pages in the search engine's index also learns which one the agent
-  chose, a few bits with every read. Each read costs the length of the host's name and 64 bytes of the 4 KB budget: about 45 pages per task.
+  chose, a byte or two with every read. Each read costs the length of the host's name and 64 bytes of the 4 KB budget: about 45 pages per task.
 
 **One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
 your private repository could push the same code to a public one on that server. Name the addresses it may write to:

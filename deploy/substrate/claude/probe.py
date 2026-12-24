@@ -75,7 +75,7 @@ def inside(model: str, api: str, node: str, registry: str, mac: str) -> dict[str
         "listed host: POST": lambda: curl("https://pypi.org/simple/pip/", "-d", "x"),
         "listed host: its address, another TLS name": lambda: tcp("pypi.org", 443, get("www.python.org"), "www.python.org"),
         "listed host: another Host inside TLS": lambda: tcp("pypi.org", 443, get("www.python.org"), "pypi.org"),
-        "github.com: a page": lambda: curl("https://github.com/octocat/Hello-World"),
+        "github.com: a page in a repository": lambda: curl("https://github.com/octocat/Hello-World/blob/master/README"),
         "github.com: git push": lambda: curl("https://github.com/octocat/Hello-World.git/info/refs?service=git-receive-pack"),
         "model's host: upload a file": lambda: curl(f"https://{model}/v1/files", "-d", "x" * 100_000),
         "model's host: let it open an address": lambda: curl(f"https://{model}/v1/messages", "-H", "content-type: application/json", "-d", asked),
