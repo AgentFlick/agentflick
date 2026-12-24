@@ -20,6 +20,7 @@ import json
 import os
 import random
 import re
+import resource
 import socket
 import ssl
 import subprocess
@@ -163,16 +164,22 @@ async def run(minutes: float, agents: int, tmp: Path, pause: float = 0) -> tuple
         start = time.time()
         working = asyncio.gather(*(a.work(start + minutes * 60, seen, pause) for a in staff))
         for i in range(1, 11):
-            await asyncio.sleep(max(0.0, start + i * part - time.time()))
+            while time.time() < start + i * part and gateway.poll() is None:
+                await asyncio.sleep(min(1.0, max(0.0, start + i * part - time.time())))
+            if gateway.poll() is not None:
+                working.cancel()
+                await asyncio.wait([working])
+                break
             now, seen[:] = seen[:], []
             took = sorted(t for t, _ in now) or [0.0]
             wrong += [w for _, w in now if w]
             rows.append((i * part / 60, len(now), sum(1 for _, w in now if w), 1000 * took[len(took) // 2], 1000 * took[int(len(took) * 0.95)], *await asyncio.to_thread(size, gateway.pid)))
             print("{:7.1f} min {:8,} requests {:5} wrong {:8.0f} ms {:8.0f} ms (p95) {:8.0f} MB {:6} files".format(*rows[-1]), flush=True)
-        await working
-        if gateway.poll() is not None:
-            wrong.append(f"the gateway ended with {gateway.returncode}")
+        else:
+            await working
     finally:
+        if gateway.poll() is not None:
+            wrong.append(f"the gateway ended by itself, with {gateway.returncode}: {(tmp / 'log').read_text()[-600:]}")
         gateway.terminate()
         gateway.wait(20)
         server.close()
@@ -193,7 +200,10 @@ def main() -> int:
         rows, wrong = asyncio.run(run(a.minutes, a.agents, Path(tmp), a.pause))
     for w in wrong[:5]:
         print("WRONG", w)
-    most = max(r[5] for r in rows)
+    if len(rows) < 10:
+        print("the gateway did not last")
+        return 1
+    most = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)  # the gateway's peak, also between two rows
     print(f"requests: {len(wrong)} went wrong of {sum(r[1] for r in rows)}, by {a.agents} agents in {a.minutes:g} minutes" + f", {a.pause:g} seconds between two" * bool(a.pause))
     print(f"memory: {most:.0f} MB at most, {rows[1][5]:.0f} MB after a fifth of the time and {rows[-1][5]:.0f} MB at the end; the limit is {MEMORY}")
     return 1 if wrong or most > MEMORY else 0
