@@ -5,7 +5,8 @@ set -eu
 umask 077
 mkdir -p ~/.ssh ~/.tmp ~/work
 printf '%s\n' "$SSH_KEY" > ~/.ssh/authorized_keys
-# The gateway answers TLS with a certificate of its own CA; the bundle holds that one and the public ones.
+# The gateway answers TLS with a certificate of its own CA; the bundle holds that one and the public ones. Dart, and what is built on libcurl, know only this file.
+ln -sf /run/ate/trust-bundle.pem /etc/ssl/certs/ca-certificates.crt
 {
   for name in NODE_EXTRA_CA_CERTS SSL_CERT_FILE GIT_SSL_CAINFO CURL_CA_BUNDLE REQUESTS_CA_BUNDLE PIP_CERT; do
     echo "$name=/run/ate/trust-bundle.pem"

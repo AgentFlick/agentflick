@@ -54,6 +54,13 @@ jobs:
           import agentflick.substrate.__main__, agentflick.substrate.extproc
           from agentflick.relay.config import load_config, load_zones
           load_config(), load_zones()"
+      - name: Image of the Claude Code sandbox builds and starts
+        run: |
+          docker build -t agentflick-claude deploy/substrate/claude
+          docker run --rm --entrypoint claude agentflick-claude --version
+          docker run -d --name sandbox -e SSH_KEY=none agentflick-claude
+          timeout 20 sh -c 'until docker exec sandbox curl -sfo /dev/null localhost:8080; do sleep 1; done'
+          docker exec sandbox readlink /etc/ssl/certs/ca-certificates.crt
 
   lab:
     name: Lab (end to end)

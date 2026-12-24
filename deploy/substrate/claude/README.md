@@ -9,7 +9,8 @@ This is for daily work of one person on one machine. It was tried on macOS with 
 ## Start
 
 You need Docker Desktop, `git`, `kubectl` and Go (it builds two tools of Substrate, which publishes no binaries). macOS's own `python3` is enough.
-Give Docker 8 GB of memory: the cluster takes about 2, and every sandbox may use 3, so two projects can be at work at the same time.
+Give Docker 8 GB of memory: the cluster takes about 2, and every sandbox may use 3, so two projects can be at work at the same time. What else you
+run in Docker comes on top.
 
 Put one key into the file `.env` at the top of this repository:
 
@@ -24,11 +25,12 @@ Then, in the git project you want to work on:
 <this repository>/deploy/substrate/claude/local.py start
 ```
 
-The first time takes about four minutes with a fast connection. After that it takes seconds, or two to three minutes if Docker was closed in between.
+The first time takes about five minutes with a fast connection. After that it takes seconds, or two to three minutes if Docker was closed in between
+or everything slept for a day.
 
 | Command | What it does |
 |---|---|
-| `start [DIR] [-- CLAUDE ARGUMENTS]` | Opens Claude Code for the project. Every project has a sandbox of its own |
+| `start [DIR] [-- CLAUDE ARGUMENTS]` | Opens Claude Code for the project. Every project has a sandbox of its own. If Claude still runs there you are back in it, and the arguments do not count |
 | `start --fresh [DIR]` | The same with a new sandbox. Do this after you have updated this repository |
 | `fetch [DIR]` | Brings the agent's work into your repository without ending anything |
 | `why` | What was refused lately, and why |
@@ -45,11 +47,12 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
   on your Mac. A secret that was ever committed to this branch goes in. Submodules and Git LFS files do not.
 - **Out:** the agent's branches as `agentflick/<branch>`, and its files as they are now, committed or not, as `agentflick/now`. This happens every two
   minutes and at the end. Nothing is checked out or merged: `git diff ...agentflick/main` shows the work, `git merge agentflick/main` takes it.
-  What git ignores in there stays in there, and so does a git repository that the agent makes inside the project.
+  What git ignores in there stays in there, and so do a git repository that the agent makes inside the project, and files over 50 MB until they are
+  committed.
 - `start` and `fetch` name the files that could run something on your Mac or in your CI once you merge them. Read those first. The list knows the usual
   names only, and any code you run runs with your rights.
 - Push from your Mac. The sandbox has no login for GitHub or anything else, and needs none.
-- In a worktree of git the names begin with `agentflick-` and six characters instead, because worktrees share their names.
+- In a worktree of git, and if you have a remote called `agentflick`, the names begin with `agentflick-` and six characters instead.
 
 ## When the Mac sleeps, and when Docker is closed
 
@@ -64,15 +67,18 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 
 Assume that the agent was fooled by something it read. Then it still
 
-- **cannot send your code or your key out.** It reaches only the hosts in `~/.agentflick/hosts`, and only to read. It cannot use other ports or
+- **cannot send your code or your key out.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and only to read. It cannot use other ports or
   protocols, name servers, your home network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the
   sandbox. To the model go only questions, and none that makes the provider open an address.
 - **can put something harmful into the code it gives you.** Read before you merge.
-- **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in [hosts.txt](hosts.txt) were
+- **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in hosts.txt were
   chosen so that nobody but their owners sees that. Their owners do see it, and npm and PyPI publish how often a package was downloaded.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
 - **writes to your terminal.** Do not trust a message there that asks for a password. If your terminal can let programs use the clipboard
   (OSC 52), turn that off.
+
+See for yourself: `probe.py` tries 27 ways out from inside your sandbox, among them raw sockets, DNS, QUIC, ping, your Mac and an upload to the model's
+host. Each is tried from an unprotected container first, to show that it would work there.
 
 The model's provider sees your code, as with Claude Code anywhere.
 
@@ -87,19 +93,29 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 - **A page the agent started:** `ssh -N -F ~/.agentflick/ssh_config -L 3000:localhost:3000 NAME`, where `NAME` is the sandbox's name in `why` or in
   `~/.agentflick/known_hosts`. To your browser this page is `localhost`, so it can read the cookies of your own pages there. Use a private window.
 - **Your own Claude settings, skills and MCP servers** are not copied. Those in the project's `.claude` directory are there.
+- **Languages:** Node, Python and a C++ compiler are in there. What else you need goes into the [Dockerfile](Dockerfile), before its last line. Then
+  `allow` the host its packages come from, and `start --fresh`. These two lines add Flutter (3 GB), whose packages come from `pub.dev`. It can then
+  analyze and test; an app for a phone is still built on your Mac.
+
+  ```Dockerfile
+  RUN git clone -q --depth 1 -b stable https://github.com/flutter/flutter ~/flutter && ~/flutter/bin/flutter config --no-analytics && ~/flutter/bin/flutter precache --linux
+  ENV PATH=/home/dev/flutter/bin:$PATH
+  ```
 - **Go modules** cannot be downloaded in there: `proxy.golang.org` publishes which modules it was asked for. Commit `vendor/`.
 - **Memory:** a command that needs more than there is gets ended (`Terminated`), and Claude goes on. One that takes 3 GB within a moment can still
   end the sandbox with it; `start` then goes back to its last sleep. For more, change `memoryBytes` in [template.yaml](template.yaml), and `start --fresh`.
+- **Disk:** Docker takes about 7 GB for all of this, and up to 2 GB more each time the sandbox's image changes. `remove` gives back all but about 3.
 - **If you move the project** to another directory, it gets a new sandbox. The old one stays until `remove`.
 - **`npm audit`** is off in the sandbox, because it sends the list of your packages.
 
 ## What this changes on your Mac
 
 - Docker: a kind cluster `agentflick`, the container `kind-registry` (kind's usual local registry, shared with your other kind clusters), and images.
-- `~/.agentflick` (or `$AGENTFLICK_HOME`): Substrate's tools, an SSH key for the sandboxes only, your list of hosts, a log.
+- `~/.agentflick`: Substrate's tools, an SSH key for the sandboxes only, the hosts you allowed, a log.
 - In your projects: git refs under `refs/remotes/agentflick/` and `refs/agentflick/`.
 
-It does not touch `~/.kube`, `~/.ssh`, your network settings or your shell. Everything listens on `127.0.0.1` only. `remove` deletes the first two, and
-the registry only if no other kind cluster is left. The refs stay, because they hold work.
+It does not touch `~/.kube`, `~/.ssh`, your network settings or your shell. Everything listens for this Mac only (`127.0.0.1`, the registry on `::1`
+too). `remove` deletes the first two. The registry stays if you have another kind cluster, and in it a copy of the images. The refs stay, because they
+hold work.
 
 The key lies in the cluster's own store, inside Docker, and is replaced by every `start`. After `remove` it is gone from there.

@@ -1,5 +1,5 @@
-# What the agents may read, one per line: a host, or the whole https address of one page. `local.py start` copies this list to
-# ~/.agentflick/hosts, which is the one that counts; `local.py allow` adds to that one.
+# What the agents may read, one per line: a host, or the whole https address of one page. ~/.agentflick/hosts is the second half of this list: the
+# lines that `local.py allow` or you have added. A line that is deleted, here or there, counts from the next `local.py start` on.
 #
 # An address can carry data, so a host belongs here only if nobody but its owner sees which addresses are read there. Never a host that
 # opens other addresses for you (proxy.golang.org, web.archive.org, a translator).

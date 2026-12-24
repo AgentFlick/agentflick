@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -25,13 +26,13 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-HOME = Path(os.environ.get("AGENTFLICK_HOME") or Path.home() / ".agentflick").absolute()  # all that is made on this machine outside Docker
+HOME = Path.home() / ".agentflick"  # all that is made on this machine outside Docker, and nothing else: `remove` deletes it
 SUBSTRATE, RELEASE, COMMIT = HOME / "substrate", "v1.1.0", "16a64bfcacc70d0c151d3a4be810fe87632f34a5"
 # shortcut: the images are named by their tag, and whoever publishes them could move it; name them by digest when Substrate's setup takes one.
 IMAGES, REGISTRY = "ghcr.io/agent-substrate/substrate", "localhost:5001"
@@ -73,7 +74,7 @@ def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | 
     except subprocess.TimeoutExpired:
         raise Failed(f"{shlex.join(line[:4])} ... took longer than {timeout} seconds.") from None
     with open(HOME / "log", "a") as log:
-        log.write(f"--- {time.strftime('%F %T')} {shlex.join(line)}\n{done.stdout[-4000:]}{done.stderr[-4000:]}")
+        log.write(plain(f"--- {time.strftime('%F %T')} {shlex.join(line)}\n{done.stdout[-4000:]}{done.stderr[-4000:]}"))
     if check and done.returncode:
         raise Failed(f"This failed: {shlex.join(line[:6])} ...\n" + plain("\n".join((done.stdout + done.stderr).splitlines()[-15:])) + f"\nAll of it: {HOME / 'log'}")
     return done.stdout
@@ -88,10 +89,13 @@ def works(*cmd: object) -> bool:
 
 
 def until(what: str, seconds: int, *cmd: object) -> None:
-    end = time.monotonic() + seconds
+    began, said = time.monotonic(), False
     while not works(*cmd):
-        if time.monotonic() > end:
+        if time.monotonic() - began > seconds:
             raise Failed(f"Waited {seconds} seconds for {what}. See {HOME / 'log'}")
+        if time.monotonic() - began > 5 and not said:
+            print(f"  waiting for {what}", flush=True)
+            said = True
         time.sleep(1)
 
 
@@ -152,18 +156,19 @@ def entry(text: str) -> tuple[str, str]:
 
 
 def allowed() -> list[tuple[str, str]]:
-    mine = HOME / "hosts"
-    if not mine.exists():
-        shutil.copy(HERE / "hosts.txt", mine)
-    try:
-        return [entry(line) for raw in mine.read_text().splitlines() if (line := raw.split("#", 1)[0].strip())]
-    except ValueError as exc:
-        raise Failed(f"{mine}: {exc}") from None
+    """The list that comes with this repository (a host that an update takes off it is off), and what the owner added to it."""
+    found = []
+    for path in filter(Path.exists, (HERE / "hosts.txt", HOME / "hosts")):
+        try:
+            found += [entry(line) for raw in path.read_text().splitlines() if (line := raw.split("#", 1)[0].strip())]
+        except ValueError as exc:
+            raise Failed(f"{path}: {exc}") from None
+    return found
 
 
 def zones(entries: list[tuple[str, str]], model: str) -> dict:
     """The gateway's address list."""
-    text = json.dumps({"model": [model], "read_only": sorted({host for host, page in entries if not page}), "default": "external_sink"})
+    text = json.dumps({"model": [model], "read_only": sorted({host for host, page in entries if not page} - {model}), "default": "external_sink"})
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "agentflick-zones", "namespace": "ate-system"},
             "data": {"zones.yaml": text, "pages": " ".join(page for _, page in entries if page)}}
 
@@ -171,7 +176,7 @@ def zones(entries: list[tuple[str, str]], model: str) -> dict:
 def rules(entries: list[tuple[str, str]], model: str, key: dict[str, str]) -> list[dict]:
     """An actor's EgressPolicy: which hosts have a name at all in there, and where the key goes."""
     uri = "ate-secret://k8s.io/default/agentflick-keys/model/token"
-    hosts = sorted({host for host, _ in entries})
+    hosts = sorted({host for host, _ in entries} - {model})
     return [{"https": {"hostnames": [model], "effects": {"replaceHeaders": [key | {"credentialUri": uri}]}}}] + ([{"https": {"hostnames": hosts}}] if hosts else [])
 
 
@@ -205,8 +210,9 @@ def fingerprint(*paths: Path, more: str = "") -> str:
 def built(name: str, dockerfile: Path, context: Path) -> str:
     """Builds an image, and puts it where the cluster gets its images. Returns its reference by digest."""
     tag = f"{REGISTRY}/{name}:local"
-    run("docker", "build", "-q", "-t", tag, "-f", dockerfile, context)
+    run("docker", "build", "-q", "--label", "agentflick.local", "-t", tag, "-f", dockerfile, context)
     run("docker", "push", "-q", tag)
+    run("docker", "image", "prune", "-f", "--filter", "label=agentflick.local")  # the one from before
     digests = json.loads(run("docker", "image", "inspect", tag, "--format", "{{json .RepoDigests}}"))
     return next(d for d in digests if d.startswith(f"{REGISTRY}/{name}@"))
 
@@ -229,22 +235,26 @@ def cluster() -> None:
 
 
 def substrate() -> None:
+    # An update replaces the workers. Nobody may be at work on the old ones then, or wake up there.
+    if works("kubectl", "ate", "get", "actors", "-a", SPACE):
+        rest()
+    run("kubectl", "-n", SPACE, "delete", "workerpool", SPACE, "--cascade=foreground", check=False, timeout=120)
     setup = ("env", f"HOME={HOME}", "ate-setup", "--kind", "--no-dev-env", "--context", f"kind-{CLUSTER}")  # it leaves a record in the user's cache directory
     identity = "spiffe://cluster.local/ns/ate-system/sa/"
     run(*setup, "deploy", "ate-system", "--no-atenet-egress", "--default-egress-gateway-address=agentflick-egress.ate-system.svc:443",
         f"--egress-gateway-extra-spiffe-ids={identity}agentflick-egress", '--credential-provider={"enabled":false}',
         f"--ingress-allowed-spiffe-ids={identity}atenet-client", f"--image-repo={IMAGES}", f"--image-tag={RELEASE}", "--sandbox-classes=gvisor",
-        "--rollout-timeout=600s", cwd=SUBSTRATE)
+        "--rollout-timeout=600s", "--otlp-endpoint=http://127.0.0.1:4317", cwd=SUBSTRATE)  # telemetry goes nowhere: see the end of this function
     run(*setup, "create", "egress-mitm-ca-pool", cwd=SUBSTRATE)
     apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "k8s-credential-provider-namespace-policy", "namespace": "ate-system"},
            "data": {"namespace-policy.yaml": json.dumps({"policies": [{"atespace": SPACE, "allowedNamespaces": ["agentflick-keys"]}]})}},
           *({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}} for name in (SPACE, "agentflick-keys")))
     run("bash", HERE.parent / "credential-provider.sh", SUBSTRATE, f"{IMAGES}/kubernetes-secrets:{RELEASE}")
-    run("kubectl", "-n", SPACE, "apply", "-f", HERE.parent / "worker-egress.yaml")
     apply({"apiVersion": "ate.dev/v1", "kind": "WorkerPool", "metadata": {"name": SPACE, "namespace": SPACE, "labels": {"workload": SPACE}},
            "spec": {"replicas": 1, "workerImage": f"{IMAGES}/ateworker-gvisor:{RELEASE}", "sandboxClasses": [{"name": "gvisor"}]}})
     run("kubectl", "ate", "create", "atespace", SPACE, check=False)
-    run("kubectl", "delete", "namespace", "otel-system", "--ignore-not-found", "--wait=false")  # half a gigabyte of telemetry nobody would look at
+    # Half a gigabyte of telemetry nobody would look at. Its senders must not look for it by name: they would ask outside, and some networks answer every name.
+    run("kubectl", "delete", "namespace", "otel-system", "--ignore-not-found", "--wait=false")
 
 
 def gateway() -> None:
@@ -259,6 +269,7 @@ def gateway() -> None:
             raise Failed(f"pep.yaml has changed: no `{old}` in it")
         text = text.replace(old, new)
     apply(text)
+    run("kubectl", "-n", SPACE, "apply", "-f", HERE.parent / "worker-egress.yaml")
     run("kubectl", "-n", "ate-system", "rollout", "status", "deploy/agentflick-egress", "--timeout=300s")
 
 
@@ -278,38 +289,40 @@ def install() -> tuple[dict[str, str], str]:
     for program in ("docker", "git", "ssh", "kubectl", "go"):
         if not shutil.which(program):
             raise Failed(f"{program} was not found. README.md lists what must be installed.")
-    run("docker", "info")
+    if int(run("docker", "info", "--format", "{{.MemTotal}}")) < 5_500_000_000:
+        raise Failed("Docker has too little memory: the cluster takes about 2 GB, and a sandbox may use 3. Give it 8 GB, in Docker Desktop under Resources.")
     if not (HOME / "id").exists():
         run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "agentflick", "-f", HOME / "id")
     (HOME / "known_hosts").mkdir(exist_ok=True)
     (HOME / "ssh_config").write_text(ssh_config())
     if (HOME / "log").stat().st_size > 5_000_000:
         (HOME / "log").unlink()
-    once("tools", COMMIT, "Substrate's tools (about two minutes)", tools)
+    once("tools", COMMIT, "Substrate's tools (about a minute)", tools)
     if not node_state():
         note("cluster", "")
     elif NODE not in done():
         raise Failed(f"There is a kind cluster `{CLUSTER}` that this command has not made. Delete or rename it first.")
     elif done()["cluster"] not in (RELEASE, "begun"):
         sure(f"This version needs Agent Substrate {RELEASE}, so the cluster is made anew. Every sandbox in it is deleted, with all work that was not fetched.")
-    once("cluster", RELEASE, "a Kubernetes cluster in Docker (about two minutes)", cluster)
+    once("cluster", RELEASE, "a Kubernetes cluster in Docker (about a minute)", cluster)
     if (now := node_state()) == "paused":
         run("docker", "unpause", NODE)
     elif now != "running":
-        print("  waking the cluster up (two to three minutes)", flush=True)
         run("docker", "start", NODE)
     until("the cluster", 180, "kubectl", "get", "--raw", "/readyz")
-    once("substrate", RELEASE, "Agent Substrate (about four minutes)", substrate)
+    setup = fingerprint(HERE.parent / "credential-provider.sh", more=RELEASE + inspect.getsource(substrate))
+    once("substrate", setup, "Agent Substrate (about two minutes)", substrate)
     entries = allowed()
     apply(zones(entries, model), {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "model", "namespace": "agentflick-keys"},
                                   "data": {"token": base64.b64encode(secret.encode()).decode()}})
-    once("gateway", fingerprint(REPO / "agentflick", HERE.parent / "Dockerfile", HERE.parent / "pep.yaml"), "AgentFlick, the gateway", gateway)
+    parts = (HERE.parent / name for name in ("Dockerfile", "pep.yaml", "relay-config.yaml", "worker-egress.yaml"))
+    once("gateway", fingerprint(REPO / "agentflick", *parts), "AgentFlick, the gateway", gateway)
     mine = fingerprint(*(HERE / name for name in ("Dockerfile", "start.sh", "door.sh", "sshd_config", "tmux.conf", "template.yaml")), HOME / "id.pub", more=variable + model)
-    until("Substrate", 300, "kubectl", "ate", "get", "actors", "-a", SPACE)
-    once("actor", mine, "the sandbox's image (about two minutes)", lambda: actor_template(variable, model, mine))
+    until("Substrate (up to three minutes, if Docker was closed or everything slept for a day)", 300, "kubectl", "ate", "get", "actors", "-a", SPACE)
+    once("actor", mine, "the sandbox's image (about a minute)", lambda: actor_template(variable, model, mine))
     note("template", f"claude-{mine}")
-    before, now = done().get("hosts"), fingerprint(HOME / "hosts", more=json.dumps([key, model]))
-    if before and before != now:  # a line may have gone: only a new start of the gateway forgets it
+    before, now = done().get("hosts"), fingerprint(more=json.dumps([entries, key, model]))
+    if before and before != now:  # only a new start of the gateway forgets a line that has gone, and remembers a page for good
         run("kubectl", "-n", "ate-system", "rollout", "restart", "deploy/agentflick-egress")
         run("kubectl", "-n", "ate-system", "rollout", "status", "deploy/agentflick-egress", "--timeout=300s")
         for name in actors():
@@ -329,7 +342,8 @@ def awake() -> None:
 
 
 def sure(what: str) -> None:
-    if input(f"{what}\nType yes: ") != "yes":
+    print(f"{what}\nType yes: ", end="", flush=True)
+    if sys.stdin.readline().strip() != "yes":
         raise Failed("Nothing was changed.")
 
 
@@ -425,8 +439,10 @@ def mark(top: Path | str) -> str:
 
 
 def ours(top: Path) -> str:
-    """What the names of the agent's work begin with in the user's repository. Worktrees share their names, and each has a sandbox of its own."""
-    return "agentflick" if (top / ".git").is_dir() else f"agentflick-{mark(top)}"
+    """What the names of the agent's work begin with in the user's repository. Another word if this one is taken: by a remote of the user's, or by the
+    repository this is a worktree of. They share their names, and each has a sandbox of its own."""
+    free = (top / ".git").is_dir() and "agentflick" not in git(top, "remote").split()
+    return "agentflick" if free else f"agentflick-{mark(top)}"
 
 
 def folder(actor: str) -> str:
@@ -445,12 +461,13 @@ def connect(actor: str) -> bool:
     while not works(*SSH, "-O", "check", actor):
         if (now := state(actor)) == "ACTOR_STATE_CRASHED":  # Substrate notices it only some seconds after it has come up again itself
             return False
-        try:
-            if now == "ACTOR_STATE_SUSPENDED":  # a connection would wake it up too, but not say why it cannot
+        if now == "ACTOR_STATE_SUSPENDED":  # a connection would wake it up too, but not say why it cannot
+            until("Substrate's worker", 180, "kubectl", "-n", SPACE, "rollout", "status", f"deploy/{SPACE}", "--timeout=1s")  # too early, and Substrate calls it crashed
+            try:
                 run("kubectl", "ate", "resume", "actor", actor, "-a", SPACE, timeout=60)
-        except Failed as exc:
-            if "no worker has room" in str(exc):
-                raise Failed("Docker's memory has no room for one more sandbox: each may use 3 GB. Leave Claude in another project with /exit first.") from None
+            except Failed as exc:
+                if "no worker has room" in str(exc):
+                    raise Failed("Docker's memory has no room for one more sandbox: each may use 3 GB. Leave Claude in another project with /exit first, or give Docker more.") from None
         if time.monotonic() > end:
             raise Failed(f"The sandbox {actor} does not answer ({now}). A new one: local.py start --fresh")
         tried = subprocess.run([*SSH, "-M", "-N", "-f", "-o", "ControlPersist=60", "-o", "ConnectTimeout=30", actor], env=ENV, stdin=subprocess.DEVNULL,
@@ -487,8 +504,11 @@ def send(top: Path, actor: str, branch: str) -> None:
         print(f"  Your new commits are in the sandbox as `{plain(f'mac/{branch}')}`, but the agent does not stand on them: {why_not}. Ask Claude to merge them.")
 
 
-# The files as they are, committed or not, as a commit of their own. The same files give the same commit.
-NOW = """export GIT_INDEX_FILE=.git/agentflick-index; rm -f $GIT_INDEX_FILE.lock; cp .git/index $GIT_INDEX_FILE; git add -A; tree=$(git write-tree)
+# The files as they are, committed or not, as a commit of their own. The same files give the same commit. It says which it left out: one of a gigabyte
+# that keeps changing would fill the Mac's disk, two minutes at a time.
+NOW = r"""export GIT_INDEX_FILE=.git/agentflick-index; rm -f $GIT_INDEX_FILE.lock; cp .git/index $GIT_INDEX_FILE
+git ls-files -mo --exclude-standard -z | perl -0ne 'chomp; print ":(exclude,literal)$_\0" if -s $_ > 5e7' > .git/agentflick-big
+git add -A --pathspec-from-file=.git/agentflick-big --pathspec-file-nul; tr '\0' '\n' < .git/agentflick-big | cut -c19-; tree=$(git write-tree)
 if [ $tree = $(git rev-parse HEAD^{tree}) ]; then now=HEAD; else
   export GIT_AUTHOR_DATE=$(git log -1 --format=%cI) GIT_COMMITTER_DATE=$(git log -1 --format=%cI); now=$(git commit-tree $tree -p HEAD -m 'not committed yet'); fi
 git update-ref refs/agentflick/now $now"""
@@ -500,7 +520,8 @@ def save(top: Path, actor: str) -> None:
     if not connect(actor):
         raise Failed("The sandbox was cut off. `start` brings back its last sleep.")
     try:
-        inside(actor, NOW, timeout=90)
+        if big := inside(actor, NOW, timeout=90).splitlines():
+            print(plain(f"  Only in the sandbox, because they are bigger than 50 MB: {', '.join(big[:10])}"))
     except Failed:
         print("  What the agent has not committed could not be saved this time. Its branches follow.")
     fetch = ("-c", "fetch.fsckObjects=true", "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
@@ -561,21 +582,22 @@ def unmerged(top: Path) -> dict[str, str]:
 
 def keep(top: Path) -> None:
     """The sandbox goes, or back to an older state: the next save would replace what it had saved."""
-    kept = git(top, "for-each-ref", "--format=%(objectname)", f"refs/{ours(top)}/kept-*/**").split()
+    kept = git(top, "for-each-ref", "--format=%(objectname)", f"refs/{ours(top)}/kept-*", f"refs/{ours(top)}/kept-*/**").split()
     for ref, commit in unmerged(top).items():
-        if commit not in kept:
-            name = ref.replace(f"refs/remotes/{ours(top)}/", "").replace(f"refs/{ours(top)}/", "")
-            git(top, "update-ref", f"refs/{ours(top)}/kept-{time.strftime('%m%d-%H%M%S')}/{name}", commit)
+        if commit not in kept:  # .../kept-TIME/BRANCH, and .../kept-TIME-now: a branch in there may be called `now` too
+            name = ref.replace(f"refs/remotes/{ours(top)}/", "/").replace(f"refs/{ours(top)}/", "-")
+            git(top, "update-ref", f"refs/{ours(top)}/kept-{time.strftime('%m%d-%H%M%S')}{name}", commit)
 
 
 def report(top: Path) -> None:
     refs, files = unmerged(top), set()
     for ref in refs:
-        short, base = ref.replace("refs/remotes/", "").replace("refs/", ""), git(top, "merge-base", "HEAD", ref, check=False).strip()
+        short, base = git(top, "rev-parse", "--abbrev-ref", ref).strip(), git(top, "merge-base", "HEAD", ref, check=False).strip()
         count = git(top, "rev-list", "--count", f"HEAD..{ref}").strip()
         files |= set(git(top, "diff", "--name-only", base or "HEAD", ref).splitlines())
+        its_files = re.fullmatch(f"refs/{ours(top)}/(kept-.*-)?now", ref)
         # quoted: the agent chose the name, and you may copy it into a command
-        print(plain(f"  {shlex.quote(short)}: " + ("the files as they are now, committed or not" if short.endswith("/now") else f"new commits: {count}")))
+        print(plain(f"  {shlex.quote(short)}: " + ("the files as they were when this was saved, committed or not" if its_files else f"new commits: {count}")))
     if not refs:
         print("  Nothing new from the sandbox.")
         return
@@ -699,6 +721,9 @@ def allow(text: str) -> None:
         host, page = entry(text)
     except ValueError as exc:
         raise Failed(str(exc)) from None
+    key, _, _, model = login()
+    if host == model:
+        raise Failed(f"{host} is where the model is. The agents reach it already, for questions to the model and for nothing else.")
     sure(f"The agents can then read exactly this address, and {host} learns that they did.\nLook at it: it must hold nothing of yours. If an agent wrote it, it may."
          if page else
          f"The agents can then read every address at {host}, and an address can carry your code.\nSay yes only if you know who runs {host}, and if nobody else "
@@ -707,9 +732,8 @@ def allow(text: str) -> None:
         entries = allowed()
         if (host, page) not in entries:
             with open(HOME / "hosts", "a") as f:
-                f.write(f"{page or host}\n")
+                f.write(f"\n{page or host}\n")  # the line before may have no end
             entries = allowed()
-        key, _, _, model = login()
         apply(zones(entries, model))
         for name in actors():
             if page:
@@ -717,17 +741,20 @@ def allow(text: str) -> None:
             set_policy(name, rules(entries, model, key))
         if not page:
             run(*GATEWAY, "python", "-m", "agentflick.relay.ctl", "zone", host, "read_only")
-        note("hosts", fingerprint(HOME / "hosts", more=json.dumps([key, model])))
     print(f"Allowed. It works in at most ten seconds. To take it back: delete the line from {HOME / 'hosts'}, then `start`.")
 
 
-def stop() -> None:
-    awake()
+def rest() -> None:
     for name, (now, _) in actors().items():
         if now == "ACTOR_STATE_RUNNING":
             print(f"  {name} goes to sleep", flush=True)
             with alone(name):
                 suspend(name)
+
+
+def stop() -> None:
+    awake()
+    rest()
     run("docker", "pause", NODE)  # not `docker stop`: Substrate needs two to three minutes to come up again
     print("Everything is asleep and uses no processor. `start` goes on from here. To get its memory back too, close Docker: nothing is lost now.")
 
@@ -743,14 +770,11 @@ def remove() -> None:
     registry = run("docker", "inspect", "kind-registry", "--format", '{{index .Config.Labels "created-by"}}', check=False).strip()
     if registry == "agent-substrate" and not run("docker", "ps", "-aq", "--filter", "label=io.x-k8s.kind.cluster").strip():
         run("docker", "rm", "-f", "-v", "kind-registry", check=False)
-    for name in ("Library", "bin", "cache", "go", "known_hosts", "run", "substrate"):
-        shutil.rmtree(HOME / name, ignore_errors=True)
-    for name in ("done.json", "hosts", "id", "id.pub", "kubeconfig", "log", "ssh_config"):
-        (HOME / name).unlink(missing_ok=True)
-    with suppress(OSError):  # something of yours is in it
-        HOME.rmdir()
+    shutil.rmtree(HOME, ignore_errors=True)
     print("Done. Docker keeps what it downloaded and built, about 3 GB: the image kindest/node, which other kind clusters may use (`docker image rm`), and its\n"
           "build cache (`docker builder prune`).")
+    if run("docker", "ps", "-aq", "--filter", "name=^kind-registry$").strip():
+        print("`kind-registry` stays for your other kind clusters, and in it a copy of the images.")
 
 
 def main(argv: list[str]) -> None:
