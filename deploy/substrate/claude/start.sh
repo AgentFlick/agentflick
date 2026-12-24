@@ -3,7 +3,7 @@
 set -eu
 : "${SSH_KEY:?the public key that may log in}"
 umask 077
-mkdir -p ~/.ssh ~/work
+mkdir -p ~/.ssh ~/.tmp ~/work
 printf '%s\n' "$SSH_KEY" > ~/.ssh/authorized_keys
 # The gateway answers TLS with a certificate of its own CA; the bundle holds that one and the public ones.
 {
@@ -15,8 +15,13 @@ printf '%s\n' "$SSH_KEY" > ~/.ssh/authorized_keys
   for name in no_proxy NO_PROXY; do echo "$name=localhost,.localhost,127.0.0.1,0.0.0.0,::1"; done
   echo NODE_USE_ENV_PROXY=1
   echo LANG=C.UTF-8
+  echo TMPDIR=/home/dev/.tmp   # what lies in /tmp counts as memory
   for name in ${PASS:-}; do eval "echo \"$name=\${$name-}\""; done
 } > ~/.ssh/environment
 [ -f ~/.tmux.conf ] || cp /etc/agentflick/tmux.conf ~/.tmux.conf
 umask 022   # the login sessions inherit it
+# Substrate ends the whole sandbox when its memory is full, and Claude with it. Before that, at a fifth left, this ends the command with the biggest
+# program (-g: all of the command), and Claude last.
+# shortcut: it looks ten times a second, and programs that fill the rest in less end the sandbox after all; a limit of their own would need cgroups in gVisor.
+earlyoom -g -r 0 -m 20,10 --avoid '^(claude|tmux|sshd|socat)' &
 exec socat TCP-LISTEN:8080,reuseaddr,fork EXEC:/usr/local/bin/door.sh
