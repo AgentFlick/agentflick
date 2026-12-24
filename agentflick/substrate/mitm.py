@@ -59,6 +59,11 @@ BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent
 OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
 FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
                  b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+# The owner of a repository on GitHub is shown which addresses in it were read, also those that do not exist (Insights, Traffic): an address there
+# can be a message to a stranger. So of that site only what `git fetch` asks for passes.
+GITHUB_FETCH = re.compile(r"(?:/[\w.-]+){2}/(?:info/refs\?service=git-upload-pack|git-upload-pack)")
+GITHUB_PAGES = ("GitHub shows the owner of a repository which of its pages were read, so only `git clone` and `git fetch` pass. "
+                "Single files are at raw.githubusercontent.com")
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
@@ -314,18 +319,19 @@ class Mitm:
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
                 zone = pep.relay.effective_zone(host) if pep.relay.mode in ("shield", "strict") else ""
-                if refusal is None and zone in REQUEST_ZONES:
+                fixed = refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target)
+                if refusal is None and not fixed and zone in REQUEST_ZONES:
                     if zone == "model":
                         await (lock := self._asking.setdefault(who.agent, asyncio.Lock())).acquire()
                         asking = lock
                         written, question, detail = await self._question(http, head, forward, host, keys)
                     else:
-                        written, detail = _read_head(head, host if port == 443 else f"{host}:{port}"), ""
+                        written, detail = _read_head(head, host if port == 443 else f"{host}:{port}"), GITHUB_PAGES if host == "github.com" else ""
                     if written is not None:
                         forward = written if pep.relay.mode == "strict" else forward
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
-                if refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target):
+                if fixed:
                     await self._fixed_page(pep, who, host, port, target, source, conn, tls)
                     return
                 if refusal is None and (text := pep.relay.refuse_request(
@@ -657,6 +663,8 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     sent = _headers(head)
     fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
     if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):
+        return None
+    if authority == "github.com" and not GITHUB_FETCH.fullmatch(target):
         return None
     if not fetch and (b"transfer-encoding" in sent or int(sent.get(b"content-length", b"0"))):
         return None

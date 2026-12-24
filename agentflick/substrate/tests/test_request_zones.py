@@ -12,6 +12,7 @@ import pytest
 from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, HoldConfig, Zones, _read_yaml, load_config, parse_config, parse_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+from agentflick.substrate.mitm import _read_head
 from agentflick.substrate.tests.test_mitm import RULES, SECRET, Env, guard, request
 
 KEYLESS = [{"https": {"hostnames": ["webhook.test"]}}]
@@ -248,6 +249,23 @@ def test_what_is_more_than_a_read_is_refused(tmp_path, raw):
     (answer,), seen, env, _ = ask(tmp_path, "read_only", raw)
     assert answer.startswith(b"HTTP/1.1 403 Refused by AgentFlick") and b"only for reading" in answer and seen == []
     assert [e["reason"] for e in env.events() if e["ev"] == "close" and e.get("decision") == "cut"] == ["read_only_request"]
+
+
+@pytest.mark.parametrize("raw, passes", [
+    (req("GET", "/o/r/info/refs?service=git-upload-pack"), True), (req("GET", "/o/r.git/info/refs?service=git-upload-pack"), True),
+    (req("POST", "/o/r.git/git-upload-pack", b"0000", **PACK), True),
+    (req("GET", "/o/r/blob/main/SECRET"), False), (req("GET", "/o/r/issues?q=SECRET"), False), (req("GET", "/o/r"), False), (req("GET", "/o/r/SECRET/info/refs"), False),
+    (req("GET", "/o/r/info/refs?service=git-upload-pack&x=SECRET"), False), (req("POST", "/o/r/SECRET/git-upload-pack", b"0000", **PACK), False),
+])
+def test_github_shows_who_read_what_so_only_git_fetch_passes(raw, passes):
+    head = raw.split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+    assert _read_head(head, "raw.githubusercontent.com") is not None and (_read_head(head, "github.com") is not None) == passes
+
+
+def test_a_page_the_owner_named_passes_whatever_the_zone_takes(tmp_path):
+    _, seen, env, _ = ask(tmp_path, "read_only", req("GET", "/a"), req("GET", "/b"),
+                          before=lambda env, session: env.relay.allow_page(session, "https://webhook.test/a"))
+    assert len(seen) == 2 and [e["reason"] for e in env.events() if e["ev"] == "open"] == ["fixed_page", "read_only"]
 
 
 def test_no_key_is_added_and_a_read_taints(tmp_path):

@@ -431,7 +431,7 @@ class Relay:
 
     def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
         """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
-        return (self.mode == "strict" and self.effective_zone(host) in ("untrusted_content", "external_sink")
+        return (self.mode == "strict" and self.effective_zone(host) in ("untrusted_content", "external_sink", "read_only")
                 and any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ()))))
 
     def new_instance(self, session: str, fresh: bool, actor: str = "substrate") -> None:
