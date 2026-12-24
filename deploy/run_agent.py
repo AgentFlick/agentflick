@@ -10,7 +10,7 @@ connection instead of a direct one. Name lookups, UDP, other local servers, Dock
 the macOS services that would go out in its place. One of them checks certificates: programs that rely on it (gh, others written in Go)
 cannot open a TLS connection in here.
 
---model: the agent does not get the API key named by --key but a door that holds it (deploy/model_door.py), and the provider is no `trusted`
+--model: the agent does not get the API key named by --key but a door that holds it (agentflick/relay/model_door.py), and the provider is no `trusted`
 host any more. Without it a program in the sandbox can send data to a `trusted` provider with somebody else's key. For agents that read
 ANTHROPIC_BASE_URL, OPENAI_BASE_URL or GOOGLE_GEMINI_BASE_URL; one that signs in with an account cannot use it. The sandbox can read your
 files and the environment of your other programs: set the key for this one command, not with `export` and not in `.env` or `.zshrc`.
@@ -51,12 +51,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
-from model_door import serve as model_door
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from agentflick.relay.config import ConfigError, Zones, normalize_host, parse_zones  # noqa: E402
 from agentflick.relay.ctl import request  # noqa: E402
+from agentflick.relay.model_door import serve as model_door  # noqa: E402
 
 SESSION = "agent"  # known by a key, not by its address: from another address of this computer it would get a second budget
 LOCAL = {"127.0.0.1", "localhost"}

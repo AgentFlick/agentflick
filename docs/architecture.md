@@ -175,7 +175,7 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 | Target | In a guarded session |
 |---|---|
 | Hosts that hold private data (`sensitive_source`, `shared_store`) | opened; up to `gate.source_budget_bytes` (256 KB) per task may be sent there, [see below](#a-private-host-can-be-somebody-elses-account) |
-| Other zones that do not send data out | opened |
+| Other zones that do not send data out | opened (`model`, `read_only`: only where the gateway [reads each request](substrate.md#2-address-list-both-ways)) |
 | Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session: everything after the TLS opening (record headers included), the name to resolve, and `gate.connection_cost_bytes` per connection |
 | Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte (a client's TLS goodbye is only dropped: no alarm, no approval request) |
 
@@ -304,7 +304,7 @@ take so much at once and then so much a second:
 - **What is left.** An open connection holds up to 0.8 MB, so an agent that fills all 256 takes about 200 MB of the relay's 512. An agent you
   expect to attack the relay itself should get a relay of its own.
 
-**A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` hosts can be reached
+**A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` and `model` hosts can be reached
 (reason `state_unsaved`) until it works again: otherwise a restart would turn an agent that knows secrets into one that knows none.
 
 ## Substrate: replacing the gateway or adding to it
@@ -380,7 +380,7 @@ Commands:
 | `flag <session> <flag>` | Raise a gate flag from outside (a host monitor saw a secret being opened) |
 | `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
 | `approve <session> <host> [--minutes N] [--bytes N]` | Approve a refused connection: once, or until a limit |
-| `quarantine <session> [--off]` | Close everything but `trusted` for a session, or lift that |
+| `quarantine <session> [--off]` | Close everything but `trusted` and `model` for a session, or lift that |
 | `audit [on\|off]` | Log would-be refusals instead of enforcing them; `off` closes the open connections |
 | `page <session> <url>` | Let one task read one fixed page (Substrate `https` rules) |
 | `token <name>` | Make a key and its digest for a new agent |
@@ -415,7 +415,7 @@ docker compose exec relay python -m agentflick.relay.ctl config
   `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
   open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
-  `trusted` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
+  `trusted` and `model` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
 - **Discovery.** Hosts that are in no zone are listed per agent, up to 100 each and 500 in all until the next reset (panel: "Discovered hosts"; classify with one pick). Run audit,
   classify, then enforce.
 - **Rate warnings (`anomaly:`).** Connections, first-contact hosts and bytes per window; only an `anomaly` event, off by default.

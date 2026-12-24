@@ -69,6 +69,7 @@ docker compose restart relay
 | `agent` | Other agents reached through the relay |
 | `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read |
 | `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
+| `model`, `read_only` | Agent Substrate only: hosts that take questions to the model, or reads, and nothing else ([substrate.md](substrate.md#2-address-list-both-ways)). This relay cannot see requests and refuses them |
 | `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
 **Name at least one host that holds private data** (`sensitive_source`, `sensitive_write` or `shared_store`). The template is empty, and
@@ -144,7 +145,7 @@ docker compose exec relay python -m agentflick.relay.ctl token <agent-name>
 ### The model provider without `trusted`
 
 A `trusted` host has no limit, and with an API key of the attacker's own the provider is a place to send data to like any other. Let
-`deploy/model_door.py` hold the key instead: it sends requests to that one provider only, with your key, and drops any key the agent sends.
+`agentflick/relay/model_door.py` hold the key instead: it sends requests to that one provider only, with your key, and drops any key the agent sends.
 Set `MODEL_URL`, `MODEL_KEY` and `MODEL_TOKEN` as `.env.example` shows, then:
 
 ```bash
@@ -155,8 +156,8 @@ In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an Open
 `MODEL_URL`, such as `/v1`), `MODEL_TOKEN` as its API key, and `NO_PROXY=model`. Leave the provider out of the zone file; without the door an
 unlisted provider is an external target like any other: after a private read `shield` may cut the next question to the model, and `strict`
 refuses it once the session is guarded. An agent that signs in with an account instead of a key cannot use the door. The door passes questions to the model and the list of models, nothing else your key can
-do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web search and fetch, pictures and files
-by address. It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
+do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web fetch, pictures and files by address, and every
+web search but Anthropic's own, which takes words and no address. It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
 start a second.
 
 ### On a Mac, without a container

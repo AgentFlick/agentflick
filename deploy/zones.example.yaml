@@ -13,5 +13,9 @@ shared_store: []         # internal data that others also write and outsiders ca
 shared_saas: []          # allowed SaaS that outsiders can also write to or read (issues, mail, comments, a help desk)
 canary: []               # names that exist only in planted fake credentials; one attempt quarantines the session
 
+# Agent Substrate, replace, after version 0.0.3 only (docs/substrate.md, section 2):
+# model: [api.anthropic.com]     # only questions to the model, with the gateway's key; instead of `trusted`
+# read_only: [pypi.org, files.pythonhosted.org, registry.npmjs.org]   # only reads, which the gateway writes itself
+
 # Every address not on the list counts as an external target (cautious default).
 default: external_sink

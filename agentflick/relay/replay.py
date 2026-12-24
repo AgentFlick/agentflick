@@ -28,7 +28,7 @@ from typing import Any
 
 from agentflick.inference.engine import APPLICATION_DATA, FIXED_PAGE, Engine
 from agentflick.relay.addr import is_internal, is_ip
-from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, RelayConfig, Zones, load_config, load_zones
+from agentflick.relay.config import NOTHING_SENSITIVE, OWN_ZONES, REQUEST_ZONES, ConfigError, RelayConfig, Zones, load_config, load_zones
 from agentflick.relay.main import initial_zones
 
 NO_IDENTITY = "(no identity)"
@@ -133,8 +133,10 @@ class Replay:
             return
         self.engines["shield"].open(conn, agent, host, zone)
         strict, peer = self.engines["strict"], self._peer(host)
-        if agent in self.quarantined and zone != "trusted":
+        if agent in self.quarantined and zone not in OWN_ZONES:
             self._stop("strict", conn, "quarantine")
+        elif zone in REQUEST_ZONES and e.get("reason") not in REQUEST_ZONES:  # the relay that wrote this log could not read requests
+            self._stop("strict", conn, "unread_requests")
         elif zone == "agent" and peer is None and agent != NO_IDENTITY:
             self._stop("strict", conn, "agent_unknown")
         else:

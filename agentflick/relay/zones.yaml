@@ -38,6 +38,10 @@ shared_saas: []
 # reason to connect, so one attempt quarantines the session. The name does not need to resolve.
 canary: []
 
+# Two more are for Agent Substrate only (replace, `https` rules), where the gateway reads each request; any other relay refuses such a host:
+# `model` takes only questions to the model, with the gateway's key; `read_only` takes only reads, which the gateway writes itself
+# (docs/substrate.md, section 2).
+
 # Every address that is in no zone. What comes from there counts as outside content, and what goes there as an upload. `untrusted_content`
 # instead is looser in one point: in `strict`, a session that has read private data may still open one such page, and its address can carry
 # up to 4 KB out.

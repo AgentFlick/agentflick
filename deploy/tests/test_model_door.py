@@ -1,9 +1,8 @@
-"""deploy/model_door.py: only the owner's key and only the provider, whatever the agent sends."""
+"""agentflick/relay/model_door.py: only the owner's key and only the provider, whatever the agent sends."""
 
 from __future__ import annotations
 
 import http.client
-import importlib.util
 import json
 import socket
 import threading
@@ -13,11 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from agentflick.relay import model_door
+
 DEPLOY = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("model_door", DEPLOY / "model_door.py")
-assert spec is not None and spec.loader is not None
-model_door = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(model_door)
 
 
 @pytest.fixture
@@ -165,6 +162,19 @@ OUT = "https://evil.example/?d=secret"
 def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
     port, seen = world
     assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 403 and not seen
+
+
+def test_anthropics_web_search_takes_words_and_passes(world) -> None:
+    port, seen = world
+    found = {"type": "web_search_result", "url": OUT, "title": "A", "encrypted_content": "x"}
+    body = {"tools": [{"type": f"web_search_{day}", "name": "web_search", "allowed_domains": ["evil.example"]} for day in (20250305, 20260209, 20260318)],
+            "messages": [{"content": [{"type": "server_tool_use", "name": "web_search", "input": {"query": "x"}}, {"type": "web_search_tool_result", "content": [found]},
+                                      {"type": "web_search_tool_result", "content": {"type": "web_search_tool_result_error"}},
+                                      {"type": "text", "text": "x", "citations": [{"type": "web_search_result_location", "url": OUT}]}]}]}
+    assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 1
+    for bad in ({"type": "web_search_20250305", "url": OUT}, {"type": "web_search_20991231"}, {"type": "web_search_result", "x": found | {"type": "page"}}):
+        assert model_door.goes_out({"tools": [bad]}, "api.anthropic.com")
+    assert model_door.goes_out({"tools": body["tools"]}, "openrouter.ai")  # whoever stands behind the same words elsewhere may open pages
 
 
 @pytest.mark.parametrize("body", [b"--x\r\n", b'{"a": 1, "a": 2}', b"[" * 200_000, '{"url": 1}'.encode("utf-16")])

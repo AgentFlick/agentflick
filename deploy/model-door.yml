@@ -1,4 +1,4 @@
-# The model provider for agents that do not hold the API key (deploy/model_door.py). Optional, next to the production installation:
+# The model provider for agents that do not hold the API key (agentflick/relay/model_door.py). Optional, next to the production installation:
 #
 #   MODEL_URL=https://api.anthropic.com, MODEL_KEY=... and MODEL_TOKEN=<openssl rand -hex 24> in .env, then at the repository root
 #   docker compose --env-file .env -f deploy/model-door.yml up -d --wait
@@ -21,7 +21,7 @@ services:
   model:
     image: python:3.12-slim
     command: ["python", "-u", "/door.py", "0.0.0.0", "8090"]
-    volumes: ["./model_door.py:/door.py:ro"]
+    volumes: ["../agentflick/relay/model_door.py:/door.py:ro"]
     environment:
       MODEL_URL: ${MODEL_URL:?set MODEL_URL in .env}
       MODEL_KEY: ${MODEL_KEY:?set MODEL_KEY in .env}

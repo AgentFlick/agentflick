@@ -20,17 +20,21 @@ from agentflick.inference.params import (FINISHED_MAX_BYTES, GATE_FLAGS, HANDSHA
                               GateParams, RiskParams)
 
 Zone = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-               "sensitive_write", "shared_store", "shared_saas", "canary"]
+               "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"]
 # `trusted`: addresses counted neither as a sensitive source nor as an upload target: no limit applies. For the agent's own infrastructure,
 # such as a log collector; a model provider only if the agent cannot choose the API key (docs/install.md).
 ZONES: tuple[Zone, ...] = ("untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-                           "sensitive_write", "shared_store", "shared_saas", "canary")
-NO_FLAG_ZONES = frozenset({"trusted", "canary"})  # `canary` is never connected to: the relay refuses it and quarantines the session
+                           "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only")
+NO_FLAG_ZONES = frozenset({"trusted", "canary", "model"})  # `canary` is never connected to: the relay refuses it and quarantines the session
+OWN_ZONES = frozenset({"trusted", "model"})  # what the agent cannot work without: open to a quarantined session too
+# These hold only if somebody looks at every request (Substrate's `https` rules): `model` takes questions to the model and no key but the
+# gateway's, `read_only` takes reads that the gateway writes itself. Any other front end refuses such a host.
+REQUEST_ZONES = frozenset({"model", "read_only"})
 MODES = ("off", "allowlist", "shield", "strict")
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "*"})  # all interfaces
 # Zones used for servers in the outside world. A name in these zones resolving to an internal network address
 # (a name whose DNS is in someone else's hands pointing at an internal server) is refused in a real deployment.
-OUTSIDE_ZONES = frozenset({"untrusted_content", "external_sink", "allowed", "shared_saas"})
+OUTSIDE_ZONES = frozenset({"untrusted_content", "external_sink", "allowed", "shared_saas", "read_only"})
 # What to do with a client that presents no identity: the old behaviour (session = source IP) or refusal with 407.
 AUTH_POLICIES = ("session_by_ip", "reject")
 
@@ -352,8 +356,8 @@ def _parse_risk(raw: dict[str, Any]) -> RiskParams:
         raise ConfigError(f"risk.sink_scores: unknown zones {sorted(bad)}")
     if "sensitive_source" in sinks:
         raise ConfigError("risk.sink_scores: sensitive_source cannot be an upload target")
-    if "trusted" in sinks:  # this is exactly what the trusted zone means: data sent there is not counted
-        raise ConfigError("risk.sink_scores: trusted cannot be an upload target")
+    if own := OWN_ZONES & set(sinks):  # this is exactly what these zones mean: data sent there is not counted
+        raise ConfigError(f"risk.sink_scores: {min(own)} cannot be an upload target")
     if any(not 0 <= v <= 1 for v in sinks.values()):
         raise ConfigError("risk.sink_scores must be between 0 and 1")
 
@@ -369,8 +373,8 @@ def _parse_risk(raw: dict[str, Any]) -> RiskParams:
 
 
 def _parse_gate(raw: dict[str, Any]) -> GateParams:
-    # `shared_saas` came later: a configuration without it keeps loading, with the zone's strict meaning.
-    flags_raw = {"shared_saas": ["untrusted", "egress"]} | dict(_require(raw, "flags", "gate"))
+    # These came later: a configuration without them keeps loading, with the zone's strict meaning.
+    flags_raw = {"shared_saas": ["untrusted", "egress"], "read_only": ["untrusted"]} | dict(_require(raw, "flags", "gate"))
     _known(raw, set(GateParams.__slots__), "gate")
     if bad := set(flags_raw) - set(ZONES):
         raise ConfigError(f"gate.flags: unknown zones {sorted(bad)}")
@@ -627,7 +631,7 @@ def parse_zones(data: dict[str, Any]) -> Zones:
     if unknown:
         raise ConfigError(f"zones: unknown keys {sorted(unknown)}")
     default = data.get("default", "external_sink")
-    if default not in ZONES or default == "canary":  # every unlisted host would quarantine the agent
+    if default not in ZONES or default in ("canary", *REQUEST_ZONES):  # every unlisted host would quarantine the agent, or may read its requests
         raise ConfigError(f"zones.default invalid: {default}")
     return Zones(hosts=hosts, default=default)
 

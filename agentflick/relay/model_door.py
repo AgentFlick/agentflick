@@ -5,12 +5,16 @@ place to send data to like any other. Behind this door the provider need not be 
 door sends the request to one host only, with the owner's key, and drops every key, cookie and unknown header or parameter the agent sent.
 The agent shows MODEL_TOKEN as its API key: a web page or another program that finds the port gets nothing.
 
-    MODEL_URL=https://api.anthropic.com MODEL_KEY=... MODEL_TOKEN=... python deploy/model_door.py <address> <port>
+    MODEL_URL=https://api.anthropic.com MODEL_KEY=... MODEL_TOKEN=... python agentflick/relay/model_door.py <address> <port>
 
-deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml. Only questions to the model and the list of models
-pass (ASKS): the owner's key can do more, such as reading the batches and files of everybody in the same account. A request that makes the
-provider itself go to an address (MCP servers, web search and fetch, pictures and files by address) is refused: it would carry data out from
-the provider's network. That is a list of the fields known today; a provider can add one, and a model that searches by itself is not seen.
+deploy/run_agent.py --model starts it by itself; for Docker see deploy/model-door.yml, which mounts this one file: it needs nothing but
+Python. Under Substrate the gateway asks the same questions about a host in the zone `model` (agentflick/substrate/mitm.py).
+
+Only questions to the model and the list of models pass (ASKS): the owner's key can do more, such as reading the batches and files of
+everybody in the same account. A request that makes the provider itself go to an address (MCP servers, web fetch, pictures and files by
+address) is refused: it would carry data out from the provider's network. That is a list of the fields known today; a provider can add
+one, and a model that searches by itself is not seen. Of the web searches only Anthropic's passes (SEARCH): there the model gives words,
+and whoever runs the search reads them.
 Every refusal is one line on stderr. One door serves one agent: nothing here keeps two apart.
 """
 
@@ -33,12 +37,17 @@ HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "set-c
 ADDRESS = ("url", "urls", "uri", "uris")  # how such a field ends. All names here without `_` and in lower case: Gemini takes both spellings
 GOES_OUT = {"mcpservers", "connectorid", "networkpolicy", "websearchoptions", "googlesearch", "googlesearchretrieval", "enterprisewebsearch",
             "googlemaps", "urlcontext", "searchparameters", "xsearch", "browsersearch", "plugins", "webhook", "webhookurl", "webhookconfig"}
+# Anthropic's own search and what comes back from it. The other providers' searches also open pages that the model names.
+SEARCH = {"web_search_20250305", "web_search_20260209", "web_search_20260318", "web_search_tool_result", "web_search_tool_result_error",
+          "web_search_result", "web_search_result_location"}
 SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
 # After the path of MODEL_URL, which may or may not end in the version.
 ASKS = {"POST": re.compile(r"(?:/v\d\w*)?(?:/openai)?/(?:messages(?:/count_tokens)?|(?:chat/)?completions|responses(?:/(?:compact|input_tokens))?|embeddings|"
                            r"models/[\w-][\w.-]*:(?:generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents))", re.ASCII),
         "GET": re.compile(r"(?:/v\d\w*)?(?:/openai)?/models(?:/[\w-][\w.:-]*){0,2}", re.ASCII)}
 MAX_BODY = 32 * 1024 * 1024  # what Anthropic takes
+MAX_PARTS = 1_000_000  # commas and brackets. A question of a million tokens has fewer; 32 MB of nothing else took 3.5 s and 490 MB to read
+ONLY_JSON, ONLY_QUESTIONS = "only JSON", "only questions to the model and the list of models"
 TLS = ssl.create_default_context()
 
 
@@ -75,7 +84,11 @@ def agents_own(name: str, x: dict[str, Any], under: str) -> bool:
 
 
 def asks_the_model(method: str, path: str, base: str) -> bool:
-    return path.startswith(base) and ASKS[method].fullmatch(path[len(base):]) is not None
+    return method in ASKS and path.startswith(base) and ASKS[method].fullmatch(path[len(base):]) is not None
+
+
+def known(query: str) -> str:
+    return urlencode([(k, v) for k, v in parse_qsl(query) if k in PARAMETERS])
 
 
 def goes_out(x: Any, host: str, under: str = "") -> str | None:
@@ -85,10 +98,13 @@ def goes_out(x: Any, host: str, under: str = "") -> str | None:
     if not isinstance(x, dict):
         return None
     kind = x.get("type")
-    if isinstance(kind, str) and ((name := plain(kind)) in GOES_OUT or name.startswith(("mcp", "websearch", "webfetch"))):
+    searching = isinstance(kind, str) and kind in SEARCH and host == "api.anthropic.com"
+    if isinstance(kind, str) and not searching and ((name := plain(kind)) in GOES_OUT or name.startswith(("mcp", "websearch", "webfetch"))):
         return kind  # a tool is named by its type or by its field, depending on the provider
     for k, v in x.items():
         name = plain(k)
+        if searching and k == "url" and kind.startswith("web_search_result"):
+            continue  # where a page was found, shown to the model again
         if name in GOES_OUT or name.endswith(ADDRESS) and any(not a.startswith(("data:", f"https://{host}/")) for a in strings(v)):
             return k
         if agents_own(name, x, under):
@@ -96,6 +112,17 @@ def goes_out(x: Any, host: str, under: str = "") -> str | None:
         if found := goes_out(v, host, name):
             return found
     return None
+
+
+def asks_elsewhere(body: bytes, host: str) -> str | None:
+    """Why this body may not go to the provider at `host`, or None."""
+    if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
+        return "too many parts to look through"
+    try:
+        field = goes_out(json.loads(body.decode("utf-8"), object_pairs_hook=once), host)
+    except (ValueError, RecursionError):
+        return ONLY_JSON  # uploads too: a batch file is a list of requests nobody looked at
+    return f"`{field}` makes the provider connect to another address, and your data could leave that way" if field else None
 
 
 class Door(BaseHTTPRequestHandler):
@@ -117,16 +144,11 @@ class Door(BaseHTTPRequestHandler):
         if int(length) > MAX_BODY:
             return self.refuse(413, "too large")
         if not asks_the_model(self.command, path, self.base):
-            return self.refuse(403, f"only questions to the model and the list of models, under {self.base or '/'}")
+            return self.refuse(403, f"{ONLY_QUESTIONS}, under {self.base or '/'}")
         body = self.rfile.read(int(length))
-        if self.command == "POST":
-            try:
-                field = goes_out(json.loads(body.decode("utf-8"), object_pairs_hook=once), self.host)
-            except (ValueError, RecursionError):
-                return self.refuse(415, "only JSON")  # uploads too: a batch file is a list of requests nobody looked at
-            if field:
-                return self.refuse(403, f"`{field}` makes the provider connect to another address, and your data could leave that way")
-        kept = urlencode([(k, v) for k, v in parse_qsl(query) if k in PARAMETERS])
+        if self.command == "POST" and (why := asks_elsewhere(body, self.host)):
+            return self.refuse(415 if why == ONLY_JSON else 403, why)
+        kept = known(query)
         headers = {k: self.headers[k] for k in PASSED if k in self.headers} | dict([key_header(self.host, self.key), ("Content-Type", "application/json")])
         up = self.connect()
         started = False
