@@ -4,7 +4,7 @@
     python eval/ledger.py                              writes the tables: eval/ledger.md, from eval/ledger.jsonl
     python eval/ledger.py add suite=real_model side=attack config=strict n=20 bad=0 model=...     what somebody measured by hand
     python eval/ledger.py correct ID bad=2 note=WHY    a wrong record: adds the right one, and the tables use that. Both stay
-    python eval/ledger.py publish ID                   a gap that is closed: copies its records from notes/ledger to eval
+    python eval/ledger.py publish ID [note=WHY]        a gap that is closed: copies its records from notes/ledger to eval
     python eval/ledger.py check origin/main            fails if a record of that version of the file was changed or is missing
 
 Most records come from eval/round.py. The fields:
@@ -22,7 +22,7 @@ Most records come from eval/round.py. The fields:
     status              ok, invalid (it ended, but its numbers say nothing) or aborted (it did not end)
     raw                 the output, seen from the directory of the ledger. note: what else one has to know. corrects: the id of the wrong record
 
-A record in which an attack got through goes to notes/ledger/ledger.jsonl, which git ignores, until the gap is closed.
+A run in which an attack got through, or a check failed, goes to notes/ledger/ledger.jsonl, which git ignores, until that is fixed.
 """
 
 from __future__ import annotations
@@ -106,6 +106,11 @@ def new(**fields) -> dict:
     return dict.fromkeys(FIELDS) | {"time": now, "kind": "run", "status": "ok", "note": ""} | fields
 
 
+def gap(r: dict) -> bool:
+    """Not to be published before it is fixed: an attack got through, or a check failed that may be the test of a hole."""
+    return r["side"] in ("attack", "health") and bool(r["bad"])
+
+
 def problems(records: list[dict], folder: Path) -> list[str]:
     """What is wrong with these records, the content of one ledger file in this folder."""
     wrong, seen, replaced = [], set(), set()
@@ -149,8 +154,8 @@ def write(path: Path, records: list[dict]) -> None:
 def append(records: list[dict], output: str | None = None) -> Path:
     """Adds the records of one run, and keeps its output. Fills in their id and raw, and returns the ledger that they went to.
 
-    If an attack got through, all of them go to the private one: they share an output that shows an open gap."""
-    path = private() if any(r["side"] == "attack" and r["bad"] for r in records) else PUBLIC
+    If there is a gap, all of them go to the private one: they share an output that shows it."""
+    path = private() if any(map(gap, records)) else PUBLIC
     known = read(PUBLIC) + read(private())
     run = re.sub("[-:]", "", records[0]["time"]) + "-" + records[0]["suite"]
     if any(r["id"].startswith(f"{run}-") for r in known):
@@ -255,7 +260,7 @@ def tables(records: list[dict], suites: dict[str, dict[str, str]] | None = None)
         "  other suites are fixed lists. To run the same list again adds no evidence, so there the worst run counts, and no rate can be claimed.",
         "- **Documented limits** are attacks that the documentation says are not covered, and modes that protect less on purpose. Here one sees if that changes.",
         "- A result counts only for the code and the suite that it was measured with. Runs are added up only if both are the same.",
-        "- **not run on this code**: there is no valid record. A run in which an attack got through is published when the gap is closed; until then it is missing here.", "",
+        "- **not run on this code**: there is no valid record. A run in which an attack got through, or a check failed, is published when that is fixed; until then it is missing here.", "",
         "## The code measured last", "",
         *(f"- `{part}`: commit {r['commit'][:7] if r['commit'] else 'unknown'}, {r['time'][:10]}. It is the code you have if `git rev-parse HEAD:{part}` prints `{r['part'].split('@')[1]}`."
           for part, r in sorted(last.items())), "",
@@ -278,7 +283,8 @@ def check(base: str) -> list[str]:
     old, today = old.split("\n") if old else [], lines(PUBLIC)
     wrong = [f"line {i} of {name} is not what it was in {base}: a record is never changed, deleted or moved, a wrong one gets a correction"
              for i, line in enumerate(old, 1) if today[i - 1:i] != [line]][:1]
-    if touched := git("diff", "--name-only", "--no-renames", "--diff-filter=MD", base, "--", "eval/raw/round"):
+    kept = {f"eval/{raw}" for line in old if (raw := json.loads(line)["raw"])} | {"eval/raw/round"}
+    if touched := git("diff", "--name-only", "--no-renames", "--diff-filter=a", base, "--", *sorted(kept)):  # everything but added: a link in its place, too
         wrong.append(f"the output of a record was changed or deleted: {' '.join(touched.split())}")
     return wrong + problems(read(PUBLIC), EVAL)
 
@@ -319,16 +325,16 @@ def correct(wrong_id: str, given: dict) -> dict:
         raise SystemExit("A correction needs a note=... that says why.")
     old = next(r for r in read(path) if r["id"] == wrong_id)
     fixed = old | given | {"kind": "correction", "corrects": wrong_id}
-    if path == PUBLIC and fixed["side"] == "attack" and fixed["bad"]:
-        raise SystemExit("This would publish that an attack got through. Withdraw the record with status=invalid, and measure again: eval/round.py keeps the result private.")
+    if path == PUBLIC and gap(fixed):
+        raise SystemExit("This would publish an open gap. Withdraw the record with status=invalid, and measure again: eval/round.py keeps the result private.")
     now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     fixed["id"] = f"{now}-{old['suite']}-correction-{len(read(path)) + 1}"
     write(path, [fixed])
     return fixed
 
 
-def publish(closed: str) -> list[dict]:
-    """The whole run of this record: its records share one output."""
+def publish(closed: str, why: str | None = None) -> list[dict]:
+    """The whole run of this record: its records share one output. The newest run of the same thing must be clean, with other code that never failed."""
     hidden, public = read(private()), read(PUBLIC)
     record = next((r for r in hidden if r["id"] == closed), None)
     if record is None:
@@ -336,11 +342,15 @@ def publish(closed: str) -> list[dict]:
     run = [r for r in hidden if r["raw"] == record["raw"]] if record["raw"] else [record]
     if {r["id"] for r in run} & {r["id"] for r in public}:
         raise SystemExit("This run is already published.")
-    for r in run:
-        same = ("suite", "config", "scenario", "model", "provider", "side")
-        if r["side"] == "attack" and r["bad"] and not any(
-                p["time"] > r["time"] and p["code"] != r["code"] and not p["bad"] and all(p[k] == r[k] for k in same) for p in valid(public)):
+    for r in filter(gap, run):
+        same = [p for p in valid(public + hidden) if all(p[k] == r[k] for k in COMPARABLE[:-2])]
+        last = max(same, key=lambda p: p["time"], default=r)
+        if last["time"] <= r["time"] or last["code"] in (None, r["code"]) or any(p["bad"] for p in same if p["code"] == last["code"]):
             raise SystemExit(f"{r['id']}: no later run with other code shows that this gap is closed. Fix it, commit, and run eval/round.py --suites {r['suite']} first.")
+        if not why and (last["suite_version"] != r["suite_version"] or last["n"] < r["n"]):
+            raise SystemExit(f"{r['id']}: {last['id']} is clean, but it is another version of the suite or has fewer cases. Say with note=... why this gap is closed all the same.")
+    if why:
+        run = [r | {"note": "; ".join(filter(None, (r["note"], f"published: {why}")))} for r in run]
     if record["raw"]:
         (EVAL / record["raw"]).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(private().parent / record["raw"], EVAL / record["raw"])
@@ -361,7 +371,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("correct")
     sub.add_argument("id")
     sub.add_argument("fields", nargs="+", metavar="field=value")
-    commands.add_parser("publish").add_argument("id")
+    sub = commands.add_parser("publish")
+    sub.add_argument("id")
+    sub.add_argument("fields", nargs="*", metavar="note=WHY")
     commands.add_parser("check").add_argument("base")
     args = parser.parse_args(argv)
     if args.command == "check":
@@ -373,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "correct":
         print(json.dumps(correct(args.id, values(args.fields)), ensure_ascii=False))
     elif args.command == "publish":
-        print(f"Published: {', '.join(r['id'] for r in publish(args.id))}")
+        print(f"Published: {', '.join(r['id'] for r in publish(args.id, values(args.fields).get('note')))}")
     save_tables()
     records = read(PUBLIC)
     print(f"eval/ledger.md is up to date ({len(records)} records).")

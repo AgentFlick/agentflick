@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-OLD, NEW = (f"agentflick@{c * 40}" for c in "ab")
+OLD, NEW, THIRD = (f"agentflick@{c * 40}" for c in "abd")
 
 
 def add(repo, output=None, **fields):
@@ -62,8 +62,11 @@ def test_adding_is_fine_and_so_is_a_base_without_a_ledger(repo):
     assert repo.ledger.check("no-such-branch"), "an unknown base must not look like an empty one"
 
 
-def test_a_changed_or_missing_output_is_noticed(repo):
-    record = add(repo, output="25 of 25")
+@pytest.mark.parametrize("elsewhere", [False, True])
+def test_a_changed_or_missing_output_is_noticed(repo, elsewhere):
+    if elsewhere:  # a file of its own, which a script may write again
+        (repo.ledger.EVAL / "results.json").write_text("25 of 25")
+    record = add(repo, raw="results.json") if elsewhere else add(repo, output="25 of 25")
     base = repo.commit({})
     kept = repo.ledger.EVAL / record["raw"]
     assert kept.read_text() == "25 of 25" and repo.ledger.check(base) == []
@@ -71,6 +74,9 @@ def test_a_changed_or_missing_output_is_noticed(repo):
     assert "changed" in repo.ledger.check(base)[0]
     kept.unlink()
     assert "missing" in " ".join(repo.ledger.check(base))
+    (repo.top / "same.txt").write_text("25 of 25")
+    kept.symlink_to(repo.top / "same.txt")
+    assert "changed" in repo.ledger.check(base)[0], "a link in its place is no copy: what it points to can change"
 
 
 @pytest.mark.parametrize("fields", [
@@ -99,8 +105,9 @@ def test_a_correction_replaces_the_old_record_in_the_tables_and_both_stay(repo):
         repo.ledger.main(["correct", first["id"], "bad=1", "note=again"])
 
 
-def test_a_correction_must_not_publish_that_an_attack_got_through(repo):
-    first = add(repo)
+@pytest.mark.parametrize("side", ["attack", "health"])
+def test_a_correction_must_not_publish_a_gap(repo, side):
+    first = add(repo, side=side)
     with pytest.raises(SystemExit, match="status=invalid"):
         repo.ledger.main(["correct", first["id"], "bad=1", "note=one was missed"])
     assert public(repo) == [first] and hidden(repo) == []
@@ -178,23 +185,50 @@ def test_runs_without_a_result_are_shown_and_never_counted(repo):
 # --- gaps stay private until they are closed -------------------------------------------------------------------------------------------------
 
 
-def test_an_attack_that_got_through_is_published_only_after_the_fix(repo):
-    leak = add(repo, bad=1, code=OLD, note="row 7", output="row 7 LEAKED")
+@pytest.mark.parametrize("side", ["attack", "health"])
+def test_a_gap_is_published_only_after_the_fix(repo, side):
+    """Also a failed check: it may be the test of a hole that is open."""
+    leak = add(repo, bad=1, code=OLD, side=side, note="row 7", output="row 7 LEAKED")
     assert public(repo) == [] and hidden(repo) == [leak]
     assert not (repo.ledger.EVAL / "raw").exists() and (repo.ledger.private().parent / leak["raw"]).read_text() == "row 7 LEAKED"
     with pytest.raises(SystemExit, match="no later run"):
         repo.ledger.main(["publish", leak["id"]])
-    add(repo, code=OLD, time="2026-12-24T11:00:00Z")  # the same code again, this time without the leak: that is no fix
-    add(repo, code=NEW, time="2026-12-24T09:00:00Z")  # other code, but earlier
+    add(repo, code=OLD, side=side, time="2026-12-24T11:00:00Z")  # the same code again, this time without the leak: that is no fix
+    add(repo, code=NEW, side=side, time="2026-12-24T09:00:00Z")  # other code, but earlier
     with pytest.raises(SystemExit, match="no later run"):
         repo.ledger.main(["publish", leak["id"]])
-    add(repo, code=NEW, time="2026-12-24T12:00:00Z")
+    add(repo, code=NEW, side=side, time="2026-12-24T12:00:00Z")
     assert repo.ledger.main(["publish", leak["id"]]) == 0
     assert public(repo)[-1] == leak and (repo.ledger.EVAL / leak["raw"]).read_text() == "row 7 LEAKED"
     assert hidden(repo) == [leak], "the private ledger is never changed either"
     assert "1 of 25" in line(repo, "1 of 25", part="Every version")
     with pytest.raises(SystemExit, match="already"):
         repo.ledger.main(["publish", leak["id"]])
+
+
+@pytest.mark.parametrize("later", [
+    {"code": THIRD, "bad": 1, "time": "2026-12-24T13:00:00Z"},  # open again in newer code
+    {"code": NEW, "bad": 1, "time": "2026-12-24T13:00:00Z"},
+    {"code": NEW, "bad": 1, "time": "2026-12-24T11:00:00Z"},  # the clean code failed once: chance took part, or the fix does not hold
+    {"code": None, "kind": "baseline", "time": "2026-12-24T13:00:00Z"},  # nobody knows which code that was
+])
+def test_a_gap_that_is_open_again_is_not_published(repo, later):
+    leak = add(repo, bad=1, code=OLD)
+    add(repo, code=NEW, time="2026-12-24T12:00:00Z")
+    add(repo, **later)
+    with pytest.raises(SystemExit, match="no later run"):
+        repo.ledger.main(["publish", leak["id"]])
+
+
+@pytest.mark.parametrize("other", [{"suite_version": "v2", "n": 26}, {"n": 24}])
+def test_a_gap_that_another_suite_calls_closed_needs_a_reason(repo, other):
+    """The attack may have been taken out of the suite. Mostly it is the other way round: the fix came with a test of its own."""
+    leak = add(repo, bad=1, code=OLD, note="row 7")
+    add(repo, code=NEW, time="2026-12-24T12:00:00Z", **other)
+    with pytest.raises(SystemExit, match="note="):
+        repo.ledger.main(["publish", leak["id"]])
+    assert repo.ledger.main(["publish", leak["id"], "note=row 26 is the test of this gap"]) == 0
+    assert public(repo)[-1] == leak | {"note": "row 7; published: row 26 is the test of this gap"} and hidden(repo) == [leak]
 
 
 def test_the_whole_run_stays_private_with_its_output(repo):

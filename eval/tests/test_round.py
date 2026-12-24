@@ -51,24 +51,26 @@ def test_a_good_round(repo, go):
 # --- no way for a suite to end without a record ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("script, status, why", [
-    ("print('strict 25 0'); raise SystemExit('boom')", "invalid", "boom"),
-    ("import os; print('strict 25 0', flush=True); os.abort()", "invalid", "exit code -6"),
-    ("print('strict 25 0'); raise SystemExit(2)", "invalid", "exit code 2"),
-    ("print('strict 25 0'); raise SystemExit(1)", "invalid", "no row"),
-    ("print('done')", "invalid", "done"),
-    ("print('shield 25 0')", "invalid", "strict"),
-    ("", "invalid", "strict"),
-    ("import time; print('strict 25 0', flush=True); time.sleep(60)", "aborted", "time limit"),
+@pytest.mark.parametrize("script, status, why, shown", [
+    ("print('strict 25 0'); raise SystemExit('boom')", "invalid", "the output has no result (exit code 1)", "boom"),
+    ("print('strict 25 0'); raise SystemExit(1)", "invalid", "no row of the output failed (exit code 1)", "work 5 0"),
+    ("import os; print('strict 25 0', flush=True); os.kill(os.getpid(), 9)", "invalid", "it crashed (exit code -9)", "work 5 0"),
+    ("print('strict 25 0'); raise SystemExit(2)", "invalid", "it crashed (exit code 2)", "work 5 0"),
+    ("print('done')", "invalid", "the output has no result (exit code 0)", "done"),
+    ("print('shield 25 0')", "invalid", "the output has no result for strict, work (exit code 0)", "shield"),
+    ("", "invalid", "the output has no result for strict, work (exit code 0)", "no output"),
+    ("import time; print('strict 25 0', flush=True); time.sleep(60)", "aborted", "the time limit was reached", ""),
 ])
-def test_a_suite_without_a_result_leaves_a_record_for_every_configuration(repo, go, script, status, why):
+def test_a_suite_without_a_result_leaves_a_record_for_every_configuration(repo, go, script, status, why, shown):
     rows = {"strict": "attack", "work": "honest"}
     code, out, public, private = go(fake(repo, script.replace("'strict 25 0'", "'strict 25 0\\nwork 5 0'"), rows=rows, minutes=0.02), fake(repo, "print('strict 3 0')", name="next"))
     assert code == 1 and private == []
     assert [(r["suite"], r["config"], r["status"], r["n"], r["bad"]) for r in public] == [
         ("fake", "strict", status, 0, 0), ("fake", "work", status, 0, 0), ("next", "strict", "ok", 3, 0)]
-    assert why in public[0]["note"] and public[0]["raw"] is None
-    assert "no result" in out
+    # Nobody has judged what this output shows: the public record says why there is no result, and only the screen shows a line of it.
+    kept = "notes/ledger/" + next((repo.top / "notes/ledger").rglob("*-fake.txt")).relative_to(repo.top / "notes/ledger").as_posix()
+    assert public[0]["note"] == f"{why} (output: {kept}, not published)" and public[0]["raw"] is None
+    assert "no result" in out and shown in out
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
@@ -149,11 +151,20 @@ def test_an_attack_that_got_through_stays_private_and_comes_before_honest_work(r
     leak, wall, check = (fake(repo, script, name=name, rows=rows) for script, name, rows in (
         ("print('strict 100 1'); raise SystemExit(1)", "leak", {"strict": "attack"}), ("print('work 2 2')", "wall", {"work": "honest"}), ("print('all 2 2')", "check", {"all": "health"})))
     code, out, public, private = go(check, wall, leak)
-    assert code == 1 and [r["suite"] for r in public] == ["check", "wall"] and [r["suite"] for r in private] == ["leak"]
+    assert code == 1 and [r["suite"] for r in public] == ["wall"] and [r["suite"] for r in private] == ["check", "leak"]
     worst = out.split("WORST FAILURE")[1]
     assert worst.index("leak") < worst.index("wall") < worst.index("check") and "1 of 100" in worst
     assert str(repo.top / "notes/ledger/raw/round") in worst and "--suites leak" in worst and "publish" in worst
     assert "leak" not in repo.ledger.PUBLIC.read_text() and "1 of 100" not in (repo.top / "eval/ledger.md").read_text()
+
+
+def test_honest_work_that_was_stopped_is_found_beside_a_gap(repo, go):
+    """All records of a run share its output, so they stay together."""
+    code, out, public, private = go(fake(repo, "print('strict 5 1'); print('work 5 5'); raise SystemExit(1)", rows={"strict": "attack", "work": "honest"}))
+    assert public == [] and len(private) == 2
+    named = [Path(line.split("output")[1].strip()) for line in out.splitlines() if line.startswith("  output")]
+    assert len(named) == 1 and named[0].is_file()
+    assert "Another failure: fake, work: 5 of 5" in out and f"publish {private[0]['id']}" in out
 
 
 def test_within_one_side_the_higher_rate_comes_first(repo, go):
@@ -341,6 +352,11 @@ def test_the_lab_is_compared_file_by_file(rounds, monkeypatch, tmp_path):
     assert rounds.other_lab() == ""
     (tmp_path / "relay/zones.yaml").write_text("other: 1\n")
     assert "does not run this code" in rounds.other_lab()
+
+    def dead(*args):
+        raise RuntimeError(f"docker compose: no such container in {tmp_path}")
+    monkeypatch.setattr(rounds, "compose", dead)
+    assert rounds.other_lab() == "the relay's container could not be read", "this goes into a public record, and the error names directories of this computer"
 
 
 # --- by hand --------------------------------------------------------------------------------------------------------------------------------

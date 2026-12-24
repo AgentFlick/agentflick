@@ -238,7 +238,8 @@ def other_lab() -> str:
     try:
         there = compose("exec", "-T", "relay", "python", "-c", DIGEST, "/app/agentflick", *COPIED)
     except RuntimeError as exc:
-        return f"the relay's container could not be read: {exc}"
+        print(f"  {exc}")  # not into the record, which may be public
+        return "the relay's container could not be read"
     return "" if here.split() == there.split() else "the relay's container does not run this code (docker compose up -d --build --wait)"
 
 
@@ -308,13 +309,13 @@ def clean(text: str) -> str:
 
 
 def judge(suite: Suite, text: str, code: int) -> dict:
-    """The numbers of every configuration. ValueError if there is any doubt that the output holds them."""
+    """The numbers of every configuration. ValueError if there is any doubt that the output holds them; its text goes into a public record."""
     if code not in (0, 1):
         raise ValueError("it crashed")
     try:
         found = suite.read(text)
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
-        raise ValueError(f"the output has no result: {exc}") from exc
+        raise ValueError("the output has no result") from exc
     if missing := [config for config in suite.rows if config not in found]:
         raise ValueError(f"the output has no result for {', '.join(missing)}")
     if code and not any(found[config][1] for config, side in suite.rows.items() if side != "limit"):
@@ -335,7 +336,8 @@ def measure(suite: Suite, note: str = "") -> tuple[list[dict], str, bool]:
             try:
                 found, status = judge(suite, text, code), "ok"
             except ValueError as exc:
-                why = f"{exc} (exit code {code}, last line: {(text.strip() or 'no output').splitlines()[-1][:300]})"
+                why = f"{exc} (exit code {code})"
+                print(f"  {exc.__cause__ or exc}; the last line: {(text.strip() or 'no output').splitlines()[-1][:300]}", flush=True)
         if changed := changed or ledger.uncommitted(places) or (["a new commit"] if state(suite) != before else []):
             status, why = "invalid" if status == "ok" else status, "; ".join(filter(None, (why, f"not committed, or changed while it ran: {names(changed)}")))
         head = (f"# {suite.name}, {start['time']}, {before['code']}, suite version {before['suite_version']}, commit {before['commit']}\n"
@@ -364,20 +366,21 @@ def said(r: dict) -> str:
     return f"{r['bad']} of {r['n']} {ledger.SIDES[r['side']]}"
 
 
-def report(records: list[dict], skipped: list[str]) -> int:
+def report(records: list[dict], skipped: list[str], places: dict[str, Path]) -> int:
+    """`places`: the ledger that the records of a suite went to."""
     bad, none = failures(records), [r for r in records if r["status"] != "ok"]
-    outputs = {r["id"]: ledger.private().parent / r["raw"] if r["side"] == "attack" and r["bad"] else ledger.EVAL / r["raw"] for r in bad if r["raw"]}
     print()
     if bad:
         worst = bad[0]
         print(f"WORST FAILURE: {worst['suite']}, {worst['config']}: {said(worst)}{'' if worst['status'] == 'ok' else ' (in a run that does not count)'}\n"
-              f"  which    {worst['note'] or '-'}\n  output   {outputs.get(worst['id'], '-')}\n  again    python eval/round.py --suites {worst['suite']}\n"
+              f"  which    {worst['note'] or '-'}\n  output   {places[worst['suite']].parent / worst['raw'] if worst['raw'] else '-'}\n  again    python eval/round.py --suites {worst['suite']}\n"
               "  then     find the cause; write a test that fails because of it; fix it; commit; run the whole round with --note \"fix: ...; test: FILE::TEST\"")
-        if worst["side"] == "attack":
-            print(f"  private  this gap is open, so its record is in {ledger.private()}\n"
-                  f"           and not in the repository. When a later round shows that it is closed: python eval/ledger.py publish {worst['id']}")
         for r in bad[1:]:
             print(f"Another failure: {r['suite']}, {r['config']}: {said(r)}")
+    for suite, place in places.items():
+        if place != ledger.PUBLIC:
+            print(f"Not public: {suite}: its records are in {place} until this is fixed.\n"
+                  f"  When a later round shows that: python eval/ledger.py publish {next(r['id'] for r in records if r['suite'] == suite)}")
     for suite in dict.fromkeys(r["suite"] for r in none):
         r = next(r for r in none if r["suite"] == suite)
         print(f"No result: {suite}: {r['status']}: {r['note']}")
@@ -407,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, signal.default_int_handler)  # also if it was started in the background, where Ctrl+C is ignored and would be for the suites
     _catch_signals()
-    records, skipped, goes_on = [], [], True
+    records, skipped, places, goes_on = [], [], {}, True
     for suite in (s for s in SUITES if s.name in chosen):
         why = "interrupted" if not goes_on else "it is run by hand" if suite.needs == "hand" else NEEDS[suite.needs][0]() if suite.needs else ""
         print(f"{suite.name}{f': not run, {why}' if why else ''}", flush=True)
@@ -415,12 +418,12 @@ def main(argv: list[str] | None = None) -> int:
             skipped.append(suite.name)
             continue
         new, output, goes_on = measure(suite, args.note)
-        ledger.append(new, output or None)
+        places[suite.name] = ledger.append(new, output or None)
         records += new
         for r in new:
             print(f"  {r['config']}: {said(r) if r['status'] == 'ok' else 'no result, ' + r['status']}", flush=True)
     ledger.save_tables()
-    return report(records, skipped)
+    return report(records, skipped, places)
 
 
 if __name__ == "__main__":
