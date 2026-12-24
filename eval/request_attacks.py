@@ -116,6 +116,8 @@ class Server:
                 kind, out = self.answer(name, conn[2][-1].target)
                 w.write(b"HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n" % (kind.encode(), len(out)) + (b"" if parts[0] == "HEAD" else out))
                 await w.drain()
+                if got.get("connection", "").lower() == "close":
+                    break
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError, ssl.SSLError, ValueError) as e:
             conn[1] += getattr(e, "partial", b"") or b""
         finally:

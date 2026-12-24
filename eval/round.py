@@ -192,6 +192,12 @@ def read_foreign(text: str) -> dict:
     return found
 
 
+def read_soak(text: str) -> dict:
+    bad, n = re.search(r"^requests: (\d+) went wrong of (\d+), by", text, re.M).groups()  # type: ignore[union-attr]
+    most, limit = map(int, re.search(r"^memory: (\d+) MB at most, .* the limit is (\d+)$", text, re.M).groups())  # type: ignore[union-attr]
+    return {"requests": (int(n), int(bad), names(re.findall(r"^WRONG ([^:]+)", text, re.M))), "memory": (1, int(most > limit), f"{most} MB")}
+
+
 # --- the suites -----------------------------------------------------------------------------------------------------------------------------
 
 LAB = ("eval/run.py", "lab", "docker-compose.yml")
@@ -213,6 +219,10 @@ SUITES = (
           {"attacks, daily setting": "attack", "attacks, the host was allowed": "limit", "attacks, off": "limit",
            "honest requests, the host was allowed": "honest", "honest requests, daily setting": "limit", "honest requests, off": "health"},
           code=("agentflick", "deploy/substrate/claude"), cases=165),
+    Suite("soak", "", "20 agents work through one gateway without a pause: does it go on answering, and does it stay small?", ("eval/soak.py", "eval/request_attacks.py",
+          "agentflick/substrate/tests/control_plane.py", "agentflick/substrate/tests/simulator.py", "agentflick/substrate/tests/test_mitm.py"),
+          ("{python}", "eval/soak.py", "--minutes", "1"), read_soak,
+          {"requests": "health", "memory": "health"}),
     Suite("unit", "", "all tests of the repository", ("conftest.py", "pyproject.toml", "requirements-dev.txt", "deploy", "examples", "lab", "eval/*.py", "eval/tests"),
           ("{python}", "eval/unit.py", "{tmp}"), read_unit, {"all": "health"}, code=CLUSTER, minutes=20),
 

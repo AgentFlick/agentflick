@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main(tmp: str) -> int:
+    Path(tmp).mkdir(parents=True, exist_ok=True)
     start, total, code = time.monotonic(), collections.Counter(), 0
     files = subprocess.run(["git", "ls-files", "*/test_*.py"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
     parts = collections.Counter(path.rpartition("/")[0] for path in files)

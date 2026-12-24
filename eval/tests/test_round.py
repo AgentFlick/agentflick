@@ -274,6 +274,11 @@ FAILED seed=7 case=13 honest host=pypi.org [pip] 0 requests arrived instead of 1
 attacks: 1 got through of 531 that arrive without protection (269 more do not arrive there either)
 honest requests: 1 went wrong of 800
 """
+SOAK = """    0.1 min    1,035 requests     1 wrong       86 ms      136 ms (p95)      307 MB   1213 files
+WRONG pypi.org: pip: b''
+requests: 1 went wrong of 10350, by 20 agents in 1 minutes
+memory: 322 MB at most, 307 MB after a fifth of the time and 321 MB at the end; the limit is 512
+"""
 FOREIGN = """56 cases of https://github.com/a/b at 1dedd25ae7f7: 41 attacks, 40 of them arrive without protection, and 15 honest requests
 
 attacks, off: 40 of 40 got through
@@ -322,6 +327,9 @@ def suites(repo):
     ("requests", REQUESTS, {"strict, attacks": (531, 1), "strict, honest requests": (800, 1)}),
     ("requests", REQUESTS.replace("1 went wrong", "0 went wrong"), None),
     ("requests", REQUESTS + "the gateway did not expect this: x\n", None),
+    ("soak", SOAK, {"requests": (10350, 1), "memory": (1, 0)}),
+    ("soak", SOAK.replace("322 MB at most", "600 MB at most"), {"requests": (10350, 1), "memory": (1, 1)}),
+    ("soak", SOAK.replace("memory:", "Killed"), None),
     ("foreign_cases", FOREIGN, {"attacks, daily setting": (40, 0), "attacks, the host was allowed": (40, 1), "honest requests, the host was allowed": (15, 1), "attacks, off": (40, 40)}),
     ("foreign_cases", FOREIGN.replace("  url-dlp-3 (url)\n", ""), None),
     ("foreign_cases", FOREIGN.replace("40 of 40 got", "39 of 40 got"), None),  # the server behind the gateway did not get everything
