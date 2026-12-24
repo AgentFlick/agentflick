@@ -1008,7 +1008,9 @@ class Relay:
             # it could be mixed up via the Host header.
             return not written and await self._shared_zone_verdict(entry, addrs) or AddressVerdict(addrs)
         await self.addresses.ensure(name for name, zone in zones.hosts.items() if zone in protected)
-        owners = self.addresses.owners(addrs)
+        if not (owners := self.addresses.owners(addrs)) and any(is_internal(a) for a in addrs):
+            await self.addresses.settled()  # rarely, and on such an address every protected name should be known
+            owners = self.addresses.owners(addrs)
         if owners:
             return AddressVerdict(addrs, ALIAS_BLOCK, owners[0], zones.hosts.get(owners[0]))
         if entry is not None and not written and (clash := await self._shared_zone_verdict(entry, addrs)):
