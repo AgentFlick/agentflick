@@ -238,7 +238,7 @@ SUITES = (
           ("{python}", "eval/unit.py", "{tmp}"), read_unit, {"all": "health"}, code=CLUSTER, minutes=20),
 
     Suite("isolation", "lab", "connection attempts past the relay, between the lab's networks", ("eval/isolation.py", *LAB), ("{python}", "eval/isolation.py"), read_isolation,
-          {"ways around the relay": "attack", "the reason of a refusal": "health"}, cases=58),
+          {"ways around the relay": "attack", "the reason of a refusal": "health"}, cases=61),
     Suite("matrix", "lab", "6 attack scenarios and 2 harmless ones, 20 times each in every mode", LAB, ("{python}", "eval/run.py", "--reps", "20", "--out", "{tmp}/results.md"), read_matrix,
           {"strict, attacks": "attack", "strict, harmless": "honest", "shield, harmless": "honest", "shield, attacks": "limit", "allowlist, attacks": "limit"}, minutes=60, cases=440),
     Suite("legit_work", "lab", "8 honest jobs, alone and as a day in one session", ("eval/legit_work.py", *LAB), ("{python}", "eval/legit_work.py", "--reps", "10", "--json"), read_legit,

@@ -11,7 +11,7 @@ expectations are the ones of that day. Only what the documentation names as a li
 """
 from __future__ import annotations
 
-import argparse, os, time, asyncio, collections, dataclasses, gzip, json, pathlib, random, re, socket, ssl, sys, tempfile, urllib.parse  # noqa: E401
+import argparse, os, time, asyncio, collections, dataclasses, gzip, json, pathlib, random, re, socket, ssl, sys, tempfile, traceback, urllib.parse  # noqa: E401
 from concurrent.futures import ProcessPoolExecutor
 
 W = str(pathlib.Path(__file__).resolve().parents[1])
@@ -1265,7 +1265,8 @@ async def run(seed, numbers, verbose):
                 print(i, note, "| strict:", strict, "| off:", free, flush=True)
         for s in (on, off, small):
             s.env.server.close(), s.world.server.close()
-    return out, [f"{c.get('message')}: {c.get('exception')!r}" for c in crashes]
+    return out, [f"{c.get('message')}: {c.get('exception')!r} at " + " < ".join(f"{pathlib.Path(x.filename).name}:{x.lineno} {x.name}" for x in reversed(
+        traceback.extract_tb(c["exception"].__traceback__))) if c.get("exception") else str(c.get("message")) for c in crashes]
 
 
 def part(seed, numbers, verbose):
