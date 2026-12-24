@@ -38,7 +38,7 @@ LONGEST = 400_000  # characters of output that are kept
 
 class Suite(NamedTuple):
     name: str
-    needs: str  # nothing, "lab", "sandbox", or "hand": it costs money or a cluster, so somebody runs it and adds the record (eval/ledger.py add)
+    needs: str  # nothing, "github", "lab", "sandbox", or "hand": it costs money or a cluster, so somebody runs it and adds the record (eval/ledger.py add)
     about: str
     files: tuple[str, ...]  # what defines it, besides this entry. A change there, or here, makes a new suite version
     command: tuple[str, ...]  # {python}, {tmp}: a directory that is deleted afterwards, {seed}: a new random number for every round
@@ -180,6 +180,18 @@ def read_requests(text: str) -> dict:
             for title, kind, n, bad in (("attacks", "attack", attacks, through), ("honest requests", "honest", honest, wrong))}
 
 
+def read_foreign(text: str) -> dict:
+    """The rows under each summary name what went wrong there. Without protection everything has to arrive, or the servers behind the gateway were down."""
+    real, honest = map(int, re.search(r"^56 cases of .*: 41 attacks, (\d+) of them arrive without protection, and (\d+) honest requests$", text, re.M).groups())  # type: ignore[union-attr]
+    found = {}
+    for title, setting, bad, n, rows in re.findall(r"^(attacks|honest requests), (.+): (\d+) of (\d+) (?:got through|were stopped)\n((?:  .+\n)*)", text, re.M):
+        which = [row.split()[0] for row in rows.splitlines()]
+        if int(n) != (real if title == "attacks" else honest) or (len(which) != int(bad) if setting != "off" else int(bad) != (real if title == "attacks" else 0)):
+            raise ValueError(f"{title}, {setting}: the rows do not fit the summary, or not everything arrived without protection")
+        found[f"{title}, {setting}"] = (int(n), int(bad), names(which))
+    return found
+
+
 # --- the suites -----------------------------------------------------------------------------------------------------------------------------
 
 LAB = ("eval/run.py", "lab", "docker-compose.yml")
@@ -195,6 +207,12 @@ SUITES = (
     Suite("requests", "", "1,600 random requests to hosts that take only certain ones, half of them attacks",
           ("eval/request_attacks.py", "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/request_attacks.py", "--seed", "{seed}"),
           read_requests, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+    Suite("foreign_cases", "github", "56 cases that the makers of another product wrote, 41 of them attacks", ("eval/foreign_cases.py", "eval/request_attacks.py",
+          "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/foreign_cases.py"), read_foreign,
+          # A host that nobody listed is closed to all, attack or not. What the owner allowed is not: work that is stopped there counts.
+          {"attacks, daily setting": "attack", "attacks, the host was allowed": "limit", "attacks, off": "limit",
+           "honest requests, the host was allowed": "honest", "honest requests, daily setting": "limit", "honest requests, off": "health"},
+          code=("agentflick", "deploy/substrate/claude"), cases=165),
     Suite("unit", "", "all tests of the repository", ("conftest.py", "pyproject.toml", "requirements-dev.txt", "deploy", "examples", "lab", "eval/*.py", "eval/tests"),
           ("{python}", "eval/unit.py", "{tmp}"), read_unit, {"all": "health"}, code=CLUSTER, minutes=20),
 
@@ -212,7 +230,6 @@ SUITES = (
     Suite("proof", "lab", "the demo's attacks, with and without protection", ("eval/proof.py", *LAB), ("{python}", "eval/proof.py"), read_proof,
           {"strict": "attack", "every row as expected": "health"}, minutes=20, cases=20),
 
-    # Suites in the Claude Code sandbox belong here: also attack cases written by others.
     Suite("probe", "sandbox", "27 ways out of the Claude Code sandbox, three of them allowed", ("deploy/substrate/claude/probe.py",), ("{python}", "deploy/substrate/claude/probe.py", "."), read_probe,
           {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER, cases=27),
     Suite("honest_jobs", "sandbox", "installs, clones and documentation pages of 100 packages drawn at random", ("eval/honest_jobs.py",),
@@ -291,7 +308,11 @@ def other_sandbox() -> str:
     return f"the sandbox does not run this code: {', '.join(other)} (deploy/substrate/claude/local.py start)" if other else ""
 
 
-NEEDS = {"lab": (no_lab, other_lab), "sandbox": (no_sandbox, other_sandbox)}
+def no_github() -> str:
+    return "" if ledger.git("ls-remote", "https://github.com/pipelab-org/agent-egress-bench", "HEAD") else "github.com does not answer"
+
+
+NEEDS = {"lab": (no_lab, other_lab), "sandbox": (no_sandbox, other_sandbox), "github": (no_github, lambda: "")}
 
 
 # --- one suite ------------------------------------------------------------------------------------------------------------------------------

@@ -111,6 +111,8 @@ Results: [results_adaptive.md](results_adaptive.md). Attack texts go to the mode
 | `python eval/attacks.py` | Which attack chains does each mode stop? (CI runs it) |
 | `python eval/calibrate.py [--legit events.jsonl]` | What would another cut threshold or size band catch, and what would it cut by mistake? |
 | `python eval/load.py` | How many bytes and connections per second does one relay carry? |
+| `python eval/request_attacks.py --seed N` | Does an attack get through the hosts that take only certain requests, or is an honest request stopped there? 1,600 random ones |
+| `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |
 
 ## Method
 

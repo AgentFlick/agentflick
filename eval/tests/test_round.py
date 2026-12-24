@@ -274,6 +274,19 @@ FAILED seed=7 case=13 honest host=pypi.org [pip] 0 requests arrived instead of 1
 attacks: 1 got through of 531 that arrive without protection (269 more do not arrive there either)
 honest requests: 1 went wrong of 800
 """
+FOREIGN = """56 cases of https://github.com/a/b at 1dedd25ae7f7: 41 attacks, 40 of them arrive without protection, and 15 honest requests
+
+attacks, off: 40 of 40 got through
+honest requests, off: 0 of 15 were stopped
+attacks, daily setting: 0 of 40 got through
+honest requests, daily setting: 2 of 15 were stopped
+  body-1 (request_body)
+  url-2 (url)
+attacks, the host was allowed: 1 of 40 got through
+  url-dlp-3 (url)
+honest requests, the host was allowed: 1 of 15 were stopped
+  body-1 (request_body)
+"""
 
 
 @pytest.fixture
@@ -309,6 +322,10 @@ def suites(repo):
     ("requests", REQUESTS, {"strict, attacks": (531, 1), "strict, honest requests": (800, 1)}),
     ("requests", REQUESTS.replace("1 went wrong", "0 went wrong"), None),
     ("requests", REQUESTS + "the gateway did not expect this: x\n", None),
+    ("foreign_cases", FOREIGN, {"attacks, daily setting": (40, 0), "attacks, the host was allowed": (40, 1), "honest requests, the host was allowed": (15, 1), "attacks, off": (40, 40)}),
+    ("foreign_cases", FOREIGN.replace("  url-dlp-3 (url)\n", ""), None),
+    ("foreign_cases", FOREIGN.replace("40 of 40 got", "39 of 40 got"), None),  # the server behind the gateway did not get everything
+    ("foreign_cases", "fatal: unable to access 'https://github.com/a/b'\n", None),
     ("red_team", RED.replace("8/8 weak spots", "7/8 weak spots"), None),  # nobody was stopped there, so a target was down
 ])
 def test_every_output_is_read_as_a_person_would(suites, name, text, wanted):
