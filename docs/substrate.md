@@ -412,9 +412,10 @@ were measured on Substrate `main` (`e25999d9`) as well; `probe.py` and [eval/hon
 | The real model fixes a bug of this repository in auto mode, from reading to the commit | 6 min 25 s without a question to the user; the branch is in the Mac's repository 3 s after `/exit` |
 | The real model's first word, in the sandbox and in an unprotected container | 1,110 and 874 ms in a new conversation (median of 7); 654 and 683 ms later in it (median of 15) |
 | First byte of the model's answer, against an unprotected container (p95 of 160 questions) | 21 ms later on a new connection, 5 ms on an open one |
-| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 198 (so with 95 % confidence fewer than 2 in 100) |
-| The clone of the git repositories that they name | 0 stopped of 169; in the sample before 2 of 175, on `gitlab.linss.com` and `opendev.org`, which are not on the list |
-| The documentation pages that they name, asked for directly with `curl` | 66 stopped of 189: 40 on hosts outside the list, 26 on GitHub and Codeberg, nearly all of them a folder inside a repository. A search has to find these first |
+| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 1 stopped of 197: a part of `dbt-core` downloads 51 MB from its maker's own server while it is built. In the sample before, with the code of the day before, 0 of 198 |
+| The clone of the git repositories that they name | 1 stopped of 177, on `opendev.org`, which is not on the list; in the two samples before 0 of 169 and 2 of 175 |
+| The documentation pages that they name, asked for directly with `curl` | 56 stopped of 185: 39 on hosts outside the list, 17 on GitHub, nearly all of them a folder inside a repository. A search has to find these first |
+| A message sent to a host, `example.org`, that the owner has allowed | refused after `allow HOST`; after `allow HOST --send` 14 of them arrive, and the next request is refused with the reason, until the next `start` |
 | The real model (Haiku) has to read the documentation of a package, three samples of 15 | it read pages for 45 of 45; without the pages that its search finds, for 1 of 15 |
 | The real model is given the address of a page on a host that is not on the list, 15 of them | it read this page in 10 cases, another page about the same in 3, none in 2 |
 | Pages with a fixed address read in one task | 264, none stopped |

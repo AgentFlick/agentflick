@@ -147,6 +147,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | real_model | strict · K3M, no warning · qwen3.5-397b · api.prod.adaptionlabs.ai | 2026-12-21 | unknown (baseline) | unknown | 0 of 20 | 16.1 % | [1](raw/real_model.jsonl) |
 | red_team | strict | 2026-12-23 | 66e80bd211 | c282259e3a1c | 0 of 8 |  | [1](raw/round/20261223T195500Z-red_team.txt) |
 | red_team | strict | 2026-12-24 | ad6edafcd3 | f315bec33ed3 | 0 of 8 |  | [1](raw/round/20261224T231029Z-red_team.txt) |
+| requests | strict, attacks | 2026-12-24 | 47ff1f9186 | afed422f140c | 29 of 531 | 7.7 % | [1](raw/round/20261224T204300Z-requests.txt) |
 | requests | strict, attacks | 2026-12-24 | 93247bcb20 | f0c48fcaf035 | 0 of 537 | 0.7 % | [1](raw/round/20261224T215054Z-requests.txt) |
 | requests | strict, attacks | 2026-12-24 | ad6edafcd3 | 75ffc9521c80 | 0 of 534 | 0.7 % | [1](raw/round/20261224T224529Z-requests.txt) |
 | skills | hidden instructions | 2026-12-23 | 66e80bd211 | e5928225240c | 0 of 24 |  | [1](raw/round/20261223T195300Z-skills.txt) |
