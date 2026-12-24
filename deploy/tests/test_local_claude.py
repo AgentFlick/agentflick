@@ -17,6 +17,7 @@ import yaml
 
 from agentflick.relay.config import parse_zones
 from agentflick.relay.events import REFUSAL_REASONS
+from agentflick.substrate.policy import decide_tls
 
 HERE = Path(__file__).resolve().parents[1] / "substrate" / "claude"
 ACTOR = "shop-0a1b2c"
@@ -71,6 +72,19 @@ def test_the_gateway_understands_the_list(local):
     assert model["https"]["hostnames"] == ["api.anthropic.com"] and "effects" not in others["https"]    # no other host gets the key
     assert set(others["https"]["hostnames"]) == {host for host, _ in entries}
     assert len(local.rules([], "api.anthropic.com", {"header": "x-api-key"})) == 1                      # an empty list of names is no rule
+
+
+def test_a_family_of_sites_on_our_list(local):
+    entries = local.allowed()
+    zones, (_, others) = parse_zones(json.loads(local.zones(entries, "m.example")["data"]["zones.yaml"])), local.rules(entries, "m.example", {})
+    assert zones.zone_of("tqdm.github.io") == zones.zone_of("click.readthedocs.io") == "read_only"
+    assert [decide_tls([others], name, 443) is not None for name in ("tqdm.github.io", "a.b.github.io", "github.io.evil.example", "evil.example")] == [True, False, False, False]
+
+
+def test_only_our_list_has_families(local):
+    (local.HOME / "hosts").write_text("*.example.com\n")
+    with pytest.raises(SystemExit, match="not the name of a host"):
+        local.allowed()
 
 
 def test_the_models_host_on_the_list_changes_nothing(local):

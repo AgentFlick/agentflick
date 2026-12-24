@@ -60,12 +60,23 @@ BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent
 OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
 FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
                  b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
-# The owner of a repository on GitHub is shown which addresses in it were read, also those that do not exist (Insights, Traffic): an address there
-# can be a message to a stranger. So of that site only what `git fetch` asks for passes, and a repository's main page: that is one address per
-# repository, and its owner sees a count, as with a clone.
-GITHUB_OPEN = re.compile(r"(?:/[\w.-]+){2}(?:/|/info/refs\?service=git-upload-pack|/git-upload-pack)?")
-GITHUB_PAGES = ("GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page "
-                "pass. Single files are at raw.githubusercontent.com")
+# Read-only hosts where strangers have a place of their own, and where a part of the addresses is shown to them: (host, what passes, what the agent is told).
+# - GitHub shows the owner of a repository which addresses in it were read, also those that do not exist (Insights, Traffic): an address there can be a
+#   message to a stranger. So only what `git fetch` asks for passes, and a repository's main page: that is one address per repository, and its owner sees
+#   a count, as with a clone.
+# - GitLab reports who downloads an archive to the owner of the group, and below /api/ it opens addresses that a project has set. Codeberg counts
+#   downloads. A `git fetch` tells nobody more than that there was one.
+# - Read the Docs shows the owner of a site which pages were read. It learns that from a script in the page, which asks for an address below /_/.
+FETCH = r"/info/refs\?service=git-upload-pack|/git-upload-pack"
+PARTS = (
+    (re.compile(r"github\.com"), re.compile(rf"(?:/[\w.-]+){{2}}(?:/|{FETCH})?"),
+     "GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. "
+     "Single files are at raw.githubusercontent.com"),
+    (re.compile(r"codeberg\.org"), re.compile(rf"(?:/(?!\.\.?/)[\w.-]+){{2}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
+    (re.compile(r"gitlab\.com"), re.compile(rf"(?!/api/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
+    (re.compile(r"(?:.+\.)?readthedocs\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
+     "Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass"),
+)
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
@@ -327,7 +338,8 @@ class Mitm:
                         asking = lock
                         written, question, detail = await self._question(http, head, forward, host, keys)
                     else:
-                        written, detail = _read_head(head, host if port == 443 else f"{host}:{port}"), GITHUB_PAGES if host == "github.com" else ""
+                        written = _read_head(head, host if port == 443 else f"{host}:{port}")
+                        detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
                     if written is not None:
                         forward = written if pep.relay.mode == "strict" else forward
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
@@ -736,7 +748,8 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
     if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):
         return None
-    if authority == "github.com" and not GITHUB_OPEN.fullmatch(target):
+    host = authority.partition(":")[0]
+    if any(name.fullmatch(host) and not part.fullmatch(target) for name, part, _ in PARTS):
         return None
     if not fetch and (b"transfer-encoding" in sent or int(sent.get(b"content-length", b"0"))):
         return None
