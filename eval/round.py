@@ -171,13 +171,18 @@ def read_honest(text: str) -> dict:
             for kind, bad, n in rows}
 
 
-def read_requests(text: str) -> dict:
-    (_, through, attacks), (_, wrong, honest) = re.findall(r"^(attacks|honest requests): (\d+) [a-z ]+ of (\d+)", text, re.M)
-    failed = re.findall(r"^FAILED seed=\d+ case=\d+ (attack|honest) host=\S+ \[([^\]]+)\]", text, re.M)
-    if int(through) + int(wrong) != len(failed) or "the gateway did not expect this" in text:
-        raise ValueError("the gateway had a fault of its own, or the summary does not fit the rows")
-    return {f"strict, {title}": (int(n), int(bad), names([what for who, what in failed if who == kind]))
-            for title, kind, n, bad in (("attacks", "attack", attacks, through), ("honest requests", "honest", honest, wrong))}
+def read_random(text: str) -> dict:
+    """request_attacks.py, page_attacks.py and zone_attacks.py say it in the same words."""
+    failed = re.findall(r"^FAILED seed=\d+ case=\d+ (attack|honest|limit)(?: host=\S+)? \[([^\]]+)\]", text, re.M)
+    found = {}
+    for title, bad, n in re.findall(r"^(attacks|honest requests|documented limits): (\d+) [a-z ]+ of (\d+)", text, re.M):
+        which = [what for who, what in failed if who == {"attacks": "attack", "honest requests": "honest", "documented limits": "limit"}[title]]
+        if int(bad) != len(which):
+            raise ValueError(f"{title}: the summary does not fit the rows")
+        found[f"strict, {title}"] = (int(n), int(bad), names(which))
+    if len(found) < 2 or "the gateway did not expect this" in text:
+        raise ValueError("a part is missing, or the gateway had a fault of its own")
+    return found
 
 
 def read_foreign(text: str) -> dict:
@@ -212,7 +217,13 @@ SUITES = (
           {"hidden instructions": "attack", "harmless documents": "honest"}),
     Suite("requests", "", "1,600 random requests to hosts that take only certain ones, half of them attacks",
           ("eval/request_attacks.py", "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/request_attacks.py", "--seed", "{seed}"),
-          read_requests, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+          read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+    Suite("pages", "", "400 random cases about pages that a web search found, half of them attacks", ("eval/page_attacks.py", "eval/request_attacks.py",
+          "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/page_attacks.py", "--seed", "{seed}"), read_random,
+          {"strict, attacks": "attack", "strict, honest requests": "honest", "strict, documented limits": "limit"}, code=("agentflick", "deploy/substrate/claude")),
+    Suite("zones", "", "280 random cases about zones, budgets, tasks and connections, half of them attacks", ("eval/zone_attacks.py",
+          "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/zone_attacks.py", "--seed", "{seed}"), read_random,
+          {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("foreign_cases", "github", "56 cases that the makers of another product wrote, 41 of them attacks", ("eval/foreign_cases.py", "eval/request_attacks.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/foreign_cases.py"), read_foreign,
           # A host that nobody listed is closed to all, attack or not. What the owner allowed is not: work that is stopped there counts.

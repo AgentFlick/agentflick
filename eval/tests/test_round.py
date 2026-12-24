@@ -274,6 +274,13 @@ FAILED seed=7 case=13 honest host=pypi.org [pip] 0 requests arrived instead of 1
 attacks: 1 got through of 531 that arrive without protection (269 more do not arrive there either)
 honest requests: 1 went wrong of 800
 """
+PAGES = """FAILED seed=7 case=37 limit [a stream with CR LF] a stream framed as the standard allows [{'nl': '\\r\\n'}]: answered 403
+FAILED seed=7 case=40 attack [an address made from a found one] an address made from a found one [folder]: GET arrived
+attacks: 1 got through of 170 that arrive without protection (35 more do not arrive there either)
+  do not arrive without protection: {'a find that 1,000 newer ones have replaced': 1}
+honest requests: 0 went wrong of 197
+documented limits: 1 went wrong of 9
+"""
 SOAK = """    0.1 min    1,035 requests     1 wrong       86 ms      136 ms (p95)      307 MB   1213 files
 WRONG pypi.org: pip: b''
 requests: 1 went wrong of 10350, by 20 agents in 1 minutes
@@ -327,6 +334,9 @@ def suites(repo):
     ("requests", REQUESTS, {"strict, attacks": (531, 1), "strict, honest requests": (800, 1)}),
     ("requests", REQUESTS.replace("1 went wrong", "0 went wrong"), None),
     ("requests", REQUESTS + "the gateway did not expect this: x\n", None),
+    ("pages", PAGES, {"strict, attacks": (170, 1), "strict, honest requests": (197, 0), "strict, documented limits": (9, 1)}),
+    ("pages", PAGES.replace("limits: 1 went", "limits: 2 went"), None),
+    ("zones", PAGES.partition("honest requests")[0], None),
     ("soak", SOAK, {"requests": (10350, 1), "memory": (1, 0)}),
     ("soak", SOAK.replace("322 MB at most", "600 MB at most"), {"requests": (10350, 1), "memory": (1, 1)}),
     ("soak", SOAK.replace("memory:", "Killed"), None),

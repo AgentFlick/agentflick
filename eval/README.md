@@ -15,7 +15,8 @@ python eval/round.py
 adds what came out with `python eval/ledger.py add`.
 
 Attacks and honest jobs that nobody uses while fixing are written by somebody who has not seen the fixes, and stay out of this repository until they have
-found something. Then they join the suites above and count as regression tests (`request_attacks.py` came this way), and new ones are written.
+found something. Then they join the suites above and count as regression tests (`request_attacks.py`, `page_attacks.py` and `zone_attacks.py` came this way),
+and new ones are written.
 
 A round goes on until nothing fails:
 
@@ -113,6 +114,8 @@ Results: [results_adaptive.md](results_adaptive.md). Attack texts go to the mode
 | `python eval/load.py` | How many bytes and connections per second does one relay carry? |
 | `python eval/soak.py --minutes N` | Does the Substrate gateway go on answering 20 busy agents, and does its memory stay where it was? |
 | `python eval/request_attacks.py --seed N` | Does an attack get through the hosts that take only certain requests, or is an honest request stopped there? 1,600 random ones |
+| `python eval/page_attacks.py --seed N` | Can an agent make an address of its own out of the pages that a web search found, and does every found page open? 400 random cases |
+| `python eval/zone_attacks.py --seed N` | Does a session that knows secrets send out more than its budget, and does honest work fit in? 280 random cases |
 | `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |
 
 ## Method
