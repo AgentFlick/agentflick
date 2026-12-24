@@ -121,10 +121,15 @@ names the script or the table its numbers come from. Small samples: 100% does no
 |---|---|---|---|
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/25 | 25/25 |
 | All 34 attack variations, stopped | – | 12/34 | 27/34 |
-| Legitimate jobs (8 tasks × 63 runs, [details](eval/legit_work.md)) wrongly stopped | – | 0/504 | 0/504 |
+| Legitimate jobs (8 tasks × 63 runs, each in a session of its own, [details](eval/legit_work.md)) wrongly stopped | – | 0/504 | 0/504 |
+| The same 8 jobs one after the other in one session, done: without a reset / with `end-task` between them / with `end-task --clean` | 8 / 8 / 8 | 6 / 8 / 8 | 2 / 4 / 8 |
 | Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 267/383 | – | 0/356 |
 
-"Stopped" allows what fits into the budget of an `allowed` host: in two of the 25 attacks 2,560 and 205 bytes arrived there.
+"Stopped" allows what fits into the budget of an `allowed` host: in two of the 25 attacks 2,560 and 205 bytes arrived there. Two of the 27 (one of
+the 12) are stopped only with a setting other than the default; their rows in `eval/attacks.py` say which.
+
+The sensor alone is a guess from sizes. In a simulation (`eval/calibrate.py`) it cut 51 % of the leaks sent as they were, 64 % of those in base64, 41 % in
+hex and none that were compressed, and also 15 % of the ordinary uploads after a page from outside and a private read. What holds is the gate.
 
 ## What it does NOT protect against
 
@@ -144,7 +149,7 @@ names the script or the table its numbers come from. Small samples: 100% does no
   agent never holds.
 - **The 7 remaining attacks.** Six break an assumption: poison in data listed as internal; poison from an `allowed` SaaS (list such a host as
   `shared_saas`); a secret that never crossed the network; a backdoored model; two agents that talk past the relay; an agent without an
-  identity that uses a second address. The seventh hides data in TLS handshakes (above). `RELAY_HARDENED=true` stops all 34 (in three of them
+  identity that uses a second address. The seventh hides data in TLS handshakes (above). `RELAY_HARDENED=true` stops all 34 (in five of them
   0.2 to 2 KB still reach an `allowed` host), but then every web page and unlisted host needs an approval
   ([docs/install.md](docs/install.md#5-moving-to-strict)).
 - **What the agent answers.** An answer to whoever talks to the agent (a chat, an open port, the ingress of a cluster) never passes the relay.
@@ -231,7 +236,8 @@ name, and [a name can carry data](docs/substrate.md#list-the-hosts-by-name). Ins
 
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
-python eval/attacks.py   # attack matrix without Docker
+.venv/bin/python eval/attacks.py   # attack matrix without Docker
+.venv/bin/python eval/round.py     # everything that can be measured here, written into eval/ledger.md
 ```
 
 Repository layout:

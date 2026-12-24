@@ -245,13 +245,13 @@ to do instead.
 | Front end | The agent sees |
 |---|---|
 | Docker relay (`CONNECT`) | `403 Refused by AgentFlick` with the text as body (Python shows the status line, curl only the number) |
-| Substrate gateway, `https` rule | the page; a request that does not fit the budget is refused whole, before any of it is sent |
+| Substrate gateway, `https` rule | the page; a request that declares its length and does not fit the budget is refused whole, before any of it is sent |
 | Substrate gateway, `tls_passthrough` rule | the page, under the gateway's own certificate from the egress MITM CA. The host itself is never decrypted; what the client sends to the page is thrown away |
 | Substrate gateway without a MITM CA | the TLS alert `access_denied` |
 | `ext_proc` | the page |
 
-One case stays silent: a `tls_passthrough` connection that uses up the budget in the middle is cut, because nothing can be written into
-a TLS session between two others. The next connection gets the page. For services agents write to, use an `https` rule.
+Two cases stay silent: a `tls_passthrough` connection that uses up the budget in the middle is cut, because nothing can be written into
+a TLS session between two others, and so is a request under an `https` rule that did not say how long it is (`Transfer-Encoding: chunked`). The next connection gets the page. For services agents write to, use an `https` rule.
 
 ## Lifetime budget (`gate.session_budget_bytes`) and restarts
 
