@@ -71,7 +71,8 @@ ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dang
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
 ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*"),
            (b"application/vnd.pypi.simple.v1+json", b"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"))
-FIXED_PAGE_IDLE = 30.0
+FIXED_PAGE_IDLE, FIXED_PAGE_TIME = 30.0, 120.0
+FIXED_PAGE_MAX = 20_000_000  # bytes that may have to wait in memory for the agent, of each of the four pages that it may read at a time
 MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e]+)[ \t]*\r\n", re.I)
 BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in it has no CR
 EVENT_END = re.compile(rb"(?<!\r)\n")
@@ -291,6 +292,7 @@ class Mitm:
         # Questions to a model are read whole. One per actor is held in memory, and one of all is looked through, at a time.
         self._asking: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()  # gone with its last user
         self._looking = asyncio.Lock()
+        self._reading: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
 
     async def serve(self, pep: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, who: Any,
                     host: str, port: int, prefix: bytes, source: str, conn: str) -> None:
@@ -391,25 +393,43 @@ class Mitm:
         """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
         agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
         to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES it is one, for the
-        site knew nothing but this request when it named the address. One page per connection."""
-        up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
-        if admit is None:
-            await _last_answer(tls, up)
-            return
-        try:
-            up[1].write(FIXED_REQUEST % (target.encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
-            await up[1].drain()
-            answer = await asyncio.wait_for(up[0].readuntil(b"\r\n\r\n"), FIXED_PAGE_IDLE)
-            if pep.relay.search_pages and (moved := MOVED.match(answer)):
-                pep.relay.found_page(who.agent, moved[1].decode(), f"https://{host}:{port}{target}")
-            await tls.write(answer)
-            while data := await asyncio.wait_for(up[0].read(65536), FIXED_PAGE_IDLE):
-                await tls.write(data)
-        except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
-            log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
-        finally:
-            up[1].close()
-            await asyncio.gather(admit, return_exceptions=True)
+        site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
+        and to its end, whatever the agent does: how fast and how far the agent reads would be a message too."""
+        async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
+            up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
+            if admit is None:
+                await _last_answer(tls, up)
+                return
+            came: asyncio.Queue[bytes] = asyncio.Queue()
+
+            async def read() -> None:
+                left = FIXED_PAGE_MAX
+                try:
+                    async with asyncio.timeout(FIXED_PAGE_TIME):
+                        up[1].write(FIXED_REQUEST % (target.encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
+                        await up[1].drain()
+                        data = await asyncio.wait_for(up[0].readuntil(b"\r\n\r\n"), FIXED_PAGE_IDLE)
+                        if pep.relay.search_pages and (moved := MOVED.match(data)):
+                            pep.relay.found_page(who.agent, moved[1].decode(), f"https://{host}:{port}{target}")
+                        while data and left > 0:
+                            came.put_nowait(data)
+                            left -= len(data)
+                            data = await asyncio.wait_for(up[0].read(65536), FIXED_PAGE_IDLE)
+                except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+                    log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
+                finally:
+                    up[1].close()
+                    came.put_nowait(b"")
+
+            reading = asyncio.create_task(read())
+            try:
+                async with asyncio.timeout(FIXED_PAGE_TIME):
+                    while data := await came.get():
+                        await tls.write(data)
+            except (TimeoutError, ConnectionError, ssl.SSLError) as exc:
+                log.info("%s %s the agent did not take the whole page: %s", conn, host, type(exc).__name__)
+            finally:
+                await asyncio.gather(reading, admit, return_exceptions=True)
 
     async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: set[bytes]) -> tuple[bytes | None, bytes | None, str]:
         """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so

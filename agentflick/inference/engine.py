@@ -47,8 +47,9 @@ PURE_EGRESS = frozenset({"egress"})  # allowed target: egress, but to a place th
 CLEAN_FETCH_ZONE = "untrusted_content"  # the only zone a clean first fetch may open (not external_sink)
 SHARED_SAAS = "shared_saas"  # allowed SaaS others also write to: its content taints like a web page, egress gets the budget like `allowed`
 # Not a zone of the list: a page whose whole address was fixed before the agent could choose it (Relay.is_fixed_page). It taints like
-# any page. The gateway writes the request, so the agent only chooses WHICH page and when: log2(pages) bits, paid for per read.
-FIXED_PAGE = "fixed_page"
+# any page. The gateway writes the request, so the agent only chooses WHICH page and when, and that is paid for per read. 8 bytes cover it:
+# 21 bits for one of two million addresses (1,000 found pages with all their folders), 43 for a microsecond within 100 days.
+FIXED_PAGE, FIXED_PAGE_COST = "fixed_page", 8
 TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS, "read_only"})
 UNDECLARED = 1 << 40  # bytes of a request that does not say how long it is: no budget covers it
 TICKET_BYTES = 1024  # the session tickets a TLS 1.3 server sends on its own; they are not told apart from a response

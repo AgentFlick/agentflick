@@ -88,9 +88,77 @@ def test_anything_else_on_that_host_is_refused(tmp_path, head):
 def test_reads_are_paid_for_so_choosing_pages_is_no_channel(tmp_path):
     def declare(relay, session):
         relay.fixed_pages = {parse_page(URL)}                            # the operator's list, for every session
-        relay.engine.session(session).guard[0] = 4096 - 100              # what is left pays for one read
+        relay.engine.session(session).guard[0] = 4096 - 8                # what is left pays for one read
     (one, two), heads, *_ = ask(tmp_path, get("/status?day=today"), get("/status?day=today"), declare=declare)
     assert one.startswith(b"HTTP/1.1 302") and two.startswith(b"HTTP/1.1 403") and len(heads) == 1
+
+
+def serve(tmp_path, size, clients, ends=True):
+    """An actor asks for a page of `size` bytes with these clients at the same time: (what they return, sent to the end, most at once)."""
+    async def go():
+        env, sent, now = await Env(tmp_path, RULES).start(), [], [0, 0]
+
+        async def site(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            now[0] += 1
+            now[1] = max(now)
+            await asyncio.sleep(0.2)
+            now[0] -= 1                                                  # from here on this page can end, and the next one begin
+            try:
+                writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + bytes(size))
+                await writer.drain()
+                await (asyncio.sleep(0.05) if ends else reader.read())
+                writer.close()
+                await writer.wait_closed()
+                sent.append(True)
+            except (ConnectionError, ssl.SSLError):
+                sent.append(False)
+        env.origin.server = await asyncio.start_server(site, "127.0.0.1", 0, ssl=env.origin.ctx)
+        env.relay.allow_page(guard(env), URL)
+
+        async def one(client):
+            r, w = await env.actor_tls("webhook.test")
+            w.write(get("/status?day=today"))
+            await w.drain()
+            return await client(r, w)
+        got = await asyncio.wait_for(asyncio.gather(*map(one, clients)), 20)
+        for _ in range(200):
+            if len(sent) < len(clients):
+                await asyncio.sleep(0.05)
+        env.server.close()
+        return got, sent, now[1]
+    return asyncio.run(go())
+
+
+async def reads(r, w):
+    return len(await r.read())
+
+
+async def sleeps(r, w):
+    await asyncio.sleep(3)
+
+
+async def leaves(r, w):
+    w.transport.abort()
+
+
+@pytest.mark.parametrize("client", [reads, sleeps, leaves])
+def test_the_site_cannot_see_how_the_agent_reads(tmp_path, client):
+    """How fast, how far and whether to the end would be a message that no price per page covers."""
+    assert serve(tmp_path, 12_000_000, [client])[1] == [True]
+
+
+def test_a_page_has_a_limit_and_so_has_their_number(tmp_path, monkeypatch):
+    """They wait in the memory of the gateway."""
+    monkeypatch.setattr("agentflick.substrate.mitm.FIXED_PAGE_MAX", 100_000)
+    got, _, most = serve(tmp_path, 1_000_000, [reads] * 6)
+    assert most == 4 and all(100_000 <= n < 200_000 for n in got)
+
+
+@pytest.mark.parametrize("ends, clients", [(False, [reads]), (True, [sleeps] * 4 + [reads])])
+def test_no_page_holds_its_place_for_ever(tmp_path, monkeypatch, ends, clients):
+    monkeypatch.setattr("agentflick.substrate.mitm.FIXED_PAGE_TIME", 1)
+    assert serve(tmp_path, 12_000_000, clients, ends)[0][-1] > 0
 
 
 def test_a_task_page_ends_with_the_task_and_belongs_to_one_session(tmp_path):

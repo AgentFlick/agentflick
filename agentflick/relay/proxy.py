@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from agentflick.inference.engine import FIXED_PAGE, UNDECLARED, Engine
+from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
@@ -1240,7 +1240,7 @@ class Relay:
             self._would_block(conn_id, host, zone, agent, "unread_requests")
 
         # Gate, pre-check: for a connection that will be refused, the name is not even resolved (a DNS query is an egress channel too).
-        cost = len(host) + self.cfg.gate.connection_cost_bytes
+        cost = FIXED_PAGE_COST if fixed_page else len(host) + self.cfg.gate.connection_cost_bytes
         audited = False  # gate.audit: the gate would refuse, the connection goes through and is logged instead
         if (mode == "strict" and (fixed_page or not self._has_grant(session, host))
                 and (why := self.engine.why_not(session, gate_zone, cost=cost, dest=host, t=time.time(), named=named)) is not None):

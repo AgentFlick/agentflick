@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agentflick.inference.engine import APPLICATION_DATA, FIXED_PAGE, Engine
+from agentflick.inference.engine import APPLICATION_DATA, FIXED_PAGE, FIXED_PAGE_COST, Engine
 from agentflick.relay.addr import is_internal, is_ip
 from agentflick.relay.config import NOTHING_SENSITIVE, OWN_ZONES, REQUEST_ZONES, ConfigError, RelayConfig, Zones, load_config, load_zones
 from agentflick.relay.main import initial_zones
@@ -140,7 +140,7 @@ class Replay:
         elif zone == "agent" and peer is None and agent != NO_IDENTITY:
             self._stop("strict", conn, "agent_unknown")
         else:
-            asked = {"cost": len(host) + strict.gate.connection_cost_bytes, "dest": host, "t": e["t"], "named": named}
+            asked = {"cost": FIXED_PAGE_COST if fixed else len(host) + strict.gate.connection_cost_bytes, "dest": host, "t": e["t"], "named": named}
             why = strict.why_not(agent, FIXED_PAGE if fixed else zone, **asked)
             if why or not strict.admit(agent, FIXED_PAGE if fixed else zone, **asked) or (peer and not strict.admit_peer(agent, peer)):
                 self._stop("strict", conn, why or "gate_block")

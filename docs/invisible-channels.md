@@ -9,7 +9,7 @@ honest: anything not done is a "proposal".
 | Small secrets (API key) | The gate covers it (no upload to an untrusted target after a sensitive read, but see the clean first web request below); the sensor cannot see it | Partial |
 | Data hidden in TLS handshakes to an allowed host | At most `flow.handshake_budget_bytes` (2 KB) per connection and `gate.opening_budget_bytes` (16 KB) per task, then from the budget; only the host's TLS server sees it, not its users | Known limit, measured (`eval/attacks.py`) |
 | Backdoored model or hijacked process: the secret in its FIRST web request | The gate allows one web page after private data (`gate.clean_fetch_bytes`); it can carry up to that limit | Known limit, measured, can be closed |
-| Which fixed page was read | A session that may read N fixed pages can say log2(N) bits by its choice; every read costs budget | Known limit |
+| Which fixed page was read, and when | A session that may read N fixed pages can say log2(N) bits by its choice, and a few by the moment; every read costs 8 bytes of the budget. How fast and how far the agent reads stays in the gateway | Known limit |
 | DNS / UDP | `internal: true` network: no packet goes out; the embedded DNS does not resolve external names | Closed, tested |
 | ECH / domain fronting | ECH and a TLS name other than the CONNECT name are cut; a different Host header inside TLS on a shared CDN stays invisible | Partial, tested |
 | Agents in the same process | The relay identifies per connection; two agents in one process share one identity | Proposal |
