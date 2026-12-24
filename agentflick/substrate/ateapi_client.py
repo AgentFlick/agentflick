@@ -85,7 +85,8 @@ class AteApiDirectory:
         self._control = RotatingChannel(ateapi_pb2_grpc.ControlStub, address, ca_file, client_bundle).stub
         self.timeout = timeout
         # shortcut: one entry per actor name stays until a restart; drop the expired ones when ActivationTracker drops its actors.
-        self._policies: dict[tuple[str, str], tuple[float, list[dict[str, Any]] | None]] = {}
+        self._policies: dict[tuple[str, str], tuple[float, str, list[dict[str, Any]] | None]] = {}
+        self._uids: dict[tuple[str, str], str] = {}  # an actor may be deleted and another one made with its name: that one has a policy of its own
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
         req = ateapi_pb2.GetActorRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name))
@@ -98,6 +99,7 @@ class AteApiDirectory:
         st = actor.status
         instance, fresh = activation(st)
         meta = actor.metadata
+        self._uids[atespace, name] = meta.uid
         return ActorStatus(meta.uid, ateapi_pb2.ActorState.Name(st.state), instance, fresh,
                            meta.create_time.ToMilliseconds() / 1000, meta.update_time.ToMilliseconds() / 1000,
                            # set only if the caller of CreateActor named a tag; empty for the template's own golden snapshot
@@ -106,9 +108,9 @@ class AteApiDirectory:
 
     async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
         key = (atespace, name)
-        hit = self._policies.get(key)
-        if hit and time.monotonic() - hit[0] < POLICY_TTL:
-            return hit[1]
+        uid, hit = self._uids.get(key, ""), self._policies.get(key)
+        if hit and hit[1] == uid and time.monotonic() - hit[0] < POLICY_TTL:
+            return hit[2]
         req = ateapi_pb2.GetActorEgressPolicyRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
                                                      name="default")
         try:
@@ -118,7 +120,7 @@ class AteApiDirectory:
             if exc.code() != grpc.StatusCode.NOT_FOUND:
                 raise
             rules = None
-        self._policies[key] = (time.monotonic(), rules)
+        self._policies[key] = (time.monotonic(), uid, rules)
         return rules
 
     async def mint_actor_jwt(self, atespace: str, name: str, audiences: list[str], expiration_seconds: int) -> str:
