@@ -71,7 +71,7 @@ FETCH = r"/info/refs\?service=git-upload-pack|/git-upload-pack"
 PARTS = (
     (re.compile(r"github\.com"), re.compile(rf"(?:/[\w.-]+){{2}}(?:/|{FETCH})?"),
      "GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. "
-     "Single files are at raw.githubusercontent.com"),
+     "Single files, such as the README.md or README.rst of a folder, are at raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH"),
     (re.compile(r"codeberg\.org"), re.compile(rf"(?:/(?!\.\.?/)[\w.-]+){{2}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
     (re.compile(r"gitlab\.com"), re.compile(rf"(?!/api/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
     (re.compile(r"(?:.+\.)?readthedocs\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),

@@ -133,7 +133,9 @@ def main() -> int:
         return lambda commands: json.loads(local.run(*way, stdin=f"jobs = {json.dumps(commands)}\n{RUN}"))
 
     try:
-        local.run("kubectl", "run", pod, f"--image={local.REGISTRY}/agentflick-claude:local", "--restart=Never", "--command", "--", "sleep", "7200")
+        same_memory = {"spec": {"containers": [{"name": pod, "resources": {"limits": {"memory": "3Gi"}}}]}}  # as in template.yaml
+        local.run("kubectl", "run", pod, f"--image={local.REGISTRY}/agentflick-claude:local", "--restart=Never", "--override-type=strategic",
+                  f"--overrides={json.dumps(same_memory)}", "--command", "--", "sleep", "7200")
         local.run("kubectl", "wait", "--for=condition=Ready", f"pod/{pod}", "--timeout=120s")
         local.run("kubectl", "ate", "create", "actor", actor, "--template", local.done()["template"], "-a", local.SPACE)
         local.set_policy(actor, local.rules(local.allowed(), model, key))
