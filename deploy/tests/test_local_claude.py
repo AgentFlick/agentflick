@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from agentflick.relay.config import parse_zones
 from agentflick.relay.events import REFUSAL_REASONS
@@ -22,8 +23,8 @@ ACTOR = "shop-0a1b2c"
 @pytest.fixture
 def local(tmp_path, monkeypatch):
     """The command with a home of its own, and an `ssh` that runs in a directory of this machine what it should run in the sandbox."""
-    monkeypatch.setenv("AGENTFLICK_HOME", str(tmp_path / "home"))
-    (tmp_path / "home" / "run").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home" / ".agentflick" / "run").mkdir(parents=True)
     (tmp_path / "bin").mkdir()
     (tmp_path / "actor").mkdir()
     ssh = tmp_path / "bin" / "ssh"
@@ -70,6 +71,53 @@ def test_the_gateway_understands_the_list(local):
     assert len(local.rules([], "api.anthropic.com", {"header": "x-api-key"})) == 1                      # an empty list of names is no rule
 
 
+def test_the_models_host_on_the_list_changes_nothing(local):
+    """`why` names it when Claude Code asks it for something else than an answer, and says how to allow a host."""
+    entries = [local.entry(text) for text in ("pypi.org", "api.anthropic.com", "https://api.anthropic.com/x")]
+    zones = parse_zones(json.loads(local.zones(entries, "api.anthropic.com")["data"]["zones.yaml"]))
+    assert zones.zone_of("api.anthropic.com") == "model"
+    assert [rule["https"]["hostnames"] for rule in local.rules(entries, "api.anthropic.com", {})] == [["api.anthropic.com"], ["pypi.org"]]
+
+
+def test_allow_adds_one_line_to_the_owners_list(local, monkeypatch):
+    done = []
+    monkeypatch.setattr(local, "awake", lambda: None)
+    monkeypatch.setattr(local, "sure", lambda what: None)
+    monkeypatch.setattr(local, "login", lambda: ({"header": "x-api-key"}, "k", "ANTHROPIC_API_KEY", "api.anthropic.com"))
+    monkeypatch.setattr(local, "actors", lambda: {ACTOR: ("ACTOR_STATE_RUNNING", "t")})
+    monkeypatch.setattr(local, "run", lambda *cmd, **kw: done.append(cmd[-4:]) or "")
+    ours, mine = local.allowed(), local.HOME / "hosts"
+    mine.write_text("a.example")                                                           # some editors write no end of line
+    local.allow("b.example")
+    local.allow("B.example")
+    local.allow("https://c.example/today")
+    assert local.allowed() == [*ours, ("a.example", ""), ("b.example", ""), ("c.example", "https://c.example/today")]
+    assert ("agentflick.relay.ctl", "zone", "b.example", "read_only") in done
+    assert ("agentflick.relay.ctl", "page", f"claude/{ACTOR}", "https://c.example/today") in done
+    with pytest.raises(SystemExit, match="where the model is"):
+        local.allow("api.anthropic.com")
+
+
+def test_the_manifests_still_fit(local, monkeypatch):
+    """local.py replaces words in pep.yaml and template.yaml: a change there must not first show on somebody's machine."""
+    sent = []
+    monkeypatch.setattr(local, "works", lambda *cmd: False)
+    monkeypatch.setattr(local, "built", lambda name, *paths: f"localhost:5001/{name}@sha256:0a")
+    monkeypatch.setattr(local, "run", lambda *cmd, stdin="", **kw: sent.append(stdin) or "")
+    (local.HOME / "id.pub").write_text("ssh-ed25519 AAAA agentflick\n")
+    local.gateway()
+    pod = next(o for o in yaml.safe_load_all(sent[0]) if o["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]
+    env = {e["name"]: e.get("value") or e["valueFrom"]["configMapKeyRef"] for e in pod["env"] if e.get("value") or "valueFrom" in e}
+    assert pod["image"] == "localhost:5001/agentflick-egress@sha256:0a" and env["RELAY_MODE"] == "strict" and env["RELAY_HARDENED"] == "true"
+    assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true" and env["FIXED_PAGES"] == {"name": "agentflick-zones", "key": "pages"}
+    local.actor_template("ANTHROPIC_API_KEY", "api.anthropic.com", "0a1b")
+    template = yaml.safe_load(sent[-1])
+    env = {e["name"]: e["value"] for e in template["containers"][0]["env"]}
+    assert template["metadata"]["name"] == "claude-0a1b" and template["containers"][0]["image"] == "localhost:5001/agentflick-claude@sha256:0a"
+    assert env["ANTHROPIC_API_KEY"] == "placeholder" and env["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com" and env["SSH_KEY"].endswith("agentflick")
+    assert set(env["PASS"].split()) == set(env) - {"SSH_KEY", "PASS"} | {"PATH"}  # that one comes from the Dockerfile
+
+
 def test_the_key_comes_from_env_and_says_what_kind_it_is(local, tmp_path, monkeypatch):
     monkeypatch.setattr(local, "REPO", tmp_path)
     with pytest.raises(SystemExit, match="claude setup-token"):
@@ -94,6 +142,7 @@ def test_why_names_each_refusal_once(local):
 
 def test_text_from_the_sandbox_cannot_steer_the_terminal(local):
     assert local.plain("a\x1b]52;c;ZXZpbA==\x07b\r\n\u202ec") == "a?]52;c;ZXZpbA==?b?\n?c"
+    assert local.run("printf", "\\033]0;evil\\007") == "\x1b]0;evil\x07" and "\x1b" not in (local.HOME / "log").read_text()     # you may read the log there
 
 
 @pytest.mark.parametrize("path, runs", [
@@ -221,6 +270,20 @@ def test_no_trouble_in_there_keeps_the_branches_from_coming_out(local, shop, tmp
     assert mine("for-each-ref", "--format=%(contents:subject)", "refs/agentflick/kept-*/x") == "x"
 
 
+def test_big_files_stay_in_there(local, shop, tmp_path, capsys):
+    """Saved every two minutes, one that keeps changing would fill the owner's disk."""
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    write(inner, a_txt="changed\n")
+    for name, size in {"a model.bin": 50_000_001, "-delete": 50_000_001, "small.bin": 50_000_000}.items():
+        with open(inner / name, "wb") as f:
+            f.truncate(size)
+    local.save(top, ACTOR)
+    assert mine("ls-tree", "-r", "--name-only", "agentflick/now").split("\n") == [".gitignore", "a.txt", "small.bin"]
+    assert mine("show", "agentflick/now:a.txt") == "changed" and "50 MB: -delete, a model.bin\n" in capsys.readouterr().out
+
+
 def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path, monkeypatch):
     mine, its = shop
     monkeypatch.setattr(local.time, "strftime", lambda *args, n=itertools.count(): str(next(n)))
@@ -235,10 +298,40 @@ def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path, monkeypatch)
     its("reset", "-q", "--hard", "HEAD~1")                                                 # it went back to an older state
     (inner / "c.txt").unlink()
     local.save(top, ACTOR)
-    kept = mine("for-each-ref", "--format=%(refname)", "refs/agentflick/kept-*/*").split()
-    main, now = sorted(kept, key=lambda ref: ref.rpartition("/")[2])
+    kept = mine("for-each-ref", "--format=%(refname)", "refs/agentflick/kept-*", "refs/agentflick/kept-*/*").split()
+    main, now = sorted(kept, key=lambda ref: ref.endswith("-now"))
     assert mine("show", f"{main}:a.txt") == "saved" and mine("show", f"{now}:c.txt") == "in the middle of it"
     assert set(local.unmerged(top)) == set(kept)
+
+
+@pytest.mark.parametrize("name, files, branch", [("now", "refs/", "remotes/"), ("now/x", "", "")])     # as git tells them apart
+def test_a_branch_may_be_called_now(local, shop, tmp_path, monkeypatch, capsys, name, files, branch):
+    mine, its = shop
+    monkeypatch.setattr(local.time, "strftime", lambda *args: "1")
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    its("checkout", "-qb", name)
+    write(inner, a_txt="its work\n")
+    its("commit", "-qam", "its work")
+    write(inner, c_txt="not committed")
+    local.save(top, ACTOR)
+    local.keep(top)
+    assert mine("show", f"agentflick/kept-1/{name}:a.txt") == "its work" and mine("show", "agentflick/kept-1-now:c.txt") == "not committed"
+    local.report(top)
+    said = capsys.readouterr().out
+    assert f"  {files}agentflick/now: the files" in said and f"  {branch}agentflick/{name}: new commits: 1" in said
+
+
+def test_a_remote_of_mine_with_that_name_stays_mine(local, shop, tmp_path):
+    mine, its = shop
+    mine("remote", "add", "agentflick", "https://github.com/AgentFlick/agentflick")
+    mine("update-ref", "refs/remotes/agentflick/main", "HEAD")
+    was = mine("rev-parse", "agentflick/main")
+    local.send(tmp_path / "shop", ACTOR, "main")
+    its("commit", "-q", "--allow-empty", "-m", "its work")
+    local.save(tmp_path / "shop", ACTOR)
+    assert mine("rev-parse", "agentflick/main") == was
+    assert mine("log", "-1", "--format=%s", f"agentflick-{local.mark(tmp_path / 'shop')}/main") == "its work"
 
 
 def test_two_worktrees_do_not_mix_their_work(local, shop, tmp_path):
@@ -266,6 +359,17 @@ def test_a_branch_that_is_gone_in_there_stays_here(local, shop, tmp_path):
     assert mine("branch", "-r", "--format=%(refname:short)").split() == ["agentflick/idea", "agentflick/main"]
 
 
+def test_an_update_of_substrate_lets_nobody_be_cut_off(local, monkeypatch):
+    calls = []
+    monkeypatch.setattr(local, "run", lambda *cmd, **kw: calls.append(" ".join(map(str, cmd))) or "")
+    monkeypatch.setattr(local, "apply", lambda *objects: None)
+    monkeypatch.setattr(local, "actors", lambda: {"shop-0000aa": ("ACTOR_STATE_RUNNING", ""), "old-0000bb": ("ACTOR_STATE_SUSPENDED", "")})
+    local.substrate()
+    asleep, gone, new = (next(i for i, c in enumerate(calls) if words in c) for words in ("suspend actor shop-0000aa", "delete workerpool claude", " deploy ate-system "))
+    assert asleep < gone < new  # nor may anybody wake up on a worker that is about to go
+    assert not any("suspend actor old-" in c for c in calls)
+
+
 def test_a_template_from_before_is_used_again(local, monkeypatch):
     """From an API key to a subscription and back: Substrate refuses to make the same one twice."""
     monkeypatch.setattr(local, "works", lambda *cmd: "claude-0a1b" in cmd)
@@ -285,9 +389,21 @@ def test_no_room_for_one_more_sandbox_is_said_at_once(local, monkeypatch):
     def run(*cmd, **kw):
         raise local.Failed("Error: failed to resume actor: rpc error: code = ResourceExhausted desc = no worker has room for the actor")
     monkeypatch.setattr(local, "run", run)
+    monkeypatch.setattr(local, "works", lambda *cmd: "rollout" in cmd)
     monkeypatch.setattr(local, "state", lambda actor: "ACTOR_STATE_SUSPENDED")
     with pytest.raises(SystemExit, match="no room for one more sandbox"):
         local.connect(ACTOR)
+
+
+def test_nobody_wakes_up_before_the_worker_is_ready(local, monkeypatch):
+    """After an update, or after Docker was closed, that takes a while. Substrate would call the sleeping sandbox crashed, or say that no worker has room."""
+    calls, ready = [], iter([False, False, True])
+    monkeypatch.setattr(local, "works", lambda *cmd: next(ready) if "rollout" in cmd else "resume" in calls)
+    monkeypatch.setattr(local, "run", lambda *cmd, **kw: calls.append(cmd[2]) or "")
+    monkeypatch.setattr(local, "state", lambda actor: "ACTOR_STATE_SUSPENDED")
+    monkeypatch.setattr(local.time, "sleep", lambda seconds: calls.append("wait"))
+    monkeypatch.setattr(local.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0))
+    assert local.connect(ACTOR) is True and calls == ["wait", "wait", "resume"]
 
 
 def test_after_the_mac_has_slept_the_sandbox_gets_a_new_way_out(local, tmp_path, monkeypatch):
