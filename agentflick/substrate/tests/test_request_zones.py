@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import gzip
 import json
 import ssl
 
@@ -231,18 +232,31 @@ def test_what_a_client_needs_is_one_of_a_few_constants(tmp_path, sent, written):
     assert head == b"GET /x HTTP/1.1\r\n" + OWN + written.encode()
 
 
-@pytest.mark.parametrize("extra, framing", [
-    ({}, "Content-Length: 4\r\n"), ({"Content_Encoding": "gzip"}, "Content-Length: 4\r\nContent-Encoding: gzip\r\n"),
-    ({"Content_Encoding": "SECRET"}, "Content-Length: 4\r\n")])
-def test_git_fetch(tmp_path, extra, framing):
-    _, ((head, body),), *_ = ask(tmp_path, "read_only", req("POST", "/pallets/click/git-upload-pack", b"0000", **PACK, **extra))
-    assert body == b"0000" and head == (b"POST /pallets/click/git-upload-pack HTTP/1.1\r\n" + OWN + b"Accept: */*\r\nAccept-Encoding: identity\r\n"
-                                        b"Content-Type: application/x-git-upload-pack-request\r\n" + framing.encode() + b"\r\n")
+HAVE = b"0032have 0123456789abcdef0123456789abcdef01234567\n"
+CHUNKED = {"Transfer_Encoding": "chunked", **PACK}
 
 
-def test_a_long_git_fetch_is_chunked(tmp_path):
-    (answer,), ((head, body),), *_ = ask(tmp_path, "read_only", req("POST", "/pallets/click/git-upload-pack", Transfer_Encoding="chunked", **PACK) + b"4\r\n0000\r\n0\r\n\r\n")
-    assert answer.startswith(b"HTTP/1.1 200") and body == b"4\r\n0000\r\n0\r\n\r\n" and b"Transfer-Encoding: chunked\r\n" in head
+@pytest.mark.parametrize("raw", [
+    req("POST", "/pallets/click/git-upload-pack", HAVE + b"0011agent=SECRET\n0000", **PACK, Content_Encoding="SECRET"),
+    req("POST", "/pallets/click/git-upload-pack", gzip.compress(HAVE + b"0011agent=SECRET\n0000"), **PACK, Content_Encoding="gzip"),
+    req("POST", "/pallets/click/git-upload-pack", **CHUNKED) + b"10\r\n" + HAVE[:16] + b"\r\n26\r\n" + HAVE[16:] + b"0000\r\n0\r\n\r\n"], ids=["plain", "packed", "chunked"])
+def test_git_fetch_is_written_anew(tmp_path, raw):
+    (answer, *_), ((head, body), after), *_ = ask(tmp_path, "read_only", raw, req("GET", "/x"), one_connection=True)
+    assert answer.startswith(b"HTTP/1.1 200") and body == HAVE + b"0000" and after[0].startswith(b"GET /x ")
+    assert head == (b"POST /pallets/click/git-upload-pack HTTP/1.1\r\n" + OWN + b"Accept: */*\r\nAccept-Encoding: identity\r\n"
+                    b"Content-Type: application/x-git-upload-pack-request\r\nContent-Length: 54\r\n\r\n")
+
+
+@pytest.mark.parametrize("raw", [
+    req("POST", "/o/r/git-upload-pack", b"SECRET", **PACK), req("POST", "/o/r/git-upload-pack", b"0000SECRET", **PACK),
+    req("POST", "/o/r/git-upload-pack", b"0000", Content_Encoding="gzip", **PACK), req("POST", "/o/r/git-upload-pack", **CHUNKED) + b"6\r\nSECRET\r\n0\r\n\r\n"])
+def test_what_git_does_not_ask_for_is_no_fetch(tmp_path, raw):
+    (answer,), seen, env, _ = ask(tmp_path, "read_only", raw)
+    assert answer.startswith(b"HTTP/1.1 403 Refused by AgentFlick") and seen == []
+    assert [e["reason"] for e in env.events() if e["ev"] == "close" and e.get("decision") == "cut"] == ["read_only_request"]
+    (tmp_path / "2").mkdir()
+    _, ((_, body),), env, _ = ask(tmp_path / "2", "read_only", raw, mode="shield")   # there it only says so, and sends what came
+    assert body in (b"SECRET", b"0000SECRET", b"0000", b"6\r\nSECRET\r\n0\r\n\r\n") and [e["reason"] for e in env.events() if e["ev"] == "would_block"] == ["read_only_request"]
 
 
 def test_a_trailer_does_not_reach_the_host(tmp_path):

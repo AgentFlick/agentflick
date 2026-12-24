@@ -14,6 +14,9 @@ python eval/round.py
 (`deploy/substrate/claude/local.py start`). What is not there is skipped, and skipped is no pass. A few suites cost money or a cluster: somebody runs them by hand and
 adds what came out with `python eval/ledger.py add`.
 
+Attacks and honest jobs that nobody uses while fixing are written by somebody who has not seen the fixes, and stay out of this repository until they have
+found something. Then they join the suites above and count as regression tests (`request_attacks.py` came this way), and new ones are written.
+
 A round goes on until nothing fails:
 
 1. **Measure.** Commit first: a record names the code by git's hashes, and with changes that are not committed it does not count.

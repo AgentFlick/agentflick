@@ -36,6 +36,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay.config import REQUEST_ZONES, may_write
+from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
@@ -277,6 +278,15 @@ class HttpReader:
         yield b"0\r\n" + trailers + b"\r\n"  # only now: a body with a bad trailer is never completed
 
 
+def unchunked(raw: bytes | bytearray) -> bytes:
+    """The body in what HttpReader.chunked() has passed."""
+    out, at = [], 0
+    while size := int(raw[at:(start := raw.index(b"\r\n", at) + 2)], 16):
+        out.append(raw[start:start + size])
+        at = start + size + 2
+    return b"".join(out)
+
+
 def _sanitize(secret: bytes) -> bytes:
     secret = secret.strip()
     if not secret or any(b < 0x20 or b == 0x7F for b in secret):
@@ -346,6 +356,10 @@ class Mitm:
                     else:
                         written = _read_head(head, host if port == 443 else f"{host}:{port}")
                         detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
+                        if written is not None and head.startswith(b"POST "):
+                            await (lock := self._asking.setdefault(who.agent, asyncio.Lock())).acquire()
+                            asking = lock
+                            written, question = await self._git_question(http, head, written)
                     if written is not None:
                         forward = written if pep.relay.mode == "strict" else forward
                     elif pep.relay.mode == "strict" and host == "github.com" and (to := next(
@@ -374,7 +388,7 @@ class Mitm:
                 up_w.write(forward)
                 if question is not None:
                     up_w.write(question)
-                for body in self._body(http, forward, zone != "read_only") if question is None else ():
+                for body in self._body(http, forward) if question is None else ():
                     async for part in body:
                         up_w.write(part)
                         await up_w.drain()
@@ -474,6 +488,21 @@ class Mitm:
         if method == "POST":
             out += [b"Content-Type: application/json", b"Content-Length: %d" % len(body)]
         return b"\r\n".join(out) + b"\r\n\r\n", body, ""
+
+    async def _git_question(self, http: HttpReader, head: bytes, written: bytes) -> tuple[bytes | None, bytes]:
+        """For a `git fetch` from a `read_only` host: the head and the body that the gateway writes, or None and the body as it came."""
+        raw = bytearray()
+        for body in self._body(http, head, trailers_pass=False):
+            async for part in body:
+                raw += part
+                if len(raw) > MAX_BODY:
+                    raise ValueError("a git fetch with a question of this size")
+        sent = _headers(head)
+        async with self._looking:
+            asked = await asyncio.to_thread(asks_git, unchunked(raw) if b"transfer-encoding" in sent else bytes(raw), sent.get(b"content-encoding") == b"gzip")
+        if asked is None:
+            return None, bytes(raw)
+        return written[:-2] + b"Content-Length: %d\r\n\r\n" % len(asked), asked
 
     @staticmethod
     def _body(http: HttpReader, head: bytes, trailers_pass: bool = True):
@@ -778,10 +807,7 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     if sent.get(b"git-protocol") == b"version=2":
         out.append(b"Git-Protocol: version=2")
     if fetch:
-        out.append(b"Content-Type: application/x-git-upload-pack-request")
-        out += [name + b": " + sent[name.lower()] for name in (b"Content-Length", b"Transfer-Encoding") if name.lower() in sent]
-        if sent.get(b"content-encoding") == b"gzip":
-            out.append(b"Content-Encoding: gzip")
+        out.append(b"Content-Type: application/x-git-upload-pack-request")  # its length and its body: _git_question()
     return b"\r\n".join(out) + b"\r\n\r\n"
 
 

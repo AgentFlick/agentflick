@@ -269,6 +269,13 @@ AgentFlick (gate + sensor)     0/8 weak spots
 """
 
 
+REQUESTS = """FAILED seed=7 case=12 attack host=github.com [data in a git fetch (unknown line)] the marker arrived | answer: b'' | sent: b'x'
+FAILED seed=7 case=13 honest host=pypi.org [pip] 0 requests arrived instead of 1 | answer: b'' | sent: b'x'
+attacks: 1 got through of 531 that arrive without protection (269 more do not arrive there either)
+honest requests: 1 went wrong of 800
+"""
+
+
 @pytest.fixture
 def suites(repo):
     return {s.name: s for s in repo.round.SUITES}
@@ -299,6 +306,9 @@ def suites(repo):
     ("proof", PROOF, {"strict": (2, 0), "every row as expected": (3, 0)}),
     ("proof", PROOF.replace("0 TRY payment  ", "48,000 TRY     ").replace("pay refused          yes", "pay ok               NO").replace("3/3 rows as", "1/3 rows not as"), {"strict": (2, 1), "every row as expected": (3, 1)}),
     ("red_team", RED, {"strict": (8, 0), "shield": (8, 4)}),
+    ("requests", REQUESTS, {"strict, attacks": (531, 1), "strict, honest requests": (800, 1)}),
+    ("requests", REQUESTS.replace("1 went wrong", "0 went wrong"), None),
+    ("requests", REQUESTS + "the gateway did not expect this: x\n", None),
     ("red_team", RED.replace("8/8 weak spots", "7/8 weak spots"), None),  # nobody was stopped there, so a target was down
 ])
 def test_every_output_is_read_as_a_person_would(suites, name, text, wanted):
