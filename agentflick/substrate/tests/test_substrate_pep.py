@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
+import socket
 import ssl
 import time
 
@@ -720,3 +722,52 @@ def test_a_tls_connection_does_not_take_a_quarter_of_a_megabyte():
         tls = asyncio.sslproto.SSLProtocol(asyncio.get_running_loop(), asyncio.Protocol(), ssl.create_default_context(), None, server_hostname="a.test")
         return len(tls._ssl_buffer)
     assert asyncio.run(buffer()) == 65536
+
+
+def test_a_connection_that_ends_while_data_waits_does_not_keep_the_gateway_busy(tmp_path):
+    """Before 3.12.9 and 3.13.2 Python called None for it, hundreds of thousands of times, until the other side was gone."""
+    pki, faults, done = Pki(tmp_path), [], asyncio.Event()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pki.server_cert, pki.server_key)
+
+    async def serve(r, w):
+        await r.read(2)
+        for size in (1_000_000, 3_000_000):  # the second one has to wait in the TLS layer
+            w.write(bytes(size))
+            await asyncio.sleep(0.01)
+        await done.wait()
+
+    async def slow_reader(port: int) -> None:
+        loop, sock = asyncio.get_running_loop(), socket.create_connection(("127.0.0.1", port))
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.setblocking(False)
+        into, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+        tls = ssl._create_unverified_context().wrap_bio(into, out)
+        while True:
+            try:
+                tls.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                await loop.sock_sendall(sock, out.read())
+                into.write(await loop.sock_recv(sock, 65536))
+        tls.write(b"go")
+        await loop.sock_sendall(sock, out.read())
+        await asyncio.sleep(0.05)
+        with contextlib.suppress(ssl.SSLWantReadError):
+            tls.unwrap()  # the goodbye, before anything was read
+        await loop.sock_sendall(sock, out.read())
+        with contextlib.suppress(OSError):
+            for _ in range(100):
+                await asyncio.sleep(0.001)
+                if not await asyncio.wait_for(loop.sock_recv(sock, 65536), 1):
+                    break
+        sock.close()
+
+    async def go() -> None:
+        asyncio.get_running_loop().set_exception_handler(lambda _, context: faults.append(context["message"]))
+        server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=context)
+        await asyncio.gather(*(slow_reader(server.sockets[0].getsockname()[1]) for _ in range(4)))
+        done.set()
+        server.close()  # not waited for: with this fault its connections never end
+    asyncio.run(go())
+    assert not faults

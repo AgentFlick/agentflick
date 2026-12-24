@@ -40,6 +40,10 @@ ESTABLISHED = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 HEAD_LIMIT = 8192  # of the actor's own CONNECT
 # Python gives each TLS connection a buffer of 256 KB for reading, and a decrypted one has two: one agent's 256 open connections would take 170 MB.
 asyncio.sslproto.SSLProtocol.max_size = 64 * 1024
+# Before 3.12.9 and 3.13.2 Python calls None for ever when a TLS connection ends while data for it waits, and an agent can bring that about. The mistake
+# is this one method. Without it the one of the class above does the work, as in later versions.
+if "_write_ready" in asyncio.selector_events._SelectorSocketTransport.close.__code__.co_names:
+    del asyncio.selector_events._SelectorSocketTransport.close
 # During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
 # actor read through it is unknown here. The rest is for clocks that differ between ate-api and this pod.
 OVERLAP = 30.0
