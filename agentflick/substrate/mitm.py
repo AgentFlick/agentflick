@@ -73,12 +73,16 @@ PARTS = (
      "GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. "
      "Single files, such as the README.md or README.rst of a folder, are at raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH"),
     (re.compile(r"codeberg\.org"), re.compile(rf"(?:/(?!\.\.?/)[\w.-]+){{2}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
-    (re.compile(r"gitlab\.com"), re.compile(rf"(?!/api/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
+    (re.compile(r"gitlab\.com"), re.compile(rf"(?!/(?:api|v2)/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
     (re.compile(r"(?:.+\.)?readthedocs\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
      "Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass"),
 )
-# A file as github.com shows it is at raw.githubusercontent.com too, where its owner is not shown who read it: the agent is sent there.
-GITHUB_FILE = re.compile(r"((?:/[\w.-]+){2})/(?:blob|raw)(/[^?/]+/[^?]+)(?:\?.*)?")
+# What github.com has elsewhere too, where the owner is not shown who read it: the agent is sent there, and GitHub does not hear of it.
+GITHUB_ELSEWHERE = (
+    (re.compile(r"((?:/[\w.-]+){2})/(?:blob|raw)(/[^?/]+/[^?]+)(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2"),
+    (re.compile(r"((?:/[\w.-]+){2})/archive/([^?]+)\.(zip|tar\.gz)"), r"https://codeload.github.com\1/\3/\2"),
+    (re.compile(r"((?:/[\w.-]+){2})/?\?tab=[\w-]+"), r"https://github.com\1"),
+)
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
@@ -344,8 +348,9 @@ class Mitm:
                         detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
                     if written is not None:
                         forward = written if pep.relay.mode == "strict" else forward
-                    elif pep.relay.mode == "strict" and host == "github.com" and (file := GITHUB_FILE.fullmatch(target)):
-                        refusal = _moved(f"https://raw.githubusercontent.com{file[1]}{file[2]}")
+                    elif pep.relay.mode == "strict" and host == "github.com" and (to := next(
+                            (m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)):
+                        refusal = _moved(to)
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
                 if fixed:
@@ -526,7 +531,7 @@ class Mitm:
         name, _, aport = headers.get(b"host", b"").decode("latin-1").partition(":")
         if normalize_hostname(name) != host or (aport and aport != str(port)):
             return None, forbidden  # shortcut: one upstream per tunnel, so the authority must be the SNI host
-        rules = await pep.directory.egress_policy(who.atespace, who.name)
+        rules = await pep.directory.egress_policy(who.atespace, who.name, who.uid)
         rule = decide_request(rules or [], host, port)
         if rule is None:
             page = who.agent, host, port, parts[1].decode("ascii")
@@ -742,22 +747,32 @@ def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
     return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
 
 
+def _one_spelling(host: str, target: str) -> str:
+    """The same address in the spelling that everybody gets (RFC 3986, 6.2.2: `%63` is `c`), or each letter of it could be a bit."""
+    def plain(m: re.Match[str]) -> str:
+        return c if re.fullmatch(r"[\w.~-]", c := chr(int(m[1], 16)), re.ASCII) else m[0].upper()
+    target = re.sub(r"%([0-9A-Fa-f]{2})", plain, target)
+    return target.lower() if host == "github.com" else target  # only names of owners and repositories pass there: `EvIl` is `evil`
+
+
 def _read_head(head: bytes, authority: str) -> bytes | None:
     """For a `read_only` host: the head as the gateway writes it, or None if the request is more than a read.
 
-    Only whoever runs the host sees the address that is read. A header may be published: PyPI's public statistics have strings out of pip's
-    User-Agent in them. So nothing in the headers is the agent's text, and no key is added."""
+    Only whoever runs the host sees the address that is read. But PyPI publishes every download, with its path as it was sent and strings out
+    of pip's User-Agent. So an address has one spelling, nothing in the headers is the agent's text, and no key is added."""
     method, target, headers = _request(head)
+    host = authority.partition(":")[0]
+    target = _one_spelling(host, target)
     sent = _headers(head)
     fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
     if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):
         return None
-    host = authority.partition(":")[0]
     if any(name.fullmatch(host) and not part.fullmatch(target) for name, part, _ in PARTS):
         return None
     if not fetch and (b"transfer-encoding" in sent or int(sent.get(b"content-length", b"0"))):
         return None
-    out = [head.split(b"\r\n", 1)[0], b"Host: " + authority.encode(), OUR_NAME,
+    version = head.split(b"\r\n", 1)[0].rsplit(b" ", 1)[1]
+    out = [f"{method} {target} ".encode("latin-1") + version, b"Host: " + authority.encode(), OUR_NAME,
            b"Accept: " + next((full for word, full in ACCEPTS if word in sent.get(b"accept", b"")), b"*/*"),
            b"Accept-Encoding: " + (b"gzip" if b"gzip" in sent.get(b"accept-encoding", b"") else b"identity")]
     if sent.get(b"git-protocol") == b"version=2":

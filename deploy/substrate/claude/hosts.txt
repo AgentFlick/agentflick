@@ -5,7 +5,7 @@
 # the pages, either. Never a host that opens other addresses for you (proxy.golang.org, web.archive.org, a translator). A page on any other host
 # needs no line here once the agent's web search has returned it.
 
-# packages
+# packages. The exception: PyPI publishes every download and npm how many there were, so each can mean a few bits. Without them nothing installs
 registry.npmjs.org
 pypi.org
 files.pythonhosted.org

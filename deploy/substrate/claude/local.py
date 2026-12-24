@@ -156,10 +156,10 @@ def entry(text: str) -> tuple[str, str]:
     return host, page
 
 
-def allowed() -> list[tuple[str, str]]:
+def allowed(*paths: Path) -> list[tuple[str, str]]:
     """The list that comes with this repository (a host that an update takes off it is off), and what the owner added to it."""
     found = []
-    for path in filter(Path.exists, (HERE / "hosts.txt", HOME / "hosts")):
+    for path in filter(Path.exists, paths or (HERE / "hosts.txt", HOME / "hosts")):
         try:
             found += [(line, "") if line.startswith("*.") and path.parent == HERE else entry(line)  # a family of sites: only on our list
                       for raw in path.read_text().splitlines() if (line := raw.split("#", 1)[0].strip())]
@@ -737,6 +737,9 @@ def allow(text: str) -> None:
     key, _, _, model = login()
     if host == model:
         raise Failed(f"{host} is where the model is. The agents reach it already, for questions to the model and for nothing else.")
+    if not page and any(host == ours or ours.startswith("*.") and host.endswith(ours[1:]) for ours, _ in allowed(HERE / "hosts.txt")):
+        raise Failed(f"{host} is on the list that comes with AgentFlick. What is still refused there would show somebody what the agent reads, or is more than "
+                     "reading: it stays closed. To open one page of it, allow its whole https address.")
     sure(f"The agents can then read exactly this address, and {host} learns that they did.\nLook at it: it must hold nothing of yours. If an agent wrote it, it may."
          if page else
          f"The agents can then read every address at {host}, and an address can carry your code.\nSay yes only if you know who runs {host}, and if nobody else "

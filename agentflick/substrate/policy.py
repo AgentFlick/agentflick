@@ -18,10 +18,12 @@ TLS_KINDS = ("https", "tls_passthrough")
 DEFAULT_PORT = {"https": 443}  # tls_passthrough has no default: a rule without ports is invalid
 OTHER_KEY = re.compile(r"(?!:).*(?:auth|cookie|token|secret|credential|(?<!idempotency-)key)")  # not `:authority`
 # Whole names, with `-` as `_`: a pattern would also stop `pageToken` and `sort_key`. The last two lines: addresses that somebody signed (AWS, Google, Azure).
-KEY_PARAMETERS = {"key", "api_key", "apikey", "x_api_key", "subscription_key", "client_secret", "secret", "password", "auth", "authorization",
-                  "token", "access_token", "api_token", "auth_token", "bearer_token", "job_token", "oauth_token", "personal_access_token", "private_token",
-                  "signature", "x_amz_signature", "x_amz_credential", "x_amz_security_token", "awsaccesskeyid",
-                  "x_goog_signature", "x_goog_credential", "googleaccessid", "sig"}
+KEY_PARAMETERS = {  # in lower case and without `-` and `_`: `accessToken` is `access_token`
+    "key", "apikey", "xapikey", "xgoogapikey", "accesskey", "accesskeyid", "appkey", "applicationkey", "authkey", "consumerkey", "secretkey", "userkey",
+    "subscriptionkey", "ocpapimsubscriptionkey", "secret", "apisecret", "appsecret", "clientsecret", "consumersecret", "password", "auth", "authorization",
+    "token", "accesstoken", "apitoken", "authtoken", "bearertoken", "feedtoken", "idtoken", "jobtoken", "jwt", "oauthtoken", "personalaccesstoken",
+    "privatetoken", "rsstoken", "sessiontoken", "tokenauth", "wstoken", "signature", "sig", "xamzsignature", "xamzcredential", "xamzsecuritytoken",
+    "awsaccesskeyid", "xgoogsignature", "xgoogcredential", "googleaccessid", "keypairid"}
 
 
 def normalize_hostname(raw: str) -> str | None:
@@ -99,7 +101,7 @@ def agents_keys(rules: Iterable[dict[str, Any]], headers: Iterable[str], target:
     if not ours:
         return [], False
     query = parse_qsl(target.partition("?")[2].replace(";", "&"), keep_blank_values=True)
-    return [h for h in headers if h not in ours and OTHER_KEY.match(h)], any(name.lower().replace("-", "_") in KEY_PARAMETERS for name, _ in query)
+    return [h for h in headers if h not in ours and OTHER_KEY.match(h)], any(re.sub(r"[-_]", "", name.lower()) in KEY_PARAMETERS for name, _ in query)
 
 
 def allows_tls(rules: list[dict[str, Any]], sni: str, port: int) -> bool:

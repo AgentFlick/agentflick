@@ -59,7 +59,7 @@ class ActorDirectory(Protocol):
     """ate-api-server view: GetActor and GetActorEgressPolicy (see ateapi_client.AteApiDirectory)."""
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None: ...
-    async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None: ...
+    async def egress_policy(self, atespace: str, name: str, uid: str = "") -> list[dict[str, Any]] | None: ...
     async def mint_actor_jwt(self, atespace: str, name: str, audiences: list[str], expiration_seconds: int) -> str: ...
 
 
@@ -73,7 +73,7 @@ class StaticDirectory:
         entry = self.actors.get((atespace, name))
         return entry[0] if entry else None
 
-    async def egress_policy(self, atespace: str, name: str) -> list[dict[str, Any]] | None:
+    async def egress_policy(self, atespace: str, name: str, uid: str = "") -> list[dict[str, Any]] | None:
         entry = self.actors.get((atespace, name))
         return entry[1] if entry else None
 
@@ -342,7 +342,7 @@ class SubstratePEP:
             await self._refuse(writer, conn, target, "bad_connect", who, http=True)
             return
         try:
-            rules = await self.directory.egress_policy(who.atespace, who.name)
+            rules = await self.directory.egress_policy(who.atespace, who.name, who.uid)
         except Exception as exc:
             log.error("%s ate-api did not answer: %s", conn, type(exc).__name__)
             await self._refuse(writer, conn, target, "control_plane_error", who, http=True)

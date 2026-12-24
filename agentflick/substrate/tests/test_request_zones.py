@@ -275,6 +275,18 @@ def test_github_shows_who_read_what_so_only_fetches_and_main_pages_pass(raw, pas
     assert _read_head(head, "raw.githubusercontent.com") is not None and (_read_head(head, "github.com") is not None) == passes
 
 
+@pytest.mark.parametrize("host, sent, written", [
+    # PyPI publishes every download, and every look into its index, with the path as it was sent
+    ("files.pythonhosted.org", "/packages/ab/cd/0123/%65vil-1%2e0-py3-n%6Fn%65-any.whl", "/packages/ab/cd/0123/evil-1.0-py3-none-any.whl"),
+    ("pypi.org", "/simple/%65vil%2Dpkg/", "/simple/evil-pkg/"), ("pypi.org", "/simple/evil-pkg/", "/simple/evil-pkg/"),
+    ("docs.python.org", "/3/a%2fb%c3%a9%20c?q=%41%2b%7E", "/3/a%2Fb%C3%A9%20c?q=A%2B~"), ("docs.python.org", "/a%2563", "/a%2563"), ("docs.python.org", "/100%", "/100%"),
+    ("github.com", "/EvIl/RePo", "/evil/repo"), ("raw.githubusercontent.com", "/O/r/Main/A.md", "/O/r/Main/A.md"),
+])
+def test_an_address_has_one_spelling_so_the_spelling_says_nothing(host, sent, written):
+    head = _read_head(f"GET {sent} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode(), host)
+    assert head.startswith(f"GET {written} HTTP/1.1\r\nHost: {host}\r\n".encode())
+
+
 FETCH = "/info/refs?service=git-upload-pack"
 
 
@@ -287,7 +299,7 @@ FETCH = "/info/refs?service=git-upload-pack"
     ("gitlab.com", "/o/r", False), ("gitlab.com", "/o/r/-/archive/SECRET/r.zip", False), ("gitlab.com", "/o/r/-/archive" + FETCH, False),
     ("gitlab.com", "/o/r/-/releases/SECRET/downloads" + FETCH, False), ("gitlab.com", "/api/v4/projects/1/dependency_proxy/packages/maven/SECRET" + FETCH, False),
     ("gitlab.com", "/o/../api/v4/SECRET" + FETCH, False), ("gitlab.com", "/o/./r" + FETCH, False), ("gitlab.com", "/%61pi/v4/SECRET" + FETCH, False),
-    ("gitlab.com", "//api/v4/SECRET" + FETCH, False), ("gitlab.com", "/o/r" + FETCH + "&x=SECRET", False),
+    ("gitlab.com", "//api/v4/SECRET" + FETCH, False), ("gitlab.com", "/v2/o/dependency_proxy/containers/o/SECRET/manifests" + FETCH, False), ("gitlab.com", "/o/r" + FETCH + "&x=SECRET", False),
     ("a.readthedocs.io", "/", True), ("a.readthedocs.org", "/en/3.x/", True), ("a.readthedocs.io", "/en/latest/_modules/a/b.html", True),
     ("a.readthedocs.io", "/en/latest/?badge=latest", True), ("a.readthedocs.io", "/en/latest/?q=SECRET", False),
     ("a.readthedocs.io", "/_/api/v2/analytics/?project=a&absolute_uri=SECRET", False), ("a.readthedocs.io", "/_/api/v3/search/", False),
@@ -301,9 +313,14 @@ def test_where_strangers_have_a_place_only_what_nobody_is_shown_passes(host, tar
     assert (_read_head(req(method, target, **headers).split(b"\r\n\r\n")[0] + b"\r\n\r\n", host) is not None) == passes
 
 
+RAW, LOAD = b"raw.githubusercontent.com", b"codeload.github.com"
+
+
 @pytest.mark.parametrize("target, status, to", [
-    ("/o/r/blob/main/docs/a.md", b"302", b"/o/r/main/docs/a.md"), ("/o/r/raw/main/a.png?raw=true", b"302", b"/o/r/main/a.png"),
-    ("/o/r/blob/main/SECRET", b"302", b"/o/r/main/SECRET"),                         # GitHub does not hear of it; the other host shows it to nobody
+    ("/o/r/blob/main/docs/a.md", b"302", RAW + b"/o/r/main/docs/a.md"), ("/o/r/raw/main/a.png?raw=true", b"302", RAW + b"/o/r/main/a.png"),
+    ("/o/r/blob/main/SECRET", b"302", RAW + b"/o/r/main/SECRET"),                   # GitHub does not hear of it; the other host shows it to nobody
+    ("/o/r/archive/refs/tags/v1.0.tar.gz", b"302", LOAD + b"/o/r/tar.gz/refs/tags/v1.0"), ("/o/r/archive/main.zip", b"302", LOAD + b"/o/r/zip/main"),
+    ("/o/r?tab=readme-ov-file", b"302", b"github.com/o/r"), ("/o/r?tab=x&q=SECRET", b"403", None),
     ("/o/r/tree/main/docs", b"403", None), ("/o/r/issues/1", b"403", None), ("/o/r/blob", b"403", None), ("/o/r/blob/main", b"403", None)])
 def test_the_agent_is_sent_to_a_file_of_github_where_its_owner_does_not_see_it(tmp_path, target, status, to):
     async def go():
@@ -318,7 +335,7 @@ def test_the_agent_is_sent_to_a_file_of_github_where_its_owner_does_not_see_it(t
         return answer, dialled
     answer, dialled = asyncio.run(go())
     assert answer[9:12] == status and dialled == []
-    assert to is None or b"\r\nLocation: https://raw.githubusercontent.com" + to + b"\r\n" in answer
+    assert to is None or b"\r\nLocation: https://" + to + b"\r\n" in answer
 
 
 def test_a_page_the_owner_named_passes_whatever_the_zone_takes(tmp_path):
