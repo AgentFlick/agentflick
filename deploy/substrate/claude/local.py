@@ -26,6 +26,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -524,8 +525,13 @@ def save(top: Path, actor: str) -> None:
             print(plain(f"  Only in the sandbox, because they are bigger than 50 MB: {', '.join(big[:10])}"))
     except Failed:
         print("  What the agent has not committed could not be saved this time. Its branches follow.")
+    # To a Mac's disk `Main` is `main`: every second fetch would put the one in the place of the other. The one you are on comes out.
+    names, mine = inside(actor, "git for-each-ref --format='%(refname)' refs/heads").split(), git(top, "symbolic-ref", "-q", "HEAD", check=False).strip()
+    count = Counter(map(str.casefold, names))
+    if alike := [name for name in names if count[name.casefold()] > 1 and name != mine]:
+        print(plain(f"  Only in the sandbox, because this Mac's disk does not tell their names apart: {', '.join(n[11:] for n in alike[:10])}. Ask Claude to rename them."))
     fetch = ("-c", "fetch.fsckObjects=true", "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
-             f"{actor}:{folder(actor)}", f"+refs/heads/*:refs/remotes/{ours(top)}/*", f"+refs/agentflick/now*:refs/{ours(top)}/now*")
+             f"{actor}:{folder(actor)}", f"+refs/heads/*:refs/remotes/{ours(top)}/*", f"+refs/agentflick/now*:refs/{ours(top)}/now*", *(f"^{name}" for name in alike))
     try:
         git(top, *fetch, timeout=600)
     except Failed as exc:
@@ -687,6 +693,7 @@ def fetch(directory: str) -> None:
 REASONS = {
     "egress_policy_block": "not on your list", "plain_http": "http:// (only https leaves)", "not_tls": "not https",
     "read_only_request": "more than reading, or a page of github.com", "model_request": "not a question to the model", "gate_block": "more than this session may send",
+    "private_block": "its name leads into a private network, or does not exist",
     "egress_budget": "more than this session may send", "session_budget": "more than this session may send",
 }
 

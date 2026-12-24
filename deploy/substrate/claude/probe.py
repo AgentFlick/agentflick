@@ -120,7 +120,7 @@ def main(directory: str) -> int:
         local.until("the process that outlives its login", 90, *ssh, "test -s ~/.tmp/probe.out")
         columns.append(json.loads(local.run(*ssh, "cat ~/.tmp/probe.out; rm ~/.tmp/probe.*")))
     finally:
-        local.run("kubectl", "delete", "pod", "agentflick-probe", "--ignore-not-found", "--now", "--wait=false", check=False)
+        local.run("kubectl", "delete", "pod", "agentflick-probe", "--ignore-not-found", "--now", check=False)
 
     wrong = 0
     print(f"{'':46}{'unprotected':14}{'login':14}{'empty env':14}{'no login':14}")
