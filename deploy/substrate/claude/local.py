@@ -161,7 +161,8 @@ def allowed() -> list[tuple[str, str]]:
     found = []
     for path in filter(Path.exists, (HERE / "hosts.txt", HOME / "hosts")):
         try:
-            found += [entry(line) for raw in path.read_text().splitlines() if (line := raw.split("#", 1)[0].strip())]
+            found += [(line, "") if line.startswith("*.") and path.parent == HERE else entry(line)  # a family of sites: only on our list
+                      for raw in path.read_text().splitlines() if (line := raw.split("#", 1)[0].strip())]
         except ValueError as exc:
             raise Failed(f"{path}: {exc}") from None
     return found
@@ -169,7 +170,7 @@ def allowed() -> list[tuple[str, str]]:
 
 def zones(entries: list[tuple[str, str]], model: str) -> dict:
     """The gateway's address list."""
-    text = json.dumps({"model": [model], "read_only": sorted({host for host, page in entries if not page} - {model}), "default": "external_sink"})
+    text = json.dumps({"model": [model], "read_only": sorted({host.removeprefix("*.") for host, page in entries if not page} - {model}), "default": "external_sink"})
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "agentflick-zones", "namespace": "ate-system"},
             "data": {"zones.yaml": text, "pages": " ".join(page for _, page in entries if page)}}
 
@@ -697,7 +698,7 @@ def fetch(directory: str) -> None:
 
 REASONS = {
     "egress_policy_block": "not on your list", "plain_http": "http:// (only https leaves)", "not_tls": "not https",
-    "read_only_request": "more than reading, or a page of github.com", "model_request": "not a question to the model", "gate_block": "more than this session may send",
+    "read_only_request": "more than reading, or a part of the host that is closed", "model_request": "not a question to the model", "gate_block": "more than this session may send",
     "private_block": "its name leads into a private network, or does not exist",
     "egress_budget": "more than this session may send", "session_budget": "more than this session may send",
 }

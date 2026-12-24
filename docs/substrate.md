@@ -63,13 +63,17 @@ still ask the model, install packages and read documentation.
 | `model` | Questions to the model, the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and every field that makes the provider itself connect to an address (MCP servers, `web_fetch`, a picture by URL). Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
 | `read_only` | `GET` and `HEAD` without a body, and `git fetch`. The gateway writes the request itself, so only the address, and what `git` asks for, is the agent's; no key is added. What comes back counts as outside content | package registries, documentation, public code |
 
-A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if nobody but its owner sees them:
+A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if they are shown to nobody but whoever
+runs it:
 
 - **Never a host that opens other addresses for you**: `proxy.golang.org`, `web.archive.org`, a translator, an image proxy. What the agent asks
   there arrives at a server the attacker chose.
 - **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone`,
   `git fetch` and a repository's main page pass there. Single files are at `raw.githubusercontent.com`, and a page that you name yourself or that a
   search has found passes (`fixedPages`, `searchPages`, [section 4](#4-watch-then-enforce)).
+- **Other hosts where strangers have a place of their own:** at `gitlab.com` and `codeberg.org` only `git clone` and `git fetch` pass. At
+  `readthedocs.io` plain pages pass, but nothing below `/_/`, where the pages report who read them. `github.io` passes as it is. For a host like these
+  that AgentFlick does not know, ask first what it shows to the owners of its pages.
 - **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, and GitHub counts clones and
   views, so a fooled agent can tell the owner of a package or repository a few bits with every download.
 

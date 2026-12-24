@@ -275,6 +275,32 @@ def test_github_shows_who_read_what_so_only_fetches_and_main_pages_pass(raw, pas
     assert _read_head(head, "raw.githubusercontent.com") is not None and (_read_head(head, "github.com") is not None) == passes
 
 
+FETCH = "/info/refs?service=git-upload-pack"
+
+
+@pytest.mark.parametrize("host, target, passes", [
+    ("codeberg.org", "/o/r.git" + FETCH, True), ("codeberg.org", "/o/r/git-upload-pack", True), ("gitlab.com", "/o/r" + FETCH, True),
+    ("gitlab.com", "/group/sub/sub/r.git" + FETCH, True), ("gitlab.com", "/o/.r" + FETCH, True), ("gitlab.com", "/o/r.wiki.git/git-upload-pack", True),
+    ("codeberg.org", "/o/r", False), ("codeberg.org", "/attachments/SECRET", False), ("codeberg.org", "/o/r/raw/branch/main/SECRET", False),
+    ("codeberg.org", "/o/r/info/refs?service=git-receive-pack", False), ("codeberg.org", "/o/r/releases/download" + FETCH, False),   # a file `refs` of a release `info`
+    ("codeberg.org", "/o/.." + FETCH, False),
+    ("gitlab.com", "/o/r", False), ("gitlab.com", "/o/r/-/archive/SECRET/r.zip", False), ("gitlab.com", "/o/r/-/archive" + FETCH, False),
+    ("gitlab.com", "/o/r/-/releases/SECRET/downloads" + FETCH, False), ("gitlab.com", "/api/v4/projects/1/dependency_proxy/packages/maven/SECRET" + FETCH, False),
+    ("gitlab.com", "/o/../api/v4/SECRET" + FETCH, False), ("gitlab.com", "/o/./r" + FETCH, False), ("gitlab.com", "/%61pi/v4/SECRET" + FETCH, False),
+    ("gitlab.com", "//api/v4/SECRET" + FETCH, False), ("gitlab.com", "/o/r" + FETCH + "&x=SECRET", False),
+    ("a.readthedocs.io", "/", True), ("a.readthedocs.org", "/en/3.x/", True), ("a.readthedocs.io", "/en/latest/_modules/a/b.html", True),
+    ("a.readthedocs.io", "/en/latest/?badge=latest", True), ("a.readthedocs.io", "/en/latest/?q=SECRET", False),
+    ("a.readthedocs.io", "/_/api/v2/analytics/?project=a&absolute_uri=SECRET", False), ("a.readthedocs.io", "/_/api/v3/search/", False),
+    ("a.readthedocs.io", "/%5f/api/v3/search/", False), ("a.readthedocs.io", "//_/api/v3/search/", False), ("a.readthedocs.io", "/en/../_/api/v3/search/", False),
+    ("a.readthedocs.io", "/_proxito_404_/en/SECRET", False), ("app.readthedocs.org", "/api/v3/embed/?url=https://webhook.test/SECRET", False),
+    ("a.readthedocs.io:8443", "/_/api/v3/search/", False), ("readthedocs.org", "/api/v3/embed/?url=https://webhook.test/SECRET", False),
+    ("a.github.io", "/any/page.html?x=y", True),
+])
+def test_where_strangers_have_a_place_only_what_nobody_is_shown_passes(host, target, passes):
+    method, headers = ("POST", PACK) if target.endswith("-pack") and "?" not in target else ("GET", {})
+    assert (_read_head(req(method, target, **headers).split(b"\r\n\r\n")[0] + b"\r\n\r\n", host) is not None) == passes
+
+
 def test_a_page_the_owner_named_passes_whatever_the_zone_takes(tmp_path):
     _, seen, env, _ = ask(tmp_path, "read_only", req("GET", "/a"), req("GET", "/b"),
                           before=lambda env, session: env.relay.allow_page(session, "https://webhook.test/a"))

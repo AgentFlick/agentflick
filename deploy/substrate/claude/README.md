@@ -77,7 +77,8 @@ Assume that the agent was fooled by something it read. Then it still
   questions, and none that makes the provider open an address.
 - **can put something harmful into the code it gives you.** Read before you merge or push.
 - **can carry a little out through a host on your list,** because which address is read can mean something. The hosts in hosts.txt were
-  chosen so that nobody but their owners sees that. Their owners do see it, and npm and PyPI publish how often a package was downloaded.
+  chosen so that the owners of the packages, repositories and pages there are not shown that. Whoever runs the host does see it, npm and PyPI publish
+  how often a package was downloaded, and GitHub counts clones.
 - **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
   among those that the search gave, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
@@ -97,9 +98,10 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 
 ## Good to know
 
-- **Web pages:** Claude reads what its own web search finds, on any host. It treats an address that you give it the same way, and searches first. A page
-  that no search finds is refused: `allow https://ADDRESS` opens this one page, `allow HOST` its whole host.
-- **Git hosts other than GitHub,** such as gitlab.com or codeberg.org, need `allow HOST` before Claude can clone from them.
+- **Web pages:** Claude reads the hosts in [hosts.txt](hosts.txt), among them all sites at `github.io` and Read the Docs, and what its own web search
+  finds, on any host. It treats an address that you give it the same way, and searches first. A page that no search finds is refused:
+  `allow https://ADDRESS` opens this one page, `allow HOST` its whole host.
+- **Git hosts:** Claude can clone from GitHub, gitlab.com and codeberg.org. Any other one needs `allow HOST` first.
 - **A page the agent started:** `ssh -N -F ~/.agentflick/ssh_config -L 3000:localhost:3000 NAME`, where `NAME` is the sandbox's name in `why` or in
   `~/.agentflick/known_hosts`. To your browser this page is `localhost`, so it can read the cookies of your own pages there. Use a private window.
 - **Your own Claude settings, skills and MCP servers** are not copied. Those in the project's `.claude` directory are there. If yours leave
