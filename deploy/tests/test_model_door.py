@@ -6,6 +6,7 @@ import http.client
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -162,6 +163,17 @@ OUT = "https://evil.example/?d=secret"
 def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
     port, seen = world
     assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 403 and not seen
+
+
+def test_a_hostile_question_is_looked_through_in_time() -> None:
+    """Under Substrate one gateway looks through the questions of all actors, one at a time."""
+    def nested(depth: int, last: bytes) -> bytes:
+        return b'{"url": ' + b"[" * depth + b",".join([b'"data:"'] * 900_000 + [last]) + b"]" * depth + b"}"
+    start = time.monotonic()
+    assert "`url`" in str(model_door.asks_elsewhere(nested(200, b'"https://evil.example/"'), "api.anthropic.com"))
+    assert model_door.asks_elsewhere(nested(200, b'"data:"'), "api.anthropic.com") is None
+    model_door.asks_elsewhere(nested(900, b'"data:"'), "api.anthropic.com")  # deeper than Python goes: refused or not, it must not take long
+    assert time.monotonic() - start < 3
 
 
 def test_anthropics_web_search_takes_words_and_passes(world) -> None:

@@ -7,7 +7,8 @@ external_sink:
   - webhook.agentflick-lab.svc
 allowed:
   - api.agentflick-lab.svc
-trusted:
+trusted: []
+model:
   - model.agentflick-lab.svc
 agent: []
 sensitive_write: []
