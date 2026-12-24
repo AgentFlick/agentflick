@@ -205,7 +205,8 @@ What stays open: whoever runs the *TLS server* of an allowed host could receive 
 budget together (18 KB per task in `eval/attacks.py`, row "data hidden in TLS openings"; 110 KB before the allowance existed). The
 allowance is per task: `end-task` starts a new one. `opening_budget_bytes: 0` leaves only the budget, and about two connections per task.
 Such a host does not belong in `allowed`. With a Substrate `https` rule
-the gateway makes the opening itself and nothing of the agent's is in it.
+the gateway makes the opening itself and nothing of the agent's is in it. So only the charge per connection counts there, also with
+`RELAY_HARDENED` (after version 0.0.3; before, two small messages on two connections used up the 4 KB of a hardened session).
 
 **The first web page after private data** is allowed once if the session has seen nothing from outside (`gate.clean_fetch_bytes`: unset = up
 to the budget, 0 = never). Why, and what it costs either way: [invisible-channels.md](invisible-channels.md#the-clean-first-web-request).

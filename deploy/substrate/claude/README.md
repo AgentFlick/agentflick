@@ -35,6 +35,7 @@ or everything slept for a day.
 | `fetch [DIR]` | Brings the agent's work into your repository without ending anything |
 | `why` | What was refused lately, and why |
 | `allow HOST`, `allow https://ADDRESS` | Lets the agents read a host, or this one page |
+| `allow HOST --send` | Lets them send something there too: about ten small messages (4 KB) from one `start` to the next, 64 KB from one sandbox |
 | `stop` | Puts everything to sleep, with whatever runs in it, in a second. `start` goes on from there |
 | `remove` | Deletes everything that was made here |
 
@@ -71,7 +72,7 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 
 Assume that the agent was fooled by something it read. Then it still
 
-- **cannot upload anything, and does not have your key.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
+- **cannot upload anything, unless you allowed it for a host with `--send`, and does not have your key.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
   Anthropic's web search returned to it (and the folders above them), and only to read. It cannot choose another port or protocol, or use name servers, your home
   network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the sandbox. To the model go only
   questions, and none that makes the provider open an address.
@@ -81,6 +82,7 @@ Assume that the agent was fooled by something it read. Then it still
   publishes every download, npm how many there were, and GitHub counts clones. Each of them can mean a few bits, and nothing limits how many there are.
 - **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
   among those that the search gave, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
+- **can send what it wants to a host that you allowed with `--send`,** up to those 4 KB. Nobody looks at what it is.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
 - **writes to your terminal.** Do not trust a message there that asks for a password. If your terminal can let programs use the clipboard
   (OSC 52), turn that off.
@@ -92,6 +94,7 @@ The model's provider sees your code, as with Claude Code anywhere.
 
 Before you `allow` a host, ask who can see what is read there. A host with a guest book, a log that others can read, or one that opens addresses for you
 (a translator, an archive, `proxy.golang.org`) is a way out. If the agent asks you for a host, that is a request from whoever wrote what it read last.
+Before you add `--send`, ask who has an account there: a chat, a code host or a form shows what arrives to others too. A hook or an API of your own does not.
 
 Claude Code asks for permission as usual. Its auto mode works through the gateway. The sandbox is a reason to skip the questions with
 `start . -- --dangerously-skip-permissions`; that is your decision, and nothing here sets it.
@@ -101,6 +104,8 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 - **Web pages:** Claude reads the hosts in [hosts.txt](hosts.txt), among them all sites at `github.io` and Read the Docs, and what its own web search
   finds, on any host. It treats an address that you give it the same way, and searches first. A page that no search finds is refused:
   `allow https://ADDRESS` opens this one page, `allow HOST` its whole host.
+- **An API or a hook of yours:** `allow HOST --send`. Each request there counts, reading too: its address, headers and body, and about 150 bytes around them. After
+  4 KB AgentFlick refuses the next one and says so. Leave Claude with `/exit` and `start` again for 4 KB more. For the hosts in hosts.txt there is no `--send`.
 - **Git hosts:** Claude can clone from GitHub, gitlab.com and codeberg.org. Any other one needs `allow HOST` first.
 - **A page the agent started:** `ssh -N -F ~/.agentflick/ssh_config -L 3000:localhost:3000 NAME`, where `NAME` is the sandbox's name in `why` or in
   `~/.agentflick/known_hosts`. To your browser this page is `localhost`, so it can read the cookies of your own pages there. Use a private window.

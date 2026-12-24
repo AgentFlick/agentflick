@@ -52,12 +52,14 @@ class Tunnel:
         paid: bool = False,
         grant: Grant | None = None,
         no_limit: str | None = None,
+        ours: bool = False,
     ) -> None:
         self.relay = relay
         self.prefix = prefix  # bytes already read from the client, the first outbound data
         self.no_limit = no_limit  # no budget applies either, because the gateway writes the request (fixed_page) or checks its address (write_paths)
         self.approved = approved or no_limit is not None  # human approval: no budget cut
         self.paid = paid  # charged with gate.connection_cost_bytes: the budget does not count its TLS opening
+        self.ours = ours  # the TLS opening is the front end's own
         self.grant = grant        # the approval itself: it may carry its own byte and time limit
         self.conn = conn_id
         self.session = session
@@ -92,7 +94,8 @@ class Tunnel:
         self._running = True
         self.relay.stats.conns += 1
         if self.parse:
-            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid)
+            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid,
+                                   ours=self.ours)
         self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent,
                         reason=self.no_limit)
         try:

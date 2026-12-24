@@ -10,12 +10,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
-from agentflick.relay.config import parse_zones
+from agentflick.relay.config import load_config, parse_zones
 from agentflick.relay.events import REFUSAL_REASONS
 from agentflick.substrate.policy import decide_tls
 
@@ -49,14 +50,15 @@ shift; cd "{tmp_path}/actor" && HOME="{tmp_path}/actor" exec sh -c "$*"
 
 @pytest.mark.parametrize("text, is_", [
     ("docs.example.com", ("docs.example.com", "")), ("Docs.Example.com.", ("docs.example.com", "")),
-    ("https://a.example/x?y=1", ("a.example", "https://a.example/x?y=1")),
+    ("https://a.example/x?y=1", ("a.example", "https://a.example/x?y=1")), ("Hook.example.com  +send", ("hook.example.com", "+send")),
 ])
 def test_what_can_be_allowed(local, text, is_):
     assert local.entry(text) == is_
 
 
 @pytest.mark.parametrize("text", ["*", "*.example.com", "example", "10.0.0.1", "a.example:22", "http://a.example/", "https://a.example", "https://a.example:8443/x",
-                                  "https://me@a.example/x", "https://a.example/x#y", "https://a.example/x y", "https://a.example/*", "a.example, b.example", "-a.example", "a.example\nb.example"])
+                                  "https://me@a.example/x", "https://a.example/x#y", "https://a.example/x y", "https://a.example/*", "a.example, b.example", "-a.example", "a.example\nb.example",
+                                  "https://a.example/x +send", "a.example +all", "a.example +send b.example", "+send"])
 def test_what_cannot(local, text):
     with pytest.raises(ValueError):
         local.entry(text)
@@ -72,6 +74,15 @@ def test_the_gateway_understands_the_list(local):
     assert model["https"]["hostnames"] == ["api.anthropic.com"] and "effects" not in others["https"]    # no other host gets the key
     assert set(others["https"]["hostnames"]) == {host for host, _ in entries}
     assert len(local.rules([], "api.anthropic.com", {"header": "x-api-key"})) == 1                      # an empty list of names is no rule
+
+
+def test_where_something_may_be_sent(local):
+    """Only at that host, whatever else the list says about it, and never at the model's."""
+    entries = [local.entry(text) for text in ("a.example", "hook.example +send", "hook.example", "https://hook.example/x", "m.example +send")]
+    data = local.zones(entries, "m.example")["data"]
+    zones, (_, others) = parse_zones(json.loads(data["zones.yaml"])), local.rules(entries, "m.example", {})
+    assert [zones.zone_of(h) for h in ("a.example", "hook.example", "m.example", "evil.example")] == ["read_only", "allowed", "model", "external_sink"]
+    assert data["pages"] == "https://hook.example/x" and others["https"]["hostnames"] == ["a.example", "hook.example"]
 
 
 def test_a_family_of_sites_on_our_list(local):
@@ -109,12 +120,33 @@ def test_allow_adds_one_line_to_the_owners_list(local, monkeypatch):
     local.allow("https://c.example/today")
     assert local.allowed() == [*ours, ("a.example", ""), ("b.example", ""), ("c.example", "https://c.example/today")]
     assert ("agentflick.relay.ctl", "zone", "b.example", "read_only") in done
+    local.allow("b.example", send=True)
+    local.allow("b.example")                                                                    # was allowed before: it takes nothing back
+    assert local.allowed()[-1] == ("b.example", "+send") and mine.read_text().endswith("\nb.example +send\n")
+    assert [cmd[-1] for cmd in done if cmd[1:3] == ("zone", "b.example")] == ["read_only", "read_only", "allowed", "allowed"]
     assert ("agentflick.relay.ctl", "page", f"claude/{ACTOR}", "https://c.example/today") in done
     with pytest.raises(SystemExit, match="where the model is"):
         local.allow("api.anthropic.com")
     for ours in ("gitlab.com", "a.readthedocs.io"):  # it would change nothing there: the gateway closes parts of these hosts
-        with pytest.raises(SystemExit, match="on the list that comes with AgentFlick"):
-            local.allow(ours)
+        for send in (False, True):
+            with pytest.raises(SystemExit, match="on the list that comes with AgentFlick"):
+                local.allow(ours, send)
+
+
+def test_the_owner_is_told_how_much_may_be_sent(local, monkeypatch):
+    said = []
+    monkeypatch.setattr(local, "awake", lambda: None)
+    monkeypatch.setattr(local, "login", lambda: ({}, "k", "ANTHROPIC_API_KEY", "m.example"))
+    monkeypatch.setattr(local, "sure", lambda what: said.append(what) or sys.exit("no"))
+    for command in (["allow", "a.example"], ["allow", "a.example", "--send"], ["allow", "--send", "a.example"]):
+        with pytest.raises(SystemExit, match="^no$"):
+            local.main(command)
+    gate = load_config(local.HERE.parent / "relay-config.yaml").gate
+    assert "send" not in said[0] and said[1] == said[2]
+    assert f"{gate.egress_budget_bytes // 1024} KB" in said[1] and f"{gate.session_budget_bytes // 1024} KB" in said[1]
+    for command in (["allow"], ["allow", "--send"], ["allow", "a.example", "b.example"], ["why", "--send"]):
+        with pytest.raises(SystemExit, match="Claude Code in a sandbox"):
+            local.main(command)
 
 
 def test_the_manifests_still_fit(local, monkeypatch):
