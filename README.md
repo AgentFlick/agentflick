@@ -9,10 +9,12 @@ through.
 
 Website: <https://agentflick.dev> · Status: early (0.0.3).
 
-Two ways to run it:
+Three ways to run it:
 
 - **Agent Substrate:** AgentFlick is the egress gateway for every agent in a Kubernetes runtime
   ([details](#agent-substrate)).
+- **Claude Code on your Mac:** one command opens it in a Substrate sandbox in local Docker. It reaches only the hosts you list, and holds no key
+  ([details](deploy/substrate/claude/README.md)).
 - **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or the Python library; see
   [docs/install.md](docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
 
@@ -189,8 +191,8 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 21 to 23 December 2026
-on a kind cluster with Agent Substrate (commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24 December 2026
+on a kind cluster with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
 sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 19 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 default, a 40-byte secret did (the sensor cannot see small secrets). Known limits: one replica only (session state is in
@@ -217,12 +219,11 @@ agent (`agent` zone) is refused in `strict`: per request there is no second sess
 
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
-egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 21 December 2026 on a kind cluster inside Substrate's own `atenet-egress`
-with two real actors: ten scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
-403 and the attacker's server received 0 bytes; over a `tls_passthrough` rule it received everything. Since
-23 December an actor with such a rule is refused the page and the records instead, so it has nothing to send. In both setups, list the hosts of
-an actor by name: a rule for every host also lets it look up every name, and
-[a name can carry data](docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](docs/substrate.md).
+egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24 December 2026 on a kind cluster inside the `atenet-egress` of Substrate v1.1.0
+with two real actors: twelve scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
+403 and the attacker's server received 0 bytes. An actor with a `tls_passthrough` rule could send there unseen, so it is refused the page and the
+records instead, and has nothing to send. In both setups, list the hosts of an actor by name: a rule for every host also lets it look up every
+name, and [a name can carry data](docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](docs/substrate.md).
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
 
