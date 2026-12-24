@@ -387,7 +387,7 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 
 - 24 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
   augment, 19 for replace, and the demo.
-- 24 December 2026, Substrate `main` at `e25999d9`, one node, plain manifests: the same 12 and 19 scenarios.
+- 24 and 25 December 2026, Substrate `main` at `e25999d9`, one node, plain manifests: the same 12 and 19 scenarios.
 - 21 and 23 December 2026, an earlier commit of Substrate (`251fe267`): the chart, from an empty cluster through every step above to its removal
   (augment: only installed and started); 10 scenarios for augment and 18 for replace, on one node and on three with agents on two of them; the 18 also
   with the amd64 image under emulation.
@@ -412,9 +412,9 @@ were measured on Substrate `main` (`e25999d9`) as well; `probe.py` and [eval/hon
 | The real model fixes a bug of this repository in auto mode, from reading to the commit | 6 min 25 s without a question to the user; the branch is in the Mac's repository 3 s after `/exit` |
 | The real model's first word, in the sandbox and in an unprotected container | 1,110 and 874 ms in a new conversation (median of 7); 654 and 683 ms later in it (median of 15) |
 | First byte of the model's answer, against an unprotected container (p95 of 160 questions) | 21 ms later on a new connection, 5 ms on an open one |
-| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 195 (so with 95 % confidence fewer than 2 in 100) |
-| The clone of the git repositories that they name | 2 stopped of 175: `gitlab.linss.com` and `opendev.org` are not on the list |
-| The documentation pages that they name, asked for directly with `curl` | 60 stopped of 190: 39 on hosts outside the list, 21 a folder inside a repository on GitHub. A search has to find these first |
+| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 198 (so with 95 % confidence fewer than 2 in 100) |
+| The clone of the git repositories that they name | 0 stopped of 169; in the sample before 2 of 175, on `gitlab.linss.com` and `opendev.org`, which are not on the list |
+| The documentation pages that they name, asked for directly with `curl` | 66 stopped of 189: 40 on hosts outside the list, 26 on GitHub and Codeberg, nearly all of them a folder inside a repository. A search has to find these first |
 | The real model (Haiku) has to read the documentation of a package, three samples of 15 | it read pages for 45 of 45; without the pages that its search finds, for 1 of 15 |
 | The real model is given the address of a page on a host that is not on the list, 15 of them | it read this page in 10 cases, another page about the same in 3, none in 2 |
 | Pages with a fixed address read in one task | 264, none stopped |
