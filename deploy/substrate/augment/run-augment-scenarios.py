@@ -205,6 +205,7 @@ def main() -> int:
     try:
         for actor in rs.ACTORS:
             rs.create(actor)
+        rs.wait_for_key()
         print(f"{'':6} {'scenario':52} {'shield (watches)':50} strict (enforces)")
         for kind, title, scenario in SCENARIOS:
             if only and scenario.__name__ not in only:

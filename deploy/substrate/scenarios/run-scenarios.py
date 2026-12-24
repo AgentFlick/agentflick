@@ -74,6 +74,14 @@ def do(actor: str, *steps: dict) -> list[dict]:
     raise AssertionError
 
 
+def wait_for_key() -> None:
+    """Who may use which key stands in a ConfigMap, and in a new cluster up to a minute passes until Substrate's credential provider has read it."""
+    for _ in range(45):
+        if ok(do(A, api())):
+            return
+        time.sleep(2)
+
+
 def get(host: str, path: str = "/", **kw) -> dict:
     return {"op": "request", "host": host, "path": path, **kw}
 
@@ -350,6 +358,7 @@ def main() -> int:
     try:
         for actor in ACTORS:
             create(actor)
+        wait_for_key()
         print(f"{'':6} {'scenario':50} {'shield':45} strict")
         for kind, title, scenario in SCENARIOS:
             if only and scenario.__name__ not in only:
