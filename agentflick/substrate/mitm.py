@@ -77,6 +77,8 @@ PARTS = (
     (re.compile(r"(?:.+\.)?readthedocs\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
      "Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass"),
 )
+# A file as github.com shows it is at raw.githubusercontent.com too, where its owner is not shown who read it: the agent is sent there.
+GITHUB_FILE = re.compile(r"((?:/[\w.-]+){2})/(?:blob|raw)(/[^?/]+/[^?]+)(?:\?.*)?")
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
@@ -342,6 +344,8 @@ class Mitm:
                         detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
                     if written is not None:
                         forward = written if pep.relay.mode == "strict" else forward
+                    elif pep.relay.mode == "strict" and host == "github.com" and (file := GITHUB_FILE.fullmatch(target)):
+                        refusal = _moved(f"https://raw.githubusercontent.com{file[1]}{file[2]}")
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
                 if fixed:
@@ -764,6 +768,11 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
         if sent.get(b"content-encoding") == b"gzip":
             out.append(b"Content-Encoding: gzip")
     return b"\r\n".join(out) + b"\r\n\r\n"
+
+
+def _moved(address: str) -> bytes:
+    text = f"AgentFlick: read this file at {address}\n"
+    return (f"HTTP/1.1 302 Found\r\nLocation: {address}\r\nContent-Type: text/plain\r\nContent-Length: {len(text)}\r\nConnection: close\r\n\r\n{text}").encode("latin-1")
 
 
 def _wire_size(head: bytes) -> int:

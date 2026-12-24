@@ -69,8 +69,9 @@ runs it:
 - **Never a host that opens other addresses for you**: `proxy.golang.org`, `web.archive.org`, a translator, an image proxy. What the agent asks
   there arrives at a server the attacker chose.
 - **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone`,
-  `git fetch` and a repository's main page pass there. Single files are at `raw.githubusercontent.com`, and a page that you name yourself or that a
-  search has found passes (`fixedPages`, `searchPages`, [section 4](#4-watch-then-enforce)).
+  `git fetch` and a repository's main page pass there. For a single file the gateway answers with its address at `raw.githubusercontent.com`, where
+  the owner is not shown who read it, and a page that you name yourself or that a search has found passes (`fixedPages`, `searchPages`,
+  [section 4](#4-watch-then-enforce)).
 - **Other hosts where strangers have a place of their own:** at `gitlab.com` and `codeberg.org` only `git clone` and `git fetch` pass. At
   `readthedocs.io` plain pages pass, but nothing below `/_/`, where the pages report who read them. `github.io` passes as it is. For a host like these
   that AgentFlick does not know, ask first what it shows to the owners of its pages.
