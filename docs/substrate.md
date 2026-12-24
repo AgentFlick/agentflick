@@ -66,8 +66,11 @@ A `read_only` host learns which addresses the agent reads, and an address can ca
 
 - **Never a host that opens other addresses for you**: `proxy.golang.org`, `web.archive.org`, a translator, an image proxy. What the agent asks
   there arrives at a server the attacker chose.
-- **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, so a fooled agent can
-  tell the owner of a package a few bits with every download.
+- **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone` and
+  `git fetch` pass there. Single files are at `raw.githubusercontent.com`, and a page that you name yourself passes (`fixedPages`,
+  [section 4](#4-watch-then-enforce)).
+- **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, and GitHub counts clones,
+  so a fooled agent can tell the owner of a package or repository a few bits with every download.
 
 **A private host where strangers have accounts too**, such as a CRM or a git server with one name for all its customers, is the attacker's account
 with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)):
