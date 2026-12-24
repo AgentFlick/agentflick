@@ -42,8 +42,8 @@ from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
                         system_resolve)
-from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write, normalize_host, parse_page, readings, save_zones,
-                          target_name, validate_host, write_atomically)
+from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OWN_ZONES, REQUEST_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write,
+                          normalize_host, parse_page, readings, save_zones, target_name, validate_host, write_atomically)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.tunnel import Tunnel
@@ -503,13 +503,13 @@ class Relay:
         return session if session in self.cfg.auth.agents or "/" in session else None
 
     def quarantine(self, session: str, on: bool = True, actor: str = "ctl") -> None:
-        """No egress except `trusted` for this session until a human lifts it; open tunnels to anything else are cut."""
+        """No egress except `trusted` and `model` for this session until a human lifts it; open tunnels to anything else are cut."""
         if on == (session in self.quarantined):
             return
         if on:
             self.quarantined.add(session)
             for tunnel in list(self.tunnels):
-                if tunnel.session == session and tunnel.zone != "trusted":
+                if tunnel.session == session and tunnel.zone not in OWN_ZONES:
                     tunnel.end("quarantine")
         else:
             self.quarantined.discard(session)
@@ -812,6 +812,20 @@ class Relay:
         self.emit(ev="close", zone=zone, decision="cut", **seen)
         return self.explain(session, host, zone, seen["reason"])
 
+    def refuse_kind(self, session: str, host: str, detail: str, *, conn_id: str) -> str | None:
+        """For a front end that reads requests: this one is not what the host's zone (REQUEST_ZONES) takes, for the reason in `detail`.
+        The text for the agent, or None where the mode only watches."""
+        zone = self.effective_zone(host)
+        # Part of `detail` may be the agent's own text: no line breaks and no pages of it in the log.
+        log.warning("%s: a request to %s (`%s`): %s", session, host, zone, ascii(detail[:200])[1:-1])
+        seen = {"conn": f"{conn_id}k", "dest": host, "zone": zone, "mode": self.mode, "reason": f"{zone}_request", "agent": session}
+        if self.mode != "strict" or self.audit:
+            self.emit(ev="would_block", **seen)
+            return None
+        self.stats.blocked.append(host)
+        self.emit(ev="close", decision="cut", **seen)
+        return explain(f"{zone}_request", host, detail=detail)
+
     def _unlisted_write(self, session: str, host: str, zone: str, request: tuple[str, str, Mapping[str, str]] | None) -> bool:
         """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's
         zone raises no `egress` flag, so no budget covers the write: it may be a public repository. True: refuse it.
@@ -861,7 +875,7 @@ class Relay:
             self.engine.admit(session, zone, force=True, dest=host, late=late)  # as in admit(): `strict` must know what came before it
             return None
         reason, enforce, by_gate = None, True, False
-        if session in self.quarantined and zone != "trusted":
+        if session in self.quarantined and zone not in OWN_ZONES:
             reason = "quarantine"
         elif zone == "canary":
             self.quarantine(session, actor="canary")
@@ -870,6 +884,8 @@ class Relay:
             # Another agent: admit() merges the two sessions' flags. A request has no peer session to merge with, and without the merge the
             # connection would raise no flag at all, so it is refused (observed in `shield`) instead of waved through.
             reason, enforce = "agent_unknown", mode == "strict"
+        elif zone in REQUEST_ZONES and mode in ("shield", "strict"):
+            reason, enforce = "unread_requests", mode == "strict" and not self.audit  # headers are not enough: the body of a question, for example
         elif mode == "allowlist":
             if self.allowlisted(host):
                 self.engine.admit(session, zone, force=True, dest=host, late=late)
@@ -1025,7 +1041,7 @@ class Relay:
             return "zone_change"
         if epoch != self.epoch:
             return self._epoch_reason
-        if session in self.quarantined and mode != "off" and zone != "trusted":
+        if session in self.quarantined and mode != "off" and zone not in OWN_ZONES:
             return "quarantine"
         return "end_task" if task_ends != self._task_ends(session, host) else None
 
@@ -1134,7 +1150,7 @@ class Relay:
     async def admit(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int, *,
                     agent: str | None, source: str, prefix: bytes = b"", established: bool = False,
                     on_refusal: Callable[[str], Awaitable[None]] | None = None, conn_id: str | None = None,
-                    fixed_page: bool = False) -> None:
+                    fixed_page: bool = False, reads_requests: bool = False) -> None:
         """Sends an identified connection through the gate, the address check and the sensor.
 
         `handle_client` finds the identity in Proxy-Authorization and comes here. Another front end (e.g. an
@@ -1144,6 +1160,7 @@ class Relay:
         sent to the client; a refusal closes without an HTTP response. `on_refusal`: gets the text for the agent in that case and
         closes `writer`; without it the client gets a TLS alert. `fixed_page`: the caller writes the request itself, for an address
         is_fixed_page() accepted; not a byte of it is the agent's, so the session pays a flat price and no record is held to the budget.
+        `reads_requests`: the caller holds each request to what the host's zone takes (REQUEST_ZONES); any other connection there is refused.
         """
         _ESTABLISHED.set(established)
         _ON_REFUSAL.set(on_refusal)
@@ -1160,7 +1177,7 @@ class Relay:
         task_ends = self._task_ends(session, host)
         self._note_contact(session, host, agent)
 
-        if session in self.quarantined and mode != "off" and zone != "trusted":
+        if session in self.quarantined and mode != "off" and zone not in OWN_ZONES:
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode,
                       decision="cut", reason="quarantine", agent=agent)
@@ -1177,6 +1194,14 @@ class Relay:
             self.quarantine(session, actor="canary")
             await self._refuse(writer, session, host, zone, "policy")
             return
+
+        if zone in REQUEST_ZONES and not reads_requests and mode in ("shield", "strict"):
+            if mode == "strict" and not self.audit:
+                self.stats.blocked.append(host)
+                self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason="unread_requests", agent=agent)
+                await self._refuse(writer, session, host, zone, "unread_requests")
+                return
+            self._would_block(conn_id, host, zone, agent, "unread_requests")
 
         # Gate, pre-check: for a connection that will be refused, the name is not even resolved (a DNS query is an egress channel too).
         cost = len(host) + self.cfg.gate.connection_cost_bytes
@@ -1250,8 +1275,8 @@ class Relay:
             else:
                 peer_by_ip = not by_name  # identity not in use: old behaviour, with the target's IP below
 
-        # Before the first byte: a crash from here on must not forget what this connection means. For a `trusted` host it means nothing.
-        if not self.save_sessions() and mode != "off" and zone != "trusted":
+        # Before the first byte: a crash from here on must not forget what this connection means. For OWN_ZONES it means nothing.
+        if not self.save_sessions() and mode != "off" and zone not in OWN_ZONES:
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason="state_unsaved", agent=agent)
             await self._refuse(writer, session, host, zone, "state_unsaved")
@@ -1288,7 +1313,8 @@ class Relay:
 
         _notice_loss(up_writer)
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
-        no_limit = "fixed_page" if fixed_page else "write_paths" if named and "egress" not in self.cfg.gate.flags.get(zone, ()) else None
+        no_limit = ("fixed_page" if fixed_page else zone if zone in REQUEST_ZONES and reads_requests
+                    else "write_paths" if named and "egress" not in self.cfg.gate.flags.get(zone, ()) else None)
         tunnel = Tunnel(self, conn_id, session, host, port, zone, mode, reader, writer, up_reader, up_writer,
                         agent=agent, prefix=prefix, approved=granted, paid=paid, grant=grant, no_limit=no_limit)
         self.tunnels.add(tunnel)

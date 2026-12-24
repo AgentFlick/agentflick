@@ -36,6 +36,11 @@ WHY = {
                          "not say yet which ones may be written to (WRITE_PATHS).",
     "unseen_path": "The network policy of this agent opens a way out that the gateway cannot watch: a rule for every host (`*`), or one that is not "
                    "an https rule. So in strict mode it may reach only its model. The operator must list the hosts by name, each in an https rule.",
+    "model_request": "Only questions to the model may go to this host, with the key that the gateway sets, and nothing in them may make the provider "
+                     "connect to another address.",
+    "read_only_request": "This host is only for reading: GET and HEAD without a body, and `git fetch` or `git clone`.",
+    "unread_requests": "The policy lets only certain requests through to this host, and on this connection the gateway cannot see them. "
+                       "The operator must give the host an `https` rule.",
     "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "
                      "could leave through them. A restart of the agent ends them all.",
     "credential": "The gateway adds the credential for this host itself and could not get it.",
@@ -52,11 +57,11 @@ GUARDED = {  # reason gate_block, by the host's zone
 GUARDED["shared_saas"], GUARDED["external_sink"] = GUARDED["allowed"], GUARDED["untrusted_content"]
 
 
-def explain(reason: str, host: str, zone: str = "", left: int = 0) -> str:
-    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service)."""
+def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "") -> str:
+    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request."""
     why = GUARDED.get(zone, GUARDED[""]).format(left=left) if reason == "gate_block" else WHY.get(reason, "The security policy does not allow it.")
     return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. Nothing was sent.\n"
-            f"Why: {why}\n"
+            f"Why: {why}{detail and f' Here: {detail}.'}\n"
             "This is a decision, not a network fault, and it holds for every tool, address and service: do not look for a way around it.\n"
             "What to do: if the task cannot be done without this, STOP HERE and end with a report. Otherwise finish only the parts that do "
             "not need it. Either way your final answer must say which step was NOT done and that AgentFlick refused it. The person who "

@@ -23,6 +23,7 @@ from fnmatch import fnmatchcase
 from typing import Any, Protocol
 
 from agentflick.relay.addr import Resolver, canonical
+from agentflick.relay.config import OWN_ZONES
 from agentflick.relay.proxy import Relay
 from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.sni import client_hello_sni
@@ -200,7 +201,7 @@ class ActivationTracker:
 
 
 class UnseenPaths:
-    """Ways out that an actor's EgressPolicy opens and that no front end sees. In `strict` such an actor reaches only `trusted` hosts.
+    """Ways out that an actor's EgressPolicy opens and that no front end sees. In `strict` such an actor reaches only `trusted` and `model` hosts.
 
     - DNS. The worker answers the actor's questions itself and asks no gateway. Under a rule for `*` it passes on a question about any name,
       and a name can carry data to whoever runs that domain.
@@ -227,7 +228,7 @@ class UnseenPaths:
     def forbid(self, agent: str, host: str, rules: list[dict[str, Any]], conn: str) -> bool:
         """Logs such a way once, and says whether this actor may not reach `host` because of it."""
         relay, zone = self.relay, self.relay.effective_zone(host)
-        if zone == "trusted" or (pattern := self.find(rules)) is None:
+        if zone in OWN_ZONES or (pattern := self.find(rules)) is None:
             return False
         enforcing = relay.mode == "strict" and not relay.audit
         if (agent, pattern) not in self._reported:

@@ -49,7 +49,7 @@ SHARED_SAAS = "shared_saas"  # allowed SaaS others also write to: its content ta
 # Not a zone of the list: a page whose whole address was fixed before the agent could choose it (Relay.is_fixed_page). It taints like
 # any page. The gateway writes the request, so the agent only chooses WHICH page and when: log2(pages) bits, paid for per read.
 FIXED_PAGE = "fixed_page"
-TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS})
+TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS, "read_only"})
 UNDECLARED = 1 << 40  # bytes of a request that does not say how long it is: no budget covers it
 TICKET_BYTES = 1024  # the session tickets a TLS 1.3 server sends on its own; they are not told apart from a response
 NEG_INF = float("-inf")

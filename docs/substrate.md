@@ -42,7 +42,7 @@ A filled-in list looks like this (one zone per host; subdomains are included):
 ```yaml
 untrusted_content: [wikipedia.org, news.example.com]     # pages anyone can write
 sensitive_source: [crm.example.com]                      # your data
-trusted: [api.anthropic.com]                             # the model provider: only if a rule sets its key, see below
+trusted: [api.anthropic.com]                             # the model provider: only if a rule sets its key, or `model`; see below
 allowed: [api.example-saas.com]                          # services you use
 default: external_sink                                   # everything else
 ```
@@ -52,6 +52,22 @@ The chart puts it into the ConfigMap `agentflick-zones`.
 **A `trusted` host has no limit.** With an API key of the attacker's own, the model provider is a place to send data to like any other. List it
 only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 AgentFlick then takes every other key out of the requests to it.
+
+**Hosts that take only certain requests** (replace, `https` rules, after version 0.0.3). In `strict` the gateway reads every request to a host in one
+of these two zones and refuses what does not belong there. What passes has no limit, so a coding agent that has your code in its head can
+still ask the model, install packages and read documentation.
+
+| Zone | What passes | For |
+|---|---|---|
+| `model` | Questions to the model and the list of models, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and every field that makes the provider itself connect to an address (MCP servers, `web_fetch`, a picture by URL). Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
+| `read_only` | `GET` and `HEAD` without a body, and `git fetch`. The gateway writes the request itself, so only the address, and what `git` asks for, is the agent's; no key is added. What comes back counts as outside content | package registries, documentation, public code |
+
+A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if nobody but its owner sees them:
+
+- **Never a host that opens other addresses for you**: `proxy.golang.org`, `web.archive.org`, a translator, an image proxy. What the agent asks
+  there arrives at a server the attacker chose.
+- **What is left:** hosts that show their tenants how often something was read. PyPI and npm publish download counts, so a fooled agent can
+  tell the owner of a package a few bits with every download.
 
 **A private host where strangers have accounts too**, such as a CRM or a git server with one name for all its customers, is the attacker's account
 with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)):
@@ -110,7 +126,7 @@ kubectl ate get egress-policy <actor> -a <atespace> -o yaml
 This holds for augment and replace. Substrate's worker answers the DNS questions of an actor itself, for the names in its EgressPolicy, and asks
 no gateway. With a rule for every host (`hostnames: ["*"]`) that is every name there is, and a name can carry data: a question about
 `<data>.attacker.example` arrives at the attacker's server although every connection to it is refused. So in `strict` an actor with such a rule
-gets a 403 for everything but `trusted` hosts, with the reason `unseen_path` too. `*.example.com` opens the same way, but only to
+gets a 403 for everything but `trusted` and `model` hosts, with the reason `unseen_path` too. `*.example.com` opens the same way, but only to
 whoever runs `example.com`: use it for domains where nobody else can have names of their own.
 
 #### Requests that may still be open

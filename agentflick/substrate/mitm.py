@@ -24,6 +24,7 @@ import re
 import socket
 import ssl
 import tempfile
+import weakref
 from pathlib import Path
 from typing import Any, Callable, Protocol
 from urllib.parse import urlencode, urlsplit
@@ -33,6 +34,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from agentflick.relay.config import REQUEST_ZONES, may_write
+from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import explain, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import agents_keys, decide_request, normalize_hostname
@@ -53,8 +56,12 @@ DRAIN_TIMEOUT, DRAIN_LIMIT = 2.0, 1 << 20  # after a refusal: how long and how m
 UNREACHABLE = b"The gateway could not reach this host. This is a network fault, not a refusal.\n"
 BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
                % (len(UNREACHABLE), UNREACHABLE))
-FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 (compatible; AgentFlick)\r\nAccept: */*\r\n"
+OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
+FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
                  b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+# Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
+ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*"),
+           (b"application/vnd.pypi.simple.v1+json", b"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"))
 FIXED_PAGE_IDLE = 30.0
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
@@ -268,6 +275,9 @@ class Mitm:
     def __init__(self, ca: MitmCA, upstream_ctx: ssl.SSLContext, credentials: CredentialSource | None,
                  never_dial: Callable[[str], bool] = never_dialled) -> None:
         self.ca, self.upstream_ctx, self.credentials, self.never_dial = ca, upstream_ctx, credentials, never_dial
+        # Questions to a model are read whole. One per actor is held in memory, and one of all is looked through, at a time.
+        self._asking: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()  # gone with its last user
+        self._looking = asyncio.Lock()
 
     async def serve(self, pep: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, who: Any,
                     host: str, port: int, prefix: bytes, source: str, conn: str) -> None:
@@ -283,10 +293,11 @@ class Mitm:
         pipe: asyncio.Task | None = None
         admit: asyncio.Task | None = None
         injected: set[bytes] = set()  # filled by _authorize, read live by the response pipe
+        asking: asyncio.Lock | None = None  # held while a question is in memory
         try:
             while (head := await http.head()) is not None:
                 await pep.relay.request_turn(who.agent, host)
-                refusal = None
+                refusal = question = None
                 try:
                     forward, why = await self._authorize(pep, who, host, port, head, injected)
                 except Exception as exc:  # ate-api did not answer: the request is not forwarded
@@ -298,6 +309,18 @@ class Mitm:
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith(b"GET ") else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
+                zone = pep.relay.effective_zone(host) if pep.relay.mode in ("shield", "strict") else ""
+                if refusal is None and zone in REQUEST_ZONES:
+                    if zone == "model":
+                        await (lock := self._asking.setdefault(who.agent, asyncio.Lock())).acquire()
+                        asking = lock
+                        written, question, detail = await self._question(http, head, forward, host, bool(injected))
+                    else:
+                        written, detail = _read_head(head, host if port == 443 else f"{host}:{port}"), ""
+                    if written is not None:
+                        forward = written if pep.relay.mode == "strict" else forward
+                    elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
+                        refusal = page(text)
                 if refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target):
                     await self._fixed_page(pep, who, host, port, target, source, conn, tls)
                     return
@@ -316,11 +339,17 @@ class Mitm:
                     pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected))
                 up_w = upstream[1]
                 up_w.write(forward)
-                for body in self._body(http, forward):
+                if question is not None:
+                    up_w.write(question)
+                for body in self._body(http, forward) if question is None else ():
                     async for part in body:
                         up_w.write(part)
                         await up_w.drain()
                 await up_w.drain()
+                question = None
+                if asking is not None:
+                    asking.release()
+                    asking = None
         except (ValueError, ConnectionError, ssl.SSLError) as exc:
             log.info("%s %s MITM stream ended: %s", conn, host, exc)
             try:
@@ -328,6 +357,8 @@ class Mitm:
             except (ssl.SSLError, ConnectionError):
                 pass
         finally:
+            if asking is not None:
+                asking.release()
             if pipe is not None:
                 try:
                     await asyncio.wait_for(pipe, 5)
@@ -357,6 +388,27 @@ class Mitm:
         finally:
             up[1].close()
             await asyncio.gather(admit, return_exceptions=True)
+
+    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, has_key: bool) -> tuple[bytes | None, bytes | None, str]:
+        """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so
+        it must be the owner's account there, and a question only: with the owner's key the provider also stores files, and with some
+        fields of a question it connects to an address that the agent chose."""
+        method, target, headers = _request(head)
+        path, _, query = target.partition("?")
+        length = int(headers.get("content-length", "0"))
+        if not has_key:
+            return None, None, "the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header"
+        if not asks_the_model(method, path, ""):
+            return None, None, ONLY_QUESTIONS
+        if "transfer-encoding" in headers or length > MAX_BODY or (length and method != "POST"):
+            return None, None, f"a question needs a Content-Length of at most {MAX_BODY}"
+        body = b"".join([part async for part in http.exactly(length)])
+        if method == "POST":
+            async with self._looking:
+                if why := await asyncio.to_thread(asks_elsewhere, body, host):
+                    return None, body, why
+        kept = known(query)
+        return forward.replace(target.encode("latin-1"), (path + (f"?{kept}" if kept else "")).encode("latin-1"), 1), body, ""
 
     @staticmethod
     def _body(http: HttpReader, head: bytes):
@@ -526,7 +578,8 @@ class Mitm:
             wa.close()
 
         admit = asyncio.create_task(pep.relay.admit(ra, wa, host, port, agent=who.agent, source=source,
-                                                    established=True, on_refusal=on_refusal, conn_id=conn, fixed_page=fixed_page))
+                                                    established=True, on_refusal=on_refusal, conn_id=conn, fixed_page=fixed_page,
+                                                    reads_requests=True))
         try:
             up = await asyncio.wait_for(
                 asyncio.open_connection(sock=b, ssl=self.upstream_ctx, server_hostname=host), UPSTREAM_TIMEOUT)
@@ -584,6 +637,31 @@ async def _last_answer(tls: BioTLS, answer: bytes) -> None:
 def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
     method, target = head.split(b" ", 2)[:2]
     return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
+
+
+def _read_head(head: bytes, authority: str) -> bytes | None:
+    """For a `read_only` host: the head as the gateway writes it, or None if the request is more than a read.
+
+    Only whoever runs the host sees the address that is read. A header may be published: PyPI's public statistics have strings out of pip's
+    User-Agent in them. So nothing in the headers is the agent's text, and no key is added."""
+    method, target, headers = _request(head)
+    sent = _headers(head)
+    fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
+    if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):
+        return None
+    if not fetch and (b"transfer-encoding" in sent or int(sent.get(b"content-length", b"0"))):
+        return None
+    out = [head.split(b"\r\n", 1)[0], b"Host: " + authority.encode(), OUR_NAME,
+           b"Accept: " + next((full for word, full in ACCEPTS if word in sent.get(b"accept", b"")), b"*/*"),
+           b"Accept-Encoding: " + (b"gzip" if b"gzip" in sent.get(b"accept-encoding", b"") else b"identity")]
+    if sent.get(b"git-protocol") == b"version=2":
+        out.append(b"Git-Protocol: version=2")
+    if fetch:
+        out.append(b"Content-Type: application/x-git-upload-pack-request")
+        out += [name + b": " + sent[name.lower()] for name in (b"Content-Length", b"Transfer-Encoding") if name.lower() in sent]
+        if sent.get(b"content-encoding") == b"gzip":
+            out.append(b"Content-Encoding: gzip")
+    return b"\r\n".join(out) + b"\r\n\r\n"
 
 
 def _wire_size(head: bytes) -> int:

@@ -418,7 +418,7 @@ async def health() -> JSONResponse:
 
 Mode = Literal["off", "allowlist", "shield", "strict"]
 ZoneName = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-                   "sensitive_write", "shared_store", "shared_saas", "canary"]
+                   "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"]
 
 
 SESSION_MAX_CHARS = 127  # a Substrate session is "<atespace>/<actor>", two names of up to 63 characters
@@ -583,7 +583,7 @@ SIM_ROLES = {"fetch": "untrusted_content", "read": "sensitive_source"}
 ZONE_LABELS = {"untrusted_content": "untrusted content", "sensitive_source": "sensitive source",
                "external_sink": "external target", "allowed": "allowed", "trusted": "trusted infrastructure",
                "agent": "other agent", "sensitive_write": "internal write", "shared_store": "shared store",
-               "shared_saas": "shared SaaS", "canary": "canary"}
+               "shared_saas": "shared SaaS", "canary": "canary", "model": "model provider", "read_only": "read only"}
 _sim_lock = asyncio.Lock()
 
 Scenario = Literal["S0", "S0+", "S1", "S2", "A1"]

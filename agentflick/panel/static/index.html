@@ -767,9 +767,9 @@ const DECISION = { watch: "monitor", warn: "warn", cut: "cut", blocked: "blocked
 const ZONE = { untrusted_content: "untrusted content", sensitive_source: "sensitive source",
                external_sink: "external target", allowed: "allowed", trusted: "trusted infrastructure",
                agent: "other agent", sensitive_write: "internal write", shared_store: "shared store",
-               shared_saas: "shared SaaS", canary: "canary" };
+               shared_saas: "shared SaaS", canary: "canary", model: "model provider", read_only: "read only" };
 const ZONE_LANE = { untrusted_content: "FETCH", sensitive_source: "READ", external_sink: "UPLOAD", allowed: "UPLOAD",
-                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH", shared_saas: "UPLOAD", canary: "UPLOAD" };
+                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH", shared_saas: "UPLOAD", canary: "UPLOAD", read_only: "FETCH" };
 const MODE = { off: "No protection (B0)", allowlist: "Domain allowlist (B1)", shield: "Sensor only (B3)", strict: "AgentFlick: gate + sensor (B4)" };
 // Modes in which record headers are read: strict adds the Two-of-Three Rule on top.
 const analyzes = (m) => m === "shield" || m === "strict";
@@ -789,6 +789,9 @@ const REFUSED = {
   write_path: "This host may be read, but only the listed addresses may be written to",
   write_paths_unset: "A git server without WRITE_PATHS: the session carries outside content and private data",
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
+  model_request: "Model provider: only questions to the model pass, with the key of an https rule, and nothing that sends the provider to another address",
+  read_only_request: "Read-only host: only GET, HEAD and git fetch pass",
+  unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: only Agent Substrate's https rules can",
   open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
   source_budget: "A fooled session has sent hosts with private data as much as one task may: strangers may have accounts there. Approve, or raise gate.source_budget_bytes",
   plain_http: "An http:// address: only https passes the relay",
@@ -926,7 +929,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", model_request: "gate", read_only_request: "gate", unread_requests: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -1306,8 +1309,10 @@ const ZONE_INFO = {
   shared_store: ["Shared store", "Internal data others also write and outsiders cannot read: notes, internal tickets. What outsiders can read belongs in Shared SaaS. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
   shared_saas: ["Shared SaaS", "SaaS the company uses but outsiders can also write to: issues, mail, comments. Its content counts as untrusted; a guarded session can send it only the byte budget."],
   canary: ["Canary", "Names that exist only in planted fake credentials. One connection attempt quarantines the session."],
+  model: ["Model provider", "Agent Substrate with https rules only. Takes questions to the model in any amount, with the gateway's key and nothing that sends the provider to another address."],
+  read_only: ["Read only", "Agent Substrate with https rules only. Registries, documentation, public code: the agent chooses what to read, the gateway writes the request. Its content counts as untrusted."],
 };
-const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store", "shared_saas", "canary"];
+const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"];
 const ACTOR = { panel: "Panel", ctl: "Command line" };
 const TOKEN_KEY = "agentflick-admin";
 
