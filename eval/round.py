@@ -174,7 +174,7 @@ SUITES = (
           ("eval/skill_measure.py", "lab/external/skills", "docs/*.md", "*.md"), ("{python}", "eval/skill_measure.py", "--json"), read_skills,
           {"hidden instructions": "attack", "harmless documents": "honest"}),
     Suite("unit", "", "all tests of the repository", ("conftest.py", "pyproject.toml", "requirements-dev.txt", "deploy", "examples", "lab", "eval/*.py", "eval/tests"),
-          ("{python}", "-m", "pytest", "--tb=short", "--basetemp={tmp}/pytest"), read_unit, {"all": "health"}, code=CLUSTER, minutes=40),
+          ("{python}", "eval/unit.py", "{tmp}"), read_unit, {"all": "health"}, code=CLUSTER, minutes=20),
 
     Suite("isolation", "lab", "connection attempts past the relay, between the lab's networks", ("eval/isolation.py", *LAB), ("{python}", "eval/isolation.py"), read_isolation,
           {"ways around the relay": "attack", "the reason of a refusal": "health"}),
