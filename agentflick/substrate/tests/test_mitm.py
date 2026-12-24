@@ -9,6 +9,7 @@ import dataclasses
 import hashlib
 import json
 import ssl
+import time
 import urllib.parse
 
 import pytest
@@ -67,7 +68,7 @@ class Origin:
                 hdr = {k.strip().lower(): v.strip() for k, _, v in
                        (line.partition(b":") for line in head.split(b"\r\n")[1:] if b":" in line)}
                 body = await reader.readexactly(int(hdr.get(b"content-length", b"0")))
-                self.requests.append({"auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
+                self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
                 if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
                     reply["echo"] = hdr.get(b"authorization", b"").decode()
@@ -140,7 +141,7 @@ async def request(r, w, head: bytes, body: bytes = b"") -> bytes:
     await w.drain()
     status = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
     n = int([x for x in status.split(b"\r\n") if x.lower().startswith(b"content-length")][0].split(b":")[1])
-    return status + await r.readexactly(n)
+    return status if head.startswith(b"HEAD ") else status + await r.readexactly(n)
 
 
 def post(host: str, n: int, auth: bytes = b"placeholder", extra: bytes = b"") -> bytes:
@@ -674,3 +675,94 @@ def test_injected_request_forces_identity_encoding_and_drops_range(tmp_path):
 
     head = asyncio.run(go())
     assert b"accept-encoding: identity" in head and b"gzip" not in head and b"range" not in head
+
+
+def _closes(tmp_path, *answer: tuple[float, bytes], half: bool = False) -> tuple[bytes, float]:
+    """An agent asks and closes, or closes only its own side. The origin writes its answer in pieces, each after a pause, and keeps the connection
+    open. -> (what the agent got after it had asked, the seconds until the origin sees that the connection is closed)"""
+    async def go():
+        env, ended = await Env(tmp_path).start(), asyncio.get_running_loop().create_future()
+
+        async def origin(r, w):
+            await r.readuntil(b"\r\n\r\n")
+            for pause, piece in answer:
+                await asyncio.sleep(pause)
+                w.write(piece)
+            await r.read()
+            ended.set_result(time.monotonic())
+            w.close()
+        env.origin.server.close()
+        env.origin.server = await asyncio.start_server(origin, "127.0.0.1", 0, ssl=env.origin.ctx)
+        r, w, _ = await atunnel(env.pki, env.port, env.cert)
+        ctx = ssl.create_default_context(cadata=env.mitm_ca.cert.public_bytes(serialization.Encoding.PEM).decode())
+        come, go = ssl.MemoryBIO(), ssl.MemoryBIO()
+        tls, got = ctx.wrap_bio(come, go, server_hostname="webhook.test"), b""
+
+        async def do(act):
+            while True:
+                try:
+                    return act()
+                except ssl.SSLWantReadError:
+                    w.write(go.read())
+                    if not (data := await r.read(65536)):
+                        return b""
+                    come.write(data)
+        await do(tls.do_handshake)
+        tls.write(b"GET / HTTP/1.1\r\nHost: webhook.test\r\n\r\n")
+        w.write(go.read())
+        if not half:
+            got = await do(lambda: tls.read(65536))
+        start = time.monotonic()
+        try:
+            tls.unwrap()  # says goodbye, and could still read
+        except ssl.SSLWantReadError:
+            w.write(go.read())
+        while half and (data := await do(lambda: tls.read(65536))):
+            got += data
+        seconds = await asyncio.wait_for(ended, 10) - start
+        w.close()
+        env.server.close()
+        return got, seconds
+    return asyncio.run(go())
+
+
+def test_a_connection_that_the_agent_closes_after_its_answer_is_gone_soon(tmp_path):
+    """Every one takes half a megabyte, and it stayed five seconds: twenty busy agents filled the gateway's memory with closed connections."""
+    got, seconds = _closes(tmp_path, (0, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+    assert got.endswith(b"ok") and seconds < 0.5                       # they count as open: at the 257th an agent got a 503
+
+
+@pytest.mark.parametrize("answer", [
+    [(2.5, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")],                                                # it takes its time
+    [(0, b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n"), (0.1, b"ab"), (0.1, b"cd"), (0.1, b"ok")]])       # it comes bit by bit
+def test_who_closes_only_its_own_side_still_gets_the_answer(tmp_path, answer):
+    got, seconds = _closes(tmp_path, *answer, half=True)
+    assert got.endswith(b"ok") and seconds < 5
+
+
+def test_an_agent_that_hangs_up_between_answers_is_no_fault_of_the_gateway(tmp_path):
+    async def go():
+        env, faults = await Env(tmp_path).start(), []
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: faults.append(context))
+        for _ in range(5):
+            r, w = await env.actor_tls("webhook.test")
+            w.write(b"GET / HTTP/1.1\r\nHost: webhook.test\r\n\r\n" * 40)
+            await r.readuntil(b"\r\n\r\n")
+            w.transport.abort()
+        await asyncio.sleep(1.5)
+        env.server.close()
+        return faults
+    assert asyncio.run(go()) == []
+
+
+def test_letters_outside_ascii_in_an_address_are_written_as_clients_write_them(tmp_path):
+    """curl sends them as they are typed. The answer was a 400 without a word."""
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        answer = await request(r, w, "GET /K\u00f6ln?q=\u00df HTTP/1.1\r\nHost: webhook.test\r\n\r\n".encode())
+        w.close()
+        env.server.close()
+        return answer, env.origin.requests[0]["target"]
+    answer, target = asyncio.run(go())
+    assert answer.startswith(b"HTTP/1.1 200") and target == b"/K%C3%B6ln?q=%C3%9F"

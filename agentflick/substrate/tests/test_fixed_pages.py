@@ -78,8 +78,8 @@ def test_the_gateway_writes_the_request_itself(tmp_path):
 
 @pytest.mark.parametrize("head", [
     get("/status?day=today&leak=SECRET"), get("/status?day=SECRET"), get("/status"), get("/status/SECRET?day=today"),
-    get("/STATUS?day=today"), get("/%73tatus?day=today"), get("/"), get("/next?leak=1"),   # the last one: following the redirect
-    get("/status?day=today", b"Content-Length: 0\r\n", b"POST"), get("/status?day=today", method=b"HEAD"),
+    get("/STATUS?day=today"), get("/status%3Fday=today"), get("/"), get("/next?leak=1"),   # the last one: following the redirect
+    get("/status?day=today", b"Content-Length: 0\r\n", b"POST"), get("/status?day=today&x", method=b"HEAD"),
 ])
 def test_anything_else_on_that_host_is_refused(tmp_path, head):
     (answer,), heads, *_ = ask(tmp_path, head)
@@ -233,3 +233,77 @@ def test_a_read_taints_like_any_page(tmp_path):
 def test_an_address_that_is_not_fixed_is_an_error(url):
     with pytest.raises(ConfigError):
         parse_page(url)
+
+
+FOUND = [
+    ("http://webhook.test/a", "/a", "/a"), ("HTTP://webhook.test:80/a", "/a", "/a"),                       # the gateway itself sends the agent to https
+    ("https://webhook.test/a*b?y=*", "/a*b?y=*", "/a*b?y=*"), ("https://webhook.test/it's", "/it's", "/it's"),
+    ("https://webhook.test/a?q='x'", "/a?q=%27x%27", "/a?q=%27x%27"), ("https://webhook.test/a?q='x'", "/a?q='x'", "/a?q=%27x%27"),
+    ("https://webhook.test/a b", "/a%20b", "/a%20b"), ("https://webhook.test/%7eu/%c3%b6", "/~u/%C3%B6", "/~u/%C3%B6"), ("https://webhook.test/~u", "/%7Eu", "/~u"),
+    ('https://webhook.test/"a"^{b}`c`', "/%22a%22%5E%7Bb%7D%60c%60", "/%22a%22%5E%7Bb%7D%60c%60"), ('https://webhook.test/"a"^{b}`c`', '/"a"^{b}`c`', "/%22a%22%5E%7Bb%7D%60c%60"),
+    ("https://webhook.test/K\u00f6ln?q=gr\u00f6\u00dfe", "/K%C3%B6ln?q=gr%C3%B6%C3%9Fe", "/K%C3%B6ln?q=gr%C3%B6%C3%9Fe"),
+    ("https://webhook.test/K\u00f6ln?q=gr\u00f6\u00dfe", "/K\u00f6ln?q=gr\u00f6\u00dfe", "/K%C3%B6ln?q=gr%C3%B6%C3%9Fe")]
+
+
+@pytest.mark.parametrize("found, asked, sent", FOUND)
+def test_a_found_page_opens_as_every_client_writes_it_and_the_site_gets_one_spelling(tmp_path, found, asked, sent):
+    """A browser writes an address in another way than curl. Which of the two it was would be a bit for the site."""
+    (answer,), heads, *_ = ask(tmp_path, get(asked), declare=lambda relay, session: relay.found_page(session, found))
+    assert answer.startswith(b"HTTP/1.1 302") and [h.split(b" ")[1].decode() for h in heads] == [sent]
+
+
+@pytest.mark.parametrize("found, asked", [("http://webhook.test:8080/a", "/a"), ("https://webhook.test/a%2Fb", "/a/b"), ("https://webhook.test/a%3Fb", "/a?b"),
+                                          ("https://webhook.test/a\x7f", "/a%7F"), ("https://webhook.test/%25c3", "/%c3"), ("ftp://webhook.test/a", "/a")])
+def test_an_address_that_means_something_else_stays_closed(tmp_path, found, asked):
+    (answer,), heads, *_ = ask(tmp_path, get(asked), declare=lambda relay, session: relay.found_page(session, found))
+    assert answer.startswith(b"HTTP/1.1 403") and heads == []
+
+
+def test_a_found_host_with_letters_outside_ascii(tmp_path):
+    _, _, env, session = ask(tmp_path)
+    env.relay.found_page(session, "https://B\u00fccher.test/x")
+    assert env.relay.is_fixed_page(session, "xn--bcher-kva.test", 443, "/x")
+    env.relay.found_page(session, "https://stra\u00dfe.test/x")            # Python reads this as another host than browsers do
+    assert not env.relay.was_found(session, "strasse.test", 443, "/x")
+
+
+def test_a_question_for_the_head_gets_the_head_and_the_site_cannot_tell(tmp_path):
+    (whole, head), heads, *_ = ask(tmp_path, get("/status?day=today"), get("/status?day=today", method=b"HEAD"))
+    assert whole == head + b"all o" and head.endswith(b"\r\n\r\n") and heads[0] == heads[1]
+
+
+OK, LONG = b"HTTP/1.1 200 OK\r\n", b"x" * 70_000
+
+
+@pytest.mark.parametrize("answer, body", [
+    (OK + b"Content-Length: 70000\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n\r\n" + LONG, LONG),
+    (OK + b"Transfer-Encoding: chunked\r\n\r\n" + b"11170;a=b\r\n" + LONG + b"\r\n0\r\nTrailer: 1\r\n\r\n", b"11170;a=b\r\n" + LONG + b"\r\n0\r\nTrailer: 1\r\n\r\n"),
+    (b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n" + OK + b"Content-Length: 2\r\n\r\nok", b"ok"),
+    (b"HTTP/1.1 204 No Content\r\n\r\n", b"")])
+def test_a_page_ends_where_it_says_and_not_when_the_site_closes(tmp_path, monkeypatch, answer, body):
+    """Some sites keep the connection open whatever they are told. Four such pages took all places, and the fifth waited for half a minute."""
+    monkeypatch.setattr("agentflick.substrate.mitm.FIXED_PAGE_IDLE", 4)
+
+    async def go():
+        env = await Env(tmp_path, RULES).start()
+
+        async def site(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            for i in range(0, len(answer), 16_001):
+                writer.write(answer[i:i + 16_001])
+                await writer.drain()
+            await reader.read()
+            writer.close()
+        env.origin.server = await asyncio.start_server(site, "127.0.0.1", 0, ssl=env.origin.ctx)
+        env.relay.allow_page(guard(env), URL)
+        start = time.monotonic()
+        for _ in range(5):
+            r, w = await env.actor_tls("webhook.test")
+            w.write(get("/status?day=today"))
+            head = await r.readuntil(b"\r\n\r\n")
+            assert head.lower().count(b"connection:") == 1 and head.endswith(b"Connection: close\r\n\r\n") and b"eep-" not in head
+            assert await r.read() == body                                # to the end of the connection: no client waits for an answer to its next request on it
+            w.close()
+        env.server.close()
+        return time.monotonic() - start
+    assert asyncio.run(go()) < 3

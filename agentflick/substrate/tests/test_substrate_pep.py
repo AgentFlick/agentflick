@@ -712,3 +712,11 @@ def test_clean_source_tags_come_from_the_environment():
     assert clean_source_tags({"CLEAN_SOURCE_TAGS": "a/base, b/*"}) == ["a/base", "b/*"]
     with pytest.raises(ValueError, match="base"):
         clean_source_tags({"CLEAN_SOURCE_TAGS": "base"})
+
+
+def test_a_tls_connection_does_not_take_a_quarter_of_a_megabyte():
+    """The name in Python is not a promise. If it goes, one agent's 256 open connections take 170 MB of the gateway instead of 70."""
+    async def buffer() -> int:
+        tls = asyncio.sslproto.SSLProtocol(asyncio.get_running_loop(), asyncio.Protocol(), ssl.create_default_context(), None, server_hostname="a.test")
+        return len(tls._ssl_buffer)
+    assert asyncio.run(buffer()) == 65536

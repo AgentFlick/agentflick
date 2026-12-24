@@ -268,7 +268,8 @@ An agent that researches ends up at hosts nobody listed. With this switch every 
 page with a fixed address for it, on any host, and so are the folders above it, up to the site's main page, and the address to which such a page sends
 its reader on. The gateway takes the addresses from the search results in the provider's answer, never from what the model or the agent writes. It keeps
 the newest 1,000 of an actor until the actor starts anew or the gateway restarts; then the agent has to search again. The provider has to be in the
-zone `model`, and the answer streamed.
+zone `model`, and the answer streamed; from a block of results above 2 MB nothing is taken. A result that begins with `http://` opens under `https://`.
+Clients write some addresses differently (`ö`, `'`, `{`): each way opens the page, and the site gets one spelling. `HEAD` works too; the site gets a `GET`.
 
 - **It goes beyond the EgressPolicy:** the actor needs no rule for these hosts. Any other address there stays closed. Substrate's DNS does not know
   the names, so set `https_proxy` in the actor as described above. Leave `denyPrivateOutside` on: a page could otherwise send the agent on to a

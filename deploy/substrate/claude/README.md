@@ -72,7 +72,7 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 Assume that the agent was fooled by something it read. Then it still
 
 - **cannot upload anything, and does not have your key.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
-  Anthropic's web search returned to it (and the folders above them), and only to read. It cannot use other ports or protocols, name servers, your home
+  Anthropic's web search returned to it (and the folders above them), and only to read. It cannot choose another port or protocol, or use name servers, your home
   network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the sandbox. To the model go only
   questions, and none that makes the provider open an address.
 - **can put something harmful into the code it gives you.** Read before you merge or push.

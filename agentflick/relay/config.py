@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import yaml
 
@@ -217,15 +217,31 @@ def _host_list(raw: Any, where: str) -> list[str]:
     return names
 
 
-def parse_page(url: str) -> tuple[str, int, str]:
-    """(host, port, request target) of a fixed page. The agent must ask for exactly this target, so nothing is normalised in it."""
+def one_spelling(target: str) -> str:
+    """The same request target in the spelling that everybody gets, or each letter of it could be a bit: as browsers write it (the percent-encode
+    sets of url.spec.whatwg.org), and `%63` as `c` (RFC 3986, 6.2.2)."""
+    def plain(m: re.Match[str]) -> str:
+        return c if re.fullmatch(r"[\w.~-]", c := chr(int(m[1], 16)), re.ASCII) else m[0].upper()
+
+    def encoded(m: re.Match[str]) -> str:
+        return quote(m[0], safe="")
+    path, mark, query = re.sub(r"%([0-9A-Fa-f]{2})", plain, target).partition("?")
+    return re.sub(r'[^!-~]|["<>^`{}]', encoded, path) + mark + re.sub(r"""[^!-~]|["<>']""", encoded, query)
+
+
+def parse_page(url: str, typed: bool = True) -> tuple[str, int, str]:
+    """(host, port, request target) of one page. What the owner typed has to be plain, and a `*` in it was meant as a wildcard. An address that a
+    web search returned (not `typed`) can hold anything."""
     parts = urlsplit(url)
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    if (parts.scheme != "https" or not parts.hostname or parts.username is not None or "#" in url or "*" in url
-            or not re.fullmatch(r"[\x21-\x7e]+", url)):
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None or "#" in url or re.search(r"[\x00-\x1f\x7f]", url)
+            or typed and ("*" in url or not re.fullmatch(r"[\x21-\x7e]+", url))):
         raise ConfigError(f"fixed page {url!r}: write one whole https address, without user, fragment or wildcard")
+    host = parts.hostname
     try:
-        return validate_host(parts.hostname), parts.port or 443, target
+        if not host.isascii() and (name := host.encode("idna")).decode("idna") == host:  # not where Python and browsers read a name differently
+            host = name.decode()
+        return validate_host(host), parts.port or 443, one_spelling(target)
     except ValueError as exc:  # a port that is none
         raise ConfigError(f"fixed page {url!r}: {exc}") from exc
 
@@ -238,8 +254,9 @@ def write_paths(urls: str) -> dict[str, tuple[str, ...]]:
     """host -> the paths that may be written to there, from whole https addresses separated by spaces."""
     out: dict[str, tuple[str, ...]] = {}
     for url in urls.split():
-        host, port, path = parse_page(url)
-        if "?" in path or port != 443:
+        host, port, target = parse_page(url)
+        path = urlsplit(url).path or "/"  # as it was typed
+        if "?" in target or port != 443:
             raise ConfigError(f"write path {url!r}: no query and no port")
         out[host] = (*out.get(host, ()), path.rstrip("/"))
     return out

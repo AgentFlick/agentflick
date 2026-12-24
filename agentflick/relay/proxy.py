@@ -43,7 +43,7 @@ from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
                         system_resolve)
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OWN_ZONES, REQUEST_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write,
-                          normalize_host, parse_page, readings, save_zones, target_name, validate_host, write_atomically)
+                          normalize_host, one_spelling, parse_page, readings, save_zones, target_name, validate_host, write_atomically)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.tunnel import Tunnel
@@ -443,9 +443,10 @@ class Relay:
         """A web search, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
         reads, as with every fixed page. They stay when a task ends, because what the search said stays in the conversation."""
         try:
-            host, port, target = parse_page(urljoin(sent_from, url).partition("#")[0])
+            url = re.sub(r"(?i)^http://([^/?:]+)(?::80)?(?=[/?]|$)", r"https://\1", urljoin(sent_from, url).partition("#")[0])  # where the gateway sends the agent
+            host, port, target = parse_page(url, typed=False)
         except ValueError:
-            return  # not https, not plain ASCII, or no address
+            return  # another protocol, or no address
         if len(target) > 2000:
             return
         pages = self.found_pages[session] = self.found_pages.pop(session, {})
@@ -459,13 +460,13 @@ class Relay:
 
     def was_found(self, session: str, host: str, port: int, target: str = "/") -> bool:
         """The page itself, or a folder above one, up to the site's main page: agents go there by themselves, and that address is no message either."""
-        page, pages = f"https://{host}:{port}{target}", self.found_pages.get(session, {})
+        page, pages = f"https://{host}:{port}{one_spelling(target)}", self.found_pages.get(session, {})
         return page in pages or page.endswith("/") and any(known.startswith(page) for known in pages)
 
     def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
         """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
         return (self.mode == "strict" and self.effective_zone(host) in ("untrusted_content", "external_sink", "read_only")
-                and (any((host, port, target) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))
+                and (any((host, port, one_spelling(target)) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))
                      or self.was_found(session, host, port, target)))
 
     def new_instance(self, session: str, fresh: bool, actor: str = "substrate") -> None:
