@@ -1,0 +1,13 @@
+seed 560364575: 30 installs, 29 git clones, 29 documentation pages, by address
+installs: 0 stopped of 30 that work without the gateway (0 more fail there too, 0 worked at the second try)
+git clones: 0 stopped of 29 that work without the gateway (0 more fail there too, 1 worked at the second try)
+documentation pages, by address: 8 stopped of 29 that work without the gateway (0 more fail there too, 0 worked at the second try)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://aiobotocore.aio-libs.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.pola.rs/api/python/stable/reference/index.html: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-audit-log: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/micromark/micromark/tree/main: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-resources: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://mlflow.org/docs/latest: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://radix-ui.com/primitives: 403
+exit 1
