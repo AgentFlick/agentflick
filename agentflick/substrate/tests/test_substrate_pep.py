@@ -179,9 +179,9 @@ def test_what_else_an_actor_may_ask(tmp_path, asked, sni, dest, reason):
 
 
 def test_an_address_without_end_costs_no_time():
-    start = time.monotonic()
+    start = time.process_time()
     assert cleartext_target(b"CONNECT http://" + b"a" * 1_000_000) is None and cleartext_target(b"GET /x HTTP/1.1\r\n") == "/x"
-    assert time.monotonic() - start < 0.5
+    assert time.process_time() - start < 0.5
 
 
 def test_the_port_that_was_asked_for_counts(tmp_path):
