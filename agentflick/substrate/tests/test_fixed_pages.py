@@ -95,16 +95,17 @@ def test_reads_are_paid_for_so_choosing_pages_is_no_channel(tmp_path):
 
 
 def serve(tmp_path, size, clients, ends=True, meanwhile=lambda env, session: None):
-    """An actor asks for a page of `size` bytes with these clients at the same time: (what they return, sent to the end, most at once, env).
-    Not `ends`: a site that never closes, whatever it is told. `meanwhile` happens when the first ones have asked and have no answer yet."""
+    """An actor asks for a page of `size` bytes with these clients, the fifth when the site has been asked by the first four, and so on: (what
+    they return, sent to the end, most at once, env). Not `ends`: a site that never closes, whatever it is told. `meanwhile` happens when the
+    first four have asked and nobody has an answer yet."""
     async def go():
-        env, sent, now, asked = await Env(tmp_path, RULES).start(), [], [0, 0], []
+        env, sent, now, asked, answer = await Env(tmp_path, RULES).start(), [], [0, 0], [], asyncio.Event()
 
         async def site(reader, writer):
             asked.append(await reader.readuntil(b"\r\n\r\n"))
             now[0] += 1
             now[1] = max(now)
-            await asyncio.sleep(0.2)
+            await answer.wait()
             now[0] -= 1                                                  # from here on this page can end, and the next one begin
             try:
                 writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + bytes(size))
@@ -120,14 +121,24 @@ def serve(tmp_path, size, clients, ends=True, meanwhile=lambda env, session: Non
                 sent.append(False)
         env.origin.server = await asyncio.start_server(site, "127.0.0.1", 0, ssl=env.origin.ctx)
         env.relay.allow_page(session := guard(env), URL)
-        asyncio.get_running_loop().call_later(0.15, meanwhile, env, session)
 
-        async def one(client):
+        async def until(count):
+            while len(asked) < count:
+                await asyncio.sleep(0.01)
+
+        async def lead():
+            await until(min(len(clients), 4))
+            await asyncio.sleep(0.2)                                     # now the others are there as well, and wait
+            meanwhile(env, session)
+            answer.set()
+
+        async def one(i, client):
+            await until(min(i, 4))
             r, w = await env.actor_tls("webhook.test")
             w.write(get("/status?day=today"))
             await w.drain()
             return await client(r, w)
-        got = await asyncio.wait_for(asyncio.gather(*map(one, clients)), 20)
+        *got, _ = await asyncio.wait_for(asyncio.gather(*map(one, range(len(clients)), clients), lead()), 20)
         for _ in range(100 if ends else 0):
             if not asked or len(sent) < len(asked):
                 await asyncio.sleep(0.05)
@@ -146,9 +157,11 @@ async def status(r, w):
 
 async def sleeps(r, w):
     await asyncio.sleep(3)
+    return w                                                            # held by somebody, or Python closes the connection by itself
 
 
 async def leaves(r, w):
+    await asyncio.sleep(0.2)
     w.transport.abort()
 
 
