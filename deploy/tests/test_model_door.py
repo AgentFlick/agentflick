@@ -199,9 +199,11 @@ def test_the_agents_own_tools_may_use_any_name(world) -> None:
     port, seen = world
     names = {"url": OUT, "mcp_servers": [1], "type": "web_search"}
     body = {"tools": [{"name": "open", "input_schema": {"properties": names}}, {"type": "function", "function": {"name": "open", "parameters": {"properties": names}}}],
+            "safeguards": [{"type": "dangerous_tool_use", "classifier_context": {"refused_calls": [{"input": names}]}}],  # Claude Code in auto mode
             "messages": [{"role": "user", "content": f"read {OUT}"}, {"content": [{"type": "tool_use", "input": names}]},
                          {"content": [{"type": "image", "source": {"type": "base64", "data": "aa"}}, {"image_url": {"url": "data:image/png;base64,aa"}}]}]}
     assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 1
+    assert model_door.goes_out({"safeguards": [names]}, "api.anthropic.com") and model_door.goes_out({"x": [{"classifier_context": names}]}, "api.anthropic.com")
     body = {"tools": [{"functionDeclarations": [{"name": "open", "parameters": {"properties": names}}]}], "generationConfig": {"responseSchema": names},
             "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": names}},
             "output_format": {"type": "json_schema", "schema": names},

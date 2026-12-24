@@ -86,7 +86,7 @@ def agents_own(name: str, x: dict[str, Any], under: str) -> bool:
         return False
     return (name in SCHEMAS and (isinstance(x.get("name"), str) or x.get("type") == "json_schema") or name == "input" and x.get("type") == "tool_use"
             or (under, name) in {("functioncall", "args"), ("functionresponse", "response"), ("generationconfig", "responseschema"),
-                                 ("generationconfig", "responsejsonschema")})
+                                 ("generationconfig", "responsejsonschema"), ("safeguards", "classifiercontext")})  # Claude Code's auto mode
 
 
 def asks_the_model(method: str, path: str, base: str) -> bool:
