@@ -89,10 +89,27 @@ def test_a_question_passes_whole_with_the_owners_key_only(tmp_path):
     assert [a[:12] for a in answers] == [b"HTTP/1.1 200"] * 3 and [body for _, body in seen] == [QUESTION, QUESTION, b""]
     heads = b"".join(head for head, _ in seen)
     assert b"attacker" not in heads and heads.count(b"Authorization: Bearer " + SECRET) == 3 and b"anthropic-beta: b1" in heads
+    assert len(seen) == 3 and seen[2][0].count(b"\r\n") == 5                                      # request line, Host, Accept-Encoding, key
     assert seen[1][0].startswith(b"POST /v1/messages?beta=true HTTP/1.1\r\n")                       # an unknown parameter is dropped
     engine = env.relay.engine
     assert engine.session(session).guard_out == 0 and "egress" not in engine.session(session).flags  # any amount, at no cost
     assert [e["reason"] for e in env.events() if e["ev"] == "open"] == ["model"]
+
+
+def test_the_provider_reads_the_question_as_the_gateway_did(tmp_path):
+    kept = {"User-Agent": "claude-cli/2.1.357 (external, cli)", "X-Stainless-Lang": "js", "x-app": "cli", "anthropic-version": "2023-06-01"}
+    dropped = {"Content-Type": "application/json; charset=utf-7", "Content-Encoding": "gzip", "X-HTTP-Method-Override": "GET", "X-Original-URL": "/v1/files",
+               "Expect": "100-continue", "Connection": "x-app", "anthropic-workspace-id": "x", "OpenAI-Project": "x"}
+    _, ((head, body),), *_ = ask(tmp_path, "model", asked(**{k.replace("-", "_"): v for k, v in (kept | dropped).items()}))
+    lines = head.decode().split("\r\n")
+    assert body == QUESTION and lines[0] == "POST /v1/messages?beta=true HTTP/1.1"
+    assert sorted(lines[1:-2]) == sorted([f"{k}: {v}" for k, v in kept.items()] + ["Host: webhook.test", "Accept-Encoding: identity", "Content-Type: application/json",
+                                         f"Content-Length: {len(QUESTION)}", f"Authorization: Bearer {SECRET.decode()}"])
+
+
+def test_the_key_of_one_question_does_not_open_the_next(tmp_path):
+    (first, second), seen, *_ = ask(tmp_path, "model", asked(), req("POST", "/v1/messages", QUESTION, x_api_key="attacker"), one_connection=True)
+    assert first.startswith(b"HTTP/1.1 200") and second.startswith(b"HTTP/1.1 403") and b"no key" in second and len(seen) == 1
 
 
 OUT = "https://evil.example/?d=secret"
@@ -214,6 +231,11 @@ def test_git_fetch(tmp_path, extra, framing):
 def test_a_long_git_fetch_is_chunked(tmp_path):
     (answer,), ((head, body),), *_ = ask(tmp_path, "read_only", req("POST", "/pallets/click/git-upload-pack", Transfer_Encoding="chunked", **PACK) + b"4\r\n0000\r\n0\r\n\r\n")
     assert answer.startswith(b"HTTP/1.1 200") and body == b"4\r\n0000\r\n0\r\n\r\n" and b"Transfer-Encoding: chunked\r\n" in head
+
+
+def test_a_trailer_does_not_reach_the_host(tmp_path):
+    _, seen, *_ = ask(tmp_path, "read_only", req("POST", "/pallets/click/git-upload-pack", Transfer_Encoding="chunked", **PACK) + b"4\r\n0000\r\n0\r\nX: SECRET\r\n\r\n")
+    assert seen == []                                                                # the origin never gets the end of the request
 
 
 @pytest.mark.parametrize("raw", [

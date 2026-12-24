@@ -27,6 +27,7 @@ import os
 import re
 import ssl
 import sys
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -69,8 +70,13 @@ def plain(name: str) -> str:
     return name.replace("_", "").lower()
 
 
-def strings(v: Any) -> list[str]:
-    return [s for x in v for s in strings(x)] if isinstance(v, list) else [v] if isinstance(v, str) else []
+def strings(v: Any) -> Iterator[str]:
+    rest = [v]  # no recursion: a long list inside a thousand others would be copied a thousand times
+    while rest:
+        if isinstance(x := rest.pop(), list):
+            rest += x
+        elif isinstance(x, str):
+            yield x
 
 
 def agents_own(name: str, x: dict[str, Any], under: str) -> bool:

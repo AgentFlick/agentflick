@@ -59,6 +59,8 @@ BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent
 OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
 FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
                  b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+# Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
+ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
 ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*"),
            (b"application/vnd.pypi.simple.v1+json", b"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"))
@@ -220,7 +222,7 @@ class HttpReader:
         line, self.buf = bytes(self.buf[:i + 2]), self.buf[i + 2:]
         return line
 
-    async def chunked(self):
+    async def chunked(self, trailers_pass: bool = True):
         """The body as the origin must read it. Anything two parsers could split differently ends the stream: a bare LF in an
         extension or a trailer would otherwise let the origin find a second request here, one no policy has seen."""
         while True:
@@ -241,7 +243,7 @@ class HttpReader:
         while (line := await self.line()) != b"\r\n":
             name = _field(line[:-2])[0]
             trailers += line
-            if name in SINGLE or len(trailers) > HEAD_LIMIT:
+            if name in SINGLE or not trailers_pass or len(trailers) > HEAD_LIMIT:
                 raise ValueError("trailer not allowed")
         yield b"0\r\n" + trailers + b"\r\n"  # only now: a body with a bad trailer is never completed
 
@@ -292,17 +294,19 @@ class Mitm:
         upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
         pipe: asyncio.Task | None = None
         admit: asyncio.Task | None = None
-        injected: set[bytes] = set()  # filled by _authorize, read live by the response pipe
+        injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
         asking: asyncio.Lock | None = None  # held while a question is in memory
         try:
             while (head := await http.head()) is not None:
                 await pep.relay.request_turn(who.agent, host)
                 refusal = question = None
+                keys: set[bytes] = set()  # put into this request
                 try:
-                    forward, why = await self._authorize(pep, who, host, port, head, injected)
+                    forward, why = await self._authorize(pep, who, host, port, head, keys)
                 except Exception as exc:  # ate-api did not answer: the request is not forwarded
                     log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
                     why = "control_plane_error"
+                injected |= keys
                 if why is not None:
                     pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
                     refusal = {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(explain(why, host))
@@ -314,7 +318,7 @@ class Mitm:
                     if zone == "model":
                         await (lock := self._asking.setdefault(who.agent, asyncio.Lock())).acquire()
                         asking = lock
-                        written, question, detail = await self._question(http, head, forward, host, bool(injected))
+                        written, question, detail = await self._question(http, head, forward, host, keys)
                     else:
                         written, detail = _read_head(head, host if port == 443 else f"{host}:{port}"), ""
                     if written is not None:
@@ -341,7 +345,7 @@ class Mitm:
                 up_w.write(forward)
                 if question is not None:
                     up_w.write(question)
-                for body in self._body(http, forward) if question is None else ():
+                for body in self._body(http, forward, zone != "read_only") if question is None else ():
                     async for part in body:
                         up_w.write(part)
                         await up_w.drain()
@@ -389,14 +393,14 @@ class Mitm:
             up[1].close()
             await asyncio.gather(admit, return_exceptions=True)
 
-    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, has_key: bool) -> tuple[bytes | None, bytes | None, str]:
+    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: set[bytes]) -> tuple[bytes | None, bytes | None, str]:
         """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so
         it must be the owner's account there, and a question only: with the owner's key the provider also stores files, and with some
         fields of a question it connects to an address that the agent chose."""
         method, target, headers = _request(head)
         path, _, query = target.partition("?")
         length = int(headers.get("content-length", "0"))
-        if not has_key:
+        if not keys:
             return None, None, "the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header"
         if not asks_the_model(method, path, ""):
             return None, None, ONLY_QUESTIONS
@@ -408,14 +412,19 @@ class Mitm:
                 if why := await asyncio.to_thread(asks_elsewhere, body, host):
                     return None, body, why
         kept = known(query)
-        return forward.replace(target.encode("latin-1"), (path + (f"?{kept}" if kept else "")).encode("latin-1"), 1), body, ""
+        # The provider must read the body as it was read here: no other type, character set or encoding of it.
+        out = [f"{method} {path}{kept and '?' + kept} HTTP/1.1".encode("latin-1"), b"Host: " + headers["host"].encode("latin-1"), b"Accept-Encoding: identity"]
+        out += [line for line in forward[:-4].split(b"\r\n")[1:] if ASKERS.match(line) or any(key in line for key in keys)]
+        if method == "POST":
+            out += [b"Content-Type: application/json", b"Content-Length: %d" % len(body)]
+        return b"\r\n".join(out) + b"\r\n\r\n", body, ""
 
     @staticmethod
-    def _body(http: HttpReader, head: bytes):
+    def _body(http: HttpReader, head: bytes, trailers_pass: bool = True):
         headers = _headers(head)
         te = headers.get(b"transfer-encoding", b"").lower()
         if te:
-            return [http.chunked()]
+            return [http.chunked(trailers_pass)]
         n = int(headers.get(b"content-length", b"0"))
         return [http.exactly(n)] if n else []
 
