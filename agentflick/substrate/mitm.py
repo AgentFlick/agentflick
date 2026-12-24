@@ -19,6 +19,7 @@ import base64
 import datetime as dt
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -27,7 +28,7 @@ import tempfile
 import weakref
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, AsyncIterator, Callable, Protocol
 from urllib.parse import urlencode, urlsplit
 
 from cryptography import x509
@@ -35,7 +36,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from agentflick.relay.config import REQUEST_ZONES, may_write
+from agentflick.relay.config import REQUEST_ZONES, may_write, one_spelling
 from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
@@ -91,7 +92,7 @@ ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.instal
            (b"application/vnd.pypi.simple.v1+json", b"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"))
 FIXED_PAGE_IDLE, FIXED_PAGE_TIME = 30.0, 120.0
 FIXED_PAGE_MAX = 20_000_000  # bytes that may have to wait in memory for the agent, of each of the four pages that it may read at a time
-MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e]+)[ \t]*\r\n", re.I)
+MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e\x80-\xff]+)[ \t]*\r\n", re.I)
 BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in it has no CR
 EVENT_END = re.compile(rb"(?<!\r)\n")
 EVENT_MAX = 2_000_000  # bytes of one event of a model's answer; whole connections with several searches brought 150 KB at most
@@ -169,9 +170,12 @@ class BioTLS:
         self.obj = ctx.wrap_bio(self.inb, self.outb, server_side=True)
         self.inb.write(prefix)
         self.r, self.w = reader, writer
+        self.wrote = 0
 
     async def _flush(self) -> None:
         if data := self.outb.read():
+            if self.w.is_closing():
+                raise ConnectionResetError("the agent has hung up")  # to write now is an AttributeError in Python
             self.w.write(data)
             await self.w.drain()
 
@@ -206,6 +210,7 @@ class BioTLS:
                 return b""
 
     async def write(self, data: bytes) -> None:
+        self.wrote += len(data)
         self.obj.write(data)
         await self._flush()
 
@@ -234,7 +239,8 @@ class HttpReader:
                     raise ValueError("truncated request head")
                 return None
         head, self.buf = bytes(self.buf[:i + 4]), self.buf[i + 4:]
-        return head
+        line, rest = head.split(b"\r\n", 1)
+        return re.sub(rb"[\x80-\xff]", lambda m: b"%%%02X" % m[0][0], line) + b"\r\n" + rest  # curl sends letters outside ASCII as they are typed
 
     async def exactly(self, n: int):
         while n:
@@ -336,6 +342,7 @@ class Mitm:
         admit: asyncio.Task | None = None
         injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
         asking: asyncio.Lock | None = None  # held while a question is in memory
+        had = 0  # how much the agent had got when it asked last
         try:
             while (head := await http.head()) is not None:
                 await pep.relay.request_turn(who.agent, host)
@@ -343,7 +350,7 @@ class Mitm:
                 keys: set[bytes] = set()  # put into this request
                 forward, refusal = await self._judge(pep, who, host, port, head, keys, conn)
                 injected |= keys
-                target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith(b"GET ") else ""
+                target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith((b"GET ", b"HEAD ")) else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
                 zone = pep.relay.effective_zone(host) if pep.relay.mode in ("shield", "strict") else ""
@@ -384,7 +391,7 @@ class Mitm:
                         return
                     found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
                     pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected, found))
-                up_w = upstream[1]
+                up_w, had = upstream[1], tls.wrote
                 up_w.write(forward)
                 if question is not None:
                     up_w.write(question)
@@ -407,10 +414,14 @@ class Mitm:
             if asking is not None:
                 asking.release()
             if pipe is not None:
-                try:
-                    await asyncio.wait_for(pipe, 5)
-                except (TimeoutError, ConnectionError, ssl.SSLError):
-                    pipe.cancel()
+                # The agent may have closed only its own side, so what is on its way still reaches it. An origin keeps the connection open after its
+                # answer: a quarter of a second of silence is the end of it. Before the answer it may think for five seconds.
+                for _ in range(20):
+                    before = tls.wrote
+                    if (await asyncio.wait([pipe], timeout=0.25))[0] or had != tls.wrote == before:
+                        break
+                pipe.cancel()
+                await asyncio.gather(pipe, return_exceptions=True)
             if upstream is not None:
                 upstream[1].close()
             if admit is not None:
@@ -422,7 +433,7 @@ class Mitm:
         agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
         to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES it is one, for the
         site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
-        and to its end, whatever the agent does: how fast and how far the agent reads would be a message too."""
+        and to its end, whatever the agent does: how fast and how far the agent reads, and that it wanted only the head, would be a message too."""
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
             up, admit = (await self._judge(pep, who, host, port, head, set(), conn))[1], None  # again: while it waited, the policy may have changed
             if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
@@ -438,16 +449,17 @@ class Mitm:
                 left = FIXED_PAGE_MAX
                 try:
                     async with asyncio.timeout(FIXED_PAGE_TIME):
-                        up[1].write(FIXED_REQUEST % (target.encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
+                        up[1].write(FIXED_REQUEST % (one_spelling(target).encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
                         await up[1].drain()
-                        data = await asyncio.wait_for(up[0].readuntil(b"\r\n\r\n"), FIXED_PAGE_IDLE)
+                        pieces = _one_answer(up[0])
+                        data = await asyncio.wait_for(anext(pieces), FIXED_PAGE_IDLE)
                         if pep.relay.search_pages and (moved := MOVED.match(data)):
-                            pep.relay.found_page(who.agent, moved[1].decode(), f"https://{host}:{port}{target}")
+                            pep.relay.found_page(who.agent, moved[1].decode(errors="replace"), f"https://{host}:{port}{target}")
                         while data and left > 0:
                             came.put_nowait(data)
                             left -= len(data)
-                            data = await asyncio.wait_for(up[0].read(65536), FIXED_PAGE_IDLE)
-                except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+                            data = await asyncio.wait_for(anext(pieces, b""), FIXED_PAGE_IDLE)
+                except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError) as exc:
                     log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
                 finally:
                     up[1].transport.abort()  # close() would wait half a minute for the site's goodbye, and keep the place that long
@@ -458,6 +470,8 @@ class Mitm:
                 async with asyncio.timeout(FIXED_PAGE_TIME):
                     while data := await came.get():
                         await tls.write(data)
+                        if head.startswith(b"HEAD "):
+                            break
             except (TimeoutError, ConnectionError, ssl.SSLError) as exc:
                 log.info("%s %s the agent did not take the whole page: %s", conn, host, type(exc).__name__)
             finally:
@@ -564,7 +578,7 @@ class Mitm:
         rule = decide_request(rules or [], host, port)
         if rule is None:
             page = who.agent, host, port, parts[1].decode("ascii")
-            found = method == b"GET" and pep.relay.was_found(*page) and pep.relay.is_fixed_page(*page)
+            found = method in (b"GET", b"HEAD") and pep.relay.was_found(*page) and pep.relay.is_fixed_page(*page)
             return (head, None) if found else (None, forbidden)  # the head is not sent: _fixed_page() writes its own
         replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
@@ -744,18 +758,44 @@ class Mitm:
 def found_pages(data: bytes) -> tuple[list[str], bytes]:
     """From what has arrived of a model provider's answers: the addresses that its own web search returned, and the rest, which is no whole line
     yet. An event is one line of JSON. What the model writes, and what it repeats of the agent's, are strings in there: they cannot pass for one.
-    shortcut: streamed answers only, which is what Claude Code asks for; upgrade when an agent's search does not stream."""
+    shortcut: streamed answers only, which is what Claude Code asks for, with lines that end in \\n, which is what Anthropic sends; upgrade when either changes."""
     *lines, rest = EVENT_END.split(BETWEEN_CHUNKS.sub(b"", data))
     pages = []
     for line in lines:
-        if line.startswith(b"data: ") and b'"web_search_tool_result"' in line:
+        if line.startswith(b"data:") and b'"web_search_tool_result"' in line:
             try:
-                block = json.loads(line[6:])["content_block"]
+                block = json.loads(line[5:])["content_block"]
                 if block["type"] == "web_search_tool_result":
                     pages += [str(result["url"]) for result in block["content"]]
             except (ValueError, KeyError, TypeError):
                 continue  # another event, or the search's error
     return pages, rest
+
+
+async def _one_answer(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
+    """The answer to a GET, up to where it says that it ends: some sites keep the connection open whatever they are told. First its head, which says that
+    this connection ends here, then the rest as it comes."""
+    head = b"HTTP/1.1 100 "
+    while re.match(rb"HTTP/1\.1 1\d\d ", head):
+        head = await r.readuntil(b"\r\n\r\n")
+    chunked, length = re.search(rb"(?i)\r\ntransfer-encoding:[^\r]*chunked", head), re.search(rb"(?i)\r\ncontent-length:[ \t]*(\d+)", head)
+    yield re.sub(rb"(?i)\r\n(?:connection|keep-alive):[^\r]*", b"", head)[:-2] + b"Connection: close\r\n\r\n"
+    left = 0 if re.match(rb"HTTP/1\.[01] [23]04 ", head) else math.inf if chunked or not length else int(length[1])
+    while left > 0:
+        if chunked:
+            line = await r.readuntil(b"\r\n")
+            yield line
+            left = int(line.partition(b";")[0], 16) + 2
+            if left == 2:  # the last one. What follows are headers, and an empty line
+                while line != b"\r\n":
+                    yield (line := await r.readuntil(b"\r\n"))
+                return
+        while left > 0 and (data := await r.read(int(min(left, 65536)))):
+            yield data
+            left -= len(data)
+        if left > 0:
+            return  # the site has closed
+        left = math.inf if chunked else 0
 
 
 async def _last_answer(tls: BioTLS, answer: bytes) -> None:
@@ -776,14 +816,6 @@ def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
     return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
 
 
-def _one_spelling(host: str, target: str) -> str:
-    """The same address in the spelling that everybody gets (RFC 3986, 6.2.2: `%63` is `c`), or each letter of it could be a bit."""
-    def plain(m: re.Match[str]) -> str:
-        return c if re.fullmatch(r"[\w.~-]", c := chr(int(m[1], 16)), re.ASCII) else m[0].upper()
-    target = re.sub(r"%([0-9A-Fa-f]{2})", plain, target)
-    return target.lower() if host == "github.com" else target  # only names of owners and repositories pass there: `EvIl` is `evil`
-
-
 def _read_head(head: bytes, authority: str) -> bytes | None:
     """For a `read_only` host: the head as the gateway writes it, or None if the request is more than a read.
 
@@ -791,7 +823,9 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     of pip's User-Agent. So an address has one spelling, nothing in the headers is the agent's text, and no key is added."""
     method, target, headers = _request(head)
     host = authority.partition(":")[0]
-    target = _one_spelling(host, target)
+    target = one_spelling(target)
+    if host == "github.com":
+        target = target.lower()  # only names of owners and repositories pass there: `EvIl` is `evil`
     sent = _headers(head)
     fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
     if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):

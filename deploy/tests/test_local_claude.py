@@ -56,7 +56,7 @@ def test_what_can_be_allowed(local, text, is_):
 
 
 @pytest.mark.parametrize("text", ["*", "*.example.com", "example", "10.0.0.1", "a.example:22", "http://a.example/", "https://a.example", "https://a.example:8443/x",
-                                  "https://me@a.example/x", "https://a.example/x#y", "https://a.example/x y", "a.example, b.example", "-a.example", "a.example\nb.example"])
+                                  "https://me@a.example/x", "https://a.example/x#y", "https://a.example/x y", "https://a.example/*", "a.example, b.example", "-a.example", "a.example\nb.example"])
 def test_what_cannot(local, text):
     with pytest.raises(ValueError):
         local.entry(text)

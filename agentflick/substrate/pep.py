@@ -38,6 +38,8 @@ HEAD_TIMEOUT = 10.0
 HELLO_TIMEOUT = 10.0
 ESTABLISHED = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 HEAD_LIMIT = 8192  # of the actor's own CONNECT
+# Python gives each TLS connection a buffer of 256 KB for reading, and a decrypted one has two: one agent's 256 open connections would take 170 MB.
+asyncio.sslproto.SSLProtocol.max_size = 64 * 1024
 # During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
 # actor read through it is unknown here. The rest is for clocks that differ between ate-api and this pod.
 OVERLAP = 30.0

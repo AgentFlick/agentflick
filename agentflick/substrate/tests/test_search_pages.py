@@ -109,7 +109,7 @@ def test_a_long_day_of_reading_fits_in_one_task(tmp_path):
 
 
 @pytest.mark.parametrize("raw", [
-    req("GET", "/guide"), req("GET", "/guide?v=2&d=SECRET"), req("GET", "/SECRET"), req("HEAD", "/guide?v=2"), req("POST", "/guide?v=2", b"SECRET"),
+    req("GET", "/guide"), req("GET", "/guide?v=2&d=SECRET"), req("GET", "/SECRET"), req("HEAD", "/guide"), req("POST", "/guide?v=2", b"SECRET"),
     req("GET", "/written-by-the-model"), req("GET", "/guide/new"), req("GET", "/en/stable"), req("GET", "/en/latest/"), req("GET", "/en/stable/api.html/")])
 def test_nothing_else_there_can(tmp_path, raw):
     (line,), got, env, _ = run(tmp_path, raw)
@@ -137,6 +137,10 @@ def test_the_refusal_names_the_way_that_is_open(tmp_path, on, host, says):
     """Four of 15 times a real Claude that was given an address stopped at the refusal, though a search would have opened the page."""
     _, _, env, _ = run(tmp_path, req("GET", "/another"), on=on, host=host)
     assert "REFUSED" in env.said[0] and ("search the web for it first" in env.said[0]) == says
+
+
+def test_the_space_after_data_is_optional():
+    assert found_pages(b"data:" + json.dumps({"content_block": results(GUIDE)}).encode() + b"\n\n")[0] == [GUIDE]
 
 
 def test_an_answer_can_arrive_in_any_pieces():
@@ -175,15 +179,15 @@ def test_the_finds_belong_to_one_session_and_the_oldest_go(tmp_path, monkeypatch
     _, _, env, session = run(tmp_path)
     relay, page = env.relay, (SITE, 443, "/guide?v=2")
     assert relay.is_fixed_page(session, *page) and not relay.is_fixed_page("team-a/other", *page)
-    assert not any("plain.test" in key or "ü.test" in key for key in relay.found_pages)
+    assert relay.is_fixed_page(session, "plain.test", 443, "/") and relay.is_fixed_page(session, "xn--tda.test", 443, "/")
     relay.end_task(session)
     guard(env)
     assert relay.is_fixed_page(session, *page)                                        # still in the conversation
-    monkeypatch.setattr(proxy, "FOUND_PAGES_EACH", 3)
+    monkeypatch.setattr(proxy, "FOUND_PAGES_EACH", 5)
     for n in range(3):
         relay.found_page(session, f"https://{SITE}/{n}")
     relay.found_page(session, f"https://{SITE}/{'x' * 3000}")
-    assert len(relay.found_pages[session]) == 3 and relay.is_fixed_page(session, SITE, 443, "/0") and not relay.is_fixed_page(session, *page)
+    assert len(relay.found_pages[session]) == 5 and relay.is_fixed_page(session, SITE, 443, "/0") and not relay.is_fixed_page(session, *page)
     relay.end_task(session, clean=True)                                               # a new conversation
     assert not relay.found_pages
     monkeypatch.setattr(proxy, "FOUND_PAGES_SESSIONS", 2)

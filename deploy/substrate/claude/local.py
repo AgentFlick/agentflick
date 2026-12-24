@@ -149,7 +149,7 @@ def entry(text: str) -> tuple[str, str]:
     else:
         parts = urlsplit(text)
         host, page = parts.netloc, text
-        if not parts.path or parts.fragment or not re.fullmatch(r"[\x21-\x7e]+", text):
+        if not parts.path or parts.fragment or "*" in text or not re.fullmatch(r"[\x21-\x7e]+", text):  # the gateway does not start with a `*` in one
             raise ValueError(f"not the whole https address of a page: {plain(text)}")
     if not HOSTNAME.fullmatch(host):
         raise ValueError(f"not the name of a host (lower case, no port, no *): {plain(host)}")
