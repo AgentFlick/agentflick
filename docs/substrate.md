@@ -313,7 +313,8 @@ An `https` rule with `replaceHeaders` makes the gateway put the real key into th
 - **What it gives:** a hijacked agent cannot leak a key it does not have, in any encoding or through any channel, and a short key is
   exactly what the size sensor cannot see. Keys are changed in one place, without touching the agents. And no other key passes to that
   host: `x-api-key`, `Authorization`, cookies and the like are dropped unless the rule names them (augment: in `strict` only), so the agent
-  cannot use somebody else's account there. Headers are judged by their name; a key inside the body is not seen.
+  cannot use somebody else's account there. Headers are judged by their name, and so is
+  what stands behind the `?` of an address (`private_token`, `sig` and the like are refused); a key in the path or in the body is not seen.
 - **What it costs:** the gateway decrypts the traffic to that host, so it sees the content and handles the key. Use it only for hosts
   that need a key.
 - **What it does not do:** a hijacked agent can still *use* the key through the gateway. It does not protect data the API returns; the

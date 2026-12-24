@@ -67,6 +67,38 @@ def test_policy_is_cached_but_an_outage_is_not_an_answer(tmp_path):
     run(tmp_path, scenario)
 
 
+def test_the_policy_of_a_deleted_actor_is_not_the_one_of_the_next_with_that_name(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.status("team-a", "buyer")
+        assert (await d.egress_policy("team-a", "buyer"))[0]["tls_passthrough"]["hostnames"] == ["saas.test", "localhost"]
+        api.actors[("team-a", "buyer")], api.hostnames = "the-next-life", ["model.test"]
+        await d.status("team-a", "buyer")  # what the gateway asks first, for every connection
+        assert (await d.egress_policy("team-a", "buyer"))[0]["tls_passthrough"]["hostnames"] == ["model.test"]
+        calls = len(api.peers)
+        await d.status("team-a", "buyer")
+        await d.egress_policy("team-a", "buyer")
+        assert len(api.peers) == calls + 1, "and it is kept again"
+    run(tmp_path, scenario)
+
+
+def test_an_answer_that_was_on_its_way_is_not_kept_for_the_next_actor(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.status("team-a", "buyer")
+        api.gate = asyncio.Event()
+        late = asyncio.create_task(d.egress_policy("team-a", "buyer"))
+        while not api.waiting:
+            await asyncio.sleep(0.01)
+        api.actors[("team-a", "buyer")] = "the-next-life"
+        await d.status("team-a", "buyer")
+        api.gate.set()
+        await late
+        api.hostnames = ["model.test"]
+        assert (await d.egress_policy("team-a", "buyer"))[0]["tls_passthrough"]["hostnames"] == ["model.test"]
+    run(tmp_path, scenario)
+
+
 def test_a_call_outlives_an_address_that_died(tmp_path):
     """The control service's pods were replaced: the address the gateway knows takes the connection and never says a word."""
     async def go():

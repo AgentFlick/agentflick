@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from pathlib import Path
@@ -42,6 +43,8 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         self.rule = "tls_passthrough"
         self.hostnames = ["saas.test", "localhost"]
         self.down = False
+        self.gate: asyncio.Event | None = None  # a policy that was read leaves only after it
+        self.waiting = 0
         self.source_tag: dict[str, str] | None = None
         self.created = Timestamp(seconds=int(time.time()) + 3600)  # after the gateway's start
         self.peers: list[str] = []      # serial number of the client certificate of every call
@@ -75,7 +78,11 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         await self._seen(context)
         if request.actor.name != "buyer":
             await context.abort(grpc.StatusCode.NOT_FOUND, "no policy")
-        return ateapi_pb2.EgressPolicy(rules=[{self.rule: {"hostnames": self.hostnames, "ports": {"numbers": [443]}}}])
+        answer = ateapi_pb2.EgressPolicy(rules=[{self.rule: {"hostnames": self.hostnames, "ports": {"numbers": [443]}}}])
+        if self.gate is not None:
+            self.waiting += 1
+            await self.gate.wait()
+        return answer
 
     async def MintActorJwt(self, request, context):
         await self._seen(context)
