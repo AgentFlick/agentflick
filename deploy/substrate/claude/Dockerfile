@@ -11,4 +11,9 @@ COPY sshd_config tmux.conf /etc/agentflick/
 COPY start.sh door.sh /usr/local/bin/
 USER dev
 WORKDIR /home/dev
+# Claude Code: no questions about a theme or about the key, which is a placeholder; no question to claude.ai before it reads a page (that host is not on the list).
+# npm: its audit is a POST, which a `read_only` registry refuses.
+RUN mkdir .claude && echo '{"skipWebFetchPreflight": true}' > .claude/settings.json \
+    && echo '{"hasCompletedOnboarding": true, "customApiKeyResponses": {"approved": ["placeholder"]}}' > .claude.json \
+    && printf 'audit=false\nfund=false\n' > .npmrc
 CMD ["/usr/local/bin/start.sh"]

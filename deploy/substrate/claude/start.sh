@@ -14,6 +14,7 @@ printf '%s\n' "$SSH_KEY" > ~/.ssh/authorized_keys
   for name in http_proxy https_proxy HTTPS_PROXY; do echo "$name=http://192.0.2.1:3128"; done
   for name in no_proxy NO_PROXY; do echo "$name=localhost,.localhost,127.0.0.1,0.0.0.0,::1"; done
   echo NODE_USE_ENV_PROXY=1
+  echo LANG=C.UTF-8
   for name in ${PASS:-}; do eval "echo \"$name=\${$name-}\""; done
 } > ~/.ssh/environment
 [ -f ~/.tmux.conf ] || cp /etc/agentflick/tmux.conf ~/.tmux.conf

@@ -77,7 +77,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         body = self.body()
         size = len(body)
-        auth = (self.headers.get("Authorization") or "").encode()
+        auth = (self.headers.get("Authorization") or self.headers.get("X-Api-Key") or "").encode()
         HITS.append({"name": name, "method": self.command, "line": len(self.requestline), "body": size, "auth": bool(auth)})
         print(f"{name}: request line {len(self.requestline)} bytes, body {size}, authorization present={bool(auth)}", flush=True)
         if name == "model":
