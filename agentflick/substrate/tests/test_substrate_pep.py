@@ -12,7 +12,7 @@ import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.substrate.identity import IdentityError, decode_worker_for_actor
-from agentflick.substrate.pep import (ActivationTracker, ActorStatus, StaticDirectory, SubstratePEP, clean_source_tags, reload_on_change,
+from agentflick.substrate.pep import (ActivationTracker, ActorStatus, StaticDirectory, SubstratePEP, clean_source_tags, cleartext_target, reload_on_change,
                                        server_context)
 from agentflick.substrate.policy import allows_tls, host_matches
 from agentflick.relay.config import HoldConfig, load_config, load_zones
@@ -170,11 +170,18 @@ def test_a_name_that_no_rule_allows_is_refused_and_logged_by_name(tmp_path):
     (b"COPY / HTTP/1.1\r\n\r\n", None, "?", "bad_connect"),
     (b"CONNECT saas.test:443 HTTP/1.1\r\nX: " + b"x" * 9000, None, "203.0.113.7:443", "not_tls"),
     (b"GET http://evil.example/x HTTP/1.1\r\nHost: evil.example\r\n\r\n", None, "evil.example", "plain_http"),
-], ids=["another name in TLS", "ssh", "twice", "port 0", "no port", "COPY", "endless", "http"])
+    (b"GET http://user:SECRET@evil.example:81?x=SECRET HTTP/1.1\r\n\r\n", None, "evil.example:81", "plain_http"),
+], ids=["another name in TLS", "ssh", "twice", "port 0", "no port", "COPY", "endless", "http", "http with a password"])
 def test_what_else_an_actor_may_ask(tmp_path, asked, sni, dest, reason):
     got, env = by_name(tmp_path, asked, sni=sni)
     assert (env.events()[-1]["dest"], env.events()[-1]["reason"]) == (dest, reason) and all(not s.received for s in env.lab.servers.values())
     assert reason not in ("bad_connect", "plain_http") or b"HTTP/1.1 403 Refused by AgentFlick" in got
+
+
+def test_an_address_without_end_costs_no_time():
+    start = time.monotonic()
+    assert cleartext_target(b"CONNECT http://" + b"a" * 1_000_000) is None and cleartext_target(b"GET /x HTTP/1.1\r\n") == "/x"
+    assert time.monotonic() - start < 0.5
 
 
 def test_the_port_that_was_asked_for_counts(tmp_path):

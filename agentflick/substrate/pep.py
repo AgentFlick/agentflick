@@ -14,7 +14,6 @@ import itertools
 import logging
 import math
 import os
-import re
 import ssl
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -36,7 +35,6 @@ log = logging.getLogger("agentflick.substrate")
 
 HEAD_TIMEOUT = 10.0
 HELLO_TIMEOUT = 10.0
-HTTP_REQUEST = re.compile(rb"[A-Z]{3,10} (?:http://([^/\s]+))?\S* HTTP/1")  # cleartext HTTP: refused, but it can be told why
 ESTABLISHED = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 HEAD_LIMIT = 8192  # of the actor's own CONNECT
 # During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
@@ -250,9 +248,15 @@ def clean_source_tags(env: Mapping[str, str]) -> list[str]:
     return tags
 
 
-def loggable(asked: bytes | str) -> str:
-    """The actor's text for the log: no control characters and no pages of it."""
-    return ascii(asked.decode("latin-1") if isinstance(asked, bytes) else asked)[1:-1][:256] or "?"
+def loggable(asked: str) -> str:
+    """A host the actor named, for the log: no password before an @, no control characters and no pages of it."""
+    return ascii(asked.rpartition("@")[2])[1:-1][:256] or "?"
+
+
+def cleartext_target(received: bytes) -> str | None:
+    """The address in a cleartext HTTP request, which is refused but can be told why. None: this is something else."""
+    parts = received.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
+    return parts[1] if len(parts) == 3 and parts[0].isalpha() and parts[2].startswith("HTTP/1") else None
 
 
 def connect_target(head: bytes) -> tuple[str, str, int]:
@@ -377,9 +381,10 @@ class SubstratePEP:
                     records = parser.feed(data)
         except (TLSParseError, TimeoutError, ConnectionError):
             # not TLS: AgentFlick forwards nothing it cannot parse ("http" rules are not supported)
-            asked = HTTP_REQUEST.match(received)
-            url_host = asked and asked[1]
-            await self._refuse(writer, conn, loggable(url_host) if url_host else target, "plain_http" if url_host else "not_tls", who, http=asked is not None)
+            asked, reason = cleartext_target(bytes(received)), "not_tls"
+            if asked and asked.startswith("http://"):  # as a proxy is asked
+                target, reason = loggable(asked[7:].split("/")[0].split("?")[0].split("#")[0]), "plain_http"
+            await self._refuse(writer, conn, target, reason, who, http=asked is not None)
             return
         hello = records[0].raw
         sni = client_hello_sni(hello)
