@@ -184,7 +184,7 @@ class Tunnel:
 
     async def _small_records(self, count: int) -> bool:
         """Waits until the session may have so many more of them judged. True: the tunnel was closed in the meantime."""
-        wait = self.relay.small_records(self.session, count, self.dest)
+        wait = self.relay.small_records(self.session, count, self.dest, self.no_limit == "fixed_page")
         while wait > 0 and not self.closed:
             await asyncio.sleep(min(wait, 1.0))
             wait -= 1.0
@@ -359,7 +359,9 @@ class Tunnel:
             if self.closed:
                 return
         try:
-            if writer.can_write_eof() and not writer.is_closing():
+            if direction == "out" and self.no_limit == "fixed_page":
+                self._close_all()  # the client is the gateway, and it is done with the page; a site need not close its side ever
+            elif writer.can_write_eof() and not writer.is_closing():
                 writer.write_eof()
         except (OSError, RuntimeError):
             self._close_all()

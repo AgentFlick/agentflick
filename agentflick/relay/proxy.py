@@ -290,9 +290,10 @@ class Relay:
         """Whether the log has room for one more of the lines that a client can cause without end."""
         return self.log_pace.wait(who, time.monotonic(), 0) is not None
 
-    def small_records(self, who: str, count: int, dest: str) -> float:
-        """Seconds until `who` may have so many more small TLS records looked at: each costs the relay as much as one of 16 KB."""
-        wait = self.record_pace.wait(who, time.monotonic(), turns=count)
+    def small_records(self, who: str, count: int, dest: str, fixed_page: bool = False) -> float:
+        """Seconds until `who` may have so many more small TLS records looked at: each costs the relay as much as one of 16 KB. Fixed pages
+        have an allowance of their own: a site that is slowed when the agent sends much elsewhere would learn what the agent does."""
+        wait = self.record_pace.wait(f"{who} pages" if fixed_page else who, time.monotonic(), turns=count)
         if wait:
             self.slowed(who, "small records", dest)
         return wait or 0.0

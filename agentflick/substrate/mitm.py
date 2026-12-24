@@ -312,17 +312,10 @@ class Mitm:
         try:
             while (head := await http.head()) is not None:
                 await pep.relay.request_turn(who.agent, host)
-                refusal = question = None
+                question = None
                 keys: set[bytes] = set()  # put into this request
-                try:
-                    forward, why = await self._authorize(pep, who, host, port, head, keys)
-                except Exception as exc:  # ate-api did not answer: the request is not forwarded
-                    log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
-                    why = "control_plane_error"
+                forward, refusal = await self._judge(pep, who, host, port, head, keys, conn)
                 injected |= keys
-                if why is not None:
-                    pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
-                    refusal = {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith(b"GET ") else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
@@ -340,7 +333,7 @@ class Mitm:
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
                 if fixed:
-                    await self._fixed_page(pep, who, host, port, target, source, conn, tls)
+                    await self._fixed_page(pep, who, host, port, head, target, source, conn, tls)
                     return
                 if refusal is None and (text := pep.relay.refuse_request(
                         who.agent, host, _wire_size(forward), agent=who.agent, conn_id=conn)):
@@ -389,14 +382,18 @@ class Mitm:
                 await asyncio.gather(admit, return_exceptions=True)
             writer.close()
 
-    async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, target: str, source: str, conn: str, tls: BioTLS) -> None:
+    async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, head: bytes, target: str, source: str, conn: str, tls: BioTLS) -> None:
         """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
         agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
         to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES it is one, for the
         site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
         and to its end, whatever the agent does: how fast and how far the agent reads would be a message too."""
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
-            up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
+            up, admit = (await self._judge(pep, who, host, port, head, set(), conn))[1], None  # again: while it waited, the policy may have changed
+            if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
+                up = page(pep.explain("egress_policy_block", host))
+            if up is None:
+                up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
             if admit is None:
                 await _last_answer(tls, up)
                 return
@@ -418,7 +415,7 @@ class Mitm:
                 except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
                     log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
                 finally:
-                    up[1].close()
+                    up[1].transport.abort()  # close() would wait half a minute for the site's goodbye, and keep the place that long
                     came.put_nowait(b"")
 
             reading = asyncio.create_task(read())
@@ -465,6 +462,18 @@ class Mitm:
             return [http.chunked(trailers_pass)]
         n = int(headers.get(b"content-length", b"0"))
         return [http.exactly(n)] if n else []
+
+    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: set[bytes], conn: str) -> tuple[bytes | None, bytes | None]:
+        """_authorize(), and the refusal in the log and as the answer for the agent: (head for the origin, None) or (None, answer)."""
+        try:
+            forward, why = await self._authorize(pep, who, host, port, head, injected)
+        except Exception as exc:  # ate-api did not answer: the request is not forwarded
+            log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
+            forward, why = None, "control_plane_error"
+        if why is None:
+            return forward, None
+        pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
+        return None, {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
 
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
                          injected: set[bytes]) -> tuple[bytes, None] | tuple[None, str]:
