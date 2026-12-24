@@ -23,7 +23,7 @@ class Pace:
     def wait(self, who: str, now: float, longest: float = math.inf, turns: int = 1) -> float | None:
         """Takes a turn (or several); returns the seconds until it comes. None, and none is taken, if that is more than `longest`."""
         whole = max(self._whole.get(who, 0.0), now) + turns / self.rate
-        wait = max(0.0, whole - now - self.burst / self.rate)
+        wait = max(0.0, round(whole - now - self.burst / self.rate, 6))  # the clock is a rounded number: 0 can come out as 1e-11
         if wait > longest:
             return None
         if len(self._whole) >= 10_000:

@@ -26,6 +26,12 @@ def test_pace_gives_a_burst_and_then_so_many_a_second():
     assert [p.wait("a", 1000.0) for _ in range(4)] == [0, 0, 0, 0.5]
 
 
+def test_a_rounded_clock_takes_no_turn_away():
+    """In the last minute before the machine has been up for 65,536 seconds, `now + 60 - now` is a little more than 60: the one line a minute was
+    refused, and an alarm was lost."""
+    assert [p for n in range(1000) if (p := Pace(1, 1 / 60).wait("a", 65_500 + n / 97, 0)) != 0] == []
+
+
 def test_pace_forgets_who_has_been_quiet():
     p = Pace(burst=1, rate=1)
     for i in range(20_000):
