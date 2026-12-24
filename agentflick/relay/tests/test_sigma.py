@@ -80,6 +80,31 @@ def test_correlation_alert_has_a_cooldown(tmp_path):
 
 
 @needs_sigma
+def test_one_agents_alert_does_not_silence_another_agents(tmp_path):
+    log, path = log_with(tmp_path, {"c.yml": (EXAMPLES / "read-then-sink.yml").read_text()})
+    for t, agent in ((100.0, "a"), (110.0, "b"), (120.0, "a")):                       # the third is a repetition of the first
+        log.write(Event(t=t, conn="c1", dest="x.test", ev="open", zone="sensitive_source", agent=agent))
+        log.write(Event(t=t + 1, conn="c2", dest="y.test", ev="open", zone="external_sink", agent=agent))
+    assert [e["agent"] for e in lines(path) if e["ev"] == "alert"] == ["a", "b"]
+
+
+@needs_sigma
+def test_what_a_correlation_remembers_has_a_limit(tmp_path):
+    """pysigma goes through a group's whole memory for every new event, and without identity all agents are one group."""
+    log, _ = log_with(tmp_path, {"c.yml": (EXAMPLES / "read-then-sink.yml").read_text()})
+    for i in range(1200):
+        log.detector.alerts(Event(t=100.0 + i / 100, conn=f"c{i}", dest="y.test", ev="open", zone="external_sink"))
+    assert log.detector._matcher.correlation_state_statistics.entries == 500
+
+
+@needs_sigma
+def test_a_rule_that_counts_further_than_that_is_reported(tmp_path, caplog):
+    count = "title: many\nstatus: test\ncorrelation: {type: event_count, rules: [o], group-by: [agent], timespan: 10m, condition: {gte: 20000}}\nlevel: high\n"
+    log_with(tmp_path, {"many.yml": rule("opened", "{ev: open}").replace("title: opened", "title: opened\nname: o") + "---\n" + count})
+    assert "'many' is not in use" in caplog.text
+
+
+@needs_sigma
 @pytest.mark.parametrize("generate, expected", [("false", ["Sensitive read followed by an external sink within 60 s"]),
                                                  ("true", ["External sink opened", "Sensitive read followed by an external sink within 60 s",
                                                            "Sensitive source opened"])])
