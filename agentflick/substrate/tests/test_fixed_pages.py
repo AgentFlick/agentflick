@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ssl
+import time
 
 import pytest
 
@@ -93,13 +94,14 @@ def test_reads_are_paid_for_so_choosing_pages_is_no_channel(tmp_path):
     assert one.startswith(b"HTTP/1.1 302") and two.startswith(b"HTTP/1.1 403") and len(heads) == 1
 
 
-def serve(tmp_path, size, clients, ends=True):
-    """An actor asks for a page of `size` bytes with these clients at the same time: (what they return, sent to the end, most at once)."""
+def serve(tmp_path, size, clients, ends=True, meanwhile=lambda env, session: None):
+    """An actor asks for a page of `size` bytes with these clients at the same time: (what they return, sent to the end, most at once).
+    Not `ends`: a site that never closes, whatever it is told. `meanwhile` happens when the first ones have asked and have no answer yet."""
     async def go():
-        env, sent, now = await Env(tmp_path, RULES).start(), [], [0, 0]
+        env, sent, now, asked = await Env(tmp_path, RULES).start(), [], [0, 0], []
 
         async def site(reader, writer):
-            await reader.readuntil(b"\r\n\r\n")
+            asked.append(await reader.readuntil(b"\r\n\r\n"))
             now[0] += 1
             now[1] = max(now)
             await asyncio.sleep(0.2)
@@ -107,14 +109,18 @@ def serve(tmp_path, size, clients, ends=True):
             try:
                 writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + bytes(size))
                 await writer.drain()
-                await (asyncio.sleep(0.05) if ends else reader.read())
+                if not ends:
+                    writer.transport.pause_reading()
+                    await asyncio.sleep(30)
+                await asyncio.sleep(0.05)
                 writer.close()
                 await writer.wait_closed()
                 sent.append(True)
             except (ConnectionError, ssl.SSLError):
                 sent.append(False)
         env.origin.server = await asyncio.start_server(site, "127.0.0.1", 0, ssl=env.origin.ctx)
-        env.relay.allow_page(guard(env), URL)
+        env.relay.allow_page(session := guard(env), URL)
+        asyncio.get_running_loop().call_later(0.15, meanwhile, env, session)
 
         async def one(client):
             r, w = await env.actor_tls("webhook.test")
@@ -122,8 +128,8 @@ def serve(tmp_path, size, clients, ends=True):
             await w.drain()
             return await client(r, w)
         got = await asyncio.wait_for(asyncio.gather(*map(one, clients)), 20)
-        for _ in range(200):
-            if len(sent) < len(clients):
+        for _ in range(100 if ends else 0):
+            if not asked or len(sent) < len(asked):
                 await asyncio.sleep(0.05)
         env.server.close()
         return got, sent, now[1]
@@ -132,6 +138,10 @@ def serve(tmp_path, size, clients, ends=True):
 
 async def reads(r, w):
     return len(await r.read())
+
+
+async def status(r, w):
+    return (await r.readline())[9:12]
 
 
 async def sleeps(r, w):
@@ -155,10 +165,26 @@ def test_a_page_has_a_limit_and_so_has_their_number(tmp_path, monkeypatch):
     assert most == 4 and all(100_000 <= n < 200_000 for n in got)
 
 
-@pytest.mark.parametrize("ends, clients", [(False, [reads]), (True, [sleeps] * 4 + [reads])])
+@pytest.mark.parametrize("ends, clients", [(False, [reads] * 5), (True, [sleeps] * 4 + [reads])])
 def test_no_page_holds_its_place_for_ever(tmp_path, monkeypatch, ends, clients):
     monkeypatch.setattr("agentflick.substrate.mitm.FIXED_PAGE_TIME", 1)
-    assert serve(tmp_path, 12_000_000, clients, ends)[0][-1] > 0
+    assert serve(tmp_path, 12_000_000 if ends else 1000, clients, ends)[0][-1] > 0
+
+
+def without_rules(env, session):
+    env.pep_directory.actors = {actor: (state, []) for actor, (state, _) in env.pep_directory.actors.items()}
+
+
+@pytest.mark.parametrize("meanwhile", [lambda env, session: env.relay.end_task(session), without_rules])
+def test_a_read_that_waited_for_its_turn_is_judged_again(tmp_path, meanwhile):
+    got, sent, _ = serve(tmp_path, 1000, [status] * 5, meanwhile=meanwhile)
+    assert got.count(b"403") == 1 and len(sent) == 4
+
+
+def test_the_site_cannot_see_that_the_agent_is_slowed_elsewhere(tmp_path):
+    def used_up(env, session):
+        env.relay.record_pace.wait(session, time.monotonic(), turns=10_000_000)
+    assert serve(tmp_path, 1000, [reads], meanwhile=used_up)[0][0] > 1000
 
 
 def test_a_task_page_ends_with_the_task_and_belongs_to_one_session(tmp_path):
