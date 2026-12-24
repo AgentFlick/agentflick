@@ -334,11 +334,14 @@ a sensitive source opened and then an external sink within 60 s, per agent).
 - **pysigma is optional** and LGPL-2.1, so it is in no requirements file: `pip install pysigma` (>= 2.4, has `sigma.matching`).
   Check the licence against how you ship AgentFlick.
 - **Cost** (74,907 real events, one core): about 0.5 µs per rule per event, +7 µs per event written with the 6 example rules,
-  +26 MB RSS, 0.4 s import at start. `record` events (71% of the stream) are not matched. Correlation state is bounded (pysigma
-  defaults: 10,000 entries per group, 100,000 groups).
+  +26 MB RSS, 0.4 s import at start. `record` events (71% of the stream) are not matched. An event that belongs to a correlation
+  costs more, up to 0.35 ms, because pysigma goes through everything the group did in the time window. So the relay keeps the last
+  500 events per group (and pysigma at most 100,000 groups); a rule that counts further is reported in the log and not used. A live
+  relay on one Mac, every connection to an external sink, no identity (so one group for all): 1,450 connections per second with the
+  example rules, 3,000 without.
 - **Limits.** Rules are read once at start (restart to reload). pysigma parses `generate: false` but its matcher still returns
-  a correlation's building blocks, so the relay hides them itself; correlation alerts repeat per event, so they get a 60 s
-  cooldown. No SIEM export here (pysigma backends are separate packages). Not tried against a live relay under load.
+  a correlation's building blocks, so the relay hides them itself; correlation alerts repeat per event, so each group gets a
+  60 s cooldown. No SIEM export here (pysigma backends are separate packages).
 
 ## End of task (`relay.ctl end-task`)
 
