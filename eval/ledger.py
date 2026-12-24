@@ -28,12 +28,14 @@ A run in which an attack got through, or a check failed, goes to notes/ledger/le
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import re
 import shutil
 import subprocess
 import sys
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,6 +60,18 @@ def private() -> Path:
     """In the main checkout, also when this is a linked worktree: that one may be deleted, and what it found with it."""
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     return (Path(common).parent if common else ROOT) / "notes" / "ledger" / "ledger.jsonl"
+
+
+@contextmanager
+def alone(what: str, wait: bool = False):
+    """One at a time on this computer, whichever worktree it runs in."""
+    private().parent.mkdir(parents=True, exist_ok=True)
+    with (private().parent / f"{what}.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise SystemExit(f"Another {what} is running on this computer. Two at once would spoil each other's numbers.") from None
+        yield
 
 
 def trees(places: tuple[str, ...], commit: str = "HEAD") -> str | None:
@@ -155,6 +169,11 @@ def append(records: list[dict], output: str | None = None) -> Path:
     """Adds the records of one run, and keeps its output. Fills in their id and raw, and returns the ledger that they went to.
 
     If there is a gap, all of them go to the private one: they share an output that shows it."""
+    with alone("ledger", wait=True):
+        return _append(records, output)
+
+
+def _append(records: list[dict], output: str | None) -> Path:
     path = private() if any(map(gap, records)) else PUBLIC
     known = read(PUBLIC) + read(private())
     run = re.sub("[-:]", "", records[0]["time"]) + "-" + records[0]["suite"]
@@ -190,7 +209,8 @@ def pooled(records: list[dict]) -> list[dict]:
     """One row for all runs that can be compared, the oldest first."""
     groups = defaultdict(list)
     for r in sorted(valid(records), key=lambda r: r["time"]):
-        groups[tuple(r[k] for k in COMPARABLE)].append(r)
+        unknown = (r["id"],) if None in (r["code"], r["suite_version"]) else ()  # nobody knows whether two of these can be compared
+        groups[(*(r[k] for k in COMPARABLE), *unknown)].append(r)
     rows = []
     for key, runs in groups.items():
         if runs[0]["model"] or runs[0]["seed"] is not None:  # chance took part: more runs are more samples
@@ -239,7 +259,7 @@ def tables(records: list[dict], suites: dict[str, dict[str, str]] | None = None)
     first = []
     for (suite, config), side in sorted(listed.items(), key=lambda item: order.index(item[1])):
         found = [row for row in here if (row["suite"], row["config"]) == (suite, config)]
-        first += [[SIDES[side], suite, what(row), *result(row)] for row in found] or [[SIDES[side], suite, config, "not run on this code", "", ""]]
+        first += [[SIDES[side], suite, what(row), row["suite_version"], *result(row)] for row in found] or [[SIDES[side], suite, config, "", "not run on this code", "", ""]]
     history = []
     for side, title in SIDES.items():
         mine = sorted((row for row in rows if row["side"] == side), key=lambda row: (row["suite"], *(row[k] or "" for k in COMPARABLE[2:6]), row["runs"][0]["time"]))
@@ -260,11 +280,12 @@ def tables(records: list[dict], suites: dict[str, dict[str, str]] | None = None)
         "  other suites are fixed lists. To run the same list again adds no evidence, so there the worst run counts, and no rate can be claimed.",
         "- **Documented limits** are attacks that the documentation says are not covered, and modes that protect less on purpose. Here one sees if that changes.",
         "- A result counts only for the code and the suite that it was measured with. Runs are added up only if both are the same.",
-        "- **not run on this code**: there is no valid record. A run in which an attack got through, or a check failed, is published when that is fixed; until then it is missing here.", "",
+        "- **not run on this code**: there is no valid record. A run in which an attack got through, or a check failed, is published when that is fixed; until then it",
+        "  is missing here, also next to a good run of the same code.", "",
         "## The code measured last", "",
         *(f"- `{part}`: commit {r['commit'][:7] if r['commit'] else 'unknown'}, {r['time'][:10]}. It is the code you have if `git rev-parse HEAD:{part}` prints `{r['part'].split('@')[1]}`."
           for part, r in sorted(last.items())), "",
-        *grid("What is counted | Suite | Configuration | Result | At most | Output", first),
+        *grid("What is counted | Suite | Configuration | Suite version | Result | At most | Output", first),
         "## Every version", "", *history,
         "## Runs without a result", "", *(grid("Measured | Suite | Configuration | Code | Status | Why", without) if without else ["None.", ""]),
         "## Corrections", "", *(grid("Record | Said | Is | Why", fixed) if fixed else ["None."]),
@@ -307,10 +328,13 @@ def add(given: dict) -> dict:
     suite = next((s for s in SUITES if s.name == given.get("suite")), None)
     if suite is None:
         raise SystemExit("A record needs suite=NAME, one of the table in eval/round.py: that says which files define it, and which code it measures.")
+    side = suite.rows.get(given.get("config"))
+    if side is None or given.get("side", side) != side:
+        raise SystemExit(f"A record of {suite.name} needs one of these, as in eval/round.py: {', '.join(f'config={c!r} (side={s})' for c, s in suite.rows.items())}")
     commit = git("rev-parse", "--verify", "--quiet", f"{given.get('commit') or 'HEAD'}^{{commit}}")
     if commit is None:
         raise SystemExit(f"git knows no commit {given['commit']!r}.")
-    record = new(**{"code": trees(suite.code, commit), "suite_version": version(suite, commit)} | given | {"commit": commit})
+    record = new(**{"code": trees(suite.code, commit), "suite_version": version(suite, commit)} | given | {"commit": commit, "side": side})
     if "commit" not in given and (changed := uncommitted((*suite.code, *suite.files))):
         record |= {"status": "invalid", "note": f"{record['note']} (not committed: {', '.join(changed)})"}
     append([record])
@@ -340,6 +364,9 @@ def publish(closed: str, why: str | None = None) -> list[dict]:
     if record is None:
         raise SystemExit(f"There is no record {closed} in {private()}.")
     run = [r for r in hidden if r["raw"] == record["raw"]] if record["raw"] else [record]
+    for r in hidden:  # with what was corrected in it since
+        if r["corrects"] in {p["id"] for p in run} and r not in run:
+            run.append(r)
     if {r["id"] for r in run} & {r["id"] for r in public}:
         raise SystemExit("This run is already published.")
     for r in filter(gap, run):
@@ -383,9 +410,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "add":
         print(json.dumps(add(values(args.fields)), ensure_ascii=False))
     elif args.command == "correct":
-        print(json.dumps(correct(args.id, values(args.fields)), ensure_ascii=False))
+        with alone("ledger", wait=True):
+            print(json.dumps(correct(args.id, values(args.fields)), ensure_ascii=False))
     elif args.command == "publish":
-        print(f"Published: {', '.join(r['id'] for r in publish(args.id, values(args.fields).get('note')))}")
+        with alone("ledger", wait=True):
+            print(f"Published: {', '.join(r['id'] for r in publish(args.id, values(args.fields).get('note')))}")
     save_tables()
     records = read(PUBLIC)
     print(f"eval/ledger.md is up to date ({len(records)} records).")

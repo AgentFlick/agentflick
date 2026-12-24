@@ -58,12 +58,14 @@ def test_a_good_round(repo, go):
     ("print('strict 25 0'); raise SystemExit(2)", "invalid", "it crashed (exit code 2)", "work 5 0"),
     ("print('done')", "invalid", "the output has no result (exit code 0)", "done"),
     ("print('shield 25 0')", "invalid", "the output has no result for strict, work (exit code 0)", "shield"),
+    ("print('strict 0 0\\nwork 5 0')", "invalid", "the output has no result for strict (exit code 0)", "work 5 0"),
+    ("print('strict 24 0\\nwork 5 0')", "invalid", "29 cases instead of 30 (exit code 0)", "work 5 0"),
     ("", "invalid", "the output has no result for strict, work (exit code 0)", "no output"),
     ("import time; print('strict 25 0', flush=True); time.sleep(60)", "aborted", "the time limit was reached", ""),
 ])
 def test_a_suite_without_a_result_leaves_a_record_for_every_configuration(repo, go, script, status, why, shown):
     rows = {"strict": "attack", "work": "honest"}
-    code, out, public, private = go(fake(repo, script.replace("'strict 25 0'", "'strict 25 0\\nwork 5 0'"), rows=rows, minutes=0.02), fake(repo, "print('strict 3 0')", name="next"))
+    code, out, public, private = go(fake(repo, script.replace("'strict 25 0'", "'strict 25 0\\nwork 5 0'"), rows=rows, minutes=0.02, cases=30), fake(repo, "print('strict 3 0')", name="next"))
     assert code == 1 and private == []
     assert [(r["suite"], r["config"], r["status"], r["n"], r["bad"]) for r in public] == [
         ("fake", "strict", status, 0, 0), ("fake", "work", status, 0, 0), ("next", "strict", "ok", 3, 0)]
@@ -95,7 +97,7 @@ def test_an_interrupted_round_leaves_a_record_and_lets_the_suite_clean_up(repo, 
 # --- what was measured ----------------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path, counts", [("agentflick/relay.py", False), ("agentflick/new.py", False), ("eval/suite.txt", False), ("README.md", True), ("deploy/substrate/x.yaml", True)])
+@pytest.mark.parametrize("path, counts", [("agentflick/relay.py", False), ("agentflick/new.py", False), ("eval/suite.txt", False), ("eval/round.py", False), ("README.md", True), ("deploy/substrate/x.yaml", True)])
 def test_an_uncommitted_change_makes_the_record_invalid(repo, go, path, counts):
     (repo.top / path).write_text("changed\n")
     code, out, (record,), _ = go(fake(repo, "print('strict 25 0')"))
@@ -112,11 +114,11 @@ def test_the_suite_version_covers_all_that_gives_the_numbers_their_meaning(repo)
     suite = fake(repo, "print('strict 25 0')")
     first = repo.round.version(suite)
     assert repo.round.version(suite) == first
-    others = [suite._replace(rows={"strict": "limit"}), suite._replace(read=lambda text: {"strict": (1, 0, "")}), suite._replace(env={"A": "1"}), suite._replace(command=("true",))]
+    others = [suite._replace(rows={"strict": "limit"}), suite._replace(cases=25), suite._replace(read=lambda text: {"strict": (1, 0, "")}), suite._replace(env={"A": "1"}), suite._replace(command=("true",))]
     repo.commit({"eval/other.txt": "not part of it"})
     assert repo.round.version(suite) == first
     repo.commit({"eval/suite.txt": "two\n"})
-    assert len({first, repo.round.version(suite), *map(repo.round.version, others)}) == 6
+    assert len({first, repo.round.version(suite), *map(repo.round.version, others)}) == 7
     assert repo.round.version(suite, "HEAD~1") == first
 
 
@@ -183,6 +185,35 @@ def test_the_output_names_no_path_of_this_computer_and_has_a_limit(repo, go):
     text = (repo.top / "eval" / record["raw"]).read_text()
     assert "\n./x ~/y a b\n" in text and str(repo.top) not in text and str(Path.home()) not in text
     assert len(text) < 500_000 and "left out" in text
+
+
+def test_where_python_lives_is_not_published(repo, go):
+    _, _, (record,), _ = go(fake(repo, "import sys; print('strict 25 0'); print(sys.prefix + '/lib/x.py')")._replace(read=lambda text: {"strict": (25, 0, "")}))
+    text = (repo.top / "eval" / record["raw"]).read_text()
+    assert "\n<python>/lib/x.py\n" in text and sys.prefix not in text
+
+
+def test_a_setting_of_the_shell_does_not_reach_a_suite(repo, go, monkeypatch):
+    """RELAY_HARDENED=true in the shell made `not covered` look covered."""
+    monkeypatch.setenv("RELAY_HARDENED", "true")
+    monkeypatch.setenv("SOMETHING_ELSE", "stays")
+    script = "import os; print('strict 5', 0 if 'RELAY_HARDENED' in os.environ or 'SOMETHING_ELSE' not in os.environ else 5)"
+    assert go(fake(repo, script, rows={"strict": "limit"}))[2][0]["bad"] == 5
+    assert go(fake(repo, "import os; print('strict 5', int(os.environ['RELAY_HARDENED'] != 'yes'))", env={"RELAY_HARDENED": "yes"}))[2][-1]["bad"] == 0
+
+
+def test_two_rounds_at_once_are_refused(repo, go):
+    """They would share the lab, and spoil each other's numbers."""
+    with repo.ledger.alone("round"), pytest.raises(SystemExit, match="Another round"):
+        go(fake(repo, "print('strict 25 0')"))
+    assert go(fake(repo, "print('strict 25 0')"))[0] == 0
+
+
+def test_a_ledger_that_cannot_be_read_is_noticed_before_an_hour_of_measuring(repo, go):
+    repo.ledger.PUBLIC.write_text('{"id": "x", "ti')
+    with pytest.raises(SystemExit, match="line 1 is not a record"):
+        go(fake(repo, "open('ran', 'w'); print('strict 25 0')"))
+    assert not (repo.top / "ran").exists()
 
 
 def test_a_note_goes_into_every_record(repo, go):
@@ -322,6 +353,13 @@ def rounds(monkeypatch):
     return module
 
 
+def test_a_reader_that_uses_another_one_is_part_of_the_version(rounds, monkeypatch):
+    hardened = next(s for s in rounds.SUITES if s.name == "hardened")
+    before = rounds.version(hardened)
+    monkeypatch.setattr(rounds, "read_attacks", lambda text: {})
+    assert rounds.version(hardened) != before
+
+
 def test_the_table_of_suites_fits_the_repository(rounds):
     """A script that was renamed would leave a suite that is defined by nothing."""
     listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
@@ -385,6 +423,9 @@ def test_a_record_by_hand_gets_the_hashes_of_its_suite(repo, monkeypatch):
     assert old["commit"] == first and new["suite_version"] == old["suite_version"] and dirty["status"] == "invalid" and "agentflick/relay.py" in dirty["note"]
     with pytest.raises(SystemExit, match="eval/round.py"):
         repo.ledger.main(["add", "suite=nothing", "side=attack", "n=20", "bad=0"])
+    for wrong in (["config=strict", "side=limit"], ["config=other"]):  # an attack that got through would be published as a limit
+        with pytest.raises(SystemExit, match="config='strict' .side=attack."):
+            repo.ledger.main(["add", "suite=dear", "n=20", "bad=5", *wrong])
 
 
 def test_the_list_and_a_wrong_name(repo, go, capsys):

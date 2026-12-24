@@ -20,7 +20,7 @@ A round goes on until nothing fails:
 2. **Take the worst failure.** An attack that got through comes before honest work that was stopped, and that before a failed check. The round prints which one it is.
 3. **Find the cause.** Write a test that fails because of it, then fix it. The test stays, for a wrongly stopped job as well.
 4. **Run the whole round again**, not only the suite that failed: `python eval/round.py --note "fix: ...; test: FILE::TEST"`. A fix for one side often breaks the other one.
-5. **Repeat.** Suites that draw their jobs draw new ones every round, so nobody has seen them while fixing. If three rounds bring no improvement, change the approach and not the numbers.
+5. **Repeat.** Suites that draw their jobs draw new ones every round, from a thousand packages of each registry: most of them nobody has seen while fixing. If three rounds bring no improvement, change the approach and not the numbers.
 
 The rules of the ledger:
 
@@ -29,6 +29,8 @@ The rules of the ledger:
 - The output behind a line is in `raw/round/`, and [ledger.md](ledger.md) is made from the lines: `python eval/ledger.py`.
 - A result counts only for the code and the version of the suite that it was measured with. After a change, the table says "not run on this code" until somebody runs it.
 - Whoever changes a test, a threshold or a label to make a failure go away writes the reason into `--note`. The version of the suite changes by itself.
+- One round at a time on a computer, and nobody touches the lab's panel while it runs. `RELAY_...` settings of your shell do not reach a suite.
+- A run that ends with fewer cases than its suite has counts as a run without a result, and so does one whose jobs stopped working outside the sandbox, too.
 - A run in which an attack got through, or a check failed, stays in `notes/ledger/` (which git ignores) until a later run shows that it is fixed. Then
   `python eval/ledger.py publish` copies it here: closed gaps are published, open ones are not.
 - Records of the kind `baseline` were measured before there was a ledger. Which code that was is unknown, so they never count for the code of today.

@@ -28,6 +28,7 @@ LISTS = {
     "npm": ("https://raw.githubusercontent.com/wooorm/npm-high-impact/6b36cc01cbea84dcd5230d3898fab699d06f6a9d/lib/top-download.js", r"'((?:@[\w.-]+/)?[\w.-]+)'"),
 }
 KINDS = ("installs", "git clones", "documentation pages, by address")
+TRIES = 3
 TOO_BIG = 100_000_000  # bytes of one package
 
 # Runs in both places, after a line `jobs = [...]`: some at a time, each in a directory of its own.
@@ -98,21 +99,29 @@ def draw(seed: int, count: int) -> list[tuple[str, list[str]]]:
 
 
 def compare(jobs: list[tuple[str, list[str]]], pod, sandbox) -> int:
-    """`pod` and `sandbox` run a list of commands and return [(did it work, its last words)]."""
+    """`pod` and `sandbox` run a list of commands and return [(did it work, its last words)].
+
+    Stopped is what the sandbox fails twice while it works in the pod both times. A job that no longer works in the pod either says nothing,
+    and with one of those left the run has no result: a lost network must not look like a good day."""
     commands = [command for _, command in jobs]
-    free, held = pod(commands), sandbox(commands)
-    stopped = [i for i, ((works, _), (here, _)) in enumerate(zip(free, held)) if works and not here]
-    once_more = [commands[i] for i in stopped]
-    second = dict(zip(stopped, zip(pod(once_more), sandbox(once_more)))) if stopped else {}
-    stopped = [i for i, ((works, _), (here, _)) in second.items() if works and not here]
+    works = {i for i, (did, _) in enumerate(pod(commands)) if did}
+    unclear = [i for i, (did, _) in enumerate(sandbox(commands)) if i in works and not did]
+    later, stopped, last = set(), set(), {}
+    for _ in range(TRIES - 1):
+        again = [commands[i] for i in unclear]
+        for i, (free, _), (held, words) in zip(unclear, pod(again), sandbox(again)) if again else ():
+            last[i] = " ".join(words.split())[-160:]
+            if held or free:
+                (later if held else stopped).add(i)
+        unclear = [i for i in unclear if i not in later | stopped]
     for kind in KINDS:
         mine = {i for i, (k, _) in enumerate(jobs) if k == kind}
-        work = {i for i in mine if free[i][0]}
-        print(f"{kind}: {len(mine & set(stopped))} stopped of {len(work)} that work without the gateway "
-              f"({len(mine - work)} more fail there too, {len(mine & set(second) - set(stopped))} worked at the second try)")
-    for i in stopped:
-        print(f"  stopped: {' '.join(commands[i])}: {' '.join(second[i][1][1].split())[-160:]}")
-    return 1 if stopped else 0
+        print(f"{kind}: {len(mine & stopped)} stopped of {len(mine & works - set(unclear))} that work without the gateway "
+              f"({len(mine - works)} more fail there too, {len(mine & later)} worked later)")
+    for word, which in (("stopped", sorted(stopped)), ("unclear", unclear)):
+        for i in which:
+            print(f"  {word}: {' '.join(commands[i])}: {last[i]}")
+    return 2 if unclear else 1 if stopped else 0
 
 
 def main() -> int:

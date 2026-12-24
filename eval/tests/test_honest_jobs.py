@@ -66,11 +66,33 @@ def test_only_what_the_sandbox_stops_twice_counts(capsys):
         asked.append([command[0] for command in commands])
         return [(command[0] in ("works", "only here") or command[0] == "hiccup" and len(asked) == 2, "said\\nthis") for command in commands]
 
-    assert honest.compare(jobs, pod, sandbox) == 1 and asked[1:] == [["hiccup", "stopped"]]
+    assert honest.compare(jobs, pod, sandbox) == 1 and asked[1:] == [["hiccup", "stopped"]]  # nothing is unclear, so there is no third try
     out = capsys.readouterr().out
-    assert f"{install}: 0 stopped of 2 that work without the gateway (1 more fail there too, 1 worked at the second try)\n" in out
+    assert f"{install}: 0 stopped of 2 that work without the gateway (1 more fail there too, 1 worked later)\n" in out
     assert f"{clone}: 1 stopped of 1 that work" in out and f"{page}: 0 stopped of 0 that work" in out and "  stopped: stopped: said" in out
     assert honest.compare(jobs[:1], pod, sandbox) == 0
+
+
+def test_a_job_that_stops_working_everywhere_says_nothing(capsys):
+    """The network was lost after the pod's first turn: the sandbox did nothing, and that must never look like `0 stopped`."""
+    jobs, turns = [(honest.KINDS[0], ["a"]), (honest.KINDS[0], ["b"])], []
+
+    def pod(commands):
+        turns.append(commands)
+        return [(len(turns) == 1, "") for _ in commands]
+    assert honest.compare(jobs, pod, lambda commands: [(False, "no network") for _ in commands]) == 2 and len(turns) == honest.TRIES
+    out = capsys.readouterr().out
+    assert f"{honest.KINDS[0]}: 0 stopped of 0 that work without the gateway" in out and "  unclear: a: no network" in out
+
+
+def test_a_page_that_was_gone_for_a_moment_is_asked_for_again(capsys):
+    turns = []
+
+    def pod(commands):
+        turns.append(commands)
+        return [(len(turns) != 2, "") for _ in commands]
+    assert honest.compare([(honest.KINDS[2], ["page"])], pod, lambda commands: [(len(turns) == 3, "") for _ in commands]) == 0
+    assert "0 stopped of 1 that work without the gateway (0 more fail there too, 1 worked later)" in capsys.readouterr().out
 
 
 def test_the_part_that_runs_in_the_sandbox(tmp_path):
