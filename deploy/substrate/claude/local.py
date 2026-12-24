@@ -781,10 +781,11 @@ def remove() -> None:
     registry = run("docker", "inspect", "kind-registry", "--format", '{{index .Config.Labels "created-by"}}', check=False).strip()
     if registry == "agent-substrate" and not run("docker", "ps", "-aq", "--filter", "label=io.x-k8s.kind.cluster").strip():
         run("docker", "rm", "-f", "-v", "kind-registry", check=False)
-    shutil.rmtree(HOME, ignore_errors=True)
+    registry = run("docker", "ps", "-aq", "--filter", "name=^kind-registry$").strip()
+    shutil.rmtree(HOME, ignore_errors=True)   # last: run() writes its log in there
     print("Done. Docker keeps what it downloaded and built, about 3 GB: the image kindest/node, which other kind clusters may use (`docker image rm`), and its\n"
           "build cache (`docker builder prune`).")
-    if run("docker", "ps", "-aq", "--filter", "name=^kind-registry$").strip():
+    if registry:
         print("`kind-registry` stays for your other kind clusters, and in it a copy of the images.")
 
 

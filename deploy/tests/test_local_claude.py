@@ -440,6 +440,20 @@ def test_after_the_mac_has_slept_the_sandbox_gets_a_new_way_out(local, tmp_path,
     assert did == [("save", 120), ("save", 240), ("save", 330), ("suspend", 330), ("connect", 330), ("save", 450), ("save", 570)]
 
 
+def test_remove_takes_its_own_directory_last(local, tmp_path, monkeypatch, capsys):
+    docker = tmp_path / "bin" / "docker"
+    docker.write_text(f"""#!/bin/sh
+echo "$*" >> {tmp_path}/asked
+case "$*" in *kind-registry\\$*) echo 0a1b;; *State*) echo running;; esac
+""")
+    docker.chmod(0o755)
+    local.note(local.NODE, "made here")
+    monkeypatch.setattr(local, "sure", lambda what: None)
+    local.remove()
+    assert not local.HOME.exists() and f"rm -f -v {local.NODE}\n" in (tmp_path / "asked").read_text()
+    assert "`kind-registry` stays" in capsys.readouterr().out
+
+
 def test_the_scripts_in_the_sandbox_are_valid_shell():
     for name in ("start.sh", "door.sh"):
         subprocess.run(["sh", "-n", HERE / name], check=True)
