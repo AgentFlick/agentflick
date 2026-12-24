@@ -36,7 +36,9 @@ log = logging.getLogger("agentflick.substrate")
 
 HEAD_TIMEOUT = 10.0
 HELLO_TIMEOUT = 10.0
-HTTP_REQUEST = re.compile(rb"[A-Z]{3,10} \S+ HTTP/1")  # cleartext HTTP: refused, but it can be told why
+HTTP_REQUEST = re.compile(rb"[A-Z]{3,10} (?:http://([^/\s]+))?\S* HTTP/1")  # cleartext HTTP: refused, but it can be told why
+ESTABLISHED = b"HTTP/1.1 200 Connection Established\r\n\r\n"
+HEAD_LIMIT = 8192  # of the actor's own CONNECT
 # During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
 # actor read through it is unknown here. The rest is for clocks that differ between ate-api and this pod.
 OVERLAP = 30.0
@@ -248,6 +250,20 @@ def clean_source_tags(env: Mapping[str, str]) -> list[str]:
     return tags
 
 
+def loggable(asked: bytes | str) -> str:
+    """The actor's text for the log: no control characters and no pages of it."""
+    return ascii(asked.decode("latin-1") if isinstance(asked, bytes) else asked)[1:-1][:256] or "?"
+
+
+def connect_target(head: bytes) -> tuple[str, str, int]:
+    """(host:port for the log, host, port) of a CONNECT. Port 0: not a CONNECT, or no valid port."""
+    parts = head.split(b"\r\n", 1)[0].decode("latin-1").split()
+    target = parts[1] if len(parts) == 3 and parts[0] == "CONNECT" else ""
+    host, _, port = target.rpartition(":")
+    valid = port.isascii() and port.isdigit() and len(port) <= 5 and 0 < int(port) < 65536
+    return loggable(target), host.removeprefix("[").removesuffix("]"), int(port) if valid else 0
+
+
 class SubstratePEP:
     def __init__(self, relay: Relay, directory: ActorDirectory, mitm: Any = None, clean_tags: Iterable[str] = ()) -> None:
         if relay.mode not in ("shield", "strict") or not relay.cfg.address_check.enabled:
@@ -310,18 +326,14 @@ class SubstratePEP:
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, ConnectionError):
             writer.close()
             return
-        parts = head.split(b"\r\n", 1)[0].decode("latin-1").split()
-        target = parts[1] if len(parts) == 3 and parts[0] == "CONNECT" else ""
-        ip_s, sep, port_s = target.rpartition(":")
+        target, ip, port = connect_target(head)
         try:  # atunnel always sends the IP:port the actor dialed, never a name (egress.go handleConnect)
-            ipaddress.ip_address(ip_s.removeprefix("[").removesuffix("]"))
+            ipaddress.ip_address(ip)
         except ValueError:
-            sep = ""
-        if not sep or not (port_s.isascii() and port_s.isdigit() and len(port_s) <= 5 and 0 < int(port_s) < 65536):
-            shown = ascii(target)[1:-1][:256] or "?"  # the actor's text goes into the log: no control characters
-            await self._refuse(writer, conn, shown, "bad_connect", who, http=True)
+            port = 0
+        if not port:
+            await self._refuse(writer, conn, target, "bad_connect", who, http=True)
             return
-        port = int(port_s)
         try:
             rules = await self.directory.egress_policy(who.atespace, who.name)
         except Exception as exc:
@@ -332,10 +344,11 @@ class SubstratePEP:
             await self._refuse(writer, conn, target, "no_egress_policy", who, http=True)
             return
         # 5: tunnel up, then the ClientHello decides. From here a refusal is a page under the MITM CA, or a TLS alert without one.
-        writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        writer.write(ESTABLISHED)
         await writer.drain()
         parser = TLSRecordParser()
         received = bytearray()  # everything read so far goes to the tunnel as its first bytes
+        by_name = False
         try:
             records: list = []
             async with asyncio.timeout(HELLO_TIMEOUT):  # one deadline for the whole ClientHello (slow-drip)
@@ -345,10 +358,28 @@ class SubstratePEP:
                         writer.close()
                         return
                     received += data
+                    if not by_name and received.startswith(b"C"):  # no TLS starts like this
+                        # The actor asks as it would ask a proxy: HTTPS_PROXY in it names some address that leads nowhere. Substrate's DNS
+                        # answers only for the names of the policy; asked by name, this gateway can say and log that it refuses another one.
+                        if (end := received.find(b"\r\n\r\n")) < 0:
+                            if len(received) > HEAD_LIMIT:
+                                raise TLSParseError("no end of the CONNECT")
+                            continue
+                        by_name = True
+                        target, _, port = connect_target(received)  # the name itself comes from the ClientHello, as always
+                        if not port:
+                            await self._refuse(writer, conn, target, "bad_connect", who, http=True)
+                            return
+                        writer.write(ESTABLISHED)
+                        await writer.drain()
+                        data = bytes(received[end + 4:])
+                        received = bytearray(data)
                     records = parser.feed(data)
         except (TLSParseError, TimeoutError, ConnectionError):
             # not TLS: AgentFlick forwards nothing it cannot parse ("http" rules are not supported)
-            await self._refuse(writer, conn, target, "not_tls", who, http=HTTP_REQUEST.match(received) is not None)
+            asked = HTTP_REQUEST.match(received)
+            url_host = asked and asked[1]
+            await self._refuse(writer, conn, loggable(url_host) if url_host else target, "plain_http" if url_host else "not_tls", who, http=asked is not None)
             return
         hello = records[0].raw
         sni = client_hello_sni(hello)

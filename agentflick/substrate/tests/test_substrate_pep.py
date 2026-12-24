@@ -124,6 +124,77 @@ def test_a_rule_for_every_host_is_a_way_out_nobody_sees(tmp_path, mode, reached,
     assert [e["ev"] for e in env.events() if e.get("reason") == "unseen_path"] == [logged]
 
 
+def by_name(tmp_path, *writes: bytes, sni: str | None = None):
+    """The actor's own CONNECT inside the tunnel, as curl sends it with HTTPS_PROXY: (what came back, env)."""
+    async def go():
+        env = await Env(tmp_path).start()
+        r, w, _ = await atunnel(env.pki, env.port, env.cert)
+        for data in writes:
+            w.write(data)
+            await w.drain()
+            await asyncio.sleep(0.02)
+        if sni:
+            assert await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 3) == b"HTTP/1.1 200 Connection Established\r\n\r\n"
+            w.write(client_hello(sni))
+            await w.drain()
+        got = await asyncio.wait_for(r.read(305), 3) if sni == "saas.test" else await closed(r)
+        w.close()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return got, env
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("writes", [
+    [b"CONNECT saas.test:443 HTTP/1.1\r\nHost: saas.test:443\r\nProxy-Authorization: Basic eDp5\r\n\r\n"],
+    [b"C", b"ONNECT saas.test:4", b"43 HTTP/1.1\r\n\r", b"\n"],
+])
+def test_the_actor_may_ask_by_name(tmp_path, writes):
+    got, env = by_name(tmp_path, *writes, sni="saas.test")
+    sent = bytes(env.lab.servers["saas.test"].received)
+    assert got == rec(0x17, 300) and sent.startswith(b"\x16\x03") and b"CONNECT" not in sent
+
+
+def test_a_name_that_no_rule_allows_is_refused_and_logged_by_name(tmp_path):
+    got, env = by_name(tmp_path, b"CONNECT evil.example:443 HTTP/1.1\r\n\r\n", sni="evil.example")
+    assert got == TLS_ACCESS_DENIED and all(not s.received for s in env.lab.servers.values())
+    assert (env.events()[-1]["dest"], env.events()[-1]["reason"]) == ("evil.example", "egress_policy_block")
+
+
+@pytest.mark.parametrize("asked, sni, dest, reason", [
+    (b"CONNECT saas.test:443 HTTP/1.1\r\n\r\n", "evil.example", "evil.example", "egress_policy_block"),   # the name in the TLS opening counts
+    (b"CONNECT evil.example:22 HTTP/1.1\r\n\r\nSSH-2.0-x\r\n", None, "evil.example:22", "not_tls"),
+    (b"CONNECT saas.test:443 HTTP/1.1\r\n\r\nCONNECT saas.test:443 HTTP/1.1\r\n\r\n", None, "saas.test:443", "not_tls"),
+    (b"CONNECT saas.test:0 HTTP/1.1\r\n\r\n", None, "saas.test:0", "bad_connect"),
+    (b"CONNECT evil\x07.example HTTP/1.1\r\n\r\n", None, "evil\\x07.example", "bad_connect"),
+    (b"COPY / HTTP/1.1\r\n\r\n", None, "?", "bad_connect"),
+    (b"CONNECT saas.test:443 HTTP/1.1\r\nX: " + b"x" * 9000, None, "203.0.113.7:443", "not_tls"),
+    (b"GET http://evil.example/x HTTP/1.1\r\nHost: evil.example\r\n\r\n", None, "evil.example", "plain_http"),
+], ids=["another name in TLS", "ssh", "twice", "port 0", "no port", "COPY", "endless", "http"])
+def test_what_else_an_actor_may_ask(tmp_path, asked, sni, dest, reason):
+    got, env = by_name(tmp_path, asked, sni=sni)
+    assert (env.events()[-1]["dest"], env.events()[-1]["reason"]) == (dest, reason) and all(not s.received for s in env.lab.servers.values())
+    assert reason not in ("bad_connect", "plain_http") or b"HTTP/1.1 403 Refused by AgentFlick" in got
+
+
+def test_the_port_that_was_asked_for_counts(tmp_path):
+    actors = {(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), [{"tls_passthrough": {"hostnames": ["saas.test"], "ports": {"numbers": [8443]}}}])}
+
+    async def go():
+        env = await Env(tmp_path, actors).start()
+        out = []
+        for port in (443, 8443):
+            r, w, _ = await atunnel(env.pki, env.port, env.cert)
+            w.write(b"CONNECT saas.test:%d HTTP/1.1\r\n\r\n" % port + client_hello("saas.test"))
+            await w.drain()
+            await r.readuntil(b"\r\n\r\n")
+            out.append(await asyncio.wait_for(r.read(305), 3))
+            w.close()
+        env.server.close()
+        return out
+    assert asyncio.run(go()) == [TLS_ACCESS_DENIED, rec(0x17, 300)]
+
+
 def test_cleartext_http_is_told_why_it_is_refused(tmp_path):
     async def go():
         env = await Env(tmp_path).start()

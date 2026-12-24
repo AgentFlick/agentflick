@@ -231,6 +231,10 @@ instead. For a `tls_passthrough` host the gateway answers with its own certifica
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
 rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
 
+**Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, after
+version 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
+variables then ask the gateway by name. It decides as before, but it explains the refusal, and the log has the name.
+
 **Pages everybody may read** (release notes, status pages, documentation) count as `untrusted_content`: closed to a session that has read
 private data and outside content. If you know the site and its owner is not the attacker, list it as `shared_saas`: it still taints, and
 the addresses the agent asks for come out of the 4 KB budget.
