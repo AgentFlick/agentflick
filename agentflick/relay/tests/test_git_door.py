@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from agentflick.relay.git_door import MAX_BODY, asks_git
+from agentflick.relay.git_door import MAX_BODY, MAX_LINES, asks_git
 
 ID = b"0123456789abcdef0123456789abcdef01234567"
 
@@ -39,6 +39,14 @@ def test_what_git_asks_for_passes_without_what_the_client_says_of_itself(sent, w
 ])
 def test_anything_else_does_not(body):
     assert asks_git(body) is None
+
+
+def test_a_large_question_passes_and_one_that_is_mostly_nothing_does_not():
+    """32 KB unpacked to 8 million empty lines: 1.1 GB, and 10 s in which nobody else could ask."""
+    many = pkt(b"0001", *[b"want %040x\n" % n for n in range(200_000)], b"done\n", b"0000")  # every branch, tag and pull request of a very large project
+    names = pkt(*[b"ref-prefix refs/heads/%d\n" % n for n in range(65_536)])                  # no git server takes more
+    assert asks_git(many) == many and asks_git(names) == names
+    assert asks_git(b"0000" * (MAX_LINES + 1)) is asks_git(b"0008done" * (MAX_LINES + 1)) is None
 
 
 @pytest.mark.parametrize("zipped", [b"0000", gzip.compress(b"0000")[:-1], gzip.compress(b"0000") + b"SECRET", gzip.compress(b"0000" * (MAX_BODY // 4 + 1))],
