@@ -15,6 +15,7 @@ import socket
 import ssl
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -31,7 +32,7 @@ from agentflick.relay.config import HoldConfig, load_config, load_zones, write_p
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, rec
-from agentflick.substrate.tests.simulator import CA, Pki, _pem, atunnel, client_hello
+from agentflick.substrate.tests.simulator import CA, PEP_HOST, Pki, _pem, atunnel, client_hello
 from agentflick.substrate.tests.test_substrate_pep import NAME, NS, UID
 
 SECRET = b"s3cret-token"
@@ -867,6 +868,69 @@ def test_a_connection_ends_for_the_agent_as_it_ended_at_the_server(tmp_path, hos
     """Without the goodbye OpenSSL's clients call a whole answer broken, and with one that the server never sent nobody notices half an answer. Under
     `tls_passthrough` nothing came at all when a server died, and the agent waited for ever."""
     assert _end(tmp_path, host, goodbye, fixed) == (20_000, goodbye)
+
+
+def slow_client(env, inner: ssl.SSLContext, host: str, size: int, sends: bool) -> int:
+    """TLS in TLS without asyncio, whose own client throws away what it has not read yet. -> how many bytes of the body are missing"""
+    outer = ssl.create_default_context(cafile=env.pki.serving_ca_file)
+    outer.load_cert_chain(*env.cert)
+    with outer.wrap_socket(socket.create_connection(("127.0.0.1", env.port)), server_hostname=PEP_HOST) as s:
+        s.settimeout(8)
+        s.sendall(b"CONNECT 203.0.113.7:443 HTTP/1.1\r\nHost: 203.0.113.7:443\r\n\r\n")
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += s.recv(1)
+        come, go = ssl.MemoryBIO(), ssl.MemoryBIO()
+        tls = inner.wrap_bio(come, go, server_hostname=host)
+
+        def until_done(what, *args):
+            while True:
+                try:
+                    return what(*args)
+                except ssl.SSLWantReadError:
+                    s.sendall(go.read())
+                    come.write(data) if (data := s.recv(65536)) else come.write_eof()
+        until_done(tls.do_handshake)
+        tls.write(b"GET /%d HTTP/1.1\r\nHost: %s\r\n\r\n" % (size, host.encode()))
+        s.sendall(go.read())
+        time.sleep(1)
+        got = b""
+        with contextlib.suppress(OSError):
+            while data := until_done(tls.read, 65536):
+                got += data
+                if sends:
+                    tls.write(b"x")
+                    s.sendall(go.read())
+        return size - len(got.partition(b"\r\n\r\n")[2])
+
+
+@pytest.mark.parametrize("sends", [False, True], ids=["pauses", "sends"])
+@pytest.mark.parametrize("host", ["webhook.test", "web.test"], ids=["https rule", "tls_passthrough"])
+def test_the_end_of_an_answer_waits_until_the_agent_takes_it(tmp_path, monkeypatch, host, sends):
+    """The server has sent everything and closed. What the agent had not taken half a minute later was lost, and at once if it sent something in the
+    meantime, as a client of HTTP/2 does all the time."""
+    if not sends:
+        monkeypatch.setattr(asyncio.constants, "SSL_SHUTDOWN_TIMEOUT", 0.3)                 # the half minute
+
+    async def origin(r, w):
+        size = int((await r.readuntil(b"\r\n\r\n")).split()[1][1:])
+        w.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + bytes(size))
+        await w.drain()
+        w.close()
+
+    async def go():
+        env = await Env(tmp_path).start()
+        env.origin.server.close()
+        env.origin.server = await asyncio.start_server(origin, "127.0.0.1", 0, ssl=env.origin.ctx)
+        inner = ssl.create_default_context(cadata=env.mitm_ca.cert.public_bytes(serialization.Encoding.PEM).decode())
+        inner.load_verify_locations(env.origin.ca_file)
+        inner.check_hostname = False                                                        # the origin has one certificate for all its names
+        with ThreadPoolExecutor(30) as pool:
+            asked = [asyncio.get_running_loop().run_in_executor(pool, slow_client, env, inner, host, 80_000 * n, sends) for n in range(1, 31)]
+            missing = await asyncio.gather(*asked)
+        env.server.close()
+        return missing
+    assert [n for n in asyncio.run(go()) if n] == []
 
 
 def test_an_agent_that_hangs_up_between_answers_is_no_fault_of_the_gateway(tmp_path):
