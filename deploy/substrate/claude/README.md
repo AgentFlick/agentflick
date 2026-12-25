@@ -49,7 +49,7 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 
 - **In:** the commits of the branch you are on, with their whole history. Files that are not committed or are ignored by git, such as `.env`, stay
   on your Mac. A secret that was ever committed to this branch goes in, and so do the name and the e-mail address that git has for you. Submodules and
-  Git LFS files do not.
+  Git LFS files do not. Nor do tags, in either direction: a build that finds its version with `git describe` finds none in there.
 - **Out:** the agent's branches as `agentflick/<branch>`, and its files as they are now, committed or not, as `agentflick/now`. This happens every two
   minutes and at the end. Nothing is checked out or merged: `git diff ...agentflick/main` shows the work, `git merge agentflick/main` takes it.
   What git ignores in there stays in there. So do a git repository that the agent makes inside the project, files over 50 MB until they are committed,

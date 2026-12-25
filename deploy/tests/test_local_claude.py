@@ -814,6 +814,20 @@ def test_a_branch_that_is_gone_in_there_stays_here(local, shop, tmp_path):
     assert mine("branch", "-r", "--format=%(refname:short)").split() == ["agentflick/idea", "agentflick/main"]
 
 
+def test_its_tags_stay_in_there(local, shop, tmp_path):
+    """With this setting git asks for every tag, also with `--no-tags`, and gives up if one that I have stands elsewhere in there."""
+    mine, its = shop
+    mine("config", "fetch.pruneTags", "true")
+    mine("tag", "v1")
+    local.send(tmp_path / "shop", ACTOR, "main")
+    its("commit", "-q", "--allow-empty", "-m", "its work")
+    for name in ("v1", "v2"):
+        its("tag", name)
+        local.save(tmp_path / "shop", ACTOR)
+    assert mine("tag") == "v1" and mine("rev-parse", "v1") == mine("rev-parse", "main")
+    assert mine("rev-parse", "agentflick/main") == its("rev-parse", "HEAD")
+
+
 def test_branches_that_a_mac_takes_for_one(local, shop, tmp_path, capsys):
     """Its disk does not tell `Main` from `main`: every second fetch would put the one in the place of the other."""
     mine, its = shop
