@@ -301,13 +301,13 @@ def validate_host(host: str) -> str:
 class _Once(yaml.SafeLoader):
     """Of two parts with one name YAML takes the last, without a word: a second `sensitive_source:` would leave the hosts of the first one unprotected."""
 
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        seen = set()
-        for key in (key for key, _ in node.value if isinstance(key, yaml.ScalarNode)):
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:  # before `<<` puts the names of another part into this one
+        node, seen = super().compose_mapping_node(anchor), set()
+        for key in (key for key, _ in node.value if isinstance(key, yaml.ScalarNode) and key.tag != "tag:yaml.org,2002:merge"):
             if key.value in seen:
                 raise yaml.constructor.ConstructorError(None, None, f"`{key.value}` is there twice", key.start_mark)
             seen.add(key.value)
-        return super().construct_mapping(node, deep)
+        return node
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
