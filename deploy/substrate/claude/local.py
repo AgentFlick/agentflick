@@ -559,7 +559,7 @@ def mark(top: Path | str) -> str:
 def ours(top: Path) -> str:
     """What the names of the agent's work begin with in the user's repository. Another word if this one is taken: by a remote of the user's, or by the
     repository this is a worktree of. They share their names, and each has a sandbox of its own."""
-    free = (top / ".git").is_dir() and "agentflick" not in lines(git(top, "remote"))
+    free = (top / ".git").is_dir() and not any(name == "agentflick" or alike(name, "agentflick") for name in lines(git(top, "remote")))
     return "agentflick" if free else f"agentflick-{mark(top)}"
 
 
@@ -643,9 +643,19 @@ BRANCH = re.compile(r"([0-9a-f]{40,64}) refs/(heads/[^\x00-\x20\x7f:?*\[\\^~]+|a
 OLD = [word for what in ("zeroPaddedFilemode", "badTimezone", "missingSpaceBeforeDate") for word in ("-c", f"fetch.fsck.{what}=ignore")]
 
 
+def folded(name: str) -> str:
+    """A name as a Mac's disk compares it. `Main` is `main` there, both ways to write an accent are one, and so are a ligature or a long s and plain letters."""
+    return unicodedata.normalize("NFD", name).casefold()
+
+
+def unquoted(name: str) -> str:
+    """The name of a file, from the way git writes it: in quotes and with numbers for its odd letters."""
+    return name[1:-1].encode().decode("unicode_escape").encode("latin-1").decode(errors="replace") if name.startswith('"') else name
+
+
 def alike(a: str, b: str) -> bool:
-    """Whether a Mac's disk cannot hold both names: it takes `Main` for `main`, and the two ways to write an accent for one."""
-    x, y = (unicodedata.normalize("NFD", name).casefold() + "/" for name in (a, b))
+    """Whether a Mac's disk cannot hold both names."""
+    x, y = folded(a) + "/", folded(b) + "/"
     return a != b and (x.startswith(y) or y.startswith(x))
 
 
@@ -777,7 +787,7 @@ def report(top: Path) -> None:
         try:
             for line in lines(git(top, "diff", "--raw", "--no-renames", base or "HEAD", ref)):
                 mode, name = line.split()[1], line.partition("\t")[2]
-                if mode in ("100755", "120000") or RUNS.search(name.strip('"')):  # a program, or a link that may lead anywhere
+                if mode in ("100755", "120000", "160000") or RUNS.search(folded(unquoted(name))):  # a program, a link that may lead anywhere, other people's code
                     files.add(name)
         except Failed as exc:
             print(plain(f"  Its files are not looked through, so do that before you merge {shlex.quote(short)}: {exc}"))
@@ -789,7 +799,7 @@ def report(top: Path) -> None:
         return
     print("  Look at them with `git diff ...BRANCH`, take them with `git merge BRANCH`.")
     if risky := sorted(files, key=lambda name: (name.count("/"), name)):
-        print("  These can run something on your Mac or in your CI, steer an agent there, or are links. Read them before you merge or push:")
+        print("  These can run something on your Mac or in your CI, steer an agent there, or are links or submodules. Read them before you merge or push:")
         for name in risky[:30]:
             print(plain(f"    {name}"))
         if len(risky) > 30:  # thirty harmless ones must not hide the next

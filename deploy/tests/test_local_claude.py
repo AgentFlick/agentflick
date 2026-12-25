@@ -303,6 +303,34 @@ def test_everything_to_read_before_a_merge_is_named(local, shop, tmp_path, capsy
     assert "do that before you merge agentflick/now: " in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("name", ["pac\u212aage.json", ".v\u017fcode/tasks.json", "Make\ufb01le", "d\u00fcz/MA\u212aEFILE", 'a "b"/Make\ufb01le'])
+def test_a_name_that_a_mac_takes_for_one_of_these_is_named_too(local, shop, tmp_path, capsys, name):
+    """Its disk opens them as package.json, .vscode and Makefile. All its 1.1 million characters were tried: eleven open a plain name, the ones that Python folds."""
+    mine, its = shop
+    local.send(tmp_path / "shop", ACTOR, "main")
+    file = tmp_path / "actor/work/shop" / name
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("x\n")
+    write(tmp_path / "actor/work/shop", düz_txt="harmless\n")
+    local.save(tmp_path / "shop", ACTOR)
+    local.report(tmp_path / "shop")
+    listed = capsys.readouterr().out.partition("Read them before you merge or push:\n")[2].splitlines()
+    assert len(listed) == 1 and listed[0].startswith('    "') and "\\" in listed[0]         # as git writes it: the odd letter shows
+
+
+def test_a_submodule_that_was_moved_is_named(local, shop, tmp_path, capsys):
+    """`git submodule update` brings the other commit after the merge, with whatever is in it."""
+    mine, its = shop
+    mine("update-index", "--add", "--cacheinfo", f"160000,{mine('rev-parse', 'HEAD')},vendor/lib")
+    mine("commit", "-qm", "a submodule")
+    local.send(tmp_path / "shop", ACTOR, "main")
+    its("update-index", "--cacheinfo", f"160000,{'1' * 40},vendor/lib")
+    its("commit", "-qm", "moved")
+    local.save(tmp_path / "shop", ACTOR)
+    local.report(tmp_path / "shop")
+    assert "or are links or submodules. Read them before you merge or push:\n    vendor/lib\n" in capsys.readouterr().out
+
+
 # --- a project goes in and comes out ---------------------------------------------------------------------------------------------------------
 
 
@@ -679,6 +707,20 @@ def test_a_remote_of_mine_with_that_name_stays_mine(local, shop, tmp_path):
     local.save(tmp_path / "shop", ACTOR)
     assert mine("rev-parse", "agentflick/main") == was
     assert mine("log", "-1", "--format=%s", f"agentflick-{local.mark(tmp_path / 'shop')}/main") == "its work"
+
+
+@pytest.mark.parametrize("name", ["AgentFlick", "agentflick/x", "agentflic\u212a"])
+def test_a_remote_of_mine_that_a_mac_takes_for_that_name_stays_mine(local, shop, tmp_path, name):
+    """On its disk `AgentFlick/main` and `agentflick/main` are one file: the agent's branch stood in the place of what the owner had fetched."""
+    mine, its = shop
+    mine("remote", "add", name, "https://github.com/AgentFlick/agentflick")
+    mine("update-ref", f"refs/remotes/{name}/main", "HEAD")
+    was = mine("rev-parse", f"refs/remotes/{name}/main")
+    local.send(tmp_path / "shop", ACTOR, "main")
+    its("commit", "-q", "--allow-empty", "-m", "its work")
+    its("branch", "x/main")
+    local.save(tmp_path / "shop", ACTOR)
+    assert mine("rev-parse", f"refs/remotes/{name}/main") == was and local.ours(tmp_path / "shop") == f"agentflick-{local.mark(tmp_path / 'shop')}"
 
 
 def test_two_worktrees_do_not_mix_their_work(local, shop, tmp_path):
