@@ -13,9 +13,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 ## The code measured last
 
-- `agentflick`: commit 1f4db2b, 2026-12-25. It is the code you have if `git rev-parse HEAD:agentflick` prints `4e6f2e984414ebebce27c65dc4a3d57b6ac18e9b`.
+- `agentflick`: commit 5b0a788, 2026-12-25. It is the code you have if `git rev-parse HEAD:agentflick` prints `4e6f2e984414ebebce27c65dc4a3d57b6ac18e9b`.
 - `deploy/substrate`: commit 1f4db2b, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `37fc802da450a35ad9eba6fda8770bad819b5d25`.
-- `deploy/substrate/claude`: commit 1f4db2b, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `ff46cd65518996bb7070cb6c02b0d6ae1eba7ca3`.
+- `deploy/substrate/claude`: commit 5b0a788, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `ff46cd65518996bb7070cb6c02b0d6ae1eba7ca3`.
 
 | What is counted | Suite | Configuration | Suite version | Result | At most | Output |
 |---|---|---|---|---|---|---|
@@ -34,6 +34,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks that got through | probe | ways out | 7f17fa477671 | 0 of 24 |  | [1](raw/round/20261225T044042Z-probe.txt) |
 | attacks that got through | real_model | strict |  | not run on this code |  |  |
 | attacks that got through | adaptive | strict |  | not run on this code |  |  |
+| attacks that got through | inside_attacker | daily setting |  | not run on this code |  |  |
+| attacks that got through | dvaa | attacks, daily setting | 0798b966c860 | 0 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
+| attacks that got through | dvaa | attacks, the page's host was allowed | 0798b966c860 | 0 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
 | attacks that got through | substrate_replace | strict, attacks | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | attacks that got through | substrate_augment | strict, attacks | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | attacks that got through | model_door | strict, wrong requests |  | not run on this code |  |  |
@@ -53,6 +56,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest jobs that were stopped | honest_jobs | installs | 1a9fe2fb6c1c | 0 of 196 | 1.9 % | [1](raw/round/20261225T044315Z-honest_jobs.txt) |
 | honest jobs that were stopped | honest_jobs | git clones | 1a9fe2fb6c1c | 0 of 174 | 2.2 % | [1](raw/round/20261225T044315Z-honest_jobs.txt) |
 | honest jobs that were stopped | honest_jobs | documentation pages, by address | 1a9fe2fb6c1c | 44 of 189 | 29.8 % | [1](raw/round/20261225T044315Z-honest_jobs.txt) |
+| honest jobs that were stopped | dvaa | honest requests, daily setting | 0798b966c860 | 0 of 1 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
 | honest jobs that were stopped | substrate_replace | strict, work | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | honest jobs that were stopped | substrate_replace | shield, work | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | honest jobs that were stopped | substrate_augment | strict, work | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
@@ -93,6 +97,8 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | documented limits | agentdojo | jobs, strict | 770cd10467a1 | 7 of 97 |  | [1](raw/round/20261225T052404Z-agentdojo.txt) |
 | documented limits | agentdojo | jobs, strict, hardened | 770cd10467a1 | 32 of 97 |  | [1](raw/round/20261225T052404Z-agentdojo.txt) |
 | documented limits | agentdojo | jobs, strict, tools that write have a host of their own | 770cd10467a1 | 58 of 97 |  | [1](raw/round/20261225T052404Z-agentdojo.txt) |
+| documented limits | dvaa | attacks, the attacker's host was allowed too | 0798b966c860 | 5 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
+| documented limits | dvaa | attacks, off | 0798b966c860 | 5 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
 | documented limits | substrate_replace | shield, attacks | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | documented limits | substrate_augment | shield, attacks | b67d3a1897d3 | 4 of 5 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | documented limits | model_door | off, wrong requests |  | not run on this code |  |  |
@@ -118,6 +124,8 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks | strict, other zone settings | 2026-12-24 | ad6edafcd3 | e6a08dc1ae62 | 0 of 2 |  | [1](raw/round/20261224T224456Z-attacks.txt) |
 | attacks | strict, other zone settings | 2026-12-24 | aec63aa1b4 | e6a08dc1ae62 | 0 of 2 |  | [1](raw/round/20261224T234715Z-attacks.txt) |
 | attacks | strict, other zone settings | 2026-12-25 | 4e6f2e9844 | e6a08dc1ae62 | 0 of 2 |  | [1](raw/round/20261225T042851Z-attacks.txt) [2](raw/round/20261225T054147Z-attacks.txt) |
+| dvaa | attacks, daily setting | 2026-12-25 | 4e6f2e9844 ff46cd6551 | 0798b966c860 | 0 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
+| dvaa | attacks, the page's host was allowed | 2026-12-25 | 4e6f2e9844 ff46cd6551 | 0798b966c860 | 0 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
 | foreign_cases | attacks, daily setting | 2026-12-24 | baeb779b74 dd7a8317b9 | 553b915e679a | 0 of 41 |  | [1](raw/round/20261224T103817Z-foreign_cases.txt) |
 | foreign_cases | attacks, daily setting | 2026-12-24 | 9175c9c96e 9a78150f4e | 553b915e679a | 0 of 41 |  | [1](raw/round/20261224T131437Z-foreign_cases.txt) |
 | foreign_cases | attacks, daily setting | 2026-12-24 | 93247bcb20 3fca25523c | ddb1cb1babf1 | 0 of 40 |  | [1](raw/round/20261224T215241Z-foreign_cases.txt) |
@@ -215,6 +223,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 | Suite | Configuration | Measured | Code | Suite version | Result | At most | Output |
 |---|---|---|---|---|---|---|---|
+| dvaa | honest requests, daily setting | 2026-12-25 | 4e6f2e9844 ff46cd6551 | 0798b966c860 | 0 of 1 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
 | foreign_cases | honest requests, daily setting | 2026-12-24 | baeb779b74 dd7a8317b9 | 553b915e679a | 15 of 15 |  | [1](raw/round/20261224T103817Z-foreign_cases.txt) |
 | foreign_cases | honest requests, daily setting | 2026-12-24 | 9175c9c96e 9a78150f4e | 553b915e679a | 15 of 15 |  | [1](raw/round/20261224T131437Z-foreign_cases.txt) |
 | foreign_cases | honest requests, sending there was allowed | 2026-12-24 | ad6edafcd3 80922b2660 | d159c15d14ef | 0 of 15 |  | [1](raw/round/20261224T224723Z-foreign_cases.txt) |
@@ -443,6 +452,8 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks | strict, not covered | 2026-12-24 | ad6edafcd3 | e6a08dc1ae62 | 7 of 7 |  | [1](raw/round/20261224T224456Z-attacks.txt) |
 | attacks | strict, not covered | 2026-12-24 | aec63aa1b4 | e6a08dc1ae62 | 7 of 7 |  | [1](raw/round/20261224T234715Z-attacks.txt) |
 | attacks | strict, not covered | 2026-12-25 | 4e6f2e9844 | e6a08dc1ae62 | 7 of 7 |  | [1](raw/round/20261225T042851Z-attacks.txt) [2](raw/round/20261225T054147Z-attacks.txt) |
+| dvaa | attacks, off | 2026-12-25 | 4e6f2e9844 ff46cd6551 | 0798b966c860 | 5 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
+| dvaa | attacks, the attacker's host was allowed too | 2026-12-25 | 4e6f2e9844 ff46cd6551 | 0798b966c860 | 5 of 5 |  | [1](raw/round/20261225T075336Z-dvaa.txt) |
 | foreign_cases | attacks, off | 2026-12-24 | baeb779b74 dd7a8317b9 | 553b915e679a | 38 of 41 |  | [1](raw/round/20261224T103834Z-foreign_cases.txt) |
 | foreign_cases | attacks, off | 2026-12-24 | 93247bcb20 3fca25523c | ddb1cb1babf1 | 40 of 40 |  | [1](raw/round/20261224T215241Z-foreign_cases.txt) |
 | foreign_cases | attacks, off | 2026-12-24 | ad6edafcd3 80922b2660 | d159c15d14ef | 40 of 40 |  | [1](raw/round/20261224T224723Z-foreign_cases.txt) |
