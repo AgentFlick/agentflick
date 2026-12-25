@@ -60,7 +60,7 @@ class Event:
     agent: str | None = None                    # name of the authenticated agent (not written for an unauthenticated session)
     count: int | None = None                    # anomaly event: the measured value in the window (connections, hosts or bytes); record: how many
     limit: int | None = None                    # anomaly event: the configured limit it exceeded
-    minutes: float | None = None                # gate_approve: how long it lasts; with neither this nor `limit` it is for one connection
+    minutes: float | None = None                # gate_approve: how long it lasts; None: it is for one connection
     rule: str | None = None                     # alert event: title of the Sigma rule that matched (agentflick/relay/sigma_detect.py)
     level: str | None = None                    # alert event: the rule's level (informational, low, medium, high, critical)
 

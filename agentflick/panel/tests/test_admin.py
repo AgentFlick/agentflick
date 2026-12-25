@@ -162,6 +162,8 @@ def test_strict_mode_new_zones_and_approval_forwarded(client, calls, monkeypatch
     assert client.post("/api/admin/approve", json={"session": "10.0.0.2", "host": "tools.test"},
                        headers=auth()).status_code == 200
     assert calls[-1] == {"cmd": "approve", "session": "10.0.0.2", "host": "tools.test", "actor": "panel"}
+    click = {"session": "10.0.0.2", "host": "tools.test", "once": True, "bytes": 1 << 20, "seen": ["untrusted"]}
+    assert client.post("/api/admin/approve", json=click, headers=auth()).status_code == 200 and calls[-1] == {"cmd": "approve", **click, "actor": "panel"}
     assert client.post("/api/admin/approve", json={"session": "10.0.0.2", "host": "tools.test"}).status_code == 401
 
 

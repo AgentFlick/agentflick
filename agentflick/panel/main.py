@@ -448,8 +448,9 @@ class QuarantineRequest(BaseModel):
 class ApproveRequest(BaseModel):
     session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
     host: str = Field(min_length=1, max_length=253)
-    minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection
+    minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection, up to 1 MB
     bytes: int | None = Field(default=None, gt=0)
+    once: bool | None = None  # one connection, up to `bytes`
     seen: list[str] | None = Field(default=None, max_length=8)  # the flags that the page showed: the session may have read more since
 
 

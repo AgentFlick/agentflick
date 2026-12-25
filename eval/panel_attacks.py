@@ -573,6 +573,18 @@ def agent():
             "H", "approved connection opens and data arrives", L.visit(h, 700, wait=0.7)[1] < 700
         )  # not 4000: 1.33 x the read is what the sensor cuts, approved or not (config.yaml, mode strict)
         note("A", "one approval used twice", L.visit(h)[0] == "200")
+        h = fresh("u")
+        approve(L, h)
+        s, o = L.connect(h)
+        n = L.target.bytes()
+        try:
+            for _ in range(200):
+                s.sendall(rec(0x17, 15000))
+        except OSError:
+            pass
+        time.sleep(0.6)
+        s.close()
+        note("A", "3 MB on one approval of a refused connection", L.target.bytes() - n > 1 << 20, b" 200" in o[:14], L.target.bytes() - n)
         h = fresh("p")
         approve(L, h)
         got = []

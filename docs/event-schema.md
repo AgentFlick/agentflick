@@ -56,7 +56,7 @@ Fields without a value are not written to the line.
 | `agent` | string | `open`, `action`, `decision`, `close`, `would_block`, `admin` (`gate_approve`, `end_task`, `signal_*`, quarantine) | Name of the authenticated agent. Not written in unauthenticated sessions, in `record` events, or in `auth_required` / `auth_failed` rejections (the claimed name is not verified). Source IP, key and the `Proxy-Authorization` header are never written to any event. |
 | `actor` | string | `admin` | Who made the change: `panel` or `ctl` (command line); `substrate` (the gateway, from what ate-api says about an actor); `auto` (quarantine after repeated cuts); `canary` (quarantine after a canary host); `agent` (a `signal_*` flag the agent reported about itself). |
 | `count`, `limit` | integer | `anomaly`; `limit` also in `admin` (`gate_approve`); `count` also in `record` | Measured value and the limit it exceeded; the byte limit of an approval. In `record`: this line stands for so many records of one type and direction (absent: one). |
-| `minutes` | number | `admin` (`gate_approve`) | How long the approval lasts. With neither this nor `limit` it is for one connection. |
+| `minutes` | number | `admin` (`gate_approve`) | How long the approval lasts. Absent: it is for one connection. (Before 0.0.3 an approval with only a `limit` had none either.) |
 | `rule`, `level` | string | `alert` | The Sigma rule's title and level (`informational`, `low`, `medium`, `high`, `critical`; `level` is absent if the rule has none). |
 | `prev` | string | `admin` | Previous value: the old mode or the host's old zone. Absent for a newly added host. |
 

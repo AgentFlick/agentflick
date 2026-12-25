@@ -250,7 +250,7 @@ The panel was checked with screenshots in the S1 (cut), S1 `off` and S2
 
 ### After the first release (details in docs/architecture.md)
 
-Gate with a byte budget and a lifetime budget, agent identity, address checks, `end-task`, audit mode, quarantine, approvals (one-time
+Gate with a byte budget and a lifetime budget, agent identity, address checks, `end-task`, audit mode, quarantine, approvals (one-time and up to 1 MB,
 or with a time and byte limit), discovery, Sigma rules, metrics and webhook, Agent Substrate gateway and augment mode, `shared_saas` and
 `canary` zones, log replay, sessions that survive a restart, Kubernetes network policy.
 

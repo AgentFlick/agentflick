@@ -404,7 +404,7 @@ Commands:
 | `zones-reset` | Revert to `zones.yaml` |
 | `flag <session> <flag>` | Raise a gate flag from outside (a host monitor saw a secret being opened) |
 | `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
-| `approve <session> <host> [--minutes N] [--bytes N]` | Approve a refused connection: once, or until a limit |
+| `approve <session> <host> [--minutes N] [--bytes N]` | Approve a refused connection: once and up to 1 MB, or until a limit |
 | `quarantine <session> [--off]` | Close everything but `trusted` and `model` for a session, or lift that |
 | `audit [on\|off]` | Log would-be refusals instead of enforcing them; `off` closes the open connections |
 | `page <session> <url>` | Let one task read one fixed page (Substrate `https` rules) |
@@ -442,10 +442,13 @@ docker compose exec relay python -m agentflick.relay.ctl config
   connection that was open before too; one that fits leaves it alone, and one that is longer than what is left of the approval is refused in words. An approval is for one connection (one that could not be made
   leaves it for the next try), or with
   `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
-  open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection, and so does one that
+  open connection is cut (`approval_limit`). **Without a number a yes lets out at most 1 MB**: who gives it has seen a few hundred bytes, and what follows them could be
+  anything. (In our logs of honest coding work the largest of 4,687 connections sent 0.8 MB.) For more, `ctl` wants `--bytes`; the panel's button names its number, and offers
+  twice what the queue shows once that is more than 1 MB. In augment mode a request that does not say how long it is can only be approved without a limit, because
+  nobody there can count it; the button says that too. An upload cut because its budget ran out waits for approval like a refused connection, and so does one that
   the size sensor cut, in `shield` too, with the number of bytes. What a person approves then the sensor lets go, and only writes its verdict down
   (`warn`). An approval for a refused connection does not hold against the sensor, unless it has a limit (`--minutes`, `--bytes`): who gave it had not
-  seen how much goes out. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
+  seen how much goes out. For the same reason `ctl` wants `--bytes` for what the sensor has cut: the entry could have become a cut since you looked. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
   `trusted` and `model` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
 - **Discovery.** Hosts that are in no zone are listed per agent, up to 100 each and 500 in all until the next reset (panel: "Discovered hosts"; classify with one pick). Run audit,

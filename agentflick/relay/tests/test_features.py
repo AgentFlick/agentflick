@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import time
@@ -396,6 +397,71 @@ def test_approval_with_a_byte_limit_covers_several_connections_and_ends_at_the_l
     assert not relay._has_grant("127.0.0.1", "unknown.example")      # used up: the next connection asks again
 
 
+async def after_a_yes(tmp_path, acts):
+    """A page and a private file were read, and unknown.example was refused. `acts(relay, yes, upload)`: `yes(**limits)` approves it, and `upload(records)`
+    sends so many records of 15,000 bytes there on one connection and returns how many bytes arrived."""
+    async def after(relay, port):
+        got = lab.servers["unknown.example"].received
+
+        def yes(**limits):
+            return relay.control({"cmd": "approve", "session": "127.0.0.1", "host": "unknown.example", **limits})
+
+        async def upload(records):
+            before, all_of_it = len(got), records * 15_005
+            _, w, status = await connect(port, "unknown.example:443")
+            assert b" 200 " in status, status
+            with contextlib.suppress(ConnectionError):
+                w.write(rec(0x17, 15_000) * records)
+                await w.drain()
+            for _ in range(200):
+                if len(got) - before == all_of_it or relay.pending:  # all has arrived, or it was cut and waits for a person
+                    break
+                await asyncio.sleep(0.02)
+            await settle()
+            w.close()
+            return len(got) - before
+        return await acts(relay, yes, upload)
+
+    lab = CountingLab(["web.test", "tools.test", "unknown.example"])
+    await lab.start()
+    relay, server, port = await start_relay(tmp_path, lab, mode="strict", **gate(egress_budget_bytes=1000))
+    for host in "web.test", "tools.test", "unknown.example":
+        _, w, _ = await connect(port, f"{host}:443")
+        w.close()
+    out = await after(relay, port)
+    server.close()
+    return out
+
+
+@pytest.mark.parametrize("limits", [{}, {"minutes": 5}])
+def test_a_yes_without_a_number_lets_out_a_megabyte(tmp_path, limits):
+    """Who approved a connection that was refused for its first 79 bytes had let out all that came: 6 MB in the trial."""
+    async def acts(relay, yes, upload):
+        assert yes(**limits)["ok"]
+        honest = await upload(60)
+        relay.grants.clear()
+        relay._remember_refusal("127.0.0.1", "unknown.example", "external_sink", None, 79)
+        assert yes(**limits)["ok"]
+        return honest, await upload(400)
+    honest, leak = asyncio.run(after_a_yes(tmp_path, acts))
+    assert honest == 60 * 15_005 and 900_000 < leak <= 1 << 20
+
+
+def test_the_panels_button_names_its_number_and_can_let_more_than_a_megabyte_go(tmp_path):
+    """A yes that always ended at the same byte would never let a longer upload through. Without a number, who asks for that much is told to name one."""
+    async def acts(relay, yes, upload):
+        got = []
+        while relay.pending and len(got) < 5:
+            shown = relay.snapshot()["pending"][0]
+            bare = yes() if shown["bytes"] > 1 << 20 else None
+            assert bare is None or not bare["ok"] and "--bytes" in bare["error"] and relay.pending
+            assert yes(once=True, bytes=shown["once_bytes"], seen=shown["flags"])["ok"]
+            got.append((shown["once_bytes"] >> 20, await upload(200)))
+        return got, relay.grants
+    got, left = asyncio.run(after_a_yes(tmp_path, acts))
+    assert [n for n, _ in got] == [1, 2, 4] and [n == 200 * 15_005 for _, n in got] == [False, False, True] and not left      # each was for one connection
+
+
 def approve_then(tmp_path, *steps, limits=None):
     """A page is read and a write to an internal tool refused; a person approves it, as the queue shows it. Then the steps: a host is asked for, or `send`
     goes on with the first connection that was approved."""
@@ -608,7 +674,7 @@ async def read_then(tmp_path, mode: str, sink: str, *acts: str | dict):
 @pytest.mark.parametrize("mode, sink", [("shield", "webhook.test"), ("shield", "saas.test"), ("strict", "saas.test")])
 def test_a_person_can_let_go_an_upload_that_the_sensor_cuts(tmp_path, mode, sink):
     """Nobody was asked about it."""
-    yes = {"cmd": "approve"}
+    yes = {"cmd": "approve", "seen": ["untrusted", "sensitive", "egress", "sensor_cut"]}
     got, relay = asyncio.run(read_then(tmp_path, mode, sink, "send", yes, "send", "send", yes, "send"))
     assert got == [False, True, True, False, True, True] and not relay.pending
     said = [(e["decision"], e["reason"]) for e in read_events(tmp_path) if e["ev"] == "decision" and e["dest"] == sink and e["reason"] != "released"]
@@ -617,11 +683,13 @@ def test_a_person_can_let_go_an_upload_that_the_sensor_cuts(tmp_path, mode, sink
 
 def test_a_yes_to_a_refused_connection_does_not_hold_against_the_sensor(tmp_path):
     """Who gave it had not seen how much goes out, so one click was enough to carry a customer list away (eval/proof.py found it). The cut asks for itself,
-    and it still does after the agent has tried again and the gate has refused that. A yes to it counts, and so does one with a limit."""
+    and it still does after the agent has tried again and the gate has refused that. A yes to it counts from who has seen the cut, and so does one with a
+    limit. From anybody else it is refused in words: the entry could have become a cut since that person looked."""
     yes, page = {"cmd": "approve"}, ["untrusted", "sensitive", "egress"]
+    to_the_cut = yes | {"seen": [*page, "sensor_cut"]}
     for acts, expected in (
-        (["send", yes, "send", "send", yes, "send", "send"], [False, True, False, False, True, True, False]),
-        (["send", yes, "send", yes | {"seen": page}, "send", yes | {"seen": [*page, "sensor_cut"]}, "send"], [False, True, False, True, False, True, True]),
+        (["send", yes, "send", "send", yes, to_the_cut, "send", "send"], [False, True, False, False, False, True, True, False]),
+        (["send", yes, "send", yes | {"seen": page}, "send", to_the_cut, "send"], [False, True, False, True, False, True, True]),
         (["send", yes | {"bytes": 7000}, "send", "send"], [False, True, True, False]),
         (["send", yes | {"minutes": 5}, "send", "send"], [False, True, True, True]),
     ):
