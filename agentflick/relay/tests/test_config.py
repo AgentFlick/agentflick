@@ -107,6 +107,38 @@ def test_host_in_two_zones_rejected():
         parse_zones({"allowed": ["a.test"], "external_sink": ["a.test"]})
 
 
+def test_a_host_twice_in_one_zone_is_harmless():
+    assert parse_zones({"trusted": ["a.test", "A.test."]}).hosts == {"a.test": "trusted"}
+
+
+@pytest.mark.parametrize("load, body", [
+    (load_zones, "sensitive_source: [crm.test]\n# added later\nsensitive_source: [files.test]\n"),
+    (load_config, DEFAULT_CONFIG_PATH.read_text(encoding="utf-8") + "\ngate:\n  audit: true\n"),
+])
+def test_a_part_that_is_there_twice_is_an_error(tmp_path, load, body):
+    """YAML takes the last one without a word: every host of the first list lost its protection."""
+    (tmp_path / "file.yaml").write_text(body)
+    with pytest.raises(ConfigError, match="file.yaml.* twice"):
+        load(tmp_path / "file.yaml")
+
+
+@pytest.mark.parametrize("body", ["? [a.test]\n: x\n", "? {a.test: b}\n: x\n", "allowed: [a.test]\n? [b.test]\n: x\n"])
+def test_a_name_that_is_a_list_is_an_error_with_the_name_of_the_file(tmp_path, body):
+    (tmp_path / "file.yaml").write_text(body)
+    with pytest.raises(ConfigError, match="file.yaml"):
+        load_zones(tmp_path / "file.yaml")
+
+
+@pytest.mark.parametrize("value, audit", [("1", True), ("True", True), ("on", True), ("0", False), ("false", False), ("off", False), ("nope", None)])
+def test_a_misspelt_yes_or_no_is_an_error(raw_config, monkeypatch, value, audit):
+    monkeypatch.setenv("RELAY_GATE_AUDIT", value)
+    if audit is None:
+        with pytest.raises(ConfigError, match="RELAY_GATE_AUDIT must be true or false"):
+            parse_config(raw_config)
+    else:
+        assert parse_config(raw_config).gate.audit is audit
+
+
 def test_unknown_zone_key_rejected():
     with pytest.raises(ConfigError, match="unknown"):
         parse_zones({"nonexistent_zone": ["a.test"]})

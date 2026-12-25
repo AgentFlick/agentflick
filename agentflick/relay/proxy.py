@@ -1025,9 +1025,14 @@ class Relay:
         flagged = {zone for zone, flags in self.cfg.gate.flags.items() if "sensitive" in flags}
         return frozenset(flagged | {"sensitive_source", "agent"})
 
+    def _named(self) -> Zones:
+        """The zone list for the address check: like effective_zone() it has the names of every agent with a key in the `agent` zone."""
+        auth = self.cfg.auth
+        return Zones(self.zones.hosts | {name: "agent" for name in auth.hosts if auth.agent_of_host(name) is not None}, self.zones.default)
+
     def protected_hosts(self) -> list[str]:
         protected = self.protected_zones()
-        return [name for name, zone in self.zones.hosts.items() if zone in protected]
+        return [name for name, zone in self._named().hosts.items() if zone in protected]
 
     async def warm_addresses(self, attempts: int = 30, pause: float = 2.0) -> None:
         """Resolves the protected names at startup; logs the ones that cannot be resolved and different zones sharing addresses.
@@ -1045,10 +1050,11 @@ class Relay:
         if self.addresses.unresolved:
             log.warning("address check: protected names cannot be resolved (%s); until their addresses are known the alias rule "
                         "does not apply to them (the internal address rule still does)", ", ".join(sorted(self.addresses.unresolved)))
-        await self.zone_addresses.refresh(list(self.zones.hosts), force=True)
+        hosts = self._named().hosts
+        await self.zone_addresses.refresh(hosts, force=True)
         refuse = self.cfg.address_check.deny_shared_zones
-        for addr, names in self.zone_addresses.shared(self.zones.hosts):
-            if all(self.zones.hosts[name] in REQUEST_ZONES for name in names):
+        for addr, names in self.zone_addresses.shared(hosts):
+            if all(hosts[name] in REQUEST_ZONES for name in names):
                 continue  # the front end that takes these writes the requests itself
             log.warning("address check: names in different zones share address %s (%s); the relay cannot tell them "
                         "apart (the Host header inside TLS is invisible), %s. Put zones that must be kept apart on separate "
@@ -1063,20 +1069,20 @@ class Relay:
         check = self.cfg.address_check
         if not check.enabled or mode not in ("shield", "strict"):
             return AddressVerdict(addrs)
-        zones = self.zones  # immutable; a change from administration assigns a new object
+        zones = self._named()
         protected = self.protected_zones()
         entry = zones.match(host)
         if entry is not None and zones.hosts[entry] in protected:
             # The protected name itself: the zone is read from the name. But if its address is shared with a name in another zone,
             # it could be mixed up via the Host header.
-            return not written and await self._shared_zone_verdict(entry, addrs) or AddressVerdict(addrs)
+            return not written and await self._shared_zone_verdict(entry, addrs, zones) or AddressVerdict(addrs)
         await self.addresses.ensure(name for name, zone in zones.hosts.items() if zone in protected)
         if not (owners := self.addresses.owners(addrs)) and any(is_internal(a) for a in addrs):
             await self.addresses.settled()  # rarely, and on such an address every protected name should be known
             owners = self.addresses.owners(addrs)
         if owners:
             return AddressVerdict(addrs, ALIAS_BLOCK, owners[0], zones.hosts.get(owners[0]))
-        if entry is not None and not written and (clash := await self._shared_zone_verdict(entry, addrs)):
+        if entry is not None and not written and (clash := await self._shared_zone_verdict(entry, addrs, zones)):
             return clash
         if any(is_internal(a) for a in addrs):
             if entry is None and check.deny_private_unlisted:
@@ -1087,7 +1093,7 @@ class Relay:
             return AddressVerdict(addrs, UNLISTED_IP)
         return AddressVerdict(addrs)
 
-    async def _shared_zone_verdict(self, entry: str, addrs: tuple[str, ...]) -> AddressVerdict | None:
+    async def _shared_zone_verdict(self, entry: str, addrs: tuple[str, ...], zones: Zones) -> AddressVerdict | None:
         """Returns a verdict if the address of the listed name `entry` is shared with a configured name in another zone.
 
         The relay cannot see the Host header inside TLS: if two zones sit at the same address a client can connect with an
@@ -1096,7 +1102,6 @@ class Relay:
         are checked."""
         if not self.cfg.address_check.deny_shared_zones or self.zone_addresses is None:
             return None
-        zones = self.zones
         await self.zone_addresses.ensure(zones.hosts)
         own_zone = zones.hosts[entry]
         clash = [name for name in self.zone_addresses.owners(addrs)

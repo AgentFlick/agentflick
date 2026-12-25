@@ -298,9 +298,21 @@ def validate_host(host: str) -> str:
     return name
 
 
+class _Once(yaml.SafeLoader):
+    """Of two parts with one name YAML takes the last, without a word: a second `sensitive_source:` would leave the hosts of the first one unprotected."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen = set()
+        for key in (key for key, _ in node.value if isinstance(key, yaml.ScalarNode)):
+            if key.value in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"`{key.value}` is there twice", key.start_mark)
+            seen.add(key.value)
+        return super().construct_mapping(node, deep)
+
+
 def _read_yaml(path: Path) -> dict[str, Any]:
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.load(path.read_text(encoding="utf-8"), _Once)
     except FileNotFoundError as exc:
         raise ConfigError(f"file not found: {path}") from exc
     except (yaml.YAMLError, UnicodeDecodeError) as exc:
@@ -444,7 +456,8 @@ def _parse_gate(raw: dict[str, Any]) -> GateParams:
         raise ConfigError("gate.source_budget_bytes: must be 0 or a positive integer")
     audit = raw.get("audit", False)
     if env := os.environ.get("RELAY_GATE_AUDIT"):
-        audit = env.lower() in ("1", "true", "on")
+        if (audit := {"1": True, "true": True, "on": True, "0": False, "false": False, "off": False}.get(env.lower())) is None:
+            raise ConfigError("RELAY_GATE_AUDIT must be true or false")
     ttl = raw.get("approval_ttl_seconds", 300)
     cap = raw.get("max_pending_per_session", 20)
     quarantine = raw.get("quarantine_after_cuts", 0)
@@ -641,7 +654,7 @@ def parse_zones(data: dict[str, Any]) -> Zones:
     hosts: dict[str, Zone] = {}
     for zone in ZONES:
         for name in _host_list(data.get(zone), f"zones.{zone}"):
-            if name in hosts:
+            if hosts.get(name, zone) != zone:
                 raise ConfigError(f"zones: {name} is in both the {hosts[name]} and {zone} zones")
             hosts[name] = zone
     unknown = set(data) - set(ZONES) - {"default"}

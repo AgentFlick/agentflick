@@ -196,7 +196,7 @@ class Tunnel:
     def _check_hello(self, records: list[TLSRecord]) -> str | None:
         """Why the client's ClientHello must be cut, or None. After a HelloRetryRequest there is a second one: it counts too."""
         for rec in records:
-            if rec.type != HANDSHAKE or rec.raw[HEADER_LEN:HEADER_LEN + 1] != b"\x01":
+            if rec.type != HANDSHAKE or not rec.length or self._hello_checked and rec.raw[HEADER_LEN] != CLIENT_HELLO:
                 continue  # something in front of the ClientHello does not make the ClientHello a later one
             first, self._hello_checked = not self._hello_checked, True
             if first or _is_client_hello(rec.raw):
@@ -405,10 +405,7 @@ def _hides_destination(hello: bytes, dest: str) -> str | None:
     ClientHello split over several records, or a malformed one, could hide ECH too and is treated the same.
     sni_mismatch: the client was let through to one name and asks the server for another (domain fronting). No SNI, or a
     CONNECT to an IP address, gives nothing to compare; the name in the Host header stays invisible.
-    If the first record is not a ClientHello it is left alone (the parser already cuts non-TLS streams).
     """
-    if hello[0] != HANDSHAKE or len(hello) <= HEADER_LEN or hello[HEADER_LEN] != CLIENT_HELLO:
-        return None
     ext = client_hello_extensions(hello)
     if ext is None or ECH in ext:
         return "ech_block"

@@ -115,7 +115,9 @@ def names(*hosts: bytes) -> bytes:
 @pytest.mark.parametrize(("hello", "reason"), [
     (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test")), None),
     (with_extension(client_hello("saas.test"), SERVER_NAME, names(b"attacker.test")), "ech_block"),
-    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test", b"attacker.test")), "sni_mismatch")], ids=["once", "two extensions", "two names"])
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test", b"attacker.test")), "sni_mismatch"),
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test") + names(b"attacker.test")[2:]), "sni_mismatch")],
+                         ids=["once", "two extensions", "two names", "a second name after the end of the list"])
 def test_a_name_given_twice_is_cut(tmp_path, hello, reason):
     """TLS forbids both forms. A server that reads the last name would answer for a host the gate knows nothing of."""
     received, close = run_hello(tmp_path, "saas.test:443", hello)
@@ -130,6 +132,22 @@ def test_second_client_hello_is_checked_too(tmp_path):
         (path := tmp_path / str(n)).mkdir()
         received, close = run_hello(path, "saas.test:443", good, rec(0x14, 1) + second)
         assert second not in received and close["reason"] == reason
+
+
+def one_record(*messages: bytes) -> bytes:
+    body = b"".join(messages)
+    return bytes([0x16, 3, 1]) + len(body).to_bytes(2) + body
+
+
+@pytest.mark.parametrize("record", [
+    one_record(b"\x00\x00\x00\x00", client_hello("attacker.test")[5:]),
+    one_record(client_hello("saas.test")[5:], client_hello("attacker.test")[5:]),
+    one_record(client_hello("saas.test")[5:], b"\x00"),
+], ids=["a HelloRequest in front", "two in one record", "a byte behind it"])
+def test_a_first_message_that_is_not_one_client_hello_is_cut(tmp_path, record):
+    """No client sends these, and OpenSSL refuses them. A server that does not would answer for a host the gate knows nothing of."""
+    received, close = run_hello(tmp_path, "saas.test:443", record)
+    assert received == b"" and close["reason"] == "ech_block"
 
 
 def fragments(hello: bytes, first: int) -> bytes:
