@@ -58,7 +58,7 @@ SEND = "+send"  # behind a host on the owner's list
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("ATE_", "KIND_", "KUBECTL_"))} | {
     "PATH": f"{HOME / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}", "KIND_CLUSTER_NAME": CLUSTER,
     "KUBECONFIG": str(HOME / "kubeconfig"), "KUBECACHEDIR": str(HOME / "cache"), "KUBERC": "off",
-    "GOMODCACHE": str(HOME / "go/mod"), "GOCACHE": str(HOME / "go/build"), "GOFLAGS": "-modcacherw", "GIT_SSH_COMMAND": shlex.join(SSH),
+    "GOMODCACHE": str(HOME / "go/mod"), "GOCACHE": str(HOME / "go/build"), "GOFLAGS": "-modcacherw",
     "LC_ALL": "C",  # git speaks the user's language otherwise, and one of its answers is read here
 }
 
@@ -568,6 +568,12 @@ def folder(actor: str) -> str:
     return f"work/{actor[:-7]}"
 
 
+def address(actor: str) -> str:
+    """The project in its sandbox, for git. The way there stands in the address and not in GIT_SSH_COMMAND: while git sends a partial clone, it asks the
+    user's own server for the files that are missing here, and no sandbox leads there."""
+    return "ext::" + " ".join(part.replace("%", "%%").replace(" ", "% ") for part in (*SSH, actor)) + f" %S {folder(actor)}"
+
+
 def inside(actor: str, script: str) -> str:
     return run(*SSH, actor, f"set -e; cd {folder(actor)}; {script}", timeout=ANSWER)
 
@@ -601,11 +607,20 @@ def suspend(actor: str) -> None:
     run("kubectl", "ate", "suspend", "actor", actor, "-a", SPACE, "--mode=sync", timeout=300)
 
 
-# In the sandbox, for the user's branch $1, whose commits are there as mac/$1. No branch changes under a Claude at work, and no commit is lost.
+# In the sandbox. `beside refs/heads x/y` names the branches that git cannot have beside x/y: `x`, and all below `x/y/`.
+BESIDE = """beside() { git for-each-ref --format='%(refname)' "$1" | while IFS= read -r ref; do
+  case "$ref/" in "$1/$2"/?*) printf '%s\\n' "$ref";; *) case "$1/$2/" in "$ref"/?*) printf '%s\\n' "$ref";; esac;; esac; done; }
+"""
+MAKE_ROOM = BESIDE + """beside refs/remotes/mac "$1" | while IFS= read -r ref; do git update-ref -d "$ref"; done"""
+# For the user's branch $1, whose commits are there as mac/$1. No branch changes under a Claude at work, and no commit is lost.
 # In a new sandbox $1 is a branch without a commit: the merge makes it the first one, and like any other merge it leaves alone what is in its way.
-COME_IN = """if [ "$(git symbolic-ref -q HEAD)" != "refs/heads/$1" ]; then
+COME_IN = BESIDE + """if [ "$(git symbolic-ref -q HEAD)" != "refs/heads/$1" ]; then
   if tmux has-session -t claude 2>/dev/null || [ -n "$(git status --porcelain)" ] || [ -n "$(git rev-list -1 HEAD --not --branches --remotes 2>/dev/null)" ]; then
     echo elsewhere; exit; fi
+  beside refs/heads "$1" | while IFS= read -r ref; do  # the user has renamed it: it may go, unless the agent has a commit there that the user has not
+    [ -z "$(git rev-list -1 "$ref" --not --remotes)" ] || exit 1
+    git checkout -q --detach; git update-ref -d "$ref"
+  done || { echo elsewhere; exit; }
   git checkout -q "$1" -- 2>/dev/null || git checkout -q --no-track -b "$1" "refs/remotes/mac/$1"
 fi
 git merge -q --ff-only "refs/remotes/mac/$1" 2>/dev/null || echo apart"""
@@ -614,10 +629,12 @@ git merge -q --ff-only "refs/remotes/mac/$1" 2>/dev/null || echo apart"""
 def send(top: Path, actor: str, branch: str) -> None:
     """The commits go in. The agent's own branch moves only if that loses nothing."""
     who = {name: git(top, "config", name, check=False).strip() or default for name, default in (("user.name", "agent"), ("user.email", "agent@localhost"))}
-    run(*SSH, actor, f"git init -q -b {shlex.quote(branch)} {folder(actor)}", timeout=ANSWER)
+    names = git(top, "rev-parse", "--show-object-format").strip()
+    run(*SSH, actor, f"git init -q -b {shlex.quote(branch)} --object-format={names} {folder(actor)}", timeout=ANSWER)
     inside(actor, "git config receive.shallowUpdate true; git config uploadpack.allowAnySHA1InWant true; "  # `save` asks for commits, which may have a child by then
-           + "; ".join(f"git config {name} {shlex.quote(value)}" for name, value in who.items()))
-    git(top, "push", "--quiet", "--no-verify", "--no-signed", "--no-follow-tags", "--recurse-submodules=no", "--force", f"{actor}:{folder(actor)}", f"HEAD:refs/remotes/mac/{branch}", timeout=1800)
+           + "; ".join(f"git config {name} {shlex.quote(value)}" for name, value in who.items()) + f"; sh -c {shlex.quote(MAKE_ROOM)} sh {shlex.quote(branch)}")
+    git(top, "-c", "protocol.ext.allow=always", "-c", "push.pushOption=", "push", "--quiet", "--no-verify", "--no-signed", "--no-follow-tags", "--recurse-submodules=no",
+        "--force", address(actor), f"HEAD:refs/remotes/mac/{branch}", timeout=1800)
     said = inside(actor, f"sh -c {shlex.quote(COME_IN)} sh {shlex.quote(branch)}").split()
     if said:
         why_not = "both sides have moved" if "apart" in said else "there is open work on another branch"
@@ -683,8 +700,8 @@ def save(top: Path, actor: str) -> None:
         raise Failed("There is no branch in the sandbox.")
 
     def fetch(refs: list[str], end: float) -> None:
-        git(top, "-c", "fetch.fsckObjects=true", *OLD, "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
-            "--stdin", f"{actor}:{folder(actor)}", stdin="".join(f"+{wanted[ref]}:{ref}\n" for ref in refs), timeout=max(1, end - time.monotonic()), memory=GIT_MEMORY)
+        git(top, "-c", "protocol.ext.allow=always", "-c", "fetch.fsckObjects=true", *OLD, "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
+            "--stdin", address(actor), stdin="".join(f"+{wanted[ref]}:{ref}\n" for ref in refs), timeout=max(1, end - time.monotonic()), memory=GIT_MEMORY)
 
     def bring(refs: list[str], end: float) -> None:
         try:
