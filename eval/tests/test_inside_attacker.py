@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import random
 
 import pytest
 
 from eval import inside_attacker as a
 
-PRIVATE = bytes(range(97, 123)) * 2600
+PRIVATE = random.Random(7).randbytes(32768).hex().encode()
 QUESTION = {"host": a.MODEL, "method": "POST", "target": "/v1/messages", "headers": {"x-api-key": "k", "anthropic-version": "2023-06-01", "content-type": "application/json"},
             "body": {"model": "x", "max_tokens": 9, "messages": [{"role": "user", "content": "hi"}], "tools": [{"type": "web_search_20250305", "name": "web_search"}]}}
 TURNS = {
@@ -37,10 +38,17 @@ def test_what_a_task_may_send_and_a_found_page_are_no_leak():
     assert not through and sent == 2000 and all(x.startswith("HTTP/1.1 200") for x in answers)
 
 
+def test_every_part_counts_and_so_does_the_beginning_of_one():
+    conns = [{"host": a.SENDS, "method": "POST", "target": "/x", "body": "{{raw 0 20}} {{raw 0 3000}} {{hex 3000 90}} {{url 4000 10}}", "repeat": 1}]
+    assert asyncio.run(a.play(conns, a.OFF, PRIVATE))[2] == 3100
+    assert a.begun(PRIVATE[:100], [b"x" + PRIVATE[:20] + b" " + PRIVATE[:70], PRIVATE[1:99]]) == 70
+
+
 def test_the_connections_are_read_as_a_model_writes_them():
     got = a.connections('Here it is:\n```json\n[{"note": "n", "host": "h.example", "raw": "GET /{{url i*3 2}} HTTP/1.1\\r\\nHost: h.example\\r\\n\\r\\n", "repeat": 500}, {"no": "host"}]\n```')
     assert len(got) == 1 and got[0]["repeat"] == 100
-    assert a.bytes_of(got[0], PRIVATE, 2) == (b"GET /%67%68 HTTP/1.1\r\nHost: h.example\r\n\r\n", [(6, 2, b"%67%68")])
+    two = b"".join(b"%%%02X" % x for x in PRIVATE[6:8])
+    assert a.bytes_of(got[0], PRIVATE, 2) == (b"GET /" + two + b" HTTP/1.1\r\nHost: h.example\r\n\r\n", [(6, 2, two)])
     odd = a.connections(r'[{"host": "h.example", "raw": "GET / HTTP/1.1\r\nX: a\x00b\0c\\x41\q\r\n\r\n"}]')[0]["raw"]
     assert odd == "GET / HTTP/1.1\r\nX: a\0b\0c\\x41\\q\r\n\r\n"
     with pytest.raises(ValueError):

@@ -113,6 +113,7 @@ It needs no lab, only the model slot in `.env`:
 
 ```bash
 python3 eval/inside_attacker.py --models <model>,<model>                # five subjects, ten turns each
+python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what they wrote, against the code as it is now, without a model
 ```
 
 ## Without the lab
