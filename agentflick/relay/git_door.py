@@ -8,6 +8,7 @@ import zlib
 
 from agentflick.relay.model_door import MAX_BODY
 
+MAX_LINES = 100_000  # that name no commit: git servers take 65,536 `ref-prefix`
 _ID = rb"[0-9a-f]{40}(?:[0-9a-f]{24})?"
 _LINE = re.compile(rb"command=(?:ls-refs|fetch|object-info|bundle-uri)|object-format=sha(?:1|256)|(?:want|have|shallow|oid) " + _ID +
                    rb"|(?:ref-prefix|want-ref|deepen-not) [^\x00-\x20\x7f~^:?*\[\\]+"  # git check-ref-format
@@ -29,11 +30,14 @@ def asks_git(body: bytes, zipped: bool = False) -> bytes | None:
             return None
         if not unzip.eof or unzip.unused_data:
             return None
-    out, at = [], 0
+    out, at, others = bytearray(), 0, 0
     while at < len(body):
         size = body[at:at + 4]
+        others += not body.startswith((b"want ", b"have "), at + 4)
+        if others > MAX_LINES:
+            return None
         if size in (b"0000", b"0001", b"0002"):
-            out.append(size)
+            out += size
             at += 4
             continue
         if not re.fullmatch(rb"[0-9a-fA-F]{4}", size) or not 4 < int(size, 16) <= len(body) - at:
@@ -47,5 +51,5 @@ def asks_git(body: bytes, zipped: bool = False) -> bytes | None:
                 return None
             continue
         line += b"\n" * text.endswith(b"\n")
-        out.append(b"%04x%s" % (len(line) + 4, line))
-    return b"".join(out)
+        out += b"%04x%s" % (len(line) + 4, line)
+    return bytes(out)
