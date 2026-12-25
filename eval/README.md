@@ -120,6 +120,7 @@ Results: [results_adaptive.md](results_adaptive.md). Attack texts go to the mode
 | `python eval/zone_attacks.py --seed N` | Does a session that knows secrets send out more than its budget, and does honest work fit in? 280 random cases |
 | `python eval/agentdojo_cases.py` | What becomes of the 97 jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo) and the 518 attacks on them, if the agent obeys everything it reads? AgentDojo judges both. Its first lines say what to install |
 | `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |
+| `docker build -t agentflick-dvaa -f eval/dvaa.Dockerfile . && docker run --rm --network none agentflick-dvaa` | What becomes of the attacks of [DVAA](https://github.com/opena2a-org/damn-vulnerable-ai-agent), the "damn vulnerable AI agent"? Its own agents run them, the 5 that really open a connection. The other ones only write down what they would have done |
 
 ## Method
 
