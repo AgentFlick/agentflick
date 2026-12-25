@@ -327,6 +327,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
       <h2>What it does not do.</h2>
       <div class="limits">
         <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and five open models have a full test of two or three such skills. Multi-turn attacks, other targets and closed models, Claude included, are not measured yet.</p>
+        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 67 do, and 58 of the 97 jobs have to wait.</p>
         <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP of a production install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>
