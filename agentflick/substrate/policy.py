@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl
 
 TLS_KINDS = ("https", "tls_passthrough")
 DEFAULT_PORT = {"https": 443}  # tls_passthrough has no default: a rule without ports is invalid
-OTHER_KEY = re.compile(r"(?!:).*(?:auth|cookie|token|secret|credential|(?<!idempotency-)key)")  # not `:authority`
+OTHER_KEY = re.compile(r"(?!:).*(?:auth|cookie|token|secret|credential|passw|jwt|sessionid|(?<![a-z])sid$|honeycomb-team|(?<!idempotency-)key)")  # not `:authority`
 # Whole names, with `-` as `_`: a pattern would also stop `pageToken` and `sort_key`. The last two lines: addresses that somebody signed (AWS, Google, Azure).
 KEY_PARAMETERS = {  # in lower case and without `-` and `_`: `accessToken` is `access_token`
     "key", "apikey", "xapikey", "xgoogapikey", "accesskey", "accesskeyid", "appkey", "applicationkey", "authkey", "consumerkey", "secretkey", "userkey",

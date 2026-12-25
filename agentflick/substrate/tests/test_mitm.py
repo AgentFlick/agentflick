@@ -216,6 +216,9 @@ def test_only_a_rule_that_sets_a_key_drops_the_agents_own():
     assert agents_keys([keyed], names, "/v1?pageToken=2") == (["authorization"], False)
     assert agents_keys([{}, keyed], names, "/v1?Key=1") == (["authorization"], True)
     assert agents_keys([{}, {"effects": {}}], names, "/v1?key=1") == ([], False)
+    odd = ["password", "x-password", "x-jwt-assertion", "x-honeycomb-team", "sessionid", "x-sid"]  # found by a tester who had read only the documents
+    honest = ["mcp-session-id", "x-claude-code-session-id", "x-team", "x-side", "traceparent", "if-none-match", "x-stainless-os", "bypass-cache"]
+    assert agents_keys([keyed], odd + honest, "/v1") == (odd, False)
 
 
 @pytest.mark.parametrize("query, a_key", [

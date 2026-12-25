@@ -371,7 +371,7 @@ the budget and pending approvals are cleared; links between agents are cut (the 
 Taint is sticky: the agent's context or memory may carry the injection (`untrusted`) and a secret it read
 (`sensitive`) into the next task, so without `--clean` these two flags stay, and the sensor goes on treating the session as tainted. Cross-task exfiltration (get poisoned
 or read the secret in this task, send it in the next) still hits the third flag. The real gain comes with `--clean`:
-if the orchestrator wiped the agent's context and persistent memory, it declares so and the session is fully
+if the orchestrator wiped the agent's context and persistent memory and ended its programs, it declares so and the session is fully
 cleared. The relay cannot verify this declaration; a wrong `--clean` opens cross-task exfiltration.
 It shows up in the events as `reason=end_task` or `end_task_clean`.
 

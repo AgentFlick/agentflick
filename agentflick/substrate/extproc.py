@@ -58,10 +58,11 @@ def refusal(reason: str, text: str, status: int = http_status_pb2.Forbidden) -> 
 
 
 def header_map(headers: Any) -> dict[str, str]:
-    """Lower-case name -> value of the request headers; the first of a repeated one (Substrate's policy has already seen the request)."""
+    """Lower-case name -> value of the request headers; a repeated one has all its values, so two hosts or two lengths are neither."""
     out: dict[str, str] = {}
     for h in headers.headers:
-        out.setdefault(h.key.lower(), (h.raw_value or h.value.encode()).decode("latin-1"))
+        name, value = h.key.lower(), (h.raw_value or h.value.encode()).decode("latin-1")
+        out[name] = f"{out[name]}, {value}" if name in out else value
     return out
 
 
