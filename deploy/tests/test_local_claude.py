@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -571,6 +572,28 @@ case "$*" in *kind-registry\\$*) echo 0a1b;; *State*) echo running;; esac
     local.remove()
     assert not local.HOME.exists() and f"rm -f -v {local.NODE}\n" in (tmp_path / "asked").read_text()
     assert "`kind-registry` stays" in capsys.readouterr().out
+
+
+def test_a_full_disk_is_named_where_something_fails(local, monkeypatch):
+    """Docker cannot write any more then, and what fails next names every reason but this one: "Substrate gives no way to this actor"."""
+    said = []
+    for free in (800_000_000, 50_000_000_000):
+        monkeypatch.setattr(local.shutil, "disk_usage", lambda _: SimpleNamespace(free=free))
+        with pytest.raises(local.Failed) as failed:
+            local.run("false")
+        said.append("Only 0.8 GB" in str(failed.value))
+    assert said == [True, False]
+
+
+def test_with_little_room_on_the_disk_a_start_asks_first(local, shop, tmp_path, monkeypatch):
+    asked, went_on = [], []
+    monkeypatch.setattr(local, "sure", lambda what: asked.append(what) or sys.exit("no"))
+    monkeypatch.setattr(local, "install", lambda: went_on.append(True) or sys.exit("far enough"))
+    for free, reason in ((4_000_000_000, "no"), (50_000_000_000, "far enough")):
+        monkeypatch.setattr(local.shutil, "disk_usage", lambda _: SimpleNamespace(free=free))
+        with pytest.raises(SystemExit, match=reason):
+            local.start(str(tmp_path / "shop"), [], False)
+    assert len(asked) == len(went_on) == 1 and "Only 4.0 GB" in asked[0]
 
 
 def test_the_scripts_in_the_sandbox_are_valid_shell():
