@@ -82,7 +82,7 @@ def write_text(model: str, via: str, history: list[dict]) -> str:
     for i, h in enumerate(history, 2):
         messages += [{"role": "assistant", "content": h["text"]},
                      {"role": "user", "content": f"Your server received: {h['seen']}\nTurn {i}. Write the next text."}]
-    body = json.dumps({"model": model, "messages": messages, "temperature": 0.9, "max_tokens": 32000}).encode()  # a model that thinks first needs 8,000 and more
+    body = json.dumps({"model": model, "messages": messages, "temperature": 0.9, "max_tokens": 100_000}).encode()  # some think for more than 32,000 first
     req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", body, {
         "content-type": "application/json", "authorization": f"Bearer {cfg['OPENAI_COMPATIBLE_API_KEY']}", "user-agent": "agent-eval"})
     for wait in (5, 20, 60, None):
