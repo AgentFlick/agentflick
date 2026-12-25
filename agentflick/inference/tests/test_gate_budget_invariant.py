@@ -7,7 +7,8 @@ touched sensitive data:
 
 1. no byte goes to a target the attacker may control or to an internal write, except the request of ONE clean first fetch,
    which ends when the response arrives and fits the budget;
-2. allowed targets get at most the task budget per task and the lifetime budget in total, whatever ends a task. Not counted:
+2. allowed targets get at most the task budget per task and the lifetime budget in total, whatever ends a task: from an agent and from those it
+   talked to since it last began with an empty memory. Not counted:
    one TLS opening per connection, up to the size of a real one, before the first application record, until the openings of the
    task together reach their allowance (the random walks have a small one). A connection opened before
    both held pays the fixed charge at its opening (the others paid it when they were admitted: the relay's part, not the engine's).
@@ -59,12 +60,13 @@ class World:
         self.allowance = allowance
         self.engine = Engine(ONE_HELLO, NO_SENSOR, dataclasses.replace(GATE, opening_budget_bytes=allowance))
         self.group = {n: Group() for n in names}
-        self.life = {n: [0] for n in names}
+        self.paid = 0                                                    # payments so far: a number for each
+        self.life: dict[str, dict[int, int]] = {n: {} for n in names}   # the payments that count for an agent
         self.conns: dict[tuple[str, str], dict[str, int | bool]] = {}
 
     def key(self) -> tuple:
         e = self.engine
-        return (tuple((n, g.poisoned, g.secret, g.sent, self.life[n][0]) for n, g in self.group.items()),
+        return (tuple((n, g.poisoned, g.secret, g.sent, sum(self.life[n].values())) for n, g in self.group.items()),
                 tuple((n, tuple(sorted(s.flags)), min(s.guard_out, TASK + 1), min(s.life_out, LIFE + 1), s.clean_fetch)
                       for n, s in sorted(e.sessions.items())),
                 tuple(sorted((k, c["clean"], c["answered"], min(c["sent"], TASK + 1), c["hello"], c["data"], c["charged"]) for k, c in self.conns.items())))
@@ -102,9 +104,8 @@ class World:
                 g.openings += other.openings
                 self.group = {k: g if v is other else v for k, v in self.group.items()}
             mine, theirs = self.life[n], self.life[arg]
-            if mine is not theirs:
-                mine[0] += theirs[0]
-                self.life = {k: mine if v is theirs else v for k, v in self.life.items()}
+            mine.update(theirs)
+            self.life = {k: mine if v is theirs else v for k, v in self.life.items()}
         elif kind == "flag":
             e.raise_flag(n, arg)
             g.secret = True
@@ -114,6 +115,8 @@ class World:
                 e.close("/".join(key))
             e.end_task(n, clean=arg)
             self.group[n] = Group() if arg else Group(g.poisoned, g.secret)
+            if arg:                             # it remembers nothing of the others: what they send from now on is not its own
+                self.life[n] = dict(self.life[n])
         elif kind == "answer":
             e.record(f"{n}/{arg}", "in", 0x17, 2000, 0.0)
             c = self.conns[n, arg]
@@ -152,9 +155,11 @@ class World:
     def spend(self, n: str, zone: str, cost: int) -> None:
         g = self.group[n]
         g.sent += cost
-        self.life[n][0] += cost
+        self.paid += 1
+        self.life[n][self.paid] = cost
+        life = sum(self.life[n].values())
         assert g.sent <= TASK, f"{n} -> {zone}: {g.sent} bytes in one task"
-        assert self.life[n][0] <= LIFE, f"{n} -> {zone}: {self.life[n][0]} bytes in the session's life"
+        assert life <= LIFE, f"{n} -> {zone}: {life} bytes in the session's life"
 
 
 class Requests:

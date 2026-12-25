@@ -4,6 +4,7 @@ only a real restart of the agent (Engine.forget) resets it."""
 from __future__ import annotations
 
 import dataclasses
+import json
 
 from agentflick.inference.engine import RECORD_HEADER_BYTES, Engine
 from agentflick.inference.tests.test_engine import FLOW, RISK
@@ -66,6 +67,72 @@ def test_peers_share_one_lifetime_budget():
     spend(e, "c1", 900)
     assert e.admit_peer(S, "b", force=True)
     assert e.session("b").life_out == 900 + RECORD_HEADER_BYTES and e.session("b").life is e.session(S).life
+
+
+def talk_then_work(e: Engine, a: str, b: str, n: int, clean: bool) -> None:
+    """One task: `a` talks to `b`, both are guarded, `a` sends n bytes, and both tasks end."""
+    assert e.admit_peer(a, b, force=True)
+    e.admit(a, "untrusted_content"), e.admit(a, "sensitive_source")
+    e.open(f"{a}{e.session(a).life_out}", a, "saas.test", "allowed")
+    out(e, f"{a}{e.session(a).life_out}", n)
+    for s in (a, b):
+        e.end_task(s, clean=clean)
+
+
+def test_a_clean_end_of_task_parts_the_lifetime_budgets_of_two_agents_that_talked():
+    """One talk was enough for good: what one of them sent afterwards used up the other's budget, also when both had begun again from nothing."""
+    e = engine()
+    talk_then_work(e, "a", "b", 200, clean=True)
+    together = e.session("a").life_out
+    assert together >= 200 and e.session("b").life_out == together        # what left while they were linked counts for both
+    e.admit("a", "untrusted_content"), e.admit("a", "sensitive_source")
+    e.open("alone", "a", "saas.test", "allowed")
+    out(e, "alone", 300)
+    assert e.session("a").life_out > together + 300 and e.session("b").life_out == together
+
+
+def test_bytes_count_once_however_often_two_agents_meet():
+    e = engine()
+    once = None
+    for n in range(1, 6):                                                 # added up at every meeting, 1, 3, 7, 15 times that would be
+        talk_then_work(e, "a", "b", 100, clean=True)
+        once = once or e.session("a").life_out
+        assert e.session("a").life_out == e.session("b").life_out == n * once
+
+
+def test_agents_that_may_remember_each_other_stay_linked():
+    e = engine()
+    talk_then_work(e, "a", "b", 200, clean=False)
+    assert e.session("a").life is e.session("b").life
+    e.forget("a")                                                         # a new instance of it shares nothing
+    assert e.session("a").life_out == 0 and e.session("b").life_out >= 200
+
+
+def test_a_restart_keeps_who_sent_what_and_reads_the_file_of_an_older_version():
+    e = engine()
+    talk_then_work(e, "a", "b", 200, clean=False)
+    talk_then_work(e, "c", "a", 100, clean=True)
+    saved = json.loads(json.dumps(e.dump()))
+    (again := engine()).load(saved)
+    assert {k: (s.life, s.me) for k, s in again.sessions.items()} == {k: (s.life, s.me) for k, s in e.sessions.items()}
+    for s in saved.values():
+        s["life"] = sum(s["life"].values())                               # one number for all
+        del s["me"]
+    (old := engine()).load(saved)
+    assert {k: s.life_out for k, s in old.sessions.items()} == {k: s.life_out for k, s in e.sessions.items()}
+    assert (old.session("a").life is old.session("b").life) == (e.session("a").life is e.session("b").life)
+
+
+def test_a_new_instance_does_not_hide_behind_what_the_old_one_sent():
+    e = engine()
+    talk_then_work(e, "a", "b", 200, clean=True)
+    before = e.session("b").life_out
+    e.forget("a")
+    e.admit("a", "untrusted_content"), e.admit("a", "sensitive_source")
+    e.open("new", "a", "saas.test", "allowed")
+    out(e, "new", 100)
+    new = e.session("a").life_out
+    assert e.admit_peer("a", "b", force=True) and e.session("b").life_out == before + new
 
 
 def test_zero_means_off():

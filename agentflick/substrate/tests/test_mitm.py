@@ -1241,7 +1241,7 @@ def test_a_request_that_waits_for_its_body_leaves_by_the_rules_of_now(tmp_path, 
             env.relay.quarantine(session)
         first = await request(r, w, raw[-3000:])
         state = env.relay.engine.session(session)
-        counted = [*state.guard, *state.life]
+        counted = [*state.guard, state.life_out]
         again = await answer(*(await env.actor_tls("webhook.test")), raw)
         env.server.close()
         return env, first, counted, again

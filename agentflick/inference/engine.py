@@ -31,6 +31,8 @@ That is why the sensor is the second line; the main defence is the gate, which l
 
 from __future__ import annotations
 
+import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -75,8 +77,11 @@ class SessionState:
     # bytes sent to allowed targets in a guarded session (gate.egress_budget_bytes), those of its TLS openings (gate.opening_budget_bytes),
     # and those sent to hosts with private data (gate.source_budget_bytes); shared via admit_peer like flags
     guard: list[int] = field(default_factory=lambda: [0, 0, 0])
-    # guarded bytes over the session's whole life (gate.session_budget_bytes); survives end_task, shared like guard
-    life: list[int] = field(default_factory=lambda: [0])
+    # Guarded bytes over the session's whole life (gate.session_budget_bytes), by the instance of an agent that sent them (`me`). It survives
+    # end_task and is shared like guard, until one of the agents begins again from nothing: then that one has a copy. By sender, because agents
+    # that meet again would otherwise count the same bytes once more at every meeting.
+    life: Counter[str] = field(default_factory=Counter)
+    me: str = field(default_factory=lambda: uuid.uuid4().hex)
     # flag -> the last two hosts that raised it, the newest at the end, for the human who approves. "", or no entry: the network did not show it.
     # Shared like flags.
     sources: dict[str, list[str]] = field(default_factory=dict)
@@ -91,7 +96,7 @@ class SessionState:
 
     @property
     def life_out(self) -> int:
-        return self.life[0]
+        return self.life.total()
 
     def raise_flags(self, flags: Iterable[str], host: str = "") -> None:
         for flag in flags:
@@ -237,7 +242,7 @@ class Engine:
             if c.session == key:
                 c.read = None
         new = self.session(key)
-        new.life = old.life  # the lifetime budget is never reset by a claim
+        new.me, new.life = old.me, Counter(old.life) if clean else old.life  # the lifetime budget is never reset by a claim
         new.open_requests = old.open_requests
         if new.open_requests:
             new.flags.add("egress")
@@ -250,14 +255,14 @@ class Engine:
         self.end_task(key, clean=True)
         s = self.sessions.get(key)
         if s is not None:
-            s.life = [0]
+            s.me, s.life = uuid.uuid4().hex, Counter()
 
     def dump(self) -> dict[str, dict[str, object]]:
         """The sessions as plain data, to survive a restart of the relay. Linked agents share objects, so those get a number.
 
         shortcut: reads are not kept, so the size sensor forgets the last `window_seconds`; the gate's flags and budgets are.
         """
-        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": s.life_out,
+        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": dict(s.life), "me": s.me,
                       "shared": [id(s.flags), id(s.guard), id(s.life)],
                       "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "open_requests": s.open_requests}
                 for key, s in self.sessions.items()}
@@ -266,10 +271,13 @@ class Engine:
         shared: dict[tuple[int, int], Any] = {}
         for key, d in data.items():
             flags, guard, life = d["shared"]
+            me = str(d.get("me") or uuid.uuid4().hex)
+            sent = d["life"] if isinstance(d["life"], dict) else {me: d["life"]}  # a number: written before 0.0.3
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
                 sources=shared.setdefault((3, flags), {}),
-                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]), life=shared.setdefault((2, life), [int(d["life"])]),
+                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]), 
+                life=shared.setdefault((2, life), Counter({str(k): int(n) for k, n in sent.items()})), me=me,
                 tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]),
                 open_requests={str(k): int(n) for k, n in d.get("open_requests", {}).items()})
 
@@ -472,7 +480,7 @@ class Engine:
                 bill[dest] = bill.get(dest, 0) + due
             for d, n in bill.items():
                 s.guard[0] += n
-                s.life[0] += n
+                s.life[s.me] += n
                 self._spend_dest(d, n, t)
             if clean_fetch:
                 s.clean_fetch = self._fetch_limit() - cost
@@ -500,7 +508,7 @@ class Engine:
                 or not (_budgeted(zone, new) or self._clean_fetch(session, zone))):
             return None
         s.guard[0] += cost
-        s.life[0] += cost
+        s.life[s.me] += cost
         self._spend_dest(dest, cost, t)
         return Hold(s, 0, self.dest_key(dest), cost, t)
 
@@ -514,7 +522,7 @@ class Engine:
         cost, held.cost = held.cost, 0
         held.state.guard[held.budget] -= cost
         if held.budget == 0:
-            held.state.life[0] -= cost
+            held.state.life[held.state.me] -= cost
             if (spent := self.dests.get(held.dest)) and self.gate is not None:
                 refilled = 0.0 if t is None else max(0.0, t - held.t) * self.gate.dest_budget_bytes / self.gate.dest_budget_seconds
                 spent[0] = max(0.0, spent[0] - max(0.0, cost - refilled))
@@ -549,7 +557,7 @@ class Engine:
             a.guard[1] += old_guard[1]
             a.guard[2] += old_guard[2]
         if old_life is not a.life:
-            a.life[0] += old_life[0]
+            a.life |= old_life  # what one of them sent counts once, however often they meet
         for s in self.sessions.values():
             if s.flags is old:
                 s.flags, s.sources = a.flags, a.sources
@@ -641,7 +649,7 @@ class Engine:
                 closing = cost
         if cost:
             if cost <= gate.egress_budget_bytes and not self._life_ok(s, cost):  # a new task would not help
-                s.life[0] += closing
+                s.life[s.me] += closing
                 return "session_budget"
             if s.guard[0] + cost > gate.egress_budget_bytes:
                 s.guard[0] += closing
@@ -649,7 +657,7 @@ class Engine:
             if self._spend_dest(c.dest, cost, t):
                 return "dest_budget"
             s.guard[0] += cost
-            s.life[0] += cost
+            s.life[s.me] += cost
         return None
 
     def _opening(self, c: ConnState, length: int, rec_type: int) -> bool:

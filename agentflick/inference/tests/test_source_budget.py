@@ -43,7 +43,7 @@ def test_what_a_fooled_session_sends_to_a_listed_host_is_bounded(zone, budget):
     assert 0 < send(e, zone) <= LIMIT
     assert {e.why_not(S, z, cost=80) for z in SOURCES} == {"source_budget"} and send(e, zone, conn="d") == 0
     assert e.session(S).guard_out == e.session(S).life_out == 0              # the budget for approved services is another one
-    e.session(S).life[0] = 10**9
+    e.session(S).life["before"] = 10**9
     a = e.record("c", "out", 0x17, RECORD, 0.0)
     assert a.decision == "cut" and a.reason == "source_budget"               # also when that one is spent: this is the one to raise
 
