@@ -66,6 +66,13 @@ class Failed(SystemExit):
     pass
 
 
+def low_disk(gigabytes: int) -> str:
+    """What to say if less than this is free. On a full disk Docker cannot write, and whatever fails next names another reason."""
+    free = shutil.disk_usage(HOME).free / 1e9
+    return "" if free >= gigabytes else (f"Only {free:.1f} GB of this computer's disk are free. When it is full, no container on it works any more, "
+                                         "until you make room and restart Docker.")
+
+
 def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | None = None, timeout: float | None = None) -> str:
     """Runs a program and returns what it printed. Everything but its input goes into `log`; if it fails, its last lines end this one."""
     line = [str(c) for c in cmd]
@@ -79,7 +86,7 @@ def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | 
     with open(HOME / "log", "a") as log:
         log.write(plain(f"--- {time.strftime('%F %T')} {shlex.join(line)}\n{done.stdout[-4000:]}{done.stderr[-4000:]}"))
     if check and done.returncode:
-        raise Failed(f"This failed: {shlex.join(line[:6])} ...\n" + plain("\n".join((done.stdout + done.stderr).splitlines()[-15:])) + f"\nAll of it: {HOME / 'log'}")
+        raise Failed(f"This failed: {shlex.join(line[:6])} ...\n" + plain("\n".join((done.stdout + done.stderr).splitlines()[-15:])) + f"\nAll of it: {HOME / 'log'}\n{low_disk(2)}".rstrip())
     return done.stdout
 
 
@@ -643,6 +650,8 @@ def start(directory: str, claude: list[str], fresh: bool) -> None:
     branch = run("git", "-C", top, "symbolic-ref", "-q", "--short", "HEAD", check=False).strip()
     if not branch:
         raise Failed("Check out a branch first: the agent works on the branch you are on.")
+    if low := low_disk(5):
+        sure(f"{low} Start all the same?")
     with alone("start"):
         key, model = install()
         was, template = actors().get(actor, ("", ""))

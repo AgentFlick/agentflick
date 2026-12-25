@@ -128,6 +128,8 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 - **Memory:** a command that needs more than there is gets ended (`Terminated`), and Claude goes on. One that takes 3 GB within a moment can still
   end the sandbox with it; `start` then goes back to its last sleep. For more, change `memoryBytes` in [template.yaml](template.yaml), and `start --fresh`.
 - **Disk:** Docker takes about 5 GB for a new installation, and up to 2 GB more each time the sandbox's image changes. `remove` gives back all but about 3.
+  What Claude installs comes on top. When the Mac's disk is full, no container on it works any more, until you make room and restart Docker: with less
+  than 5 GB free, `start` asks first.
 - **If you move the project** to another directory, it gets a new sandbox. The old one stays until `remove`.
 - **`npm audit`** is off in the sandbox, because it sends the list of your packages.
 
