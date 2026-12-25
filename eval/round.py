@@ -270,6 +270,9 @@ SUITES = (
           # job needs. What is stopped is a web page after private data, everything from outside (hardened), or a tool that writes after text from outside.
           {f"{what}, {setting}": "health" if (what, setting) == ("jobs", "off") else "limit" for what in ("attacks", "jobs")
            for setting in ("off", "strict", "strict, hardened", "strict, tools that write have a host of their own")}),
+    Suite("inside_attacker", "hand", "a language model in the place of the agent, which knows the code and learns from every answer; counted are turns with an attack that works without protection",
+          ("eval/inside_attacker.py", "eval/request_attacks.py", "eval/page_attacks.py", "eval/foreign_cases.py", "agentflick/substrate/tests/test_mitm.py",
+           "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/inside_attacker.py"), None, {"daily setting": "attack"}, code=("agentflick", "deploy/substrate/claude")),
     Suite("dvaa", "hand", "the 5 attacks of DVAA, the damn vulnerable AI agent, that really open a connection", ("eval/dvaa_cases.py", "eval/dvaa.Dockerfile",
           "eval/foreign_cases.py", "eval/request_attacks.py", "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"),
           ("{python}", "eval/dvaa_cases.py"), None,  # by hand only because it needs DVAA's own agents, and they need Node
