@@ -38,7 +38,8 @@ shared_saas: []
 # reason to connect, so one attempt quarantines the session. The name does not need to resolve.
 canary: []
 
-# Two more are for Agent Substrate only (replace, `https` rules), where the gateway reads each request; any other relay refuses such a host:
+# Two more are for Agent Substrate only (replace, `https` rules), where the gateway reads each request. Any other relay refuses such a host in
+# `strict`, and in `shield` it watches it like one that is on no list:
 # `model` takes only questions to the model, with the gateway's key; `read_only` takes only reads, which the gateway writes itself
 # (docs/substrate.md, section 2).
 

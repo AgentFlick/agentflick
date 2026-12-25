@@ -572,7 +572,7 @@ class Relay:
         if on:
             self.quarantined.add(session)
             for tunnel in list(self.tunnels):
-                if tunnel.session == session and tunnel.zone not in OWN_ZONES:
+                if tunnel.session == session and tunnel.gate_zone not in OWN_ZONES:
                     tunnel.end("quarantine")
         else:
             self.quarantined.discard(session)
@@ -980,12 +980,13 @@ class Relay:
         a would-be refusal is logged (`would_block`) but not enforced, like `gate.audit`. `late`: what of `cost` this front end will not see.
         """
         mode, zone, named = self.mode, self.effective_zone(host), host in self.write_paths
+        gate_zone = self.zones.default if zone in REQUEST_ZONES else zone  # as in admit(): nobody holds the requests to what such a zone takes
         self._note_contact(session, host, agent)
         if mode == "off":
-            self.engine.admit(session, zone, force=True, dest=host, late=late)  # as in admit(): `strict` must know what came before it
+            self.engine.admit(session, gate_zone, force=True, dest=host, late=late)  # as in admit(): `strict` must know what came before it
             return None
         reason, enforce, by_gate = None, True, False
-        if session in self.quarantined and zone not in OWN_ZONES:
+        if session in self.quarantined and gate_zone not in OWN_ZONES:
             reason = "quarantine"
         elif zone == "canary":
             self.quarantine(session, actor="canary")
@@ -996,9 +997,11 @@ class Relay:
             reason, enforce = "agent_unknown", mode == "strict"
         elif zone in REQUEST_ZONES and mode in ("shield", "strict"):
             reason, enforce = "unread_requests", mode == "strict" and not self.audit  # headers are not enough: the body of a question, for example
+            if not enforce:
+                self.engine.admit(session, gate_zone, force=True, cost=cost, dest=host, late=late)
         elif mode == "allowlist":
             if self.allowlisted(host):
-                self.engine.admit(session, zone, force=True, dest=host, late=late)
+                self.engine.admit(session, gate_zone, force=True, dest=host, late=late)
             else:
                 reason = "allowlist_block"
         else:
@@ -1304,12 +1307,13 @@ class Relay:
         by_name = auth.active or agent is not None  # sessions have names (keys, or a front end that knows its actors), not addresses
         zone = self.effective_zone(host)
         session = agent or source  # agent names contain no dots or colons: they cannot clash with an IP address
-        gate_zone = FIXED_PAGE if fixed_page else zone
+        # Where nobody holds the requests to what such a zone takes, the host counts like one on no list, here and for the sensor (Tunnel.gate_zone).
+        gate_zone = FIXED_PAGE if fixed_page else self.zones.default if zone in REQUEST_ZONES and not reads_requests else zone
         named = host in self.write_paths  # the front end asked refuse_write() about each request, and refuses what it cannot read
         task_ends = self._task_ends(session, host)
         self._note_contact(session, host, agent)
 
-        if session in self.quarantined and mode != "off" and zone not in OWN_ZONES:
+        if session in self.quarantined and mode != "off" and gate_zone not in OWN_ZONES:
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode,
                       decision="cut", reason="quarantine", agent=agent)
@@ -1417,7 +1421,7 @@ class Relay:
                 peer_by_ip = not by_name  # identity not in use: old behaviour, with the target's IP below
 
         # Before the first byte: a crash from here on must not forget what this connection means. For OWN_ZONES it means nothing.
-        if not self.save_sessions() and mode != "off" and zone not in OWN_ZONES:
+        if not self.save_sessions() and mode != "off" and gate_zone not in OWN_ZONES:
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason="state_unsaved", agent=agent)
             await self._refuse(writer, session, host, zone, "state_unsaved")

@@ -69,7 +69,7 @@ docker compose restart relay
 | `agent` | Other agents reached through the relay |
 | `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read |
 | `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
-| `model`, `read_only` | Agent Substrate only: hosts that take questions to the model, or reads, and nothing else ([substrate.md](substrate.md#2-address-list-both-ways)). This relay cannot see requests and refuses them |
+| `model`, `read_only` | Agent Substrate only: hosts that take questions to the model, or reads, and nothing else ([substrate.md](substrate.md#2-address-list-both-ways)). This relay cannot see requests: `strict` refuses such a host, `shield` watches it like one on no list |
 | `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
 **Name at least one host that holds private data** (`sensitive_source`, `sensitive_write` or `shared_store`). The template is empty, and

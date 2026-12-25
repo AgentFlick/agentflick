@@ -38,6 +38,14 @@ def test_a_leak_the_sensor_missed_shows_up_as_a_strict_refusal():
     assert r.conns == {"agent-a": 3} and r.bad_lines == 0
 
 
+@pytest.mark.parametrize("zone", ["model", "read_only"])
+def test_a_host_whose_requests_nobody_read_is_judged_like_one_on_no_list(zone):
+    parts = conn("c1", "web.test"), conn("c2", "tools.test", into=5000), conn("c3", "docs.test", out=5000)
+    alone, r = judge(*parts), judge(*parts, zones=ZONES.with_host("docs.test", zone))
+    assert r.shield == {(*k[:2], zone, k[3]): n for k, n in alone.shield.items()} != {}
+    assert reasons(r.strict) == {("docs.test", "unread_requests"): 1}
+
+
 def test_large_upload_to_allowed_is_an_egress_budget_cut():
     r = judge(conn("c1", "web.test"), conn("c2", "tools.test"), conn("c3", "saas.test", out=9000))
     assert reasons(r.strict) == {("saas.test", "egress_budget"): 1}

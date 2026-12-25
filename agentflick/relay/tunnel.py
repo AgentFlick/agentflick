@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from agentflick.inference.engine import GOODBYE, NOOP, Assessment
 from agentflick.relay.addr import is_ip
-from agentflick.relay.config import normalize_host
+from agentflick.relay.config import REQUEST_ZONES, normalize_host
 from agentflick.relay.events import LIMIT_REASONS
 from agentflick.relay.sni import CLIENT_HELLO, EARLY_DATA, ECH, SERVER_NAME, client_hello_extensions, client_hello_sni
 from agentflick.relay.tls import HANDSHAKE, HEADER_LEN, TLSParseError, TLSRecord, TLSRecordParser
@@ -67,6 +67,8 @@ class Tunnel:
         self.dest = dest
         self.port = port
         self.zone = zone
+        # Where nobody holds the requests to what such a zone takes, the host counts like one on no list.
+        self.gate_zone = relay.zones.default if zone in REQUEST_ZONES and no_limit is None else zone
         self.mode = mode
         self.parse = mode in ("shield", "strict")
         self.client_reader, self.client_writer = client_reader, client_writer
@@ -94,7 +96,7 @@ class Tunnel:
         self._running = True
         self.relay.stats.conns += 1
         if self.parse:
-            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid, ours=self.ours,
+            self.relay.engine.open(self.conn, self.session, self.dest, self.gate_zone, approved=self.approved, paid=self.paid, ours=self.ours,
                                    known=self.grant.known if self.grant is not None and self.no_limit is None else None)
         self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent,
                         reason=self.no_limit)

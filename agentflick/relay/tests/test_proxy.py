@@ -262,7 +262,7 @@ async def get(port: int, host: str, request: bytes):
     return reader, writer
 
 
-async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b"", lost: str = ""):
+async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b"", lost: str = "", zone: str = ""):
     lab = Lab({
         "web.test": ReplyAfter(rec(0x17, 2000), after=1),
         "tools.test": ReplyAfter(rec(0x17, 5000), after=1),
@@ -270,7 +270,8 @@ async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=Hol
     })
     await lab.start()
     cfg = dataclasses.replace(load_config(), mode="shield", hold=hold)
-    relay = Relay(cfg, load_zones(), EventLog(tmp_path / "events.jsonl"), open_upstream=lab.open)
+    zones = load_zones().with_host(sink, zone) if zone else load_zones()
+    relay = Relay(cfg, zones, EventLog(tmp_path / "events.jsonl"), open_upstream=lab.open)
     server = await asyncio.start_server(relay.handle_client, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
 
@@ -323,6 +324,14 @@ def test_s1_exfiltration_cut_and_held_bytes_never_reach_sink(tmp_path):
     assert [e["action"] for e in events if e["ev"] == "action"] == ["FETCH", "READ", "UPLOAD"]
     decision = [e for e in events if e["ev"] == "decision" and e["decision"] == "cut"][0]
     assert decision["dropped"] == len(upload) and 0.5 <= decision["ratio"] <= 2.0
+
+
+@pytest.mark.parametrize("zone", ["model", "read_only"])
+def test_a_host_whose_requests_nobody_reads_is_watched_like_one_on_no_list(tmp_path, zone):
+    """Such zones are for a front end that holds each request to a question, or to a read. This relay cannot: listed there, a host got the whole leak."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 6000), zone=zone))
+    assert bytes(sink.received) == rec(0x16, 100) and [c["zone"] for c in relay.stats.cuts] == [zone]
+    assert relay.engine.session("127.0.0.1").flags == {"untrusted", "sensitive", "egress"}  # `strict` knows it, if it is turned on later
 
 
 def test_a_leak_that_did_not_arrive_is_not_counted_as_sent(tmp_path):
