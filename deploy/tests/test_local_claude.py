@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import inspect
 import itertools
@@ -511,6 +512,30 @@ def test_the_history_of_an_old_project_comes_out(local, shop, tmp_path):
     assert mine("show", "agentflick/vendored:d/a.txt") == "one"
 
 
+def test_a_commit_that_gits_check_refuses_stops_only_its_own_branch(local, shop, tmp_path, capsys):
+    """One in one branch, from an old project, and nothing at all came out any more, every two minutes, without a word."""
+    mine, its = shop
+    inner = tmp_path / "actor/work/shop"
+    local.send(tmp_path / "shop", ACTOR, "main")
+    raw = f"tree {its('rev-parse', 'HEAD^{tree}')}\nauthor A <a@b> 1 +0000\ncommitter A<a@b> 1 +0000\n\nold\n"
+    its("branch", "vendored", subprocess.run(["git", "-C", inner, "hash-object", "-t", "commit", "-w", "--literally", "--stdin"], check=True, capture_output=True, text=True,
+                                             input=raw).stdout.strip())
+    write(inner, a_txt="its work\n")
+    its("commit", "-qam", "its work")
+    write(inner, c_txt="open work\n")
+    local.save(tmp_path / "shop", ACTOR)
+    assert mine("show", "agentflick/main:a.txt") == "its work" and mine("show", "agentflick/now:c.txt") == "open work"
+    assert "Only in the sandbox, because git refused it: vendored. The reason is in" in capsys.readouterr().out and "missingSpaceBeforeEmail" in (local.HOME / "log").read_text()
+    its("branch", "-D", "vendored")
+    its("reset", "-q", "--hard")                                                           # nothing but refused work: that is no success
+    write(inner, _gitattributes="x" * 3000 + " text\n")
+    with pytest.raises(local.Failed, match="gitattributesLineLength"):
+        (inner / "c.txt").unlink()
+        its("add", ".")
+        its("commit", "-qm", "long")
+        local.save(tmp_path / "shop", ACTOR)
+
+
 def hostile(tmp_path, name: str, script: str) -> None:
     """From now on this answers in the sandbox in the place of the program with that name."""
     (tmp_path / "actor" / "bin").mkdir(exist_ok=True)
@@ -767,6 +792,74 @@ def test_after_the_mac_has_slept_the_sandbox_gets_a_new_way_out(local, tmp_path,
         monkeypatch.setattr(local, name, lambda *args, name=name: did.append((name, up[0])))
     local.saver(".")
     assert did == [("save", 120), ("save", 240), ("save", 330), ("suspend", 330), ("connect", 330), ("save", 450), ("save", 570)]
+
+
+@pytest.mark.parametrize("answers, node, is_", [
+    (["ok"], "running", "ACTOR_STATE_RUNNING"), (["no", "ok"], "running", "ACTOR_STATE_RUNNING"), (["no"] * 9, "running", None),
+    (["other"], "running", ""), (["no"], "paused", ""), (["no"], None, "")])               # None: Docker is closed
+def test_one_answer_that_does_not_come_says_nothing_about_a_sandbox(local, monkeypatch, answers, node, is_):
+    """A timeout counted as asleep. The saver ended for good without a word, and /exit neither saved the work nor put the sandbox to sleep."""
+    left = iter(answers)
+
+    def actors():
+        if (word := next(left)) == "no":
+            raise local.Failed("took longer than 30 seconds")
+        return {ACTOR if word == "ok" else "other-0a1b2c": ("ACTOR_STATE_RUNNING", "t")}
+
+    def node_state():
+        if node is None:
+            raise local.Failed("Cannot connect to the Docker daemon")
+        return node
+    monkeypatch.setattr(local, "actors", actors)
+    monkeypatch.setattr(local, "node_state", node_state)
+    monkeypatch.setattr(local.time, "sleep", lambda seconds: None)
+    assert local.state(ACTOR) == is_
+
+
+def test_the_saver_goes_on_while_nobody_answers(local, tmp_path, monkeypatch):
+    states, saved, clock = iter([None, None, "ACTOR_STATE_RUNNING", "ACTOR_STATE_SUSPENDED"]), [], itertools.count(0, 200)
+    monkeypatch.setattr(local, "time", type("clock", (), {"sleep": lambda s: None, "monotonic": lambda: next(clock), "time": lambda: 0}))
+    monkeypatch.setattr(local, "asleep", lambda: 0)
+    monkeypatch.setattr(local, "project", lambda directory: (tmp_path, ACTOR))
+    monkeypatch.setattr(local, "state", lambda actor: next(states))
+    monkeypatch.setattr(local, "save", lambda *args: saved.append(args))
+    local.saver(".")
+    assert len(saved) == 1 and next(states, "all asked") == "all asked"
+
+
+def test_after_claude_has_ended_its_work_comes_out_though_nobody_answers(local, shop, tmp_path, monkeypatch, capsys):
+    did = []
+    monkeypatch.setattr(local, "project", lambda directory: (tmp_path / "shop", ACTOR))
+    monkeypatch.setattr(local, "install", lambda: ({}, "api.example.com"))
+    monkeypatch.setattr(local, "actors", lambda: {ACTOR: ("ACTOR_STATE_RUNNING", "t")})
+    monkeypatch.setattr(local, "done", lambda: {"template": "t"})
+    monkeypatch.setattr(local, "run", lambda *cmd, real=local.run, **kw: real(*cmd, **kw) if cmd[0] == "git" else "")
+    monkeypatch.setattr(local.subprocess, "Popen", lambda *a, real=subprocess.Popen, **kw: None if "saver" in a[0] else real(*a, **kw))
+    monkeypatch.setattr(local.subprocess, "run", lambda *a, real=subprocess.run, **kw: subprocess.CompletedProcess(a, 0) if "-t" in a[0] else real(*a, **kw))
+    monkeypatch.setattr(local, "works", lambda *cmd: False)                                # Claude has ended
+    monkeypatch.setattr(local, "state", lambda actor: None)
+    for name in ("connect", "send", "save", "suspend"):
+        monkeypatch.setattr(local, name, lambda *args, name=name: did.append(name) or True)
+    local.start(str(tmp_path / "shop"), [], False)
+    assert did == ["connect", "send", "save", "suspend"]
+
+
+def test_a_fetch_that_had_to_wait_leaves_the_sandbox_asleep(local, tmp_path, monkeypatch):
+    """It read RUNNING, waited for the other window to end with /exit, woke the sandbox up again and left it awake."""
+    now, did = ["ACTOR_STATE_RUNNING"], []
+
+    @contextlib.contextmanager
+    def alone(name):
+        now[0] = "ACTOR_STATE_SUSPENDED"
+        yield
+    monkeypatch.setattr(local, "alone", alone)
+    monkeypatch.setattr(local, "awake", lambda: None)
+    monkeypatch.setattr(local, "project", lambda directory: (tmp_path, ACTOR))
+    monkeypatch.setattr(local, "state", lambda actor: now[0])
+    for name in ("save", "suspend", "report"):
+        monkeypatch.setattr(local, name, lambda *args, name=name: did.append(name))
+    local.fetch(".")
+    assert did == ["save", "suspend", "report"]
 
 
 def test_remove_takes_its_own_directory_last(local, tmp_path, monkeypatch, capsys):
