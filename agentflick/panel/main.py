@@ -311,7 +311,7 @@ async def tail_events(request: Request, path: Path = EVENTS_PATH) -> AsyncIterat
 
     The history is the last BACKLOG_BYTES bytes of the log; older priority events from before the window are
     prepended (see EventIndex). The file is read in chunks: for a client that does not read, at most one chunk
-    waits in memory. If the file is truncated or replaced, it is read from the start.
+    waits in memory. If the file is truncated or replaced, it is read from the start, after the end of the one before.
     """
     pos: int | None = None
     file: tuple[int, int] | None = None
@@ -324,7 +324,7 @@ async def tail_events(request: Request, path: Path = EVENTS_PATH) -> AsyncIterat
         except OSError:
             await asyncio.sleep(0.5)
             continue
-        size, current = info.st_size, (info.st_dev, info.st_ino)
+        size, current, chunk = info.st_size, (info.st_dev, info.st_ino), b""
         if pos is None:
             pos, file = max(0, size - BACKLOG_BYTES), current
             if pos:
@@ -334,13 +334,16 @@ async def tail_events(request: Request, path: Path = EVENTS_PATH) -> AsyncIterat
                 # It starts one byte back and drops the first chunk: the window is sent from the line starting exactly at `pos`;
                 # the lines before it came from the list above.
                 pos, skip_partial = pos - 1, True
+        elif current != file and (chunk := export.end_of_full_log(path, file, pos)):
+            size = pos + len(chunk) + 1  # there may be more
         elif current != file or size < pos:  # the log was rotated or truncated
             pos, file, pending, skip_partial = 0, current, b"", False
         if size > pos:
             try:
-                with path.open("rb") as fh:
-                    fh.seek(pos)
-                    chunk = fh.read(min(size - pos, READ_BYTES))
+                if not chunk:
+                    with path.open("rb") as fh:
+                        fh.seek(pos)
+                        chunk = fh.read(min(size - pos, READ_BYTES))
             except OSError:
                 await asyncio.sleep(0.5)
                 continue

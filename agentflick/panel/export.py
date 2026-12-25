@@ -12,6 +12,7 @@ is down, there is no retry queue. Add a queue if the export becomes an audit tra
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import logging
@@ -41,6 +42,16 @@ WEBHOOK_LINES = 10            # per message
 WEBHOOK_NAME_CHARS = 60       # of a host name: it can carry text the agent wrote
 
 
+def end_of_full_log(path: Path, file: tuple[int, int] | None, pos: int) -> bytes:
+    """The relay calls a full log `<path>.1` and begins a new one. What `file` (device, inode) has after `pos`, if it is that log."""
+    with contextlib.suppress(OSError), open(f"{path}.1", "rb") as fh:
+        info = os.fstat(fh.fileno())
+        if (info.st_dev, info.st_ino) == file:
+            fh.seek(pos)
+            return fh.read(READ_BYTES)
+    return b""
+
+
 class Tail:
     """Returns the complete lines added to a file since the last call. Starts at the end of the file when created."""
 
@@ -65,12 +76,15 @@ class Tail:
 
     def read(self) -> list[bytes]:
         try:
-            info = self.path.stat()
             with self.path.open("rb") as fh:
-                if (info.st_dev, info.st_ino) != self._file or info.st_size < self._pos:  # new or rotated file
-                    self._file, self._pos, self._carry = (info.st_dev, info.st_ino), 0, b""
-                fh.seek(self._pos)
-                chunk = fh.read(READ_BYTES)
+                info = os.fstat(fh.fileno())
+                file = info.st_dev, info.st_ino
+                chunk = b"" if file == self._file else end_of_full_log(self.path, self._file, self._pos)
+                if not chunk:
+                    if file != self._file or info.st_size < self._pos:
+                        self._file, self._pos, self._carry = file, 0, b""
+                    fh.seek(self._pos)
+                    chunk = fh.read(READ_BYTES)
         except OSError:
             return []
         self._pos += len(chunk)

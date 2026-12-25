@@ -6,7 +6,9 @@ import os
 import tracemalloc
 
 import agentflick.panel.main as panel
+from agentflick.panel.export import Tail
 from agentflick.panel.main import tail_events
+from agentflick.relay.events import Event, EventLog
 
 
 class FakeRequest:
@@ -239,6 +241,27 @@ def test_stream_restarts_when_log_file_is_replaced(tmp_path):
         return out
 
     assert asyncio.run(asyncio.wait_for(scenario(), 20)) == [*first, *second]
+
+
+def test_the_end_of_a_full_log_is_not_lost(tmp_path):
+    """The relay renames the full log and begins a new one. What had been written since the last look, an admin's change too, reached neither open tabs
+    nor the exports."""
+    log = EventLog(tmp_path / "events.jsonl", max_bytes=1500)
+    tails = Tail(log.path), Tail(log.path)
+
+    async def scenario():
+        for n in range(200):
+            log.write(Event(t=float(n), conn="-", dest="h.test", ev="admin", reason="zone_set", actor="panel"))
+            if n % 7 == 6:
+                exported.extend(json.loads(line)["t"] for line in tails[0].read_all())
+                await asyncio.sleep(panel.POLL_SECONDS * 1.5)
+        log.close()
+
+    exported, seen = [], []
+    seen = [json.loads(item[6:])["t"] for item in asyncio.run(collect(log.path, polls=60, writer=scenario))]
+    exported.extend(json.loads(line)["t"] for line in tails[0].read_all())
+    assert exported == [float(n) for n in range(200)] and seen == exported
+    assert [json.loads(line)["t"] for line in tails[1].read_all()][-1] == 199.0                 # one that slept through several logs goes on with the last
 
 
 def test_lines_survive_small_read_chunks(tmp_path, monkeypatch):

@@ -269,7 +269,7 @@ docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.repl
   `docker compose config` and `docker inspect` also shows the keys; do not paste it anywhere.
 - Changes need the admin key; reading does not: anyone with an account on this machine can open the panel and see agent and host
   names. `PANEL_VIEW_AUTH=1` in `.env` asks for the admin key there too (browser: any user name, the key as password).
-- The panel answers only as `127.0.0.1` or `localhost`. Behind your own TLS proxy or for a Prometheus scrape, list the other names in
+- The panel answers only as `127.0.0.1`, `[::1]` or `localhost`. Behind your own TLS proxy or for a Prometheus scrape, list the other names in
   `PANEL_ALLOWED_HOSTS` (comma-separated).
 - The CONNECT request between the agent and the relay is unencrypted. The agent and the relay must be on the same
   machine, on that agent's own network.
