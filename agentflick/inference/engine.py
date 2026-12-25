@@ -77,7 +77,9 @@ class SessionState:
     guard: list[int] = field(default_factory=lambda: [0, 0, 0])
     # guarded bytes over the session's whole life (gate.session_budget_bytes); survives end_task, shared like guard
     life: list[int] = field(default_factory=lambda: [0])
-    sources: dict[str, str] = field(default_factory=dict)  # flag -> the host that last raised it: for the human who approves
+    # flag -> the last two hosts that raised it, the newest at the end, for the human who approves. "", or no entry: the network did not show it.
+    # Shared like flags.
+    sources: dict[str, list[str]] = field(default_factory=dict)
     clean_fetch: int | None = None  # admit() allowed a clean first fetch of this many bytes; open() gives it to the next untrusted_content connection
     # What requests let through for free may still send, per destination. Only a front end that sees no more than their headers (Substrate's
     # ext_proc) has any: it can neither cut them nor see their end. As long as there is one, the session keeps its `egress` flag.
@@ -90,6 +92,12 @@ class SessionState:
     @property
     def life_out(self) -> int:
         return self.life[0]
+
+    def raise_flags(self, flags: Iterable[str], host: str = "") -> None:
+        for flag in flags:
+            before = self.sources.get(flag, [""]) if flag in self.flags else []
+            self.sources[flag] = [*[h for h in before if h != host][-1:], host]
+        self.flags.update(flags)  # in place: sessions linked by admit_peer share the same set
 
 
 @dataclass
@@ -260,6 +268,7 @@ class Engine:
             flags, guard, life = d["shared"]
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
+                sources=shared.setdefault((3, flags), {}),
                 guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]), life=shared.setdefault((2, life), [int(d["life"])]),
                 tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]),
                 open_requests={str(k): int(n) for k, n in d.get("open_requests", {}).items()})
@@ -279,7 +288,7 @@ class Engine:
         if s and g and g.session_budget_bytes:
             out["life_left"] = max(0, g.session_budget_bytes - s.life_out)
         if s and s.sources:
-            out["sources"] = {flag: host for flag, host in sorted(s.sources.items()) if flag in s.flags and flag != "egress"}
+            out["sources"] = {flag: hosts[-1] for flag, hosts in sorted(s.sources.items()) if flag in s.flags and flag != "egress" and hosts[-1]}
         if s and s.open_requests:
             out["open_requests"] = sorted(s.open_requests)
         return out
@@ -288,7 +297,7 @@ class Engine:
         """The flags that the session got from elsewhere than `host` since somebody knew it to have `known`. Who approves a connection to `host` answers
         for what the session carries then. What it reads later is not in that answer: an agent could wait for the approval, and then read."""
         s = self.session(session)
-        return {flag for flag in s.flags - set(known) - {"egress"} if s.sources.get(flag) != host}
+        return {flag for flag in s.flags - set(known) - {"egress"} if s.sources.get(flag) != [host]}
 
     def approval_holds(self, c: ConnState) -> bool:
         if c.approved and c.known is not None and self.read_since(c.session, c.known, c.dest):
@@ -302,18 +311,18 @@ class Engine:
         """
         if flag not in GATE_FLAGS:
             raise ValueError(f"unknown flag: {flag}")
-        flags = self.session(session).flags
-        raised = flag not in flags
-        flags.add(flag)
+        s = self.session(session)
+        raised = flag not in s.flags
+        s.raise_flags([flag])
         return raised
 
     def assume_the_worst(self, session: str, t: float, open_requests: bool = False) -> None:
         """Nobody knows what this session did before: it counts as tainted and as having read sensitive data, and with `open_requests` as
         having some of those too."""
         s = self.session(session)
-        s.flags |= {"untrusted", "sensitive"}
+        s.raise_flags(["untrusted", "sensitive"])
         if open_requests:
-            s.flags.add("egress")
+            s.raise_flags(["egress"])
             s.open_requests["*"] = UNDECLARED
         s.tainted_until = t + self.flow.session_ttl_seconds
 
@@ -448,9 +457,7 @@ class Engine:
         new = self._flags(zone)
         pays = not force and self._pays(s, zone)
         clean_fetch = not force and bool(self.gate.egress_budget_bytes) and self._clean_fetch(session, zone)
-        s.flags |= new  # in place: sessions linked by admit_peer share the same set
-        if dest:
-            s.sources |= dict.fromkeys(new, dest)
+        s.raise_flags(new, dest)
         if self._source_limit(s.flags, new) and not force and not named:
             s.guard[2] += due  # a request from before the session was fooled does not count: its key is not the attacker's
         guarded = len(s.flags) == len(GATE_FLAGS)
@@ -533,7 +540,10 @@ class Engine:
         if not force and len(a.flags | b.flags) == len(GATE_FLAGS):
             return False
         old, old_guard, old_life = b.flags, b.guard, b.life
-        a.flags |= old
+        if old is not a.flags:
+            for flag in old:
+                for host in b.sources.get(flag, [""]):
+                    a.raise_flags([flag], host)
         if old_guard is not a.guard:  # one budget too: two agents together cannot send twice the budget
             a.guard[0] += old_guard[0]
             a.guard[1] += old_guard[1]
@@ -542,7 +552,7 @@ class Engine:
             a.life[0] += old_life[0]
         for s in self.sessions.values():
             if s.flags is old:
-                s.flags = a.flags
+                s.flags, s.sources = a.flags, a.sources
             if s.guard is old_guard:
                 s.guard = a.guard
             if s.life is old_life:

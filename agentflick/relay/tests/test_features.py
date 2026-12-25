@@ -394,20 +394,32 @@ def test_an_approved_connection_ends_when_the_session_has_read_more(tmp_path):
     assert got == [200, True, 200, False] and [p["host"] for p in pending] == ["write.tools.test"]
 
 
-def test_an_approval_behind_another_gateway_ends_the_same_way():
-    """Substrate's own gateway asks for every request (agentflick/substrate/extproc.py)."""
+@pytest.mark.parametrize("how", ["it reads itself", "it reports a file", "an agent it talked to reads", "the same after a restart"])
+def test_an_approval_ends_however_the_session_gets_more_private_data(tmp_path, how):
+    """Substrate's own gateway asks for every request (agentflick/substrate/extproc.py). The approved host raises `sensitive` itself, first: what came
+    later by another agent, or by a report, passed for this host's own."""
     from agentflick.relay.config import load_zones
     from agentflick.relay.proxy import Relay
 
     zones = load_zones().with_host("web.example", "untrusted_content").with_host("db.example", "sensitive_source").with_host("crm.example", "sensitive_write")
-    relay = Relay(dataclasses.replace(load_config(), mode="strict", **gate(egress_budget_bytes=4096)), zones)
+    cfg = dataclasses.replace(load_config(), mode="strict", sessions_state=str(tmp_path / "s.json"), **gate(egress_budget_bytes=4096))
+    relay = Relay(cfg, zones)
 
-    def judge(host, size):
-        return relay.judge("ns/a", host, size, agent="ns/a", conn_id="c")
+    def judge(host, size, who="ns/a"):
+        return relay.judge(who, host, size, agent=who, conn_id="c")
+    if "agent" in how or "restart" in how:
+        assert relay.engine.admit_peer("ns/a", "ns/b")
+    if "restart" in how:
+        relay.save_sessions()
+        relay = Relay(cfg, zones)
     assert judge("web.example", 100) is None and judge("crm.example", 9000) == "gate_block"
     assert relay.control({"cmd": "approve", "session": "ns/a", "host": "crm.example", "minutes": 5})["ok"]
     assert judge("crm.example", 9000) is None and judge("crm.example", 9000) is None        # five minutes, and nothing new was read
-    assert judge("db.example", 100) is None and judge("crm.example", 9000) == "gate_block"
+    if "file" in how:
+        assert relay.control({"cmd": "flag", "session": "ns/a", "flag": "sensitive"})["ok"]
+    else:
+        assert judge("db.example", 100, "ns/a" if "itself" in how else "ns/b") is None
+    assert judge("crm.example", 9000) == "gate_block"
 
 
 def test_an_approval_lasts_as_long_as_nothing_new_is_read(tmp_path):
