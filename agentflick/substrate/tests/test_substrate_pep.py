@@ -754,7 +754,7 @@ def test_an_actor_started_from_a_tag_is_not_clean(source, clean_tags, clean):
     tracker.track("ns/a", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-1", True, later, later, source))
     assert flags() == (set() if clean else {"untrusted", "sensitive"})
     relay.engine.raise_flag("ns/a", "sensitive")
-    relay.engine.session("ns/a").life[0] = 500
+    relay.engine.session("ns/a").life["before"] = 500
     tracker.track("ns/a", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-2", True, later, later, source))  # restarted: from the tag again
     assert flags() == (set() if clean else {"untrusted", "sensitive"})
     assert relay.engine.session("ns/a").life_out == (0 if clean else 500)

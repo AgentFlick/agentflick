@@ -269,7 +269,8 @@ connection gets the page. For services agents write to, use an `https` rule.
 
 The per-task budget resets at every `end-task`, so an agent could leak one budget per task. `session_budget_bytes`
 (default 65536, 0 = off) is a second budget over the session's whole life: `end-task` never resets it, not even
-`--clean`, because that is only the orchestrator's claim. Merged sessions share it. When it is spent, new
+`--clean`, because that is only the orchestrator's claim. Agents that talk to each other share it, until one of them ends a task with
+`--clean`: what the others send from then on does not count for that one any more, and what was sent before counts for both. When it is spent, new
 connections to allowed targets are refused and wait in the approval queue; a connection already open is cut with
 `reason=session_budget`.
 
@@ -367,7 +368,8 @@ A session is tied to the agent name and does not end by itself: in an agent that
 pile up, and a web search in the morning blocks the report job in the afternoon. The orchestrator calls
 `python -m agentflick.relay.ctl end-task <session>` at the end of every task: that session's tunnels (and the tunnels peer
 agents opened to this session) close, connections still being set up go stale, and the `egress` flag, the reads,
-the budget and pending approvals are cleared; links between agents are cut (the other side keeps the old set).
+the budget and pending approvals are cleared; links between agents are cut (the other side keeps the old set; the lifetime budget stays
+shared unless the task ends with `--clean`).
 
 Taint is sticky: the agent's context or memory may carry the injection (`untrusted`) and a secret it read
 (`sensitive`) into the next task, so without `--clean` these two flags stay, and the sensor goes on treating the session as tainted. Cross-task exfiltration (get poisoned

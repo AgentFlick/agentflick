@@ -45,7 +45,7 @@ def test_what_is_held_is_not_there_for_others_until_it_is_given_back(zone):
     assert e.why_not(S, zone, cost=400) is not None and e.why_not(S, zone, cost=300) is None
     e.release(first)
     e.release(first)                                              # a second time gives nothing
-    assert e.why_not(S, zone, cost=TASK) is None and e.session(S).guard == [0, 0, 0] and e.session(S).life == [0]
+    assert e.why_not(S, zone, cost=TASK) is None and e.session(S).guard == [0, 0, 0] and e.session(S).life_out == 0
 
 
 def test_the_limit_for_the_first_page_holds_for_names_that_do_not_exist_too():
@@ -100,12 +100,12 @@ def test_a_refused_record_closes_the_task_and_takes_nothing_of_the_life():
 
 def test_the_reason_names_the_budget_that_is_used_up():
     e = guarded(engine())
-    e.session(S).life[0] = LIFE - 100
+    e.session(S).life["before"] = LIFE - 100
     assert out(e, opened(e, "c"), 200).reason == "session_budget"
     e.end_task(S)
     assert e.why_not(S, "allowed", cost=1)                                    # refused in words from now on
     e = guarded(engine())
-    e.session(S).life[0] = LIFE - 100
+    e.session(S).life["before"] = LIFE - 100
     assert out(e, opened(e, "c"), 16_000).reason == "egress_budget"           # too long for any task: that is no reason to end the life
     e.end_task(S)
     assert e.why_not(S, "allowed", cost=80) is None
