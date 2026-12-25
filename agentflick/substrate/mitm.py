@@ -337,12 +337,34 @@ def redact(buf: bytes, secrets: set[bytes]) -> tuple[bytes, bytes]:
     return buf[:len(buf) - hold], buf[len(buf) - hold:]
 
 
+class Room:
+    """Memory for the questions of one actor. One that does not fit waits until others have been sent on, in the order in which they came."""
+
+    def __init__(self, size: int) -> None:
+        self.size = self.free = size
+        self._first, self._more = asyncio.Lock(), asyncio.Event()
+
+    async def take(self, n: int) -> Callable[[], None]:
+        """Returns what gives it back."""
+        n = min(n, self.size)
+        async with self._first:
+            while self.free < n:
+                self._more.clear()
+                await self._more.wait()
+            self.free -= n
+        return partial(self._give, n)
+
+    def _give(self, n: int) -> None:
+        self.free += n
+        self._more.set()
+
+
 class Mitm:
     def __init__(self, ca: MitmCA, upstream_ctx: ssl.SSLContext, credentials: CredentialSource | None,
                  never_dial: Callable[[str], bool] = never_dialled) -> None:
         self.ca, self.upstream_ctx, self.credentials, self.never_dial = ca, upstream_ctx, credentials, never_dial
-        # Questions to a model are read whole. One per actor is held in memory, and one of all is looked through, at a time.
-        self._asking: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()  # gone with its last user
+        # Questions to a model are read whole. One of all actors' is looked through at a time.
+        self._asking: weakref.WeakValueDictionary[str, Room] = weakref.WeakValueDictionary()  # gone with its last user
         self._looking = asyncio.Lock()
         self._reading: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
 
@@ -360,13 +382,22 @@ class Mitm:
         pipe: asyncio.Task | None = None
         admit: asyncio.Task | None = None
         injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
-        asking: asyncio.Lock | None = None  # held while a question is in memory
+        asking: Callable[[], None] | None = None  # gives back the room of the question in memory
         had: int | None = None  # how much the agent had got when its last request was sent
 
         def ask(size: int, now: bool = False) -> bytes | None:
             """The refusal, if the session may not send so much there: before anything leaves, and again when it is written."""
             text = pep.relay.refuse_request(who.agent, host, _wire_size(size), agent=who.agent, conn_id=conn, now=now)
             return None if text is None else page(text)
+
+        async def told(head: bytes) -> bytes:
+            """The head of a request whose body has to be here before any of it leaves. A client that waits for the word to send it gets it."""
+            if _headers(head).get(b"expect", b"").lower() != b"100-continue":
+                return head
+            if had is not None:
+                await self._answered(pipe, tls, had)  # that comes first
+            await tls.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            return b"\r\n".join(line for line in head.split(b"\r\n") if not line.lower().startswith(b"expect:"))
 
         try:
             while (head := await http.head()) is not None:
@@ -382,16 +413,16 @@ class Mitm:
                 zone = pep.relay.effective_zone(host) if pep.relay.mode in ("shield", "strict") else ""
                 fixed = refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target)
                 if refusal is None and not fixed and zone in REQUEST_ZONES:
+                    forward, sent = await told(forward), _headers(head)
+                    size = MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0"))
                     if zone == "model":
-                        await (lock := self._asking.setdefault(who.agent, asyncio.Lock())).acquire()
-                        asking = lock
+                        asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
                         written, question, detail = await self._question(http, head, forward, host, keys)
                     else:
                         written = _read_head(head, host if port == 443 else f"{host}:{port}")
                         detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
                         if written is not None and head.startswith(b"POST "):
-                            await (lock := self._asking.setdefault(who.agent, asyncio.Lock())).acquire()
-                            asking = lock
+                            asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
                             written, question = await self._git_question(http, head, written)
                     if written is not None:
                         if pep.relay.mode == "strict" or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
@@ -415,11 +446,7 @@ class Mitm:
                     if refusal is None and question is None and conn in pep.relay.engine.holds:
                         # A budget applies: all of the request is here before any of it leaves. In pieces it could be cut in the middle, when others
                         # have used up the rest, and each piece would have 22 bytes more around it.
-                        if headers.get(b"expect", b"").lower() == b"100-continue":  # it sends the body when it is told to
-                            forward = b"\r\n".join(line for line in forward.split(b"\r\n") if not line.lower().startswith(b"expect:"))
-                            if had is not None:
-                                await self._answered(pipe, tls, had)  # that comes first
-                            await tls.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+                        forward = await told(forward)
                         whole, question = bytearray(forward), b""
                         for body in bodies:
                             async for part in body:
@@ -461,7 +488,7 @@ class Mitm:
                 await up_w.drain()
                 question = None
                 if asking is not None:
-                    asking.release()
+                    asking()
                     asking = None
         except (ValueError, OSError) as exc:
             log.info("%s %s MITM stream ended: %s", conn, host, exc)
@@ -470,7 +497,7 @@ class Mitm:
         finally:
             pep.relay.request_over(conn)
             if asking is not None:
-                asking.release()
+                asking()
             if had is not None:  # the agent may have closed only its own side: what is on its way still reaches it
                 await self._answered(pipe, tls, had)
             if pipe is not None:

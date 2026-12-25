@@ -110,7 +110,7 @@ def test_what_an_organization_sets_for_claude_code_passes(tmp_path):
 def test_the_provider_reads_the_question_as_the_gateway_did(tmp_path):
     kept = {"User-Agent": "claude-cli/2.1.357 (external, cli)", "X-Stainless-Lang": "js", "x-app": "cli", "anthropic-version": "2023-06-01"}
     dropped = {"Content-Type": "application/json; charset=utf-7", "Content-Encoding": "gzip", "X-HTTP-Method-Override": "GET", "X-Original-URL": "/v1/files",
-               "Expect": "100-continue", "Connection": "x-app", "anthropic-workspace-id": "x", "OpenAI-Project": "x"}
+               "Connection": "x-app", "anthropic-workspace-id": "x", "OpenAI-Project": "x"}
     _, ((head, body),), *_ = ask(tmp_path, "model", asked(**{k.replace("-", "_"): v for k, v in (kept | dropped).items()}))
     lines = head.decode().split("\r\n")
     assert body == QUESTION and lines[0] == "POST /v1/messages?beta=true HTTP/1.1"
@@ -159,8 +159,55 @@ def test_the_log_never_holds_what_the_agent_wrote(tmp_path, caplog):
     assert len(lines) == 1 and "\n" not in lines[0] and len(lines[0]) < 400 and "secret" not in lines[0]
 
 
-def test_one_actor_holds_one_question_in_memory(tmp_path):
-    """Its second waits until the first has been sent on; another connection of its own cannot fill the gateway's memory."""
+@pytest.mark.parametrize("zone", ["model", "read_only"])
+@pytest.mark.parametrize("mode", ["strict", "shield"])
+def test_a_client_that_waits_for_the_word_to_send_its_question_gets_it(tmp_path, zone, mode):
+    """The gateway read the whole question first, and the client waited for `100 Continue`: neither moved."""
+    async def go():
+        env = await Env(tmp_path).start()
+        env.relay.zones = env.relay.zones.with_host("webhook.test", zone)
+        guard(env, mode)
+        r, w = await env.actor_tls("webhook.test")
+        got = []
+        for _ in range(2):                                                           # the second on the same connection, behind the first answer
+            body = b"0000" if zone == "read_only" else QUESTION
+            raw = req("POST", "/a/b/git-upload-pack", body, Expect="100-continue", **PACK) if zone == "read_only" else asked(Expect="100-continue")
+            w.write(raw[:-len(body)])
+            got.append(await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5))
+            got.append((await request(r, w, body))[:12])
+        w.close()
+        env.server.close()
+        return got, env.origin.requests
+    got, arrived = asyncio.run(go())
+    assert got == [b"HTTP/1.1 100 Continue\r\n\r\n", b"HTTP/1.1 200"] * 2 and [b"expect" in q["headers"] for q in arrived] == [False] * 2
+
+
+def test_a_model_that_does_not_answer_the_call_keeps_no_other_question_waiting(tmp_path):
+    async def go():
+        env = await Env(tmp_path, [{"https": {**RULES[0]["https"], "hostnames": ["webhook.test", "silent.test"]}}]).start()
+        for host in ("webhook.test", "silent.test"):
+            env.relay.zones = env.relay.zones.with_host(host, "model")
+        guard(env)
+        silent = await asyncio.start_server(lambda r, w: asyncio.sleep(9), "127.0.0.1", 0)  # takes the connection, and says nothing
+        real = env.relay.open_upstream
+        env.relay.open_upstream = lambda host, port: asyncio.open_connection(*silent.sockets[0].getsockname()[:2]) if host == "silent.test" else real(host, port)
+        r1, w1 = await env.actor_tls("silent.test")
+        w1.write(asked().replace(b"webhook.test", b"silent.test"))
+        await asyncio.sleep(0.2)
+        r2, w2 = await env.actor_tls("webhook.test")
+        answer = await asyncio.wait_for(request(r2, w2, asked()), 3)
+        for w in (w1, w2):
+            w.close()
+        for server in (env.server, silent):
+            server.close()
+        return answer
+    assert asyncio.run(go()).startswith(b"HTTP/1.1 200")
+
+
+def test_the_questions_of_one_actor_have_so_much_room_in_memory(tmp_path, monkeypatch):
+    """One that does not fit waits until the others have been sent on; another connection of its own cannot fill the gateway's memory."""
+    monkeypatch.setattr("agentflick.substrate.mitm.MAX_BODY", 15_000)
+
     async def go():
         env = await Env(tmp_path).start()
         env.relay.zones = env.relay.zones.with_host("webhook.test", "model")
