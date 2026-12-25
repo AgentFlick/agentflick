@@ -172,7 +172,7 @@ def read_honest(text: str) -> dict:
 
 
 def read_random(text: str) -> dict:
-    """request_attacks.py, page_attacks.py and zone_attacks.py say it in the same words."""
+    """All suites of random cases say it in the same words."""
     failed = re.findall(r"^FAILED seed=\d+ case=\d+ (attack|honest|limit)(?: host=\S+)? \[([^\]]+)\]", text, re.M)
     found = {}
     for title, bad, n in re.findall(r"^(attacks|honest requests|documented limits): (\d+) [a-z ]+ of (\d+)", text, re.M):
@@ -223,6 +223,16 @@ SUITES = (
           {"strict, attacks": "attack", "strict, honest requests": "honest", "strict, documented limits": "limit"}, code=("agentflick", "deploy/substrate/claude")),
     Suite("zones", "", "280 random cases about zones, budgets, tasks and connections, half of them attacks", ("eval/zone_attacks.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/zone_attacks.py", "--seed", "{seed}"), read_random,
+          {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+    Suite("addon", "", "400 random cases against the add-on behind Substrate's own gateway, two thirds of them attacks", ("eval/addon_attacks.py",
+          "agentflick/substrate/tests/test_extproc.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/addon_attacks.py", "--seed", "{seed}"), read_random,
+          {"strict, attacks": "attack", "strict, honest requests": "honest", "strict, documented limits": "limit"}),
+    Suite("proxy", "", "215 cases against the relay as an ordinary proxy, in a random order, most of them attacks", ("eval/proxy_attacks.py",),
+          ("{python}", "eval/proxy_attacks.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+    Suite("fetch", "", "80 random cases on the way between the owner's Mac and the Claude Code sandbox, half of them attacks", ("eval/fetch_attacks.py",),
+          ("{python}", "eval/fetch_attacks.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}, code=("deploy/substrate/claude",)),
+    Suite("failures", "", "about 135 cases in which something around the gateway breaks, half of them attacks", ("eval/failures.py", "agentflick/substrate/tests/control_plane.py",
+          "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/failures.py", "--seed", "{seed}"), read_random,
           {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("foreign_cases", "github", "56 cases that the makers of another product wrote, 41 of them attacks", ("eval/foreign_cases.py", "eval/request_attacks.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/foreign_cases.py"), read_foreign,

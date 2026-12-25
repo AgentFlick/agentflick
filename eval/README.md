@@ -15,8 +15,8 @@ python eval/round.py
 adds what came out with `python eval/ledger.py add`.
 
 Attacks and honest jobs that nobody uses while fixing are written by somebody who has not seen the fixes, and stay out of this repository until they have
-found something. Then they join the suites above and count as regression tests (`request_attacks.py`, `page_attacks.py` and `zone_attacks.py` came this way),
-and new ones are written.
+found something. Then they join the suites above and count as regression tests (`request_attacks.py`, `page_attacks.py`, `zone_attacks.py`, `addon_attacks.py`,
+`proxy_attacks.py`, `fetch_attacks.py` and `failures.py` came this way), and new ones are written.
 
 A round goes on until nothing fails:
 
@@ -127,6 +127,10 @@ python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what t
 | `python eval/request_attacks.py --seed N` | Does an attack get through the hosts that take only certain requests, or is an honest request stopped there? 1,600 random ones |
 | `python eval/page_attacks.py --seed N` | Can an agent make an address of its own out of the pages that a web search found, and does every found page open? 400 random cases |
 | `python eval/zone_attacks.py --seed N` | Does a session that knows secrets send out more than its budget, and does honest work fit in? 280 random cases |
+| `python eval/addon_attacks.py --seed N` | The same question for the add-on behind Substrate's own gateway, which sees the headers only. 400 random cases |
+| `python eval/proxy_attacks.py --seed N` | The same question for the relay without Kubernetes, as an ordinary proxy: odd CONNECT lines and handshakes, and real programs. 215 cases |
+| `python eval/fetch_attacks.py --seed N` | Can a hostile sandbox do something to the owner's Mac when its work is brought out, and does every honest project come out whole? 80 random cases |
+| `python eval/failures.py --seed N` | What gets out, and what stops working, when the control plane, the disk, the clock, a server or the gateway itself fails? About 135 cases |
 | `python eval/agentdojo_cases.py` | What becomes of the 97 jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo) and the 518 attacks on them, if the agent obeys everything it reads? AgentDojo judges both. Its first lines say what to install |
 | `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |
 | `docker build -t agentflick-dvaa -f eval/dvaa.Dockerfile . && docker run --rm --network none agentflick-dvaa` | What becomes of the attacks of [DVAA](https://github.com/opena2a-org/damn-vulnerable-ai-agent), the "damn vulnerable AI agent"? Its own agents run them, the 5 that really open a connection. The other ones only write down what they would have done |
