@@ -45,7 +45,7 @@ from agentflick.substrate.policy import agents_keys, decide_request, normalize_h
 
 log = logging.getLogger("agentflick.substrate.mitm")
 
-HEAD_LIMIT = 64 * 1024
+HEAD_LIMIT, HEAD_LINES = 64 * 1024, 256  # Envoy and Apache take 100 lines unless told otherwise
 CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
 TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
 CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")  # never in a field value (RFC 9110); a tab is
@@ -250,7 +250,11 @@ class HttpReader:
         return bool(data)
 
     async def head(self) -> bytes | None:
-        while (i := self.buf.find(b"\r\n\r\n")) < 0:
+        while True:
+            while self.buf.startswith(b"\r\n"):  # some clients end a body with an empty line (RFC 9112, 2.2)
+                del self.buf[:2]
+            if (i := self.buf.find(b"\r\n\r\n")) >= 0:
+                break
             if len(self.buf) > HEAD_LIMIT:
                 raise ValueError("request head too large")
             if not await self._more():
@@ -258,6 +262,8 @@ class HttpReader:
                     raise ValueError("truncated request head")
                 return None
         head, self.buf = bytes(self.buf[:i + 4]), self.buf[i + 4:]
+        if head.count(b"\r\n") > HEAD_LINES:
+            raise ValueError("a request head of so many lines")
         line, rest = head.split(b"\r\n", 1)
         return re.sub(rb"[\x80-\xff]", lambda m: b"%%%02X" % m[0][0], line) + b"\r\n" + rest  # curl sends letters outside ASCII as they are typed
 
@@ -680,10 +686,12 @@ class Mitm:
             log.info("%s/%s: a key in the address of a request to %s, where a rule sets the key: refused", who.atespace, who.name, host)
             return None, "other_key"
         out = [lines[0]]
-        injecting = False
+        injecting: set[bytes] = set()
         for line in lines[1:]:
             key = line.split(b":", 1)[0].strip().lower()
             entry = replace.get(key)
+            if key in injecting:
+                continue
             if entry is not None:
                 try:
                     value = await self._credential(entry, who, pep.directory)
@@ -691,7 +699,7 @@ class Mitm:
                     log.warning("%s/%s credential for %s refused: %s", who.atespace, who.name, host, exc)
                     return None, "credential"
                 injected.append(value)
-                injecting = True
+                injecting.add(key)
                 line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value
             elif key.decode("latin-1") in dropped:
                 continue
