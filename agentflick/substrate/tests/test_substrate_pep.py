@@ -6,15 +6,18 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import os
 import socket
 import ssl
 import time
+from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.substrate.identity import IdentityError, decode_worker_for_actor
-from agentflick.substrate.pep import (ActivationTracker, ActorStatus, StaticDirectory, SubstratePEP, clean_source_tags, cleartext_target, reload_on_change,
+from agentflick.substrate.pep import (ActivationTracker, ActorStatus, Fresh, StaticDirectory, SubstratePEP, clean_source_tags, cleartext_target,
                                        server_context)
 from agentflick.substrate.policy import allows_tls, host_matches
 from agentflick.relay.config import HoldConfig, load_config, load_zones
@@ -52,7 +55,8 @@ class Env:
         cfg = dataclasses.replace(cfg, mode=self.mode, hold=HoldConfig(50, 500))
         self.relay = Relay(cfg, load_zones(), EventLog(self.tmp / "events.jsonl"), open_upstream=self.lab.open)
         pep = SubstratePEP(self.relay, StaticDirectory(self.actors))
-        self.ctx = ctx = server_context(self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file)
+        files = self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file
+        self.ctx = ctx = Fresh(lambda: server_context(*files), *files)
         self.server = await asyncio.start_server(pep.handle, "127.0.0.1", 0, ssl=ctx)
         self.port = self.server.sockets[0].getsockname()[1]
         self.cert = self.pki.atunnel_cert(NS, NAME, UID)
@@ -476,11 +480,7 @@ def test_connect_to_a_name_is_refused(tmp_path):
 
 def test_serving_cert_reloaded_without_restart(tmp_path):
     """kubelet rotates the podCertificate in place; new handshakes must get the new cert."""
-    import os
-    from pathlib import Path
-
     from cryptography import x509
-    from cryptography.hazmat.primitives import serialization
     from cryptography.x509.oid import ExtendedKeyUsageOID as EKU
 
     from agentflick.substrate.tests.simulator import PEP_HOST
@@ -495,8 +495,7 @@ def test_serving_cert_reloaded_without_restart(tmp_path):
 
     async def scenario():
         await env.start()
-        task = asyncio.create_task(reload_on_change(env.ctx, env.pki.server_cert, env.pki.server_key,
-                                                    env.pki.actor_ca_file, interval=0.05))
+        task = asyncio.create_task(env.ctx.follow(0.05))
         try:
             before = await served_serial()
             cert, key = env.pki.serving_ca.issue("pep2", server_name=PEP_HOST, eku=EKU.SERVER_AUTH)
@@ -512,6 +511,34 @@ def test_serving_cert_reloaded_without_restart(tmp_path):
 
     before, after, new = asyncio.run(scenario())
     assert before != after == new
+
+
+def test_a_root_that_was_taken_away_lets_nobody_in_any_more(tmp_path):
+    """The key of the Actor Identity CA leaks, and an administrator puts a new CA in its place. Certificates of the old one opened tunnels until the
+    gateway was started anew: an SSL context can learn a root, but it forgets none."""
+    env = Env(tmp_path)
+
+    async def opened(cert) -> bool:
+        try:
+            _, w, status = await atunnel(env.pki, env.port, cert)
+        except (ssl.SSLError, ConnectionError):
+            return False
+        w.close()
+        return b" 200 " in status
+
+    async def scenario():
+        await env.start()
+        new = CA("actor-identity-ca-2")
+        its = env.pki.atunnel_cert(NS, NAME, UID, ca=new)
+        try:
+            assert (await opened(env.cert), await opened(its)) == (True, False)
+            Path(env.pki.actor_ca_file).write_bytes(new.cert.public_bytes(serialization.Encoding.PEM))
+            os.utime(env.pki.actor_ca_file, (1, 1))
+            env.ctx.look()
+            assert (await opened(env.cert), await opened(its)) == (False, True)
+        finally:
+            env.server.close()
+    asyncio.run(scenario())
 
 
 def test_pep_resolver_never_returns_loopback_or_link_local():
