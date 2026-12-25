@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflick.relay.addr import AddressBook, canonical, is_internal
+from agentflick.relay.addr import AddressBook, canonical, is_internal, is_ip
 from agentflick.relay.config import AgentIdentity, AuthConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.main import listen
@@ -660,6 +660,7 @@ def test_canonical_form():
     assert canonical("::ffff:10.0.0.1") == "10.0.0.1"
     assert canonical("FE80::1%eth0") == "fe80::1"
     assert canonical(" 10.0.0.1 ") == "10.0.0.1"
+    assert canonical("0x5dc00003") == "93.192.0.3" and is_ip("0x5dc00003") and not is_ip("0x5dc00003.example") and not is_ip("db-1")
     # NAT64: on an IPv6-only network DNS writes every IPv4 address like this
     assert canonical("64:ff9b::10.0.0.1") == "10.0.0.1" and is_internal("64:ff9b::a9fe:a9fe") and not is_internal("64:ff9b::1.1.1.1")
 
