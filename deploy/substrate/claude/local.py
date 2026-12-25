@@ -21,13 +21,16 @@ import json
 import os
 import re
 import select
+import selectors
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
-from collections import Counter
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -44,6 +47,11 @@ SPACE = "claude"  # atespace, and the namespace of the workers
 GATEWAY = ("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--")
 SSH = ("ssh", "-F", str(HOME / "ssh_config"))
 SAVE_EVERY = 120  # seconds
+# What runs in a sandbox answers this program too, and it may be the attacker's by now: an answer can be endless, or never come.
+MOST = 100_000_000  # bytes that any command may say
+ANSWER = 90         # seconds that a sandbox has for one, unless it is git's
+GIT_MEMORY = 2_000_000_000  # bytes for a `git fetch`: it keeps what the other side lists, and an endless list took 120 MB more every second
+MANY = 100          # branches that come out: the ones worked on last
 SEND = "+send"  # behind a host on the owner's list
 
 # Nothing of the user's own kubectl takes part, not even its cache, and no setting for another Substrate that happens to be in the shell.
@@ -56,10 +64,16 @@ ENV = {k: v for k, v in os.environ.items() if not k.startswith(("ATE_", "KIND_",
 
 HOSTNAME = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 # Files that a tool on the Mac or in CI runs without being asked, or that steer an agent there. To the Mac's disk `.Vscode` is `.vscode`.
-RUNS = re.compile(r"(?i)(^|/)(\.github|\.gitlab-ci\.yml|\.circleci|\.husky|\.githooks|\.pre-commit-config\.yaml|\.gitattributes|\.gitmodules|\.envrc|\.vscode|\.idea|"
-                  r"\.devcontainer|\.claude|\.mcp\.json|CLAUDE\.md|AGENTS\.md|\.cursor|\.npmrc|\.yarnrc[^/]*|\.cargo|package\.json|npm-shrinkwrap\.json|[^/]*[.-]lock(b|\.json|\.ya?ml)?|Makefile|"
-                  r"justfile|Dockerfile[^/]*|[^/]*compose[^/]*\.ya?ml|pyproject\.toml|setup\.(py|cfg)|conftest\.py|tox\.ini|Rakefile|Gemfile|Podfile|"
-                  r"Package\.swift|build\.rs|build\.gradle[^/]*|[^/]*\.(sh|command|mk|pbxproj|config\.[cm]?[jt]s))($|/)")
+RUNS = re.compile(r"(?i)(^|/)(\.github|\.gitlab-ci\.yml|\.circleci|\.travis\.yml|\.buildkite|\.drone\.yml|\.?woodpecker[^/]*|Jenkinsfile[^/]*|(azure|bitbucket)-pipelines\.ya?ml|action\.ya?ml|"
+                  r"\.husky|\.githooks|\.pre-commit-config\.yaml|\.?lefthook[^/]*|\.gitattributes|\.gitmodules|\.envrc|\.tool-versions|\.?mise[^/]*\.toml|\.vscode|\.idea|\.devcontainer|"
+                  r"\.claude|\.mcp\.json|CLAUDE(\.local)?\.md|AGENTS\.md|GEMINI\.md|\.cursor(rules)?|\.windsurf(rules)?|\.clinerules|\.aider[^/]*|\.gemini|\.codex|"
+                  r"\.npmrc|\.yarnrc[^/]*|\.pnpmfile\.c?js|\.cargo|\.bazelrc|\.(ls)?lldbinit|\.gdbinit|\.n?vimrc|\.exrc|"
+                  r"package\.json|npm-shrinkwrap\.json|[^/]*[.-]lock(b|\.json|\.ya?ml)?|deno\.jsonc?|binding\.gyp|composer\.json|mix\.exs|"
+                  r"(GNU)?Makefile|CMakeLists\.txt|meson\.build|SConstruct|configure|justfile|Taskfile\.ya?ml|Tiltfile|Vagrantfile|Procfile|"
+                  r"Dockerfile[^/]*|[^/]*compose[^/]*\.ya?ml|(flake|shell|default)\.nix|"
+                  r"pyproject\.toml|setup\.(py|cfg)|conftest\.py|sitecustomize\.py|noxfile\.py|tasks\.py|manage\.py|tox\.ini|requirements[^/]*\.txt|"
+                  r"Rakefile|Gemfile|Podfile|Fastfile|Package\.swift|build\.rs|(build|settings)\.gradle[^/]*|gradlew?|mvnw|pom\.xml|(gulp|grunt)file\.[cm]?[jt]s|"
+                  r"[^/]*\.(sh|command|mk|pth|gemspec|pbxproj|(config|eslintrc|prettierrc|babelrc|lintstagedrc)\.[cm]?[jt]s))($|/)")
 
 
 class Failed(SystemExit):
@@ -73,21 +87,61 @@ def low_disk(gigabytes: int) -> str:
                                          "until you make room and restart Docker.")
 
 
-def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | None = None, timeout: float | None = None) -> str:
-    """Runs a program and returns what it printed. Everything but its input goes into `log`; if it fails, its last lines end this one."""
-    line = [str(c) for c in cmd]
-    try:
-        done = subprocess.run(line, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, errors="replace", env=ENV, cwd=cwd, timeout=timeout)
-    except FileNotFoundError:
-        raise Failed(f"{line[0]} was not found. README.md lists what must be installed.") from None
-    except subprocess.TimeoutExpired:
-        raise Failed(f"{shlex.join(line[:4])} ... took longer than {timeout} seconds.") from None
+def family(pid: int) -> dict[int, int]:
+    """This process and all that it started: id -> bytes in memory."""
+    rows = [[int(n) for n in row.split()] for row in subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], stdout=subprocess.PIPE, text=True).stdout.splitlines()]
+    found = {pid}
+    while more := {child for child, parent, _ in rows if parent in found} - found:
+        found |= more
+    return {child: kb * 1024 for child, _, kb in rows if child in found}
+
+
+def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | None = None, timeout: float | None = None, memory: int = 0) -> str:
+    """Runs a program and returns what it printed. Everything but its input goes into `log`; if it fails, its last lines end this one.
+    One that takes longer than `timeout`, says more than MOST or needs more than `memory` is ended, with all that it started."""
+    line, heard, looked = [str(c) for c in cmd], (bytearray(), bytearray()), time.monotonic()
+    end = looked + timeout if timeout else float("inf")
+    with tempfile.TemporaryFile() as given, selectors.DefaultSelector() as ears:
+        given.write((stdin or "").encode())
+        given.seek(0)
+        try:
+            program = subprocess.Popen(line, stdin=given, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV, cwd=cwd)
+        except FileNotFoundError:
+            raise Failed(f"{line[0]} was not found. README.md lists what must be installed.") from None
+        try:
+            for said, pipe in zip(heard, (program.stdout, program.stderr)):
+                ears.register(pipe, selectors.EVENT_READ, said)
+            while ears.get_map():
+                for key, _ in ears.select(1):
+                    if part := os.read(key.fd, 1 << 16):
+                        key.data.extend(part)
+                    else:
+                        ears.unregister(key.fileobj)
+                now, wrong = time.monotonic(), ""
+                if now > end:
+                    wrong = f"took longer than {timeout} seconds"
+                elif max(map(len, heard)) > MOST:
+                    wrong = f"answered with more than {MOST // 1_000_000} MB"
+                elif memory and now > looked + 1:
+                    looked = now
+                    if sum(family(program.pid).values()) > memory:
+                        wrong = f"needed more than {memory / 1e9:.1f} GB of memory"
+                if wrong:
+                    raise Failed(f"{shlex.join(line[:4])} ... {wrong}, and was ended.")
+        except BaseException:
+            for one in family(program.pid):
+                try:
+                    os.kill(one, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            raise
+        program.wait()
+    out, err = (said.decode(errors="replace").replace("\r\n", "\n").replace("\r", "\n") for said in heard)
     with open(HOME / "log", "a") as log:
-        log.write(plain(f"--- {time.strftime('%F %T')} {shlex.join(line)}\n{done.stdout[-4000:]}{done.stderr[-4000:]}"))
-    if check and done.returncode:
-        raise Failed(f"This failed: {shlex.join(line[:6])} ...\n" + plain("\n".join((done.stdout + done.stderr).splitlines()[-15:])) + f"\nAll of it: {HOME / 'log'}\n{low_disk(2)}".rstrip())
-    return done.stdout
+        log.write(plain(f"--- {time.strftime('%F %T')} {shlex.join(line)}\n{out[-4000:]}{err[-4000:]}"))
+    if check and program.returncode:
+        raise Failed(f"This failed: {shlex.join(line[:6])} ...\n" + plain("\n".join((out + err)[-20_000:].splitlines()[-15:])) + f"\nAll of it: {HOME / 'log'}\n{low_disk(2)}".rstrip())
+    return out
 
 
 def works(*cmd: object) -> bool:
@@ -477,8 +531,8 @@ def folder(actor: str) -> str:
     return f"work/{actor[:-7]}"
 
 
-def inside(actor: str, script: str, **kw) -> str:
-    return run(*SSH, actor, f"set -e; cd {folder(actor)}; {script}", **kw)
+def inside(actor: str, script: str) -> str:
+    return run(*SSH, actor, f"set -e; cd {folder(actor)}; {script}", timeout=ANSWER)
 
 
 def connect(actor: str) -> bool:
@@ -522,9 +576,10 @@ git merge -q --ff-only "refs/remotes/mac/$1" 2>/dev/null || echo apart"""
 def send(top: Path, actor: str, branch: str) -> None:
     """The commits go in. The agent's own branch moves only if that loses nothing."""
     who = {name: git(top, "config", name, check=False).strip() or default for name, default in (("user.name", "agent"), ("user.email", "agent@localhost"))}
-    run(*SSH, actor, f"git init -q -b {shlex.quote(branch)} {folder(actor)}")
-    inside(actor, "git config receive.shallowUpdate true; " + "; ".join(f"git config {name} {shlex.quote(value)}" for name, value in who.items()))
-    git(top, "push", "--quiet", "--no-verify", "--no-signed", "--no-follow-tags", "--recurse-submodules=no", "--force", f"{actor}:{folder(actor)}", f"HEAD:refs/remotes/mac/{branch}")
+    run(*SSH, actor, f"git init -q -b {shlex.quote(branch)} {folder(actor)}", timeout=ANSWER)
+    inside(actor, "git config receive.shallowUpdate true; git config uploadpack.allowAnySHA1InWant true; "  # `save` asks for commits, which may have a child by then
+           + "; ".join(f"git config {name} {shlex.quote(value)}" for name, value in who.items()))
+    git(top, "push", "--quiet", "--no-verify", "--no-signed", "--no-follow-tags", "--recurse-submodules=no", "--force", f"{actor}:{folder(actor)}", f"HEAD:refs/remotes/mac/{branch}", timeout=1800)
     said = inside(actor, f"sh -c {shlex.quote(COME_IN)} sh {shlex.quote(branch)}").split()
     if said:
         why_not = "both sides have moved" if "apart" in said else "there is open work on another branch"
@@ -532,13 +587,28 @@ def send(top: Path, actor: str, branch: str) -> None:
 
 
 # The files as they are, committed or not, as a commit of their own. The same files give the same commit. It says which it left out: one of a gigabyte
-# that keeps changing would fill the Mac's disk, two minutes at a time.
-NOW = r"""export GIT_INDEX_FILE=.git/agentflick-index; rm -f $GIT_INDEX_FILE.lock; cp .git/index $GIT_INDEX_FILE
+# that keeps changing would fill the Mac's disk, two minutes at a time. What cannot be read, or is a git repository of its own, keeps no other file in there.
+NOW = r"""export GIT_INDEX_FILE=.git/agentflick-index; rm -f $GIT_INDEX_FILE.lock; cp .git/index $GIT_INDEX_FILE 2>/dev/null || rm -f $GIT_INDEX_FILE
 git ls-files -mo --exclude-standard -z | perl -0ne 'chomp; print ":(exclude,literal)$_\0" if -s $_ > 5e7' > .git/agentflick-big
-git add -A --pathspec-from-file=.git/agentflick-big --pathspec-file-nul; tr '\0' '\n' < .git/agentflick-big | cut -c19-; tree=$(git write-tree)
-if [ $tree = $(git rev-parse HEAD^{tree}) ]; then now=HEAD; else
-  export GIT_AUTHOR_DATE=$(git log -1 --format=%cI) GIT_COMMITTER_DATE=$(git log -1 --format=%cI); now=$(git commit-tree $tree -p HEAD -m 'not committed yet'); fi
+git add -A --ignore-errors --pathspec-from-file=.git/agentflick-big --pathspec-file-nul || [ $? = 1 ]
+git ls-files -mo --exclude-standard -z | perl -0ne 'chomp; print "$_\n" if -d $_ || !-r $_ && -e $_ || -s $_ > 5e7'
+git ls-files -s -z | perl -0ne 'chomp; print "$1/\n" if /^160000 .*?\t(.*)/s && -d "$1/.git"'
+tree=$(git write-tree); head=$(git rev-parse -q --verify HEAD || :)
+if [ -n "$head" ] && [ $tree = $(git rev-parse $head^{tree}) ]; then now=$head; else
+  export GIT_AUTHOR_DATE=$(git log -1 --format=%cI 2>/dev/null || echo 2000-01-01T00:00:00Z); export GIT_COMMITTER_DATE=$GIT_AUTHOR_DATE
+  now=$(git commit-tree $tree ${head:+-p $head} -m 'not committed yet'); fi
 git update-ref refs/agentflick/now $now"""
+# The branches, the one worked on last first. A name with a character that git allows in none is not git's.
+BRANCHES = "git for-each-ref --sort=-committerdate --format='%(objectname) %(refname)' refs/heads refs/agentflick/now"
+BRANCH = re.compile(r"([0-9a-f]{40,64}) refs/(heads/[^\x00-\x20\x7f:?*\[\\^~]+|agentflick/now)")
+# What git's check finds in the history of old projects and does no harm. GitLab lets the same three through.
+OLD = [word for what in ("zeroPaddedFilemode", "badTimezone", "missingSpaceBeforeDate") for word in ("-c", f"fetch.fsck.{what}=ignore")]
+
+
+def alike(a: str, b: str) -> bool:
+    """Whether a Mac's disk cannot hold both names: it takes `Main` for `main`, and the two ways to write an accent for one."""
+    x, y = (unicodedata.normalize("NFD", name).casefold() + "/" for name in (a, b))
+    return a != b and (x.startswith(y) or y.startswith(x))
 
 
 def save(top: Path, actor: str) -> None:
@@ -547,24 +617,35 @@ def save(top: Path, actor: str) -> None:
     if not connect(actor):
         raise Failed("The sandbox was cut off. `start` brings back its last sleep.")
     try:
-        if big := inside(actor, NOW, timeout=90).splitlines():
-            print(plain(f"  Only in the sandbox, because they are bigger than 50 MB: {', '.join(big[:10])}"))
+        if left := inside(actor, NOW).splitlines():
+            print(plain(f"  Only in the sandbox: {some(left)}. Each is bigger than 50 MB, cannot be read, or is a git repository of its own."))
     except Failed:
         print("  What the agent has not committed could not be saved this time. Its branches follow.")
-    # To a Mac's disk `Main` is `main`: every second fetch would put the one in the place of the other. The one you are on comes out.
-    names, mine = inside(actor, "git for-each-ref --format='%(refname)' refs/heads").split(), git(top, "symbolic-ref", "-q", "HEAD", check=False).strip()
-    count = Counter(map(str.casefold, names))
-    if alike := [name for name in names if count[name.casefold()] > 1 and name != mine]:
-        print(plain(f"  Only in the sandbox, because this Mac's disk does not tell their names apart: {', '.join(n[11:] for n in alike[:10])}. Ask Claude to rename them."))
-    fetch = ("-c", "fetch.fsckObjects=true", "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
-             f"{actor}:{folder(actor)}", f"+refs/heads/*:refs/remotes/{ours(top)}/*", f"+refs/agentflick/now*:refs/{ours(top)}/now*", *(f"^{name}" for name in alike))
+    # Asked for one by one and by commit, never `refs/heads/*`: what the sandbox's git lists on its own could be anything, and without end.
+    commits = {name.removeprefix("heads/") if name != "agentflick/now" else "": commit for commit, name in map(re.Match.groups, BRANCH.finditer(inside(actor, BRANCHES)))}
+    now, mine = commits.pop("", None), git(top, "symbolic-ref", "-q", "--short", "HEAD", check=False).strip()
+    if twins := [name for name in commits if name != mine and any(alike(name, other) for other in commits)]:  # every second fetch would put the one in the place of the other
+        print(plain(f"  Only in the sandbox, because this Mac's disk does not tell their names apart: {some(twins)}. Ask Claude to rename them."))
+    names = sorted((name for name in commits if name not in twins), key=lambda name: name != mine)
+    if older := names[MANY:]:
+        print(plain(f"  Only in the sandbox, because at most {MANY} branches come out, the ones worked on last: {some(older)}"))
+    wanted = {f"refs/remotes/{ours(top)}/{name}": commits[name] for name in names[:MANY]} | ({f"refs/{ours(top)}/now": now} if now else {})
+    if not wanted:
+        raise Failed("There is no branch in the sandbox.")
+
+    def fetch() -> None:
+        git(top, "-c", "fetch.fsckObjects=true", *OLD, "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
+            "--stdin", f"{actor}:{folder(actor)}", stdin="".join(f"+{commit}:{ref}\n" for ref, commit in wanted.items()), timeout=600, memory=GIT_MEMORY)
     try:
-        git(top, *fetch, timeout=600)
+        fetch()
     except Failed as exc:
         if "some local refs could not be updated" not in str(exc):
             raise
         keep(top)  # a branch `x` in there has become `x/y`, and git cannot have both
-        git(top, *fetch, "--prune", timeout=600)
+        for ref in git(top, "for-each-ref", "--format=%(refname)", f"refs/remotes/{ours(top)}").split():
+            if ref not in wanted:
+                git(top, "update-ref", "-d", ref)
+        fetch()
 
 
 def asleep() -> float:
@@ -621,12 +702,22 @@ def keep(top: Path) -> None:
             git(top, "update-ref", f"refs/{ours(top)}/kept-{time.strftime('%m%d-%H%M%S')}{name}", commit)
 
 
+def some(names: list[str]) -> str:
+    return ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+
+
 def report(top: Path) -> None:
     refs, files = unmerged(top), set()
     for ref in refs:
         short, base = git(top, "rev-parse", "--abbrev-ref", ref).strip(), git(top, "merge-base", "HEAD", ref, check=False).strip()
         count = git(top, "rev-list", "--count", f"HEAD..{ref}").strip()
-        files |= set(git(top, "diff", "--name-only", base or "HEAD", ref).splitlines())
+        try:
+            for line in git(top, "diff", "--raw", "--no-renames", base or "HEAD", ref).splitlines():
+                mode, name = line.split()[1], line.partition("\t")[2]
+                if mode in ("100755", "120000") or RUNS.search(name.strip('"')):  # a program, or a link that may lead anywhere
+                    files.add(name)
+        except Failed as exc:
+            print(plain(f"  Its files are not looked through, so do that before you merge {shlex.quote(short)}: {exc}"))
         its_files = re.fullmatch(f"refs/{ours(top)}/(kept-.*-)?now", ref)
         # quoted: the agent chose the name, and you may copy it into a command
         print(plain(f"  {shlex.quote(short)}: " + ("the files as they were when this was saved, committed or not" if its_files else f"new commits: {count}")))
@@ -634,12 +725,14 @@ def report(top: Path) -> None:
         print("  Nothing new from the sandbox.")
         return
     print("  Look at them with `git diff ...BRANCH`, take them with `git merge BRANCH`.")
-    if risky := sorted(f for f in files if RUNS.search(f.strip('"'))):
-        print("  These can run something on your Mac or in your CI, or steer an agent there. Read them before you merge or push:")
+    if risky := sorted(files, key=lambda name: (name.count("/"), name)):
+        print("  These can run something on your Mac or in your CI, steer an agent there, or are links. Read them before you merge or push:")
         for name in risky[:30]:
             print(plain(f"    {name}"))
-        if len(risky) > 30:
-            print(f"    and {len(risky) - 30} more")
+        if len(risky) > 30:  # thirty harmless ones must not hide the next
+            everything = HOME / f"read-before-you-merge-{mark(top)}.txt"
+            everything.write_text(plain("\n".join(risky)) + "\n")
+            print(f"    and {len(risky) - 30} more. All of them: {everything}")
 
 
 # --- the commands -------------------------------------------------------------------------------------------------------------------------

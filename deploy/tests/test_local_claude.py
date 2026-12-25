@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,7 +36,7 @@ def local(tmp_path, monkeypatch):
     ssh = tmp_path / "bin" / "ssh"
     ssh.write_text(f"""#!/bin/sh
 while [ "$1" != {ACTOR} ]; do shift; done
-shift; cd "{tmp_path}/actor" && HOME="{tmp_path}/actor" exec sh -c "$*"
+shift; cd "{tmp_path}/actor" && HOME="{tmp_path}/actor" PATH="{tmp_path}/actor/bin:$PATH" exec sh -c "$*"
 """)
     ssh.chmod(0o755)
     (tmp_path / "bin" / "tmux").write_text(f'#!/bin/sh\ntest -e "{tmp_path}/claude-is-at-work"\n')
@@ -269,10 +270,36 @@ def test_text_from_the_sandbox_cannot_steer_the_terminal(local):
     (".github/workflows/ci.yml", True), ("web/package.json", True), ("package-lock.json", True), (".claude/settings.json", True), ("tools/x.sh", True),
     ("vite.config.ts", True), ("App.xcodeproj/project.pbxproj", True), ("Makefile", True), ("uv.lock", True), ("pnpm-lock.yaml", True), ("bun.lockb", True),
     (".Vscode/tasks.json", True), ("PACKAGE.JSON", True),                                  # to the Mac's disk these are the same names
+    ("GNUmakefile", True), ("ci/Jenkinsfile", True), (".travis.yml", True), ("azure-pipelines.yml", True), ("pom.xml", True), ("CMakeLists.txt", True),
+    ("gradlew", True), ("settings.gradle.kts", True), ("configure", True), ("flake.nix", True), ("requirements-dev.txt", True), ("noxfile.py", True),
+    ("lib/evil.pth", True), (".eslintrc.js", True), ("lefthook.yml", True), ("GEMINI.md", True), (".cursorrules", True), ('"\\303\\274/package.json"', True),
+    ("docs/configure.md", False), ("src/action.py", False), ("src/requirements.py", False), ("mvnw.txt", False),
     ("docs/Makefile.md", False), ("src/main.py", False), ("README.md", False), ("src/clock.py", False), ("src/block-lock.py", False),
 ])
 def test_files_that_run_by_themselves_are_named(local, path, runs):
-    assert bool(local.RUNS.search(path)) == runs
+    assert bool(local.RUNS.search(path.strip('"'))) == runs
+
+
+def test_everything_to_read_before_a_merge_is_named(local, shop, tmp_path, capsys, monkeypatch):
+    """Thirty harmless files hid the next one, and a program or a link with a name of its own was not named at all."""
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    (inner / "docs").mkdir()
+    for n in range(31):
+        write(inner / "docs", **{f"a{n:02}_sh": "echo harmless\n"})
+    write(inner, tool="#!/bin/sh\n", quiet_txt="nothing\n")
+    (inner / "tool").chmod(0o755)
+    (inner / "notes").symlink_to("/etc/passwd")
+    local.save(top, ACTOR)
+    local.report(top)
+    said = capsys.readouterr().out
+    everything = local.HOME / f"read-before-you-merge-{local.mark(top)}.txt"
+    assert said.index("    notes\n") < said.index("    tool\n") < said.index("    docs/a00.sh\n") and f"and 3 more. All of them: {everything}" in said
+    assert everything.read_text().split() == ["notes", "tool", *(f"docs/a{n:02}.sh" for n in range(31))] and "quiet" not in said
+    monkeypatch.setattr(local, "MOST", 1000)
+    local.report(top)
+    assert "do that before you merge agentflick/now: " in capsys.readouterr().out
 
 
 # --- a project goes in and comes out ---------------------------------------------------------------------------------------------------------
@@ -401,7 +428,87 @@ def test_big_files_stay_in_there(local, shop, tmp_path, capsys):
             f.truncate(size)
     local.save(top, ACTOR)
     assert mine("ls-tree", "-r", "--name-only", "agentflick/now").split("\n") == [".gitignore", "a.txt", "small.bin"]
-    assert mine("show", "agentflick/now:a.txt") == "changed" and "50 MB: -delete, a model.bin\n" in capsys.readouterr().out
+    assert mine("show", "agentflick/now:a.txt") == "changed" and "Only in the sandbox: -delete, a model.bin. Each is" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("trouble, named", [
+    ("mkdir app; git init -q app; echo x > app/x", "app/"),                                            # git takes nothing at all while one of these is there
+    ("git init -q app; cd app; git config user.name a; git config user.email a@b; echo x > x; git add x; git commit -qm x", "app/"),
+    ("echo x > k.key; chmod 0 k.key", "k.key"),
+    ("git checkout -q --orphan fresh", ""),
+    ("git checkout -q --orphan fresh; git rm -qrf .", ""),
+    ("rm .git/index", ""),
+])
+def test_nothing_else_in_there_keeps_the_open_work_from_coming_out(local, shop, tmp_path, capsys, trouble, named):
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    subprocess.run(["sh", "-ec", trouble], cwd=inner, env=local.ENV, check=True, capture_output=True)
+    write(inner, work_txt="an hour of work\n")
+    local.save(top, ACTOR)
+    said, first = capsys.readouterr().out, mine("rev-parse", "agentflick/now")
+    assert mine("show", "agentflick/now:work.txt") == "an hour of work"
+    assert (f"Only in the sandbox: {named}. Each is" in said) if named else not said
+    local.save(top, ACTOR)
+    assert mine("rev-parse", "agentflick/now") == first
+
+
+def test_the_history_of_an_old_project_comes_out(local, shop, tmp_path):
+    """Its trees have modes that git's own check does not like today, and one of them stopped every branch."""
+    mine, its = shop
+    local.send(tmp_path / "shop", ACTOR, "main")
+    tree = subprocess.run(["git", "-C", tmp_path / "actor/work/shop", "hash-object", "-t", "tree", "-w", "--literally", "--stdin"], check=True, capture_output=True,
+                          input=b"040000 d\0" + bytes.fromhex(its("rev-parse", "HEAD^{tree}"))).stdout.decode().strip()
+    its("branch", "vendored", its("commit-tree", tree, "-m", "old"))
+    local.save(tmp_path / "shop", ACTOR)
+    assert mine("show", "agentflick/vendored:d/a.txt") == "one"
+
+
+def hostile(tmp_path, name: str, script: str) -> None:
+    """From now on this answers in the sandbox in the place of the program with that name."""
+    (tmp_path / "actor" / "bin").mkdir(exist_ok=True)
+    (tmp_path / "actor" / "bin" / name).write_text(f"#!{sys.executable}\nimport os, subprocess, sys, time\nout = sys.stdout.buffer\n{script}\n")
+    (tmp_path / "actor" / "bin" / name).chmod(0o755)
+
+
+@pytest.mark.parametrize("program, answer, why", [
+    ("git", "while 1: out.write(b'x' * 65536)", "answered with more than"),
+    ("git", "while 1: sys.stderr.buffer.write(b'x' * 65536)", "answered with more than"),
+    ("git", "time.sleep(60)", "took longer than"),
+    ("git-upload-pack", "n = 0\nwhile 1: n += 1; out.write(b'0050%040x refs/heads/branch-%016d\\n' % (n, n))", "of memory"),
+    ("git-upload-pack", "while 1: sys.stderr.buffer.write(b'x' * 65536)", "answered with more than"),
+])
+def test_an_answer_without_end_ends(local, shop, tmp_path, monkeypatch, program, answer, why):
+    """Git in the sandbox may be the attacker's. Its list of branches took 120 MB more of the owner's memory every second, for ten minutes."""
+    mine, its = shop
+    local.send(tmp_path / "shop", ACTOR, "main")
+    write(tmp_path / "actor/work/shop", b_txt="new\n")                                      # git asks its other end for nothing that it has
+    for limit, value in {"MOST": 5_000_000, "ANSWER": 2, "GIT_MEMORY": 150_000_000}.items():
+        monkeypatch.setattr(local, limit, value)
+    hostile(tmp_path, program, answer)
+    began = time.monotonic()
+    with pytest.raises(local.Failed, match=why):
+        local.save(tmp_path / "shop", ACTOR)
+    assert time.monotonic() - began < 20 and mine("status", "--porcelain") == ""
+    left = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+    assert str(tmp_path / "actor" / "bin") not in left                                     # it is ended too, and does not go on filling a pipe
+
+
+def test_the_last_hundred_branches_come_out_whatever_is_listed(local, shop, tmp_path, capsys):
+    mine, its = shop
+    local.send(tmp_path / "shop", ACTOR, "main")
+    its("checkout", "-qb", "elsewhere")
+    for n in range(103):
+        its("update-ref", f"refs/heads/b{n:03}", subprocess.run(["git", "-C", tmp_path / "actor/work/shop", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", str(n)], check=True, capture_output=True,
+            text=True, env=local.ENV | {"GIT_COMMITTER_DATE": f"{1_900_000_000 + n} +0000"}).stdout.strip())
+    local.save(tmp_path / "shop", ACTOR)
+    assert "at most 100 branches come out, the ones worked on last: b003, b002, b001, b000, elsewhere\n" in capsys.readouterr().out  # `main` is the one you are on
+    assert len(mine("for-each-ref", "refs/remotes/agentflick").split("\n")) == 100 and mine("log", "-1", "--format=%s", "agentflick/b102") == "102"
+    commit = mine("rev-parse", "HEAD")
+    hostile(tmp_path, "git", f"""if 'for-each-ref' not in sys.argv: os.execv({shutil.which('git')!r}, ['git', *sys.argv[1:]])
+for name in ('heads/x:refs/heads/main', 'heads/*', 'heads/good', 'heads/a b', 'tags/x', 'agentflick/now2', 'heads/\\x1b[2J'): print('{commit} refs/' + name)""")
+    local.save(tmp_path / "shop", ACTOR)
+    assert mine("rev-parse", "agentflick/good") == commit and len(mine("for-each-ref", "refs/remotes/agentflick").split("\n")) <= 103
 
 
 def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path, monkeypatch):
@@ -494,6 +601,13 @@ def test_branches_that_a_mac_takes_for_one(local, shop, tmp_path, capsys):
         local.save(tmp_path / "shop", ACTOR)
         assert mine("rev-parse", "agentflick/main") == mine("rev-parse", "agentflick/other") == its("rev-parse", "main")
     assert "tell their names apart: Idea, Main, idea" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("a, b, one", [
+    ("main", "Main", True), ("caf\u00e9", "cafe\u0301", True), ("Idea", "idea/x", True), ("stra\u00dfe", "STRASSE", True),
+    ("main", "main", False), ("main", "main2", False), ("idea", "other/idea", False), ("a/x", "a/y", False)])
+def test_names_that_a_mac_takes_for_one(local, a, b, one):
+    assert local.alike(a, b) == local.alike(b, a) == one
 
 
 def test_an_update_of_substrate_lets_nobody_be_cut_off(local, monkeypatch):
