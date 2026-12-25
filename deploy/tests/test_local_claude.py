@@ -543,7 +543,8 @@ def test_a_blank_that_git_allows_in_a_name_ends_no_name(local, shop, tmp_path, c
     local.keep(top)
     assert mine("for-each-ref", "--format=%(refname:short)", "refs/heads").split() == ["main", "unpushed"]
     assert mine("for-each-ref", "--format=%(refname:short)", "refs/remotes").split() == ["agentflick/main", "agentflick/x/y"]
-    assert [name.partition("/")[2] for name in mine("for-each-ref", "--format=%(refname:lstrip=2)", "refs/agentflick/kept-*/**").split("\n")] == ["x", odd]
+    kept = mine("for-each-ref", "--format=%(refname:lstrip=2)", "refs/agentflick/kept-*/**").split("\n")          # one place or two: their names hold the second
+    assert sorted(name.partition("/")[2] for name in kept) == ["x", odd]
 
 
 def test_a_long_list_of_branches_is_read_in_no_time(local, shop, tmp_path):
