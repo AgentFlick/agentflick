@@ -694,12 +694,13 @@ CLOSED = {
                    "/{o}/{r}/issues/new?title={m}", "/{o}/{r}.atom/{m}"],
     "gitlab.com": ["/{o}/{r}/-/issues/{m}", "/{o}/{m}", "/{m}", "/api/v4/projects/{m}", "/{o}/{r}/-/raw/main/{m}", "/{o}/{r}.git?x={m}", "/search?search={m}", "/{o}/{r}/-/archive/{m}/x.tar.gz"],
     "codeberg.org": ["/{o}/{r}/issues/{m}", "/{o}/{m}", "/{m}", "/api/v1/repos/{o}/{m}", "/{o}/{r}/raw/branch/main/{m}", "/{o}/{r}/src/branch/{m}", "/explore/repos?q={m}"],
+    "pypi.org": ["/simple/{m}/../{o}/", "/simple/{o}/{m}/../", "/simple/{o}/../{m}/../{r}/"],  # answered like /simple/{o}/, and published as it was sent
     "readthedocs": ["/_/api/v2/footer_html/?project={m}", "/_/addons/?url={m}", "/_/{m}", "/_/analytics/{m}", "/_/downloads/en/latest/{m}/", "/_/static/{m}.js", "/_/api/v3/search/?q={m}"],
 }
 
 
 def attack_closed(rnd, m) -> Case:
-    host = rnd.choice(["github.com", "github.com", *GIT_ONLY, *DOCS, *DOCS])
+    host = rnd.choice(["github.com", "github.com", "pypi.org", *GIT_ONLY, *DOCS, *DOCS])
     path = spell(rnd, rnd.choice(CLOSED["readthedocs" if host in DOCS else host]).format(o=WORD(rnd), r=WORD(rnd), m=dress(rnd, m).replace("/", "_")))
     target = path if rnd.random() < 0.8 else anycase(rnd, "https") + f"://{anycase(rnd, host)}{path}"
     h = [("Host", anycase(rnd, host) if rnd.random() < 0.2 else host)] + CURL(host)[1:]
