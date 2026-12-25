@@ -8,8 +8,8 @@ clients ask (eval/request_attacks.py): package indexes, pages, git, questions to
 One request in 25 goes to a host that nobody listed and has to be refused. After 300 requests an agent is deleted, and a new one takes its place.
 
 Around the gateway goes on what goes on in a cluster: every certificate that is short-lived there is replaced before it runs out (its own, its client
-certificate for ate-api, those of the agents), and at half time an administrator changes the CA that signs for the hosts. Even in five minutes a gateway
-that does not take the new ones fails.
+certificate for ate-api, those of the agents), and in a run of five minutes or more an administrator changes the CA that signs for the hosts at half time.
+Even in five minutes a gateway that does not take the new ones fails.
 
 Without a pause five minutes hold the requests of days, but not their hours: what comes with time alone needs `--minutes 1440 --pause 2`, which hardly
 keeps a computer busy.
@@ -193,6 +193,8 @@ async def run(minutes: float, agents: int, tmp: Path, pause: float = 0) -> tuple
             wrong += [w for _, w in now if w]
             rows.append((i * part / 60, len(now), sum(1 for _, w in now if w), 1000 * took[len(took) // 2], 1000 * took[int(len(took) * 0.95)], *await asyncio.to_thread(size, gateway.pid)))
             print("{:7.1f} min {:8,} requests {:5} wrong {:8.0f} ms {:8.0f} ms (p95) {:8.0f} MB {:6} files".format(*rows[-1]), flush=True)
+            if part < 30:
+                continue  # the gateway looks for a new CA every 30 seconds
             if i == 5:
                 pool_json(pki, next_mitm)
             if i == 7:  # the agents had both; now the old one is taken away from them
