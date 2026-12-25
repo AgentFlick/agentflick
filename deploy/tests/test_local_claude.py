@@ -51,6 +51,8 @@ shift; cd "{tmp_path}/actor" && HOME="{tmp_path}/actor" exec sh -c "$*"
 @pytest.mark.parametrize("text, is_", [
     ("docs.example.com", ("docs.example.com", "")), ("Docs.Example.com.", ("docs.example.com", "")),
     ("https://a.example/x?y=1", ("a.example", "https://a.example/x?y=1")), ("Hook.example.com  +send", ("hook.example.com", "+send")),
+    ("hook.example.com\t+send", ("hook.example.com", "+send")), ("hook.example.com+send", ("hook.example.com", "+send")), ("hook.example.com --send", ("hook.example.com", "+send")),
+    ("a.example--send", ("a.example--send", "")),                                         # a name may end like this
 ])
 def test_what_can_be_allowed(local, text, is_):
     assert local.entry(text) == is_
@@ -58,7 +60,7 @@ def test_what_can_be_allowed(local, text, is_):
 
 @pytest.mark.parametrize("text", ["*", "*.example.com", "example", "10.0.0.1", "a.example:22", "http://a.example/", "https://a.example", "https://a.example:8443/x",
                                   "https://me@a.example/x", "https://a.example/x#y", "https://a.example/x y", "https://a.example/*", "a.example, b.example", "-a.example", "a.example\nb.example",
-                                  "https://a.example/x +send", "a.example +all", "a.example +send b.example", "+send"])
+                                  "https://a.example/x +send", "a.example +all", "a.example +send b.example", "+send", "a.example +send +send", "https://a.example/x --send"])
 def test_what_cannot(local, text):
     with pytest.raises(ValueError):
         local.entry(text)
@@ -83,6 +85,13 @@ def test_where_something_may_be_sent(local):
     zones, (_, others) = parse_zones(json.loads(data["zones.yaml"])), local.rules(entries, "m.example", {})
     assert [zones.zone_of(h) for h in ("a.example", "hook.example", "m.example", "evil.example")] == ["read_only", "allowed", "model", "external_sink"]
     assert data["pages"] == "https://hook.example/x" and others["https"]["hostnames"] == ["a.example", "hook.example"]
+
+
+def test_what_is_on_our_list_stays_for_reading_whatever_the_owners_file_says(local, capsys):
+    """A line written by hand, or a host that an update has put on our list. `start` says that it does not count."""
+    entries = [*local.allowed(), *map(local.entry, ("github.com +send", "x.github.io +send", "github.io +send", "hook.example +send"))]
+    zones = parse_zones(json.loads(local.zones(entries, "m.example")["data"]["zones.yaml"]))
+    assert [zones.zone_of(h) for h in ("github.com", "x.github.io", "y.github.io", "hook.example")] == ["read_only"] * 3 + ["allowed"]
 
 
 def test_a_family_of_sites_on_our_list(local):
@@ -127,10 +136,48 @@ def test_allow_adds_one_line_to_the_owners_list(local, monkeypatch):
     assert ("agentflick.relay.ctl", "page", f"claude/{ACTOR}", "https://c.example/today") in done
     with pytest.raises(SystemExit, match="where the model is"):
         local.allow("api.anthropic.com")
-    for ours in ("gitlab.com", "a.readthedocs.io"):  # it would change nothing there: the gateway closes parts of these hosts
+    for ours in ("gitlab.com", "a.readthedocs.io", "readthedocs.io", "github.io"):  # the last two: a zone holds for all sites below. It would change nothing there: the gateway closes parts of these hosts
         for send in (False, True):
             with pytest.raises(SystemExit, match="on the list that comes with AgentFlick"):
                 local.allow(ours, send)
+
+
+def test_a_line_that_goes_before_the_next_start_is_taken_back_too(local, monkeypatch, capsys):
+    """`allow` had changed the gateway without a note, and `start` found the list as it was at the last one: the host stayed open."""
+    done, mine = [], local.HOME / "hosts"
+    monkeypatch.setattr(local, "login", lambda: ({"header": "x-api-key"}, "k", "ANTHROPIC_API_KEY", "m.example"))
+    monkeypatch.setattr(local, "actors", lambda: {ACTOR: ("ACTOR_STATE_RUNNING", "t")})
+    monkeypatch.setattr(local, "run", lambda *cmd, **kw: done.append(" ".join(map(str, cmd))) or {"info": "8000000000", "ps": "running"}.get(cmd[1], ""))
+    monkeypatch.setattr(local, "until", lambda *a, **kw: None)
+    monkeypatch.setattr(local, "once", lambda *a: None)
+    monkeypatch.setattr(local, "sure", lambda what: None)
+    monkeypatch.setattr(local.shutil, "which", lambda name: name)
+    (local.HOME / "id.pub").write_text("k")
+    (local.HOME / "id").write_text("k")
+    (local.HOME / "log").write_text("")
+    mine.write_text("a.example\ngithub.com +send\n")
+    for step, key in {local.NODE: "x", "cluster": local.RELEASE}.items():
+        local.note(step, key)
+    restarts = lambda: sum("rollout restart" in cmd for cmd in done)  # noqa: E731
+    local.install()
+    local.install()
+    assert restarts() == 0 and "github.com" in capsys.readouterr().out                             # that line does not count, and the owner hears of it
+    for allow in (("b.example",), ("b.example", True), ("https://b.example/x",)):
+        before, had = restarts(), mine.read_text()
+        local.allow(*allow)
+        mine.write_text(had)
+        done.clear()
+        local.install()
+        assert restarts() == 1 and any("b.example" not in cmd and "egress" in cmd.lower() for cmd in done), (allow, before, done)
+        done.clear()
+
+
+def test_send_is_for_a_whole_host(local, monkeypatch):
+    monkeypatch.setattr(local, "awake", lambda: None)
+    monkeypatch.setattr(local, "login", lambda: ({}, "k", "ANTHROPIC_API_KEY", "m.example"))
+    for text in ("https://hook.example/services/x", "https://hook.example/", "http://hook.example"):
+        with pytest.raises(SystemExit, match="only its name: local.py allow HOST --send"):
+            local.allow(text, send=True)
 
 
 def test_the_owner_is_told_how_much_may_be_sent(local, monkeypatch):
@@ -190,7 +237,26 @@ def test_why_names_each_refusal_once(local):
     log = "\n".join(['t": 1, "cut in the middle"}', line(1, "a.example", "egress_policy_block"), line(2, "b.example", "read_only_request"),
                      line(3, "a.example", "egress_policy_block"), line(4, "c.example", "x", decision=None), line(5, "c.example", "x", ev="would_block")])
     assert [row[1:] for row in local.refusals(log)] == [(ACTOR, "b.example", local.REASONS["read_only_request"]), (ACTOR, "a.example", "not on your list")]
-    assert set(local.REASONS) - {"egress_policy_block", "not_tls", "egress_budget", "session_budget"} <= set(REFUSAL_REASONS)
+    assert set(local.REASONS) - {"egress_policy_block", "not_tls", "egress_budget", "session_budget", "dest_budget", "cut"} <= set(REFUSAL_REASONS)  # the others: in the tunnel
+
+
+def test_why_says_what_helps(local, monkeypatch, capsys):
+    """Allowing a host again does nothing once all that may be sent was sent."""
+    def said(*events):
+        log = "\n".join(json.dumps({"t": 1, "ev": "close", "dest": "b.example", "decision": "cut", "agent": f"claude/{ACTOR}"} | e) for e in events)
+        monkeypatch.setattr(local, "run", lambda *cmd: log)
+        monkeypatch.setattr(local, "awake", lambda: None)
+        local.why()
+        return capsys.readouterr().out
+    gate = load_config(local.HERE.parent / "relay-config.yaml").gate
+    for reason in ("gate_block", "egress_budget", "session_budget", "cut"):
+        out = said({"reason": reason, "zone": "allowed"})
+        assert "/exit" in out and "start --fresh" in out and f"{gate.egress_budget_bytes // 1024} KB" in out and f"{gate.session_budget_bytes // 1024} KB" in out, reason
+        assert "local.py allow" not in out and reason not in out
+    out = said({"reason": "gate_block", "zone": "external_sink"})                                                    # another address than the page that is allowed
+    assert "not on your list" in out and "local.py allow HOST" in out and "/exit" not in out
+    out = said({"reason": "gate_block", "zone": "allowed"}, {"reason": "egress_policy_block", "dest": "c.example"})
+    assert "/exit" in out and "local.py allow HOST" in out
 
 
 def test_text_from_the_sandbox_cannot_steer_the_terminal(local):
