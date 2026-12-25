@@ -1213,6 +1213,26 @@ def test_an_approval_is_good_for_a_connection_that_was_open_already(tmp_path):
     assert got == ["200", "403", "200", "403"] and [q["n"] for q in env.origin.requests] == [100, 10_000]
 
 
+def test_an_approval_covers_only_what_its_approver_knew(tmp_path):
+    """On a connection that was approved, and on one that would have taken the approval: the session reads private data that nobody knew about."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session, got = strict_env(env), []
+        for minutes in 5, None:
+            env.relay.engine.session(session).flags.discard("sensitive")
+            env.relay._remember_refusal(session, "webhook.test", "allowed", session, 1)
+            env.relay.approve(session, "webhook.test", minutes=minutes)
+            kept = await env.actor_tls("webhook.test")
+            got.append(await answer(*kept, message(10_000)))
+            env.relay.engine.raise_flag(session, "sensitive")
+            got.append(await answer(*kept, message(10_000)))
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == ["200", "403", "200", "403"] and [q["n"] for q in env.origin.requests] == [10_000, 10_000]
+
+
 def test_a_request_that_fits_leaves_the_approval_to_the_one_that_needs_it(tmp_path):
     async def go():
         env = await Env(tmp_path, NO_KEY).start()

@@ -870,7 +870,12 @@ function handle(e) {
   switch (e.ev) {
     case "reset": resetState(e.mode); break;
     case "admin": onAdminEvent(e); break;
-    case "open": { conn(e).zone = e.zone; if (e.mode) state.runMode = e.mode; break; }
+    case "open": {
+      conn(e).zone = e.zone;
+      if (e.mode) state.runMode = e.mode;
+      if (admin.config?.pending?.length && !$("admin").hidden) refreshSoon();  // the session may have read what its approver must know
+      break;
+    }
     case "record": {
       const c = conn(e);
       if (e.dir === "out") c.out += e.rec_len; else c.in += e.rec_len;
@@ -1492,7 +1497,7 @@ function renderPending() {
     : '<span class="hint">No pending approvals.</span>';
   for (const btn of $("pending").querySelectorAll("[data-approve]")) {
     const p = items[Number(btn.dataset.approve)];
-    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
+    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host, seen: p.flags }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
   }
 }
 
@@ -1550,7 +1555,7 @@ function describeAdmin(e) {
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
     case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `Agent reported flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
-    case "gate_approve": return `One-time approval: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
+    case "gate_approve": return `${e.minutes || e.limit ? `Approval${e.minutes ? ` for ${e.minutes} minutes` : ""}${e.limit ? ` for ${e.limit} bytes` : ""}` : "One-time approval"}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
     default: return e.reason ?? "change";
   }
 }

@@ -94,8 +94,8 @@ class Tunnel:
         self._running = True
         self.relay.stats.conns += 1
         if self.parse:
-            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid,
-                                   ours=self.ours)
+            self.relay.engine.open(self.conn, self.session, self.dest, self.zone, approved=self.approved, paid=self.paid, ours=self.ours,
+                                   known=self.grant.known if self.grant is not None and self.no_limit is None else None)
         self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent,
                         reason=self.no_limit)
         try:
@@ -220,7 +220,7 @@ class Tunnel:
             if a.reason in LIMIT_REASONS and self.relay.audit:
                 # Audit refuses nothing: log the cut once, then judge the record again without the budget.
                 self.relay._would_block(self.conn, self.dest, self.zone, self.agent, a.reason)
-                engine.conns[self.conn].approved = True
+                engine.conns[self.conn].approved, engine.conns[self.conn].known = True, None
                 a = engine.record(self.conn, direction, rec.type, rec.length, time.time())
             # Where the gateway speaks TLS itself, Relay.leaves() counts what is the agent's.
             if direction == "out" and self.grant is not None and not self.ours and not self._within_grant(self.grant, len(rec.raw)):

@@ -432,7 +432,9 @@ docker compose exec relay python -m agentflick.relay.ctl config
   refusals made before a connection opens and, once per connection, the budget cut it did not make.
 - **Approvals.** A refusal is one queue entry per (session, host) with a counter, at most `max_pending_per_session` per session,
   and it expires after `approval_ttl_seconds`; so does an approval nobody used. The entry shows the flags the session carries and
-  the budget left, so the human sees what the approval unlocks. Under an `https` rule the first request that does not fit the budget takes it, on a
+  the budget left, so the human sees what the approval unlocks. An approval is good for what the session carried when it was given: once the session
+  reads private data or outside content that it had not (from another host than the approved one), the approval is over, also for a connection that is
+  open, and the next attempt waits in the queue again. Under an `https` rule the first request that does not fit the budget takes it, on a
   connection that was open before too; one that fits leaves it alone, and one that is longer than what is left of the approval is refused in words. An approval is for one connection, or with
   `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
   open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.

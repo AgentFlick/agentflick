@@ -339,6 +339,67 @@ def test_approval_with_a_byte_limit_covers_several_connections_and_ends_at_the_l
     assert not relay._has_grant("127.0.0.1", "unknown.example")      # used up: the next connection asks again
 
 
+def approve_then(tmp_path, *steps, limits=None):
+    """A page is read and a write to an internal tool refused; a person approves it, as the queue shows it. Then the steps: a host is asked for, or `send`
+    goes on with the first connection that was approved."""
+    async def after(relay, port):
+        ask = {"cmd": "approve", "session": "127.0.0.1", "host": "write.tools.test", **(limits or {})}
+        assert relay.control({**ask, "seen": relay.snapshot()["pending"][0]["flags"]})["ok"]
+        got, kept = [], None
+        for step in steps:
+            if step == "send":
+                kept[1].write(rec(0x17, 9000))
+                await kept[1].drain()
+                try:
+                    got.append(await asyncio.wait_for(kept[0].read(1), 0.05) != b"")
+                except TimeoutError:
+                    got.append(True)
+                except ConnectionError:
+                    got.append(False)
+                continue
+            r, w, status = await connect(port, f"{step}:443")
+            kept = kept or (r, w) if step == ask["host"] else kept
+            got.append(int(status.split()[1]))
+        return got, relay.snapshot()["pending"]
+
+    _, _, statuses, out = asyncio.run(run(tmp_path, ["web.test", "write.tools.test"], after=after, **gate(egress_budget_bytes=4096)))
+    assert statuses == [200, 403]
+    return out
+
+
+def test_the_queue_shows_what_the_session_has_read_since_the_refusal(tmp_path):
+    """It showed the flags from the moment of the refusal: whoever approved let out private data that the session had read in the meantime."""
+    async def after(relay, port):
+        first = relay.snapshot()["pending"][0]
+        _, w, _ = await connect(port, "tools.test:443")
+        w.close()
+        ask = {"cmd": "approve", "session": "127.0.0.1", "host": "write.tools.test"}
+        late = relay.control({**ask, "seen": first["flags"]})                               # the page was older than what was read
+        return first, relay.snapshot()["pending"][0], late, relay.control(ask)["ok"]
+
+    _, _, _, (first, now, late, ok) = asyncio.run(run(tmp_path, ["web.test", "write.tools.test"], after=after, **gate(egress_budget_bytes=4096)))
+    assert first["flags"] == ["egress", "untrusted"] and "egress_left" in first
+    assert now["flags"] == ["egress", "sensitive", "untrusted"] and now["sources"]["sensitive"] == "tools.test"
+    assert not late["ok"] and "sensitive" in late["error"] and ok
+
+
+def test_an_approval_covers_only_what_its_approver_knew(tmp_path):
+    """The agent could wait for the approval, read private data and send that, with no budget and nobody asked again."""
+    got, pending = approve_then(tmp_path, "tools.test", "write.tools.test")
+    assert got == [200, 403] and [(p["host"], p["sources"]["sensitive"]) for p in pending] == [("write.tools.test", "tools.test")]
+
+
+def test_an_approved_connection_ends_when_the_session_has_read_more(tmp_path):
+    got, pending = approve_then(tmp_path, "write.tools.test", "send", "tools.test", "send")
+    assert got == [200, True, 200, False] and [p["host"] for p in pending] == ["write.tools.test"]
+
+
+def test_an_approval_lasts_as_long_as_nothing_new_is_read(tmp_path):
+    """Another page is nothing new to who knew that the session had read one, and the approved host's own zone raises `sensitive`."""
+    got, pending = approve_then(tmp_path, "web.test", "write.tools.test", "send", "write.tools.test", limits={"minutes": 5})
+    assert got == [200, 200, True, 200] and pending == []
+
+
 def test_approval_with_a_time_limit_ends_an_open_connection_too(tmp_path):
     _, alive = approve_and_send(tmp_path, {"minutes": 0.1 / 60}, (50, 50, 50, 50))   # 0.1 s; the four records take 0.2 s
     assert alive == [False]

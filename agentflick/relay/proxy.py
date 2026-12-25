@@ -32,7 +32,7 @@ import re
 import socket
 import time
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -113,6 +113,7 @@ class Grant:
     until: float
     once: bool = True
     bytes_left: int | None = None
+    known: frozenset[str] = frozenset()  # the session's flags when it was given: Engine.read_since()
 
     def covers(self, size: int) -> bool:
         return (self.bytes_left is None or size <= self.bytes_left) and (self.once or time.time() <= self.until)
@@ -410,26 +411,32 @@ class Relay:
         self.emit(ev="admin", conn="-", dest=name, zone=zone, prev=prev, actor=actor,
                   reason="zone_set" if zone else "zone_remove")
 
-    def approve(self, session: str, host: str, actor: str = "ctl", minutes: float | None = None, max_bytes: int | None = None) -> None:
+    def approve(self, session: str, host: str, actor: str = "ctl", minutes: float | None = None, max_bytes: int | None = None,
+                seen: Iterable[str] | None = None) -> None:
         """Approves a refused connection. By default the same session's NEXT connection to that host goes through, once; where the front end reads
         requests, the next one that the budget would refuse, and the rest of its connection.
 
         With `minutes` or `max_bytes` every connection to that host goes through for that long (default: approval_ttl_seconds)
         and up to that many bytes in all; past either limit an open connection is cut (`approval_limit`).
+        It is over when the session reads private data or outside content that it had not when it was given. `seen`: the flags on the page of the
+        person who approves; with more than that by now nothing is approved.
         """
         for value in (minutes, max_bytes):
             if value is not None and not (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")):
                 raise ConfigError("approval limits must be positive numbers")
         key = (session, normalize_host(host))
         self._expire_approvals()
+        if key in self.pending and seen is not None and (more := self.engine.read_since(session, seen, key[1])):
+            raise ConfigError(f"the session has got a flag since you looked ({', '.join(sorted(more))}): look at it again")
         info = self.pending.pop(key, None)
         if info is None:
             raise ConfigError(f"no pending approval: {session} → {host}")
         self.grants[key] = Grant(time.time() + (minutes * 60 if minutes else self.cfg.gate.approval_ttl_seconds),
-                                 once=minutes is None and max_bytes is None, bytes_left=None if max_bytes is None else int(max_bytes))
+                                 once=minutes is None and max_bytes is None, bytes_left=None if max_bytes is None else int(max_bytes),
+                                 known=frozenset(self.engine.session(session).flags))
         log.info("Two-of-Three Rule approval: %s -> %s (%s, minutes=%s, bytes=%s)", session, key[1], actor, minutes, max_bytes)
         self.emit(ev="admin", conn="-", dest=key[1], zone=info["zone"], actor=actor, reason="gate_approve",
-                  agent=info.get("agent"), limit=self.grants[key].bytes_left)
+                  agent=info.get("agent"), limit=self.grants[key].bytes_left, minutes=minutes)
 
     def end_task(self, session: str, clean: bool = False, actor: str = "ctl") -> None:
         """Ends a session's task: only that session's tunnels close, and its flags and budget are reset.
@@ -522,7 +529,8 @@ class Relay:
         ttl = self.cfg.gate.approval_ttl_seconds
         for key in [k for k, i in self.pending.items() if now - i["last"] > ttl]:
             del self.pending[key]
-        for key in [k for k, g in self.grants.items() if g.until < now or (g.bytes_left is not None and g.bytes_left <= 0)]:
+        for key in [k for k, g in self.grants.items() if g.until < now or (g.bytes_left is not None and g.bytes_left <= 0)
+                    or self.engine.read_since(k[0], g.known, k[1])]:
             del self.grants[key]
 
     def _has_grant(self, session: str, host: str) -> Grant | None:
@@ -550,8 +558,7 @@ class Relay:
             return
         if sum(1 for k in self.pending if k[0] == session) >= self.cfg.gate.max_pending_per_session:
             return  # still refused, just not queued
-        self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now,
-                             "count": 1, "bytes": cost, **self.engine.summary(session)}
+        self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now, "count": 1, "bytes": cost}
 
     def _label(self, session: str) -> str | None:
         """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
@@ -684,7 +691,7 @@ class Relay:
             "audit": self.audit,
             "quarantined": sorted(self.quarantined),
             "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"]),
-            "pending": sorted(self.pending.values(), key=lambda p: p["t"]),
+            "pending": [{**p, **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
             "zones_persistent": bool(cfg.zones_state),
@@ -755,7 +762,7 @@ class Relay:
         if cmd == "approve":
             try:
                 self.approve(str(request.get("session", "")), str(request.get("host", "")), actor,
-                             request.get("minutes"), request.get("bytes"))
+                             request.get("minutes"), request.get("bytes"), request.get("seen"))
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, "config": self.snapshot()}
@@ -850,7 +857,7 @@ class Relay:
             asked: dict[str, Any] = {"dest": host, "t": time.time(), "named": host in self.write_paths}
             name = 0 if open_conn is not None else len(host) + self.cfg.gate.connection_cost_bytes  # admit() takes it
             whole += name
-            tunnel, approved = next((t for t in self.tunnels if t.conn == conn_id), None), open_conn is not None and open_conn.approved
+            tunnel, approved = next((t for t in self.tunnels if t.conn == conn_id), None), open_conn is not None and self.engine.approval_holds(open_conn)
             grant = tunnel.grant if approved else self._has_grant(session, host)  # type: ignore[union-attr]
             if (reason := "gate_block" if approved else self.engine.why_not(session, zone, cost=whole, **asked)) is None:
                 for key, size in (conn_id, cost), (f"{conn_id} name", name):
@@ -858,7 +865,8 @@ class Relay:
                         self.engine.holds[key] = held
             elif grant.covers(whole) if grant is not None else approved:
                 if tunnel is not None and not approved:  # it was open before the approval came; a new connection takes it when it is opened
-                    tunnel.grant, self.engine.conns[conn_id].approved = self._take_grant(session, host), True
+                    tunnel.grant = self._take_grant(session, host)
+                    open_conn.approved, open_conn.known = True, tunnel.grant.known  # type: ignore[union-attr]
                 return None
         if reason is None:
             return None
@@ -885,7 +893,7 @@ class Relay:
             reason = "approval_limit"
         if self.audit:  # refuses nothing: the log says once what would have been cut
             self._would_block(conn_id, tunnel.dest, tunnel.zone, tunnel.agent, reason)
-            c.approved, tunnel.grant = True, None
+            c.approved, c.known, tunnel.grant = True, None, None
             return None
         if not told:
             tunnel._cut(Assessment(action=c.action, risk=1.0, decision="cut", reason=reason), extra_dropped=cost)
