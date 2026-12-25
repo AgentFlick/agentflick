@@ -234,6 +234,11 @@ SUITES = (
     Suite("failures", "", "about 135 cases in which something around the gateway breaks, half of them attacks", ("eval/failures.py", "agentflick/substrate/tests/control_plane.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/failures.py", "--seed", "{seed}"), read_random,
           {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+    Suite("neighbours", "", "24 attacks of one hostile agent on the others that use the same relay or gateway", ("eval/neighbours.py", "eval/neighbours_gateway.py",
+          "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/neighbours.py", "--seed", "{seed}"), read_random,
+          {"strict, attacks": "attack", "strict, honest requests": "honest"}, minutes=20),
+    Suite("panel", "", "190 cases on the owner's side, a third of them attacks: the panel, its admin API, ctl, approvals and exports", ("eval/panel_attacks.py",),
+          ("{python}", "eval/panel_attacks.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("foreign_cases", "github", "56 cases that the makers of another product wrote, 41 of them attacks", ("eval/foreign_cases.py", "eval/request_attacks.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/foreign_cases.py"), read_foreign,
           # A host that nobody listed is closed to all, attack or not, and one that the owner allowed for reading takes no uploads. Before 25 December 2026

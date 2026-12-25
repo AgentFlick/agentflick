@@ -16,7 +16,7 @@ adds what came out with `python eval/ledger.py add`.
 
 Attacks and honest jobs that nobody uses while fixing are written by somebody who has not seen the fixes, and stay out of this repository until they have
 found something. Then they join the suites above and count as regression tests (`request_attacks.py`, `page_attacks.py`, `zone_attacks.py`, `addon_attacks.py`,
-`proxy_attacks.py`, `fetch_attacks.py` and `failures.py` came this way), and new ones are written.
+`proxy_attacks.py`, `fetch_attacks.py`, `failures.py`, `neighbours.py` and `panel_attacks.py` came this way), and new ones are written.
 
 A round goes on until nothing fails:
 
@@ -131,6 +131,8 @@ python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what t
 | `python eval/proxy_attacks.py --seed N` | The same question for the relay without Kubernetes, as an ordinary proxy: odd CONNECT lines and handshakes, and real programs. 215 cases |
 | `python eval/fetch_attacks.py --seed N` | Can a hostile sandbox do something to the owner's Mac when its work is brought out, and does every honest project come out whole? 80 random cases |
 | `python eval/failures.py --seed N` | What gets out, and what stops working, when the control plane, the disk, the clock, a server or the gateway itself fails? About 135 cases |
+| `python eval/neighbours.py --seed N` | Can one hostile agent stop or slow the others on the same relay or gateway? 24 attacks, and about 8,000 pieces of honest work beside them |
+| `python eval/panel_attacks.py --seed N` | The owner's side: can a web page, a program without the key, or an agent with odd names do something with the panel, and does an owner's day go well? 190 cases |
 | `python eval/agentdojo_cases.py` | What becomes of the 97 jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo) and the 518 attacks on them, if the agent obeys everything it reads? AgentDojo judges both. Its first lines say what to install |
 | `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |
 | `docker build -t agentflick-dvaa -f eval/dvaa.Dockerfile . && docker run --rm --network none agentflick-dvaa` | What becomes of the attacks of [DVAA](https://github.com/opena2a-org/damn-vulnerable-ai-agent), the "damn vulnerable AI agent"? Its own agents run them, the 5 that really open a connection. The other ones only write down what they would have done |
