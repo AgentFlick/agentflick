@@ -46,7 +46,7 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         self.hostnames = ["saas.test", "localhost"]
         self.down = False
         self.ahead = 0.0  # seconds, of the gateway's clock
-        self.signs = True
+        self.signs = True  # False: it refuses to, None: it never answers
         self.gate: asyncio.Event | None = None  # a policy that was read leaves only after it
         self.waiting = 0
         self.source_tag: dict[str, str] | None = None
@@ -92,6 +92,8 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         await self._seen(context)
         if request.actor.name != "buyer":
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, "not yours")
+        if self.signs is None:
+            await asyncio.sleep(60)
         if not self.signs:
             await context.abort(grpc.StatusCode.INTERNAL, "while signing actor JWT")
         claims = base64.urlsafe_b64encode(json.dumps({"aud": list(request.audiences), "iat": int(time.time() + self.ahead)}).encode()).rstrip(b"=")
