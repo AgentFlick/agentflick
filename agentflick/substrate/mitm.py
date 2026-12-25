@@ -405,7 +405,8 @@ class Mitm:
                 changed = pep.relay.changes_from_now(who.agent, host)
                 question = None
                 keys: list[bytes] = []  # put into this request
-                forward, refusal = await self._judge(pep, who, host, port, head, keys, conn)
+                ours: set[bytes] = set()  # the headers that its rule sets
+                forward, refusal = await self._judge(pep, who, host, port, head, keys, ours, conn)
                 injected.update(keys)
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith((b"GET ", b"HEAD ")) else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
@@ -439,7 +440,7 @@ class Mitm:
                     headers = _headers(forward)
                     own = 0 if zone in REQUEST_ZONES else sum(map(len, keys))  # in it; the agent does not pay for them
                     declared = int(headers.get(b"content-length", b"0"))
-                    bodies = self._body(http, forward)
+                    bodies = self._body(http, forward, trailers_pass=not ours)  # a key of the agent's could be in one
                 while refusal is None:  # once, or once more when the server is there: by then an approval may be used up, or the session know a secret
                     if question is None or upstream is None:
                         refusal = ask(len(forward) - own + declared)
@@ -516,7 +517,7 @@ class Mitm:
         site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
         and to its end, whatever the agent does: how fast and how far the agent reads, and that it wanted only the head, would be a message too."""
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
-            up, admit = (await self._judge(pep, who, host, port, head, [], conn))[1], None  # again: while it waited, the policy may have changed
+            up, admit = (await self._judge(pep, who, host, port, head, [], set(), conn))[1], None  # again: while it waited, the policy may have changed
             if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
                 up = self._refused(pep, who, host, conn, "egress_policy_block")
             if up is None:
@@ -613,10 +614,11 @@ class Mitm:
         n = int(headers.get(b"content-length", b"0"))
         return [http.exactly(n)] if n else []
 
-    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: list[bytes], conn: str) -> tuple[bytes | None, bytes | None]:
+    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: list[bytes], ours: set[bytes],
+                     conn: str) -> tuple[bytes | None, bytes | None]:
         """_authorize(), with the refusal as the answer for the agent: (head for the origin, None) or (None, answer)."""
         try:
-            forward, why = await self._authorize(pep, who, host, port, head, injected)
+            forward, why = await self._authorize(pep, who, host, port, head, injected, ours)
         except Exception as exc:  # ate-api did not answer: the request is not forwarded
             log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
             forward, why = None, "control_plane_error"
@@ -629,7 +631,7 @@ class Mitm:
         return answer or {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
 
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
-                         injected: list[bytes]) -> tuple[bytes, None] | tuple[None, str]:
+                         injected: list[bytes], ours: set[bytes]) -> tuple[bytes, None] | tuple[None, str]:
         """(head for the origin, None) or (None, the reason to refuse the request, as it is written to the log).
 
         The forwarded head carries the injected credential: it must never be written back to the actor.
@@ -667,6 +669,7 @@ class Mitm:
             found = method in (b"GET", b"HEAD") and pep.relay.was_found(*page) and pep.relay.is_fixed_page(*page)
             return (head, None) if found else (None, forbidden)  # the head is not sent: _fixed_page() writes its own
         replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
+        ours.update(replace)
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
             # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
             status = await pep.directory.status(who.atespace, who.name)

@@ -45,6 +45,7 @@ RULES = [
                                                  "credential_uri": "ate-secret://k8s.io/default/ns1/api/token"}]}}},
     {"tls_passthrough": {"hostnames": ["web.test", "tools.test"], "ports": {"numbers": [443]}}},
 ]
+NO_KEY = [{"https": {"hostnames": ["webhook.test"]}}]
 
 
 class Creds:
@@ -90,8 +91,8 @@ class Origin:
                 while b"transfer-encoding" in hdr and (size := int(await reader.readuntil(b"\r\n"), 16)):
                     body += (await reader.readexactly(size + 2))[:-2]
                     self.arrived += size
-                if b"transfer-encoding" in hdr:
-                    await reader.readexactly(2)
+                while b"transfer-encoding" in hdr and (line := await reader.readuntil(b"\r\n")) != b"\r\n":
+                    hdr[b"trailer"] = line
                 await asyncio.sleep(self.thinks)
                 self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
@@ -216,6 +217,22 @@ def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path):
     assert [q["auth"] for q in env.origin.requests] == [b"Bearer " + SECRET, None]
     assert not any(b"ATTACKER" in v for q in env.origin.requests for v in q["headers"].values())
     assert all(q["headers"][b"idempotency-key"] == b"7" and q["headers"][b"x-trace"] == b"1" for q in env.origin.requests)
+
+
+@pytest.mark.parametrize("rules, trailer, arrives", [
+    (RULES, b"X-Api-Key: ATTACKER", False), (RULES, b"Authorization: ATTACKER", False), (NO_KEY, b"X-Checksum: 7", True)])
+def test_no_key_of_the_agent_passes_behind_the_body(tmp_path, rules, trailer, arrives):
+    """In the head it was dropped; as a trailer of a body in chunks it arrived."""
+    async def go():
+        env = await Env(tmp_path, rules).start()
+        r, w = await env.actor_tls("webhook.test")
+        w.write(post("webhook.test", 5).replace(b"Content-Length: 5", b"Transfer-Encoding: chunked") + b"2\r\nhi\r\n0\r\n" + trailer + b"\r\n\r\n")
+        got = (await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5))[:12]
+        w.close()
+        env.server.close()
+        return got, [q["headers"].get(b"trailer") for q in env.origin.requests]
+
+    assert asyncio.run(go()) == ((b"HTTP/1.1 200", [trailer + b"\r\n"]) if arrives else (b"HTTP/1.1 400", []))
 
 
 def test_only_a_rule_that_sets_a_key_drops_the_agents_own():
@@ -1060,7 +1077,6 @@ async def answer(r, w, raw: bytes) -> str:
         return "broken"
 
 
-NO_KEY = [{"https": {"hostnames": ["webhook.test"]}}]
 
 
 @pytest.mark.parametrize("n, curve", [(5, None), (12, None), (12, "secp384r1"), (40, None)])
