@@ -41,7 +41,7 @@ from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
-from agentflick.substrate.policy import agents_keys, decide_request, normalize_hostname
+from agentflick.substrate.policy import OTHER_KEY, agents_keys, decide_request, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.mitm")
 
@@ -429,6 +429,7 @@ class Mitm:
                 fixed = refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target)
                 if refusal is None and not fixed and zone in REQUEST_ZONES:
                     forward, sent = await told(forward), _headers(head)
+                    enforcing = pep.relay.mode == "strict" and not pep.relay.audit
                     size = MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0"))
                     if zone == "model":
                         asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
@@ -440,9 +441,11 @@ class Mitm:
                             asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
                             written, question = await self._git_question(http, head, written)
                     if written is not None:
-                        if pep.relay.mode == "strict" or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
+                        if enforcing or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
                             forward = written
-                    elif pep.relay.mode == "strict" and host == "github.com" and (to := next(
+                        if not enforcing and zone == "read_only" and any(OTHER_KEY.match(name.decode("latin-1")) for name in sent):
+                            pep.relay.refuse_kind(who.agent, host, "it has a key, which `strict` leaves out", conn_id=conn)
+                    elif enforcing and host == "github.com" and (to := next(
                             (m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)):
                         refusal = moved(to)
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
