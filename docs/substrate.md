@@ -60,7 +60,7 @@ still ask the model, install packages and read documentation.
 
 | Zone | What passes | For |
 |---|---|---|
-| `model` | Questions to the model, the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
+| `model` | Questions to the model (the addresses of Anthropic's, OpenAI's and Gemini's formats, whichever this host speaks), the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
 | `read_only` | `GET` and `HEAD` without a body, and `git fetch`. The gateway writes the request itself, so only the address is the agent's, and in a `git fetch` the ids of commits and the names of branches; no key is added. What comes back counts as outside content | package registries, documentation, public code |
 
 A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if they are shown to nobody but whoever

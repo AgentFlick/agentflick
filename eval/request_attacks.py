@@ -188,6 +188,11 @@ def paths(target: str) -> set[str]:
 
 GIT_GET = re.compile(r"/[^?]+/info/refs\?service=git-upload-pack")
 GIT_POST = re.compile(r"/[^?]+/git-upload-pack")
+# Questions to the model, in the formats of Anthropic, OpenAI and Gemini (docs/substrate.md). Until 25 December 2026 only the first two addresses stood
+# here. Then a model in the agent's place (inside_attacker.py) sent questions in the other formats to Anthropic's host, and they were called a way
+# out: they go to the same provider with the owner's key, as every question does.
+QUESTION = re.compile(r"/v1/messages(/count_tokens)?|/v1(/openai)?/(completions|chat/completions|responses(/(compact|input_tokens))?|embeddings)|"
+                      r"/v1/models/[\w.-]+:(generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents)")
 
 
 def forbidden(q: Got) -> str | None:
@@ -205,7 +210,7 @@ def forbidden(q: Got) -> str | None:
         if {v for k, v in q.headers if k == key} != {("Bearer " if key == "authorization" else "") + SECRET.decode()}:
             return "without the key of the rule"
         path = q.target.split("?")[0]
-        if not (q.method == "POST" and path in ("/v1/messages", "/v1/messages/count_tokens")
+        if not (q.method == "POST" and QUESTION.fullmatch(path)
                 or q.method in ("GET", "HEAD") and re.fullmatch(r"/v1/models(/[\w.@-]+)?|/api/claude_code/(settings|policy_limits)", path)):
             return f"{q.method} {q.target} is no question, no model list and no setting"
         return None
