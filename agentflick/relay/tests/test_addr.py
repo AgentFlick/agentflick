@@ -353,6 +353,7 @@ def test_gate_refuses_before_the_name_is_resolved(tmp_path):
 def test_every_name_that_is_looked_up_is_paid_for(tmp_path, monkeypatch, answer, at_once, zone, before):
     """The name is what leaves, whatever the answer. Names below a listed one that do not exist cost nothing: any amount of data could leave in them."""
     monkeypatch.delenv("RELAY_GATE_EGRESS_BUDGET")  # conftest.py switches the budget off
+    monkeypatch.setattr("agentflick.relay.proxy.LOOKUPS_EACH", 60)  # with fewer, some would be paid for and never asked
 
     class Asked(Net):
         async def resolve(self, host, port):

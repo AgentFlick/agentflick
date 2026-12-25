@@ -33,10 +33,13 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import os
 import socket
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 
 log = logging.getLogger("relay.addr")
 
@@ -49,9 +52,15 @@ SHARED_ZONE_BLOCK = "shared_zone_block"
 ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, UNLISTED_IP, SHARED_ZONE_BLOCK)
 
 
+# A name keeps a thread until a name server answers or the C library gives up. These threads do nothing else, so whatever else needs one does not wait for names.
+LOOKUPS = ThreadPoolExecutor(64, "names")
+# For Linux: its library asks again after five seconds, when the client already has its `502`, and gives up after ten.
+os.environ.setdefault("RES_OPTIONS", "timeout:2 attempts:2")
+
+
 async def system_resolve(host: str, port: int) -> list[str]:
     """Resolves the name with the operating system's resolver; returns the addresses in answer order, without duplicates."""
-    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    infos = await asyncio.get_running_loop().run_in_executor(LOOKUPS, partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
     out: list[str] = []
     for info in infos:
         addr = str(info[4][0])

@@ -6,16 +6,18 @@ import asyncio
 import dataclasses
 import json
 import socket
+import time
 
 import pytest
 
 from agentflick.relay import proxy
+from agentflick.relay.addr import system_resolve
 from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.relay.replay import replay
-from agentflick.relay.tests.test_proxy import Upstream, connect, read_events, rec, settle, start_relay
+from agentflick.relay.tests.test_proxy import ReplyAfter, Upstream, connect, read_events, rec, settle, start_relay
 
 
 def test_pace_gives_a_burst_and_then_so_many_a_second():
@@ -259,6 +261,47 @@ def test_a_peer_that_vanished_is_noticed(tmp_path):
         return on
 
     assert all(asyncio.run(scenario()))
+
+
+def test_names_that_nobody_answers_for_keep_no_other_agent_waiting(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """Each of them keeps a thread until the C library gives up. One agent with twenty such names stopped every other agent, and what else needs a thread."""
+    real = socket.getaddrinfo
+
+    def look_up(host, *args, **kw):
+        if host.endswith("silent.test"):
+            time.sleep(2)
+            raise socket.gaierror(8, "no answer")
+        return real("127.0.0.1", *args, **kw)
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+
+    async def scenario():
+        up = ReplyAfter(rec(0x17, 5), after=1)
+        await up.start()
+        relay = Relay(dataclasses.replace(load_config(), mode="off"), load_zones(), EventLog(tmp_path / "events.jsonl"), open_upstream=up.open, resolve=system_resolve)
+
+        async def front(reader, writer):                                    # one that knows whose connection it is, as Substrate's does
+            who, host = (await reader.readline()).decode().split()
+            await relay.admit(reader, writer, host, 443, agent=who, source=who, established=True)
+        server = await asyncio.start_server(front, "127.0.0.1", 0)
+
+        async def ask(who, host):
+            reader, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
+            writer.write(f"{who} {host}\n".encode() + rec(0x16, 100))
+            answer = await reader.read(10)
+            writer.close()
+            return answer
+        hostile = [asyncio.create_task(ask("a", f"{n}.silent.test")) for n in range(100)]
+        await asyncio.sleep(0.3)
+        began = time.monotonic()
+        assert await asyncio.gather(ask("b", "saas.test"), asyncio.to_thread(int)) == [rec(0x17, 5), 0]
+        took = time.monotonic() - began
+        for task in hostile:
+            task.cancel()
+        server.close()
+        return took
+
+    assert asyncio.run(scenario()) < 1
+    assert len([e for e in read_events(tmp_path) if e.get("reason") == "pace"]) == 1
 
 
 def test_the_log_has_a_limit_unless_somebody_takes_it_away(tmp_path):
