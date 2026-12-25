@@ -467,6 +467,72 @@ def test_a_tag_may_have_the_name_of_my_branch(local, shop, tmp_path, monkeypatch
     assert mine("show", "refs/remotes/agentflick/v2:a.txt") == "two"
 
 
+@pytest.mark.parametrize("old, new", [("feature", "feature/login"), ("feature/login", "feature"), ("a/b/c", "a")])
+def test_a_branch_of_mine_may_become_a_folder(local, shop, tmp_path, capsys, old, new):
+    """`feature` renamed to `feature/login`: git cannot have both, and no `start` worked any more but --fresh."""
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    mine("checkout", "-qb", old)
+    local.send(top, ACTOR, old)
+    mine("branch", "-m", old, new)
+    local.send(top, ACTOR, new)
+    assert its("symbolic-ref", "HEAD") == f"refs/heads/{new}" and its("status", "--porcelain") == capsys.readouterr().out == ""
+    write(inner, a_txt="its work\n")
+    its("commit", "-qam", "its work")
+    local.save(top, ACTOR)
+    mine("branch", "-m", new, old)                                                         # and back, while the agent has a commit that I have not
+    local.send(top, ACTOR, old)
+    assert its("log", "-1", "--format=%s", new) == "its work" and "there is open work on another branch" in capsys.readouterr().out
+    mine("merge", "-q", f"agentflick/{new}")
+    local.send(top, ACTOR, old)
+    assert its("symbolic-ref", "HEAD") == f"refs/heads/{old}" and its("log", "-1", "--format=%s") == "its work" and not capsys.readouterr().out
+    local.save(top, ACTOR)
+    assert mine("rev-parse", f"agentflick/{old}") == its("rev-parse", "HEAD")
+
+
+def test_git_options_for_my_own_server_do_not_reach_the_sandbox(local, shop, tmp_path):
+    """GitLab's `ci.skip` for every push: the other end takes none, and no `start` worked."""
+    mine, its = shop
+    mine("config", "push.pushOption", "ci.skip")
+    local.send(tmp_path / "shop", ACTOR, "main")
+    assert its("log", "--format=%s") == "first"
+
+
+def test_a_repository_with_the_long_names_goes_in_and_out(local, shop, tmp_path):
+    mine, its = shop
+    top = tmp_path / "shop"
+    shutil.rmtree(top / ".git")
+    for args in (("init", "-q", "-b", "main", "--object-format=sha256"), ("config", "user.name", "a"), ("config", "user.email", "a@b"), ("add", "."), ("commit", "-qm", "first")):
+        mine(*args)
+    local.send(top, ACTOR, "main")
+    write(tmp_path / "actor/work/shop", b_txt="open\n")
+    local.save(top, ACTOR)
+    assert mine("show", "agentflick/now:b.txt") == "open" and len(mine("rev-parse", "agentflick/now")) == 64
+
+
+def test_a_partial_clone_asks_its_own_server_in_my_own_way(local, shop, tmp_path, monkeypatch):
+    """Git fetches the old files that it left out only when it sends them. It asked for them over AgentFlick's own SSH, which leads to nothing but sandboxes."""
+    mine, its = shop
+    top = tmp_path / "shop"
+    for text in ("two\n", "three\n"):
+        write(top, a_txt=text)
+        mine("commit", "-qam", text)
+    top.rename(tmp_path / "origin")
+    for name in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+        subprocess.run(["git", "-C", tmp_path / "origin", "config", name, "true"], check=True)
+    ssh = tmp_path / "bin" / "ssh"
+    ssh.write_text(ssh.read_text().replace("#!/bin/sh\n", """#!/bin/sh
+if [ "$1" != -F ]; then while [ "$1" != origin.example ]; do shift; done; shift; exec sh -c "$*"; fi
+case "$*" in *origin.example*) echo "Substrate gives no way to this actor" >&2; exit 255;; esac
+"""))
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", f"origin.example:{tmp_path}/origin", top], check=True, env=local.ENV | {"GIT_SSH_COMMAND": "ssh"})
+    local.send(top, ACTOR, "main")
+    assert its("show", "HEAD~2:a.txt") == "one"
+    its("commit", "-q", "--allow-empty", "-m", "its work")
+    local.save(top, ACTOR)
+    assert mine("log", "-1", "--format=%s", "agentflick/main") == "its work"
+
+
 def test_a_shallow_clone_goes_in_too(local, shop, tmp_path):
     mine, its = shop
     write(tmp_path / "shop", a_txt="two\n")
