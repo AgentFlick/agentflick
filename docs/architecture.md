@@ -305,6 +305,7 @@ take so much at once and then so much a second:
 |---|---|---|---|
 | New connections | 1,000 | 20 a second | they wait for their turn |
 | Open connections: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 | | `503` with `Retry-After` |
+| Names being looked up | 8 | the next one when a name server has answered, or nobody has | they wait; what waits for more than 5 seconds gets a `502` |
 | TLS records under 1 KB | 20,000 | 5,000 a second | the connection waits |
 | Requests, where the relay sees them (Agent Substrate) | 1,000 | 100 a second | they wait; in augment mode for 1.5 seconds at most, then `429` |
 | Log lines for single records | 1,000 | 20 a second | several records share a line; no byte is left out |

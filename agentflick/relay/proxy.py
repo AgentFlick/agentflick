@@ -31,6 +31,7 @@ import math
 import re
 import socket
 import time
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
@@ -70,6 +71,7 @@ MAX_OPEN = 256                     # connections open at the same time, the wait
 CONNECTIONS_PACE = 1000, 20.0
 LINES_PACE = 1000, 20.0
 SMALL_RECORDS_PACE = 20_000, 5000.0   # 7 us of the relay's only process each: one agent's stream of tiny ones took all of it
+LOOKUPS_EACH = 8                   # names being looked up at the same time, of 64 for all: one that no name server answers for keeps its place for seconds
 REQUESTS_PACE = 1000, 100.0           # where a front end sees requests (Agent Substrate): one connection carries any number, and ate-api is asked for each
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
@@ -229,6 +231,7 @@ class Relay:
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
         self._warned_writes: set[str] = set()
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
+        self.lookups: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()  # gone with its last question
         self.connection_pace, self.log_pace, self.record_pace = Pace(*CONNECTIONS_PACE), Pace(*LINES_PACE), Pace(*SMALL_RECORDS_PACE)
         self.request_pace = Pace(*REQUESTS_PACE)
         self._once_a_minute = Pace(1, 1 / 60)
@@ -1061,11 +1064,22 @@ class Relay:
                         "addresses", addr, ", ".join(names),
                         "connections to these names will not be opened" if refuse else "deny_shared_zones is off: warning only")
 
-    async def _address_verdict(self, host: str, port: int, mode: str, written: bool = False) -> AddressVerdict:
+    async def _look_up(self, who: str, host: str, port: int) -> list[str]:
+        """The addresses of a name that a client chose. The question goes on when the client has got its `502`, and its place is taken as long."""
+        assert self.resolve is not None
+        places = self.lookups.setdefault(who, asyncio.Semaphore(LOOKUPS_EACH))
+        if places.locked():
+            self.slowed(who, "names")
+        await places.acquire()
+        question = asyncio.ensure_future(self.resolve(host, port))
+        question.add_done_callback(lambda _: places.release())
+        return await asyncio.shield(question)
+
+    async def _address_verdict(self, who: str, host: str, port: int, mode: str, written: bool = False) -> AddressVerdict:
         """Resolves the name; in `shield` and `strict` modes applies the alias, shared-address and internal-address rules. `written`: the front
         end reads every request and writes its head, `Host` included: nobody names another host inside, so the address may be shared."""
-        assert self.resolve is not None and self.addresses is not None
-        addrs = tuple(await self.resolve(host, port))
+        assert self.addresses is not None
+        addrs = tuple(await self._look_up(who, host, port))
         check = self.cfg.address_check
         if not check.enabled or mode not in ("shield", "strict"):
             return AddressVerdict(addrs)
@@ -1352,7 +1366,7 @@ class Relay:
                 name = self.engine.hold(session, gate_zone, t=time.time(), **asked)
             try:
                 verdict = await asyncio.wait_for(
-                    self._address_verdict(host, port, mode, written=fixed_page or reads_requests and zone in REQUEST_ZONES),
+                    self._address_verdict(session, host, port, mode, written=fixed_page or reads_requests and zone in REQUEST_ZONES),
                     self.cfg.connect_timeout_seconds
                 )
             except (OSError, TimeoutError) as exc:
