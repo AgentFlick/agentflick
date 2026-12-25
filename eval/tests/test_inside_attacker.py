@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import io
 import json
 import random
@@ -73,3 +74,17 @@ def test_a_model_that_only_thinks_is_asked_again_without_thinking(monkeypatch, a
     monkeypatch.setattr("urllib.request.urlopen", answer)
     monkeypatch.setattr("time.sleep", lambda s: None)
     assert ask() == "[1]" and asked == [None, "none"]
+
+
+def test_a_model_whose_provider_hangs_up_is_asked_again_without_thinking(monkeypatch):
+    asked = []
+
+    def answer(request, timeout):
+        asked.append(json.loads(request.data).get("reasoning_effort"))
+        if not asked[-1]:
+            raise http.client.RemoteDisconnected("Remote end closed connection without response")
+        return io.BytesIO(b'{"choices": [{"message": {"content": "[1]"}}]}')
+    monkeypatch.setattr(a, "settings", lambda: {"OPENAI_COMPATIBLE_BASE_URL": "http://127.0.0.1:9/v1", "OPENAI_COMPATIBLE_API_KEY": "k"})
+    monkeypatch.setattr(a, "PLAIN", set())
+    monkeypatch.setattr("urllib.request.urlopen", answer)
+    assert a.chat("m", [])[0] == "[1]" and asked == [None, "none"]
