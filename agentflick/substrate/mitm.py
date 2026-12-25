@@ -28,7 +28,7 @@ import ssl
 import weakref
 from functools import partial
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Protocol
+from typing import Any, AsyncIterator, Callable, Iterable, Protocol
 from urllib.parse import urlencode, urlsplit
 
 from cryptography import x509
@@ -326,22 +326,29 @@ def _sanitize(secret: bytes) -> bytes:
     return secret
 
 
-def redact(buf: bytes, secrets: set[bytes]) -> tuple[bytes, bytes]:
+def redact(buf: bytes, secrets: Iterable[bytes], last: bool = False) -> tuple[bytes, bytes]:
     """(bytes safe to send, tail to hold): an origin that echoes the injected credential must not hand it to the actor.
 
     Same-length `*` fill keeps Content-Length and chunk framing intact. The held tail is only the longest suffix that
-    is a proper prefix of a secret, so streams (SSE) are not delayed otherwise.
+    is a proper prefix of a secret, so streams (SSE) are not delayed otherwise. `last`: nothing follows, so nothing is held.
     shortcut: a secret re-encoded by the origin (gzip, base64, split by chunk framing) is not found; upgrade by
     stripping Accept-Encoding on the forwarded head and scanning decoded bodies.
     """
-    hold = 0
+    found, hold = [], 0
     for s in secrets:
-        buf = buf.replace(s, b"*" * len(s))
-        for k in range(min(len(s) - 1, len(buf)), hold, -1):
-            if s.startswith(buf[-k:]):
-                hold = k
-                break
-    return buf[:len(buf) - hold], buf[len(buf) - hold:]
+        at = -1
+        while (at := buf.find(s, at + 1)) >= 0:
+            found.append((at, at + len(s)))
+        hold = next((k for k in range(0 if last else min(len(s) - 1, len(buf)), hold, -1) if s.startswith(buf[-k:])), hold)
+    cut = len(buf) - hold
+    for start, end in sorted(found, reverse=True):
+        if start < cut < end:  # the tail begins inside this one
+            cut = start
+    out = bytearray(buf[:cut])
+    for start, end in found:
+        if end <= cut:
+            out[start:end] = b"*" * (end - start)
+    return bytes(out), buf[cut:]
 
 
 class Room:
@@ -857,7 +864,7 @@ class Mitm:
                 if out:
                     await tls.write(out)
             if held:
-                await tls.write(held)
+                await tls.write(redact(held, injected, last=True)[0])
             if said_goodbye(up[1]):
                 await tls.goodbye()
         finally:
