@@ -1,8 +1,10 @@
 """Where one task ends and the next begins: only the orchestrator knows, so it tells the relay.
 
 The gate's flags live as long as the session. An agent that runs all day would collect all three and be refused more and
-more. `end_task` drops what belongs to the finished task: the `egress` flag and the per-task budget. With `clean=True` the
-orchestrator declares that the agent's context and memory were wiped too, and every flag goes.
+more. `end_task` drops what belongs to the finished task: the `egress` flag and the per-task budget. With `clean=True` every flag
+goes. That is the orchestrator's word, and the relay cannot check it: no text of the task is left (context, memory, files that the
+next task reads), and none of its programs. A new process has an empty memory, but a program that a fooled task started in the
+background goes on, and would send the private data out under a clean session. A container that ends with the task takes all of them along.
 
     from task_boundary import task
     with task("agent-a"):
@@ -11,6 +13,7 @@ orchestrator declares that the agent's context and memory were wiped too, and ev
 Runs where the relay's control socket is (the relay's container, or RELAY_CTL_SOCKET). Never give the agent that socket.
 
     python examples/task_boundary.py agent-a -- python my_agent.py
+    python examples/task_boundary.py --clean agent-a -- docker run --rm my-agent
 """
 
 import subprocess
@@ -33,8 +36,11 @@ def task(session: str, clean: bool = False) -> Iterator[None]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 4 or sys.argv[2] != "--":
-        sys.exit("usage: task_boundary.py <agent name> -- <command>...")
-    with task(sys.argv[1], clean=True):  # the command is a new process: nothing is left in its memory afterwards
-        code = subprocess.run(sys.argv[3:]).returncode
+    args = sys.argv[1:]
+    if clean := args[:1] == ["--clean"]:
+        args = args[1:]
+    if len(args) < 3 or args[1] != "--":
+        sys.exit("usage: task_boundary.py [--clean] <agent name> -- <command>...")
+    with task(args[0], clean):
+        code = subprocess.run(args[2:]).returncode
     sys.exit(code)

@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent")
     e = sub.add_parser("end-task", help="task done: reset egress and the budget (untrusted/sensitive stay)")
     e.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
-    e.add_argument("--clean", action="store_true", help="the agent's context and memory were wiped: drop all flags")
+    e.add_argument("--clean", action="store_true", help="your word that no text and no program of the task is left: drop all flags")
     pg = sub.add_parser("page", help="this task may read this page whatever the session carries (Substrate `https` rules, strict): the gateway "
                                      "sends the request itself. Until end-task. Never pass an address the agent wrote")
     pg.add_argument("session", help="<atespace>/<actor>")
