@@ -187,7 +187,8 @@ def test_the_output_names_no_path_of_this_computer_and_has_a_limit(repo, go):
     assert len(text) < 500_000 and "left out" in text
 
 
-def test_where_python_lives_is_not_published(repo, go):
+def test_where_python_lives_is_not_published(repo, go, monkeypatch):
+    monkeypatch.setattr(sys, "base_prefix", "/somewhere")         # as in a virtual environment, whether this is one or not
     _, _, (record,), _ = go(fake(repo, "import sys; print('strict 25 0'); print(sys.prefix + '/lib/x.py')")._replace(read=lambda text: {"strict": (25, 0, "")}))
     text = (repo.top / "eval" / record["raw"]).read_text()
     assert "\n<python>/lib/x.py\n" in text and sys.prefix not in text
