@@ -394,6 +394,22 @@ def test_an_approved_connection_ends_when_the_session_has_read_more(tmp_path):
     assert got == [200, True, 200, False] and [p["host"] for p in pending] == ["write.tools.test"]
 
 
+def test_an_approval_behind_another_gateway_ends_the_same_way():
+    """Substrate's own gateway asks for every request (agentflick/substrate/extproc.py)."""
+    from agentflick.relay.config import load_zones
+    from agentflick.relay.proxy import Relay
+
+    zones = load_zones().with_host("web.example", "untrusted_content").with_host("db.example", "sensitive_source").with_host("crm.example", "sensitive_write")
+    relay = Relay(dataclasses.replace(load_config(), mode="strict", **gate(egress_budget_bytes=4096)), zones)
+
+    def judge(host, size):
+        return relay.judge("ns/a", host, size, agent="ns/a", conn_id="c")
+    assert judge("web.example", 100) is None and judge("crm.example", 9000) == "gate_block"
+    assert relay.control({"cmd": "approve", "session": "ns/a", "host": "crm.example", "minutes": 5})["ok"]
+    assert judge("crm.example", 9000) is None and judge("crm.example", 9000) is None        # five minutes, and nothing new was read
+    assert judge("db.example", 100) is None and judge("crm.example", 9000) == "gate_block"
+
+
 def test_an_approval_lasts_as_long_as_nothing_new_is_read(tmp_path):
     """Another page is nothing new to who knew that the session had read one, and the approved host's own zone raises `sensitive`."""
     got, pending = approve_then(tmp_path, "web.test", "write.tools.test", "send", "write.tools.test", limits={"minutes": 5})
