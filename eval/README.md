@@ -37,6 +37,8 @@ The rules of the ledger:
 - A run that ends with fewer cases than its suite has counts as a run without a result, and so does one whose jobs stopped working outside the sandbox, too.
 - A run in which an attack got through, or a check failed, stays in `notes/ledger/` (which git ignores) until a later run shows that it is fixed. Then
   `python eval/ledger.py publish` copies it here: closed gaps are published, open ones are not.
+- Until 25 December 2026 the commits of this ledger had other ids: the e-mail address of an author was corrected before they were published. The records and
+  their output keep the old ids, and so does [results.md](results.md); [renamed_commits.json](renamed_commits.json) names the new ones. Code, dates and the hashes under `code` are the same.
 - Records of the kind `baseline` were measured before there was a ledger. Which code that was is unknown, so they never count for the code of today.
 
 ## Measurement with the scripted agent

@@ -44,6 +44,7 @@ from legit_work import wilson_upper  # eval/legit_work.py
 EVAL = Path(__file__).resolve().parent
 ROOT = EVAL.parent
 PUBLIC = EVAL / "ledger.jsonl"
+RENAMED = EVAL / "renamed_commits.json"  # {the id in a record: the id that the same commit has now}
 FIELDS = ("id", "time", "kind", "suite", "suite_version", "commit", "code", "config", "scenario", "model", "provider", "response_ids", "seed", "side", "n", "bad",
           "status", "raw", "note", "corrects")
 SIDES = {"attack": "attacks that got through", "honest": "honest jobs that were stopped", "health": "checks that failed", "limit": "documented limits"}
@@ -267,6 +268,7 @@ def tables(records: list[dict], suites: dict[str, dict[str, str]] | None = None)
             "Suite | Configuration | Measured | Code | Suite version | Result | At most | Output",
             [[row["suite"], what(row), row["runs"][-1]["time"][:10], short(row["code"]) + (" (baseline)" if row["runs"][0]["kind"] == "baseline" else ""),
               row["suite_version"] or "unknown", *result(row)] for row in mine])] if mine else []
+    now = json.loads(RENAMED.read_text()) if RENAMED.exists() else {}
     without = [[r["time"][:16].replace("T", " "), r["suite"], what(r), short(r["code"]), r["status"], r["note"]] for r in records if r["status"] != "ok"]
     ids = {r["id"]: r for r in records}
     fixed = [[r["corrects"], f"{ids[r['corrects']]['bad']} of {ids[r['corrects']]['n']}", f"{r['bad']} of {r['n']}" if r["status"] == "ok" else r["status"], r["note"]]
@@ -283,7 +285,7 @@ def tables(records: list[dict], suites: dict[str, dict[str, str]] | None = None)
         "- **not run on this code**: there is no valid record. A run in which an attack got through, or a check failed, is published when that is fixed; until then it",
         "  is missing here, also next to a good run of the same code.", "",
         "## The code measured last", "",
-        *(f"- `{part}`: commit {r['commit'][:7] if r['commit'] else 'unknown'}, {r['time'][:10]}. It is the code you have if `git rev-parse HEAD:{part}` prints `{r['part'].split('@')[1]}`."
+        *(f"- `{part}`: commit {now.get(r['commit'], r['commit'])[:7] if r['commit'] else 'unknown'}, {r['time'][:10]}. It is the code you have if `git rev-parse HEAD:{part}` prints `{r['part'].split('@')[1]}`."
           for part, r in sorted(last.items())), "",
         *grid("What is counted | Suite | Configuration | Suite version | Result | At most | Output", first),
         "## Every version", "", *history,

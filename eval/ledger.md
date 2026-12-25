@@ -13,9 +13,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 ## The code measured last
 
-- `agentflick`: commit cee722c, 2026-12-25. It is the code you have if `git rev-parse HEAD:agentflick` prints `4e6f2e984414ebebce27c65dc4a3d57b6ac18e9b`.
-- `deploy/substrate`: commit cee722c, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `37fc802da450a35ad9eba6fda8770bad819b5d25`.
-- `deploy/substrate/claude`: commit cee722c, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `ff46cd65518996bb7070cb6c02b0d6ae1eba7ca3`.
+- `agentflick`: commit 1f4db2b, 2026-12-25. It is the code you have if `git rev-parse HEAD:agentflick` prints `4e6f2e984414ebebce27c65dc4a3d57b6ac18e9b`.
+- `deploy/substrate`: commit 1f4db2b, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `37fc802da450a35ad9eba6fda8770bad819b5d25`.
+- `deploy/substrate/claude`: commit 1f4db2b, 2026-12-25. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `ff46cd65518996bb7070cb6c02b0d6ae1eba7ca3`.
 
 | What is counted | Suite | Configuration | Suite version | Result | At most | Output |
 |---|---|---|---|---|---|---|

@@ -278,6 +278,12 @@ def test_the_command_writes_the_tables(repo, capsys):
     assert "other code" in capsys.readouterr().out  # HEAD is not what was measured
 
 
+def test_a_commit_that_got_another_id_is_named_by_the_one_it_has_now(repo):
+    record = add(repo)
+    (repo.ledger.EVAL / "renamed_commits.json").write_text(json.dumps({record["commit"]: "feedbee" + "0" * 33}))
+    assert "commit feedbee," in repo.ledger.tables(public(repo)) and public(repo)[0]["commit"] == record["commit"]
+
+
 def test_every_line_is_one_json_object_with_all_fields(repo):
     add(repo, note="two\nlines, and a \u2028 separator")
     text = repo.ledger.PUBLIC.read_text()
