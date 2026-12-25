@@ -76,7 +76,21 @@ def test_a_wrong_clock_makes_no_old_actor_new_and_no_new_one_old(tmp_path, caplo
     assert ("sensitive" not in run(tmp_path, scenario)) is known and "jwt-for" not in caplog.text
 
 
-def test_a_time_that_could_not_be_asked_for_is_asked_for_again(tmp_path, caplog):
+def test_the_time_is_asked_for_by_one_and_keeps_nobody_waiting(tmp_path):
+    """As long as ate-api signed nothing every new connection asked again, and each waited five seconds for no answer."""
+    async def scenario(api):
+        for signs in (True, False, None):
+            api.signs, d, calls, began = signs, directory(api), len(api.peers), time.monotonic()
+            await asyncio.gather(*(d.status("team-a", "buyer") for _ in range(20)))
+            for _ in range(20):
+                await d.status("team-a", "buyer")
+            assert len(api.peers) - calls == 41 and time.monotonic() - began < 2, signs
+    run(tmp_path, scenario)
+
+
+def test_a_time_that_could_not_be_asked_for_is_asked_for_again(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("agentflick.substrate.ateapi_client.ASK_AGAIN", 0)
+
     async def scenario(api):
         api.ahead, api.signs = 3600, False
         d = directory(api)

@@ -7,6 +7,7 @@ egress_gateway role (read actors and their egress policies) to the SPIFFE IDs in
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -27,6 +28,7 @@ from agentflick.substrate.pep import ActorStatus  # noqa: E402
 log = logging.getLogger("agentflick.substrate")
 
 RPC_TIMEOUT = 5.0
+ASK_AGAIN = 30.0  # when ate-api did not say what time it is
 POLICY_TTL = 10.0  # like atenet-egress --egress-policy-cache-ttl
 # The pods behind the name change, and gRPC tries a dead address for 20 s by default. So: 2 s for one try, and a call waits for the next, within its timeout.
 RECONNECT = [("grpc.min_reconnect_backoff_ms", 2000), ("grpc.service_config", '{"methodConfig": [{"name": [{}], "waitForReady": true}]}')]
@@ -91,7 +93,8 @@ class AteApiDirectory:
         self.timeout = timeout
         # shortcut: one entry per actor name stays until a restart; drop the expired ones when ActivationTracker drops its actors.
         self._policies: dict[tuple[str, str], tuple[float, str, list[dict[str, Any]] | None]] = {}
-        self._started, self._since, self._warned = time.monotonic(), None, False
+        self._started, self._since = time.monotonic(), None
+        self._ask_at, self._asking = 0.0, asyncio.Lock()
         self._uids: dict[tuple[str, str], str] = {}  # an actor may be deleted and another one made with its name: that one has a policy of its own
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
@@ -114,18 +117,18 @@ class AteApiDirectory:
 
     async def _start_there(self, atespace: str, name: str) -> float:
         """When this gateway started, by the clock of ate-api, which stamps the records of the actors. By a clock here that is an hour slow, an actor
-        that is an hour old would be a new one. Asked for once: a token for an actor has the time on it, and this one is thrown away."""
-        if self._since is None:
-            asked = time.monotonic()
-            try:
-                claims = (await self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 60)).split(".")[1]
-                self._since = json.loads(base64.urlsafe_b64decode(claims + "=="))["iat"] - (asked - self._started)
-            except (LookupError, ValueError, TypeError) as exc:  # the next actor asks again
-                if not self._warned:
-                    log.warning("ate-api does not say what time it is (%s): whether an actor is older than this gateway is judged by the clock here", exc)
-                self._warned = True
-                return time.time() - (time.monotonic() - self._started)
-        return self._since
+        that is an hour old would be a new one. Asked for once: a token for an actor has the time on it, and this one is thrown away. Augment mode has
+        two seconds for all of this."""
+        async with self._asking:
+            if self._since is None and (asked := time.monotonic()) >= self._ask_at:
+                try:
+                    claims = (await asyncio.wait_for(self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 60), 1)).split(".")[1]
+                    self._since = json.loads(base64.urlsafe_b64decode(claims + "=="))["iat"] - (asked - self._started)
+                except (LookupError, ValueError, TypeError, TimeoutError) as exc:
+                    if not self._ask_at:
+                        log.warning("ate-api does not say what time it is (%r): whether an actor is older than this gateway is judged by the clock here", exc)
+                    self._ask_at = time.monotonic() + ASK_AGAIN
+        return time.time() - (time.monotonic() - self._started) if self._since is None else self._since
 
     async def egress_policy(self, atespace: str, name: str, uid: str = "") -> list[dict[str, Any]] | None:
         """`uid`: of the actor that asks, as its certificate has it. Without one it is the actor that status() saw last."""
