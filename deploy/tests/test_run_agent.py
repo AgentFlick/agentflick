@@ -102,7 +102,7 @@ class H(http.server.BaseHTTPRequestHandler):
 server = http.server.HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), H)
 assert os.environ["HOST"] == "127.0.0.1"
 print("up")
-for _ in range(5): server.handle_request()
+for _ in range(6): server.handle_request()
 ''', "--listen", str(port), "--task-path", "/v1/chat")
     assert process.stdout.readline() == "up\n"
 
@@ -112,7 +112,7 @@ for _ in range(5): server.handle_request()
     assert call("/v1/other", b"x") == b"x"
     big = b"y" * 300_000
     assert call("/v1/chat", big) == big
-    assert call("/v1/chat", b"again") == b"again"
+    assert call("/v1/chat?stream=true", b"again") == b"again" and call("/v1/chats", b"x") == b"x"
 
     def send(head: str, body: bytes = b"") -> bytes:
         with socket.create_connection(("127.0.0.1", port), 10) as s:

@@ -26,12 +26,15 @@ MINUTES, KB, MAX_KB = 30, 16, 1024
 _HOST = r"[a-z0-9-]+(?:\.[a-z0-9-]+)+"
 ALLOW = re.compile(rf"allow (always )?({_HOST}(?: {_HOST})*)(?: (\d{{1,4}}))?[ \t]*(?:\n|$)", re.IGNORECASE)
 
+# What Claude Code itself puts in, such as <task-notification>, and the agent can bring about. A person's <div> is a message like any other.
+NOTICE = re.compile(r"<([a-z]+[-_]|channel\b|tick\b)")
+
 
 def prompt(text: str, sites: Path) -> str | None:
     """What to tell the person and the model; None: an ordinary message."""
     m = ALLOW.match(text)
     if m is None:
-        if not text.startswith("<"):  # not typed: a notice that Claude Code itself puts in
+        if NOTICE.match(text) is None:
             request({"cmd": "end_task", "session": SESSION})
         return None
     return " ".join(allow(host, bool(m[1]), m[3], sites) for host in dict.fromkeys(m[2].lower().split()))
