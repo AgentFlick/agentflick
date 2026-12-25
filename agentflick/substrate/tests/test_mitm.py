@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import random
 import resource
 import socket
 import ssl
@@ -670,6 +671,28 @@ def test_redact_finds_a_secret_split_across_reads_and_holds_only_a_prefix():
     out2, held = redact(held + b"def yy", s)
     assert (out2, held) == (b"****** yy", b"")
     assert redact(b"plain text", s) == (b"plain text", b"")  # nothing held: streams are not delayed
+
+
+def test_every_secret_is_found_wherever_the_answer_is_cut_and_whatever_they_have_in_common():
+    """One that begins with another one was masked up to there, and the rest passed: whether it did hung on the order in which a set gives them."""
+    def sent(pieces, secrets):
+        out, held = b"", b""
+        for piece in pieces:
+            part, held = redact(held + piece, secrets)
+            out += part
+        return out + redact(held, secrets, last=True)[0]
+
+    rng = random.Random(3)
+    for n in range(4000):
+        secrets = [b"KEY", b"KEY-2026"][::1 if n % 2 else -1] if n < 200 else [bytes(rng.choices(b"abc", k=rng.randrange(1, 6))) for _ in range(rng.randrange(1, 4))]
+        text = b"x KEY-2026 KEY KEY-20" if n < 200 else bytes(rng.choices(b"abc ", k=30))
+        masked = bytearray(text)
+        for s in secrets:
+            for at in range(len(text)):
+                if text.startswith(s, at):
+                    masked[at:at + len(s)] = b"*" * len(s)
+        cuts = sorted(rng.randrange(len(text) + 1) for _ in range(rng.randrange(5)))
+        assert sent([text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)], strict=True)], secrets) == masked, (secrets, text, cuts)
 
 
 class Sts:
