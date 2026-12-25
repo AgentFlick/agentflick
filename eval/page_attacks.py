@@ -83,6 +83,7 @@ class World:
                 parts = lines[0].decode("latin-1").split(" ")
                 headers = [(k.strip().lower().decode("latin-1"), v.strip().decode("latin-1")) for k, _, v in (x.partition(b":") for x in lines[1:])]
                 h, body = dict(headers), b""
+                conn["got"].append(Got(name, parts[0], parts[1] if len(parts) > 1 else "", headers, body))  # before its body: one that never ends counts too
                 if "transfer-encoding" in h:
                     while size := int((await take(r.readuntil(b"\r\n"))).split(b";")[0], 16):
                         body += (await take(r.readexactly(size + 2)))[:-2]
@@ -90,8 +91,7 @@ class World:
                         pass
                 elif "content-length" in h:
                     body = await take(r.readexactly(int(h["content-length"])))
-                q = Got(name, parts[0], parts[1] if len(parts) > 1 else "", headers, body)
-                conn["got"].append(q)
+                q = conn["got"][-1] = conn["got"][-1]._replace(body=body)
                 conn["whole"] = False
                 if name == MODEL and self.model:
                     status, out_h, pieces, framing, packed = self.model.pop(0)

@@ -102,6 +102,7 @@ class Server:
                 parts = lines[0].decode("latin-1").split(" ")
                 headers = [(k.strip().lower().decode("latin-1"), v.strip().decode("latin-1")) for k, _, v in (x.partition(b":") for x in lines[1:])]
                 got, body = dict(headers), b""
+                conn[2].append(Got(name, parts[0], parts[1] if len(parts) > 1 else "", headers, body))  # before its body: one that never ends counts too
                 if "transfer-encoding" in got:
                     while True:
                         size = int((await take(r.readuntil(b"\r\n"))).split(b";")[0], 16)
@@ -112,7 +113,7 @@ class Server:
                         body += (await take(r.readexactly(size + 2)))[:-2]
                 elif "content-length" in got:
                     body = await take(r.readexactly(int(got["content-length"])))
-                conn[2].append(Got(name, parts[0], parts[1] if len(parts) > 1 else "", headers, body))
+                conn[2][-1] = conn[2][-1]._replace(body=body)
                 kind, out = self.answer(name, conn[2][-1].target)
                 w.write(b"HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n" % (kind.encode(), len(out)) + (b"" if parts[0] == "HEAD" else out))
                 await w.drain()

