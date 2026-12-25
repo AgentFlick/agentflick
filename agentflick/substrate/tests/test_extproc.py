@@ -327,6 +327,22 @@ def test_approval_lets_one_refused_request_through(tmp_path):
     assert [allowed(first), allowed(second), allowed(third)] == [False, True, False]
 
 
+def test_a_request_of_any_length_can_be_approved(tmp_path):
+    """Here nobody counts what a request sends, only what it says. With the usual megabyte, one that says nothing would be refused for ever."""
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        got = []
+        for length in None, 900_000, 3_000_000:
+            before = await svc.ask("webhook.test", "POST", length, False)
+            shown = svc.relay.snapshot()["pending"][0]
+            svc.relay.approve(ME, "webhook.test", max_bytes=shown["once_bytes"], seen=shown["flags"], once=True)
+            got.append((shown["once_bytes"], [allowed(a) for a in (before, *[await svc.ask("webhook.test", "POST", length, False) for _ in range(2)])]))
+        return got
+    _, got = run(tmp_path, scenario)
+    assert [passed for _, passed in got] == [[False, True, False]] * 3
+    assert got[0][0] is None and got[1][0] == 1 << 20 and got[2][0] > 6_000_000
+
+
 def test_a_request_to_another_agent_is_refused_because_its_flags_cannot_be_merged(tmp_path):
     """The gate joins the flags of two agents that talk; per request there is no peer session, so strict refuses and shield only logs."""
     async def scenario(svc):

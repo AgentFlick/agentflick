@@ -694,8 +694,9 @@
 
   <section class="wide">
     <h2>Pending approvals</h2>
-    <p class="lead">Connections refused by the gate (Two-of-Three Rule). An approval is one-time: the same agent's next connection
-      to that address goes through. The relay does not see content; you decide by looking at what was read and where it is going.</p>
+    <p class="lead">Connections that the gate refused (Two-of-Three Rule) and uploads that were cut. An approval is one-time: the same agent's next
+      connection to that address goes through, up to the size on the button. The relay does not see content; you decide by looking at what was read
+      and where it is going.</p>
     <div id="pending" class="pending"></div>
   </section>
 
@@ -818,7 +819,8 @@ const BUDGETED = new Set(["allowed", "shared_saas"]);  // where a guarded sessio
 const byId = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n) => Number(n).toLocaleString("en-US");
-const kb = (n) => n == null ? "—" : n < 1024 ? `${n} B` : `${(n / 1024).toLocaleString("en-US", { maximumFractionDigits: 1 })} KB`;
+const unit = (v, name) => `${v.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${name}`;
+const kb = (n) => n == null ? "—" : n < 1024 ? `${n} B` : n < 2 ** 20 ? unit(n / 1024, "KB") : unit(n / 2 ** 20, "MB");
 const bytes = (n) => n == null ? "—" : `${fmt(n)} B`;
 const num = (v, d = 2) => v == null ? "—" : Number(v).toFixed(d);
 const time = (t) => new Date(t * 1000).toLocaleTimeString("en-US", { hour12: false }) + "." + String(Math.floor((t % 1) * 1000)).padStart(3, "0");
@@ -916,7 +918,7 @@ function handle(e) {
     case "close": {
       const c = conn(e);
       c.ended = true;
-      if (e.reason === "gate_block" && !$("admin").hidden) refreshSoon();
+      if (e.decision === "cut" && !$("admin").hidden) refreshSoon();
       if (isAuthRefusal(e.reason)) {
         c.status = "auth refused"; c.decision = "blocked";
         state.reports.unshift({ kind: "auth", e, chain: [] });
@@ -1492,12 +1494,12 @@ function renderPending() {
   $("pending").innerHTML = items.length ? items.map((p, i) =>
     `<div class="row"><span>${p.agent ? `<span class="chip"><span>${esc(p.agent)}</span></span>`
         : `<code>${esc(p.session)}</code> <span class="hint">unauthenticated, source IP</span>`} → <code>${esc(p.host)}</code>
-       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${p.bytes} B would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
-     <button type="button" data-approve="${i}" data-admin>Allow once</button></div>`).join("")
+       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${kb(p.bytes)} would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
+     <button type="button" data-approve="${i}" data-admin>Allow once, ${p.once_bytes ? `at most ${kb(p.once_bytes)}` : "without a limit"}</button></div>`).join("")
     : '<span class="hint">No pending approvals.</span>';
   for (const btn of $("pending").querySelectorAll("[data-approve]")) {
     const p = items[Number(btn.dataset.approve)];
-    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host, seen: p.sensor_cut ? [...p.flags, "sensor_cut"] : p.flags }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
+    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host, once: true, bytes: p.once_bytes, seen: p.sensor_cut ? [...p.flags, "sensor_cut"] : p.flags }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
   }
 }
 
@@ -1555,7 +1557,7 @@ function describeAdmin(e) {
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
     case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `Agent reported flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
-    case "gate_approve": return `${e.minutes || e.limit ? `Approval${e.minutes ? ` for ${e.minutes} minutes` : ""}${e.limit ? ` for ${e.limit} bytes` : ""}` : "One-time approval"}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
+    case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, at most ${kb(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
     default: return e.reason ?? "change";
   }
 }

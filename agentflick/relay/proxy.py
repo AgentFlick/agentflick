@@ -75,6 +75,7 @@ LOOKUPS_EACH = 8                   # names being looked up at the same time, of 
 NEXT_ADDRESS_SECONDS = 0.25        # a host with several addresses: how long one may say nothing before the next one is tried too (RFC 8305, section 5)
 DIALS_EACH = 3                     # and how many are dialled at the same time: whoever runs the name server decides how many there are
 REQUESTS_PACE = 1000, 100.0           # where a front end sees requests (Agent Substrate): one connection carries any number, and ate-api is asked for each
+ONE_YES = 1 << 20                  # bytes that a yes without a number lets out: who gives it has seen a few KB. (Honest work: 0.8 MB at most on 4,687 connections.)
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
 # response. Each connection runs in its own task, so the value is per connection.
@@ -110,7 +111,7 @@ class Recent(list):  # type: ignore[type-arg]
 
 @dataclass
 class Grant:
-    """A human's approval for one (session, host): once, or until it expires and at most `bytes_left` bytes (None: no limit)."""
+    """A human's approval for one (session, host): once, or until it expires; at most `bytes_left` bytes (None: no limit)."""
 
     until: float
     once: bool = True
@@ -120,6 +121,12 @@ class Grant:
 
     def covers(self, size: int) -> bool:
         return (self.bytes_left is None or size <= self.bytes_left) and (self.once or time.time() <= self.until)
+
+
+def one_yes(shown: int) -> int | None:
+    """How many bytes "allow once" lets out, for whoever sees that at least `shown` would go. None: any number. The front end that asks cannot count them
+    (UNDECLARED), so with a limit such a request would be refused for ever."""
+    return None if shown >= UNDECLARED else ONE_YES if shown <= ONE_YES else 2 * shown
 
 
 @dataclass
@@ -416,16 +423,16 @@ class Relay:
                   reason="zone_set" if zone else "zone_remove")
 
     def approve(self, session: str, host: str, actor: str = "ctl", minutes: float | None = None, max_bytes: int | None = None,
-                seen: Iterable[str] | None = None) -> None:
-        """Approves a refused connection. By default the same session's NEXT connection to that host goes through, once; where the front end reads
+                seen: Iterable[str] | None = None, once: bool = False) -> None:
+        """Approves a refused connection. By default the same session's NEXT connection to that host goes through, `once`; where the front end reads
         requests, the next one that the budget would refuse, and the rest of its connection.
 
         With `minutes` or `max_bytes` every connection to that host goes through for that long (default: approval_ttl_seconds)
-        and up to that many bytes in all; past either limit an open connection is cut (`approval_limit`).
+        and up to that many bytes in all (default: ONE_YES); past either limit an open connection is cut (`approval_limit`).
         It is over when the session reads private data or outside content that it had not when it was given. `seen`: the flags on the page of the
         person who approves; with more than that by now nothing is approved.
         The size sensor still cuts, unless the person knew what goes out: the approval has a limit, or it is for what the sensor has cut (`sensor_cut`,
-        in `seen` too). Who lets a refused connection go has not seen the size of anything.
+        in `seen` too). Who lets a refused connection go has not seen the size of anything. So whoever does not show what they saw has to name a number.
         """
         for value in (minutes, max_bytes):
             if value is not None and not (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")):
@@ -434,16 +441,20 @@ class Relay:
         self._expire_approvals()
         if key in self.pending and seen is not None and (more := self.engine.read_since(session, seen, key[1])):
             raise ConfigError(f"the session has got a flag since you looked ({', '.join(sorted(more))}): look at it again")
-        info = self.pending.pop(key, None)
+        info = self.pending.get(key)
         if info is None:
             raise ConfigError(f"no pending approval: {session} → {host}")
-        once = minutes is None and max_bytes is None
-        self.grants[key] = Grant(time.time() + (minutes * 60 if minutes else self.cfg.gate.approval_ttl_seconds),
-                                 once=once, bytes_left=None if max_bytes is None else int(max_bytes), known=frozenset(self.engine.session(session).flags),
+        if max_bytes is None and (ONE_YES < info["bytes"] < UNDECLARED or info["sensor_cut"] and seen is None):
+            raise ConfigError(f"at least {info['bytes']} bytes would go out: say how many may (--bytes)")
+        del self.pending[key]
+        once = once or minutes is None and max_bytes is None
+        lasts = minutes or self.cfg.gate.approval_ttl_seconds / 60
+        limit = one_yes(info["bytes"]) if max_bytes is None else int(max_bytes)
+        self.grants[key] = Grant(time.time() + lasts * 60, once=once, bytes_left=limit, known=frozenset(self.engine.session(session).flags),
                                  past_sensor=not once or info["sensor_cut"] and (seen is None or "sensor_cut" in seen))
-        log.info("Two-of-Three Rule approval: %s -> %s (%s, minutes=%s, bytes=%s)", session, key[1], actor, minutes, max_bytes)
+        log.info("Two-of-Three Rule approval: %s -> %s (%s, %s, bytes=%s)", session, key[1], actor, "once" if once else f"minutes={lasts:g}", limit)
         self.emit(ev="admin", conn="-", dest=key[1], zone=info["zone"], actor=actor, reason="gate_approve",
-                  agent=info.get("agent"), limit=self.grants[key].bytes_left, minutes=minutes)
+                  agent=info.get("agent"), limit=limit, minutes=None if once else lasts)
 
     def end_task(self, session: str, clean: bool = False, actor: str = "ctl") -> None:
         """Ends a session's task: only that session's tunnels close, and its flags and budget are reset.
@@ -700,7 +711,7 @@ class Relay:
             "audit": self.audit,
             "quarantined": sorted(self.quarantined),
             "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"]),
-            "pending": [{**p, **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
+            "pending": [{**p, "once_bytes": one_yes(p["bytes"]), **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
             "zones_persistent": bool(cfg.zones_state),
@@ -771,7 +782,7 @@ class Relay:
         if cmd == "approve":
             try:
                 self.approve(str(request.get("session", "")), str(request.get("host", "")), actor,
-                             request.get("minutes"), request.get("bytes"), request.get("seen"))
+                             request.get("minutes"), request.get("bytes"), request.get("seen"), bool(request.get("once")))
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, "config": self.snapshot()}

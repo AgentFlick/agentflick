@@ -1432,7 +1432,7 @@ def test_an_upload_as_big_as_what_was_read_can_be_approved(tmp_path, mode):
         state.tainted_until = time.time() + 600
         state.reads.append(ReadMark("read", "crm.test", time.time(), 3000))
         got = [await answer(*(await env.actor_tls("webhook.test")), message(3000))]
-        env.relay.approve(session, "webhook.test")
+        env.relay.approve(session, "webhook.test", seen=[*state.flags, "sensor_cut"])
         got += [await answer(*(await env.actor_tls("webhook.test")), message(3000)) for _ in range(2)]
         env.server.close()
         return env, got
