@@ -273,7 +273,7 @@ class Tunnel:
             else:
                 out.append(rec.raw)
         if direction == "out" and not self.holding:
-            engine.settle(self.conn, left=not self._approved())
+            engine.settle(self.conn, left=not self._past_sensor())
         return b"".join(out)
 
     def _log_record(self, direction: str, rec_type: int, size: int, records: int, **fields: Any) -> None:
@@ -289,25 +289,24 @@ class Tunnel:
                 return False
         return grant.once or time.time() <= grant.until
 
-    def _approved(self) -> bool:
-        """Whether a person let this connection go, and the session has read nothing new since. For the sensor what it sends does not count as sent, or
-        the next upload, which nobody approved, would look too big for the read."""
-        return self.grant is not None and not self.relay.engine.read_since(self.session, self.grant.known, self.dest)
+    def _past_sensor(self) -> bool:
+        """Whether a person let go what the sensor cuts here, and the session has read nothing new since. For the sensor such bytes do not count as sent,
+        or the next upload, which nobody approved, would look too big for the read."""
+        return self.grant is not None and self.grant.past_sensor and not self.relay.engine.read_since(self.session, self.grant.known, self.dest)
 
     def _let_go(self, a: Assessment, size: int) -> Assessment:
-        """What a person approved the sensor does not cut: it only says what it thinks. An approval that came for what the sensor cut is taken here, because
-        the gate had no question."""
+        """What a person let past the sensor it does not cut: it only says what it thinks. Such an approval is taken here where the gate had no question."""
         if a.decision != "cut" or a.reason is not None:
             return a
         relay = self.relay
-        if self.grant is None and (grant := relay._has_grant(self.session, self.dest)) is not None and grant.covers(size):
+        if self.grant is None and (grant := relay._has_grant(self.session, self.dest)) is not None and grant.past_sensor and grant.covers(size):
             self.grant = relay._take_grant(self.session, self.dest)
             if grant.bytes_left is not None:
                 grant.bytes_left -= size
             if self.mode == "strict":  # from now on it is an approved connection, for the budget too
                 c = relay.engine.conns[self.conn]
                 c.approved, c.known = True, grant.known
-        return replace(a, decision="warn") if self._approved() else a
+        return replace(a, decision="warn") if self._past_sensor() else a
 
     def _note_decision(self, a: Assessment) -> None:
         rank = {"watch": 0, "warn": 1, "cut": 2}
@@ -354,7 +353,7 @@ class Tunnel:
         if a.decision == "cut":
             self._cut(a)
             return
-        self.relay.engine.settle(self.conn, left=not self._approved())
+        self.relay.engine.settle(self.conn, left=not self._past_sensor())
         data = b"".join(self.hold_buf)
         held_ms = (time.monotonic() - self.hold_started) * 1000
         self.holding, self.hold_buf, self.hold_bytes = False, [], 0
@@ -396,7 +395,7 @@ class Tunnel:
             task.cancel()
         self._abort("cut")
         if a.reason is None or a.reason in LIMIT_REASONS:  # a human may let it go, as when it is refused at the start
-            self.relay._remember_refusal(self.session, self.dest, self.zone, self.agent, self.forwarded["out"] + dropped)
+            self.relay._remember_refusal(self.session, self.dest, self.zone, self.agent, self.forwarded["out"] + dropped, sensor_cut=a.reason is None)
         self.relay.note_cut(self.session)
 
     def _forward(self, direction: str, writer: asyncio.StreamWriter, data: bytes, t0: float) -> None:

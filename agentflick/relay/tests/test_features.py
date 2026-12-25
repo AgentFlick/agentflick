@@ -605,15 +605,33 @@ async def read_then(tmp_path, mode: str, sink: str, *acts: str | dict):
     return got, relay
 
 
-@pytest.mark.parametrize("mode, sink", [("shield", "webhook.test"), ("shield", "saas.test"), ("strict", "saas.test"), ("strict", "webhook.test")])
+@pytest.mark.parametrize("mode, sink", [("shield", "webhook.test"), ("shield", "saas.test"), ("strict", "saas.test")])
 def test_a_person_can_let_go_an_upload_that_the_sensor_cuts(tmp_path, mode, sink):
-    """Nobody was asked about it, and where the gate had asked and a person had said yes, the sensor cut it all the same."""
+    """Nobody was asked about it."""
     yes = {"cmd": "approve"}
     got, relay = asyncio.run(read_then(tmp_path, mode, sink, "send", yes, "send", "send", yes, "send"))
     assert got == [False, True, True, False, True, True] and not relay.pending
     said = [(e["decision"], e["reason"]) for e in read_events(tmp_path) if e["ev"] == "decision" and e["dest"] == sink and e["reason"] != "released"]
-    assert said.count(("warn", "flow_rule")) == 2                                            # it still says what it thinks
-    assert said.count(("cut", "flow_rule")) == (0 if (mode, sink) == ("strict", "webhook.test") else 2)
+    assert said.count(("warn", "flow_rule")) == said.count(("cut", "flow_rule")) == 2  # it still says what it thinks
+
+
+def test_a_yes_to_a_refused_connection_does_not_hold_against_the_sensor(tmp_path):
+    """Who gave it had not seen how much goes out, so one click was enough to carry a customer list away (eval/proof.py found it). The cut asks for itself,
+    and it still does after the agent has tried again and the gate has refused that. A yes to it counts, and so does one with a limit."""
+    yes, page = {"cmd": "approve"}, ["untrusted", "sensitive", "egress"]
+    for acts, expected in (
+        (["send", yes, "send", "send", yes, "send", "send"], [False, True, False, False, True, True, False]),
+        (["send", yes, "send", yes | {"seen": page}, "send", yes | {"seen": [*page, "sensor_cut"]}, "send"], [False, True, False, True, False, True, True]),
+        (["send", yes | {"bytes": 7000}, "send", "send"], [False, True, True, False]),
+        (["send", yes | {"minutes": 5}, "send", "send"], [False, True, True, True]),
+    ):
+        got, relay = asyncio.run(read_then(tmp_path, "strict", "webhook.test", *acts))
+        assert got == expected, acts
+
+
+def test_who_approves_what_the_sensor_cut_sees_how_much_it_was(tmp_path):
+    _, relay = asyncio.run(read_then(tmp_path, "strict", "webhook.test", "send", {"cmd": "approve"}, "send", "send"))
+    assert [(p["sensor_cut"], p["bytes"] > 6000, p["count"]) for p in relay.snapshot()["pending"]] == [(True, True, 2)]
 
 
 def test_what_an_approval_does_not_cover_the_sensor_still_cuts(tmp_path):

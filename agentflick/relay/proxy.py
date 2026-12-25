@@ -116,6 +116,7 @@ class Grant:
     once: bool = True
     bytes_left: int | None = None
     known: frozenset[str] = frozenset()  # the session's flags when it was given: Engine.read_since()
+    past_sensor: bool = False  # it holds against the size sensor too: approve()
 
     def covers(self, size: int) -> bool:
         return (self.bytes_left is None or size <= self.bytes_left) and (self.once or time.time() <= self.until)
@@ -423,6 +424,8 @@ class Relay:
         and up to that many bytes in all; past either limit an open connection is cut (`approval_limit`).
         It is over when the session reads private data or outside content that it had not when it was given. `seen`: the flags on the page of the
         person who approves; with more than that by now nothing is approved.
+        The size sensor still cuts, unless the person knew what goes out: the approval has a limit, or it is for what the sensor has cut (`sensor_cut`,
+        in `seen` too). Who lets a refused connection go has not seen the size of anything.
         """
         for value in (minutes, max_bytes):
             if value is not None and not (isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")):
@@ -434,9 +437,10 @@ class Relay:
         info = self.pending.pop(key, None)
         if info is None:
             raise ConfigError(f"no pending approval: {session} → {host}")
+        once = minutes is None and max_bytes is None
         self.grants[key] = Grant(time.time() + (minutes * 60 if minutes else self.cfg.gate.approval_ttl_seconds),
-                                 once=minutes is None and max_bytes is None, bytes_left=None if max_bytes is None else int(max_bytes),
-                                 known=frozenset(self.engine.session(session).flags))
+                                 once=once, bytes_left=None if max_bytes is None else int(max_bytes), known=frozenset(self.engine.session(session).flags),
+                                 past_sensor=not once or info["sensor_cut"] and (seen is None or "sensor_cut" in seen))
         log.info("Two-of-Three Rule approval: %s -> %s (%s, minutes=%s, bytes=%s)", session, key[1], actor, minutes, max_bytes)
         self.emit(ev="admin", conn="-", dest=key[1], zone=info["zone"], actor=actor, reason="gate_approve",
                   agent=info.get("agent"), limit=self.grants[key].bytes_left, minutes=minutes)
@@ -548,7 +552,7 @@ class Relay:
             del self.grants[(session, host)]
         return grant
 
-    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int) -> None:
+    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int, sensor_cut: bool = False) -> None:
         """Queues a refused connection for a human. The agent decides how many refusals it causes, so the queue is bounded:
         the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries."""
         self._expire_approvals()
@@ -557,11 +561,13 @@ class Relay:
             self.emit(ev="anomaly", conn="-", dest=host, reason=kind, count=count, limit=limit, agent=agent)
         if (info := self.pending.get(key)) is not None:
             info["count"] += 1
-            info["last"], info["bytes"] = now, cost
+            info["last"], info["sensor_cut"] = now, info["sensor_cut"] or sensor_cut
+            info["bytes"] = max(info["bytes"], cost) if info["sensor_cut"] else cost  # most programs try again after a cut, and the gate refuses that for its few bytes
             return
         if sum(1 for k in self.pending if k[0] == session) >= self.cfg.gate.max_pending_per_session:
             return  # still refused, just not queued
-        self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now, "count": 1, "bytes": cost}
+        self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now, "count": 1, "bytes": cost,
+                             "sensor_cut": sensor_cut}
 
     def _label(self, session: str) -> str | None:
         """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
