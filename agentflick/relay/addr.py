@@ -34,6 +34,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 import socket
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -72,15 +73,20 @@ async def system_resolve(host: str, port: int) -> list[str]:
 
 
 NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: how DNS writes an IPv4 address on an IPv6-only network
+OLD_IPV4 = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+)){0,3}", re.IGNORECASE)  # 1572864003, 0x5dc00003, 93.192.3
 
 
 def canonical(addr: str) -> str:
-    """Brings an address into comparable form: the scope suffix is dropped, IPv4 inside IPv6 (mapped, NAT64) becomes IPv4."""
+    """Brings an address into comparable form: the scope suffix is dropped; IPv4 inside IPv6 (mapped, NAT64) becomes IPv4, and so do the old
+    spellings, which are names for Python and addresses for the C library that looks them up."""
     text = addr.strip().split("%", 1)[0]
     try:
         ip = ipaddress.ip_address(text)
     except ValueError:
-        return text.lower()
+        try:
+            return socket.inet_ntoa(socket.inet_aton(text)) if OLD_IPV4.fullmatch(text) else text.lower()
+        except OSError:
+            return text.lower()
     if isinstance(ip, ipaddress.IPv6Address):
         ip = ip.ipv4_mapped or (ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if ip in NAT64 else ip)
     return str(ip)
@@ -95,7 +101,7 @@ def client_key(addr: str) -> str:
 
 def is_ip(host: str) -> bool:
     try:
-        ipaddress.ip_address(host)
+        ipaddress.ip_address(canonical(host))
     except ValueError:
         return False
     return True

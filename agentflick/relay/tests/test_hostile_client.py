@@ -22,15 +22,20 @@ from agentflick.relay.tests.test_proxy import Upstream, connect, read_events, re
 
 
 @pytest.mark.parametrize("target", ["h:\xb2", "h:" + "9" * 5000, "a..b:443", "a" * 64 + ".x:443", "t\xe9st:443", "\x1b[31mx:443",
-                                    "x" * 300 + ":443", ".:443", ":443", "h", "h:0", "h:65536", "h:-1", "[::1:443x", "[]:443"])
+                                    "x" * 300 + ":443", ".:443", ":443", "h", "h:0", "h:65536", "h:-1", "[::1:443x", "[]:443",
+                                    "[fe80::1%eth0]:443", "[2001:db8::1%" + "a." * 30000 + "a]:443", "[2001:db8::1%\x1b[2J]:443"])
 def test_malformed_targets_are_rejected(target):
+    """The last three: the scope of an IPv6 address had no limit. Forty such lines, without a key, stopped the relay for half a minute, and each was a
+    line of 61 KB in the log."""
     assert _split_target(target) is None
 
 
 @pytest.mark.parametrize(("target", "want"), [
     ("Web.Test.:443", ("web.test", 443)), ("[::1]:443", ("::1", 443)), ("10.0.0.1:8443", ("10.0.0.1", 8443)),
-    ("my_service:80", ("my_service", 80)), ("xn--mnchen-3ya.example:443", ("xn--mnchen-3ya.example", 443))])
+    ("my_service:80", ("my_service", 80)), ("xn--mnchen-3ya.example:443", ("xn--mnchen-3ya.example", 443)),
+    ("1572864003:443", ("93.192.0.3", 443)), ("0x5dc00003:443", ("93.192.0.3", 443)), ("93.192.3:443", ("93.192.0.3", 443))])
 def test_valid_targets_still_parse(target, want):
+    """The last three are names for us and addresses for the C library, which looks them up: they came past the rule for addresses that nobody listed."""
     assert _split_target(target) == want
 
 

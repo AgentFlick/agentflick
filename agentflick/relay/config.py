@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import math
 import os
 import re
@@ -18,6 +17,7 @@ import yaml
 
 from agentflick.inference.params import (FINISHED_MAX_BYTES, GATE_FLAGS, HANDSHAKE_BUDGET_BYTES, RISK_COMPONENTS, FlowParams,
                               GateParams, RiskParams)
+from agentflick.relay.addr import canonical, is_ip
 
 Zone = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
                "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"]
@@ -195,12 +195,12 @@ def normalize_host(host: str) -> str:
 
 
 def target_name(raw: str) -> str | None:
-    """A host as a CONNECT line can name it, in the form it is compared in; None if it is no IP address and no possible DNS name."""
+    """A host as a CONNECT line can name it, in the form it is compared in; None if it is no IP address and no possible DNS name. The scope of an
+    address (`fe80::1%eth0`) means something only on the machine that wrote it, and it can be of any length."""
     name = normalize_host(raw)
-    try:
-        return str(ipaddress.ip_address(name))
-    except ValueError:
-        return name if len(name) <= 253 and _TARGET_RE.fullmatch(name) else None
+    if "%" not in name and is_ip(name):
+        return canonical(name)
+    return name if len(name) <= 253 and _TARGET_RE.fullmatch(name) else None
 
 
 def _host_list(raw: Any, where: str) -> list[str]:
