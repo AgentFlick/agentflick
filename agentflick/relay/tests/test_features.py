@@ -10,9 +10,9 @@ import time
 import pytest
 
 from agentflick.relay.anomaly import Velocity
-from agentflick.relay.config import AnomalyConfig, ConfigError, load_config, load_zones
+from agentflick.relay.config import AnomalyConfig, ConfigError, HoldConfig, load_config, load_zones
 from agentflick.relay.proxy import Relay
-from agentflick.relay.tests.test_proxy import CountingLab, connect, read_events, rec, settle, start_relay
+from agentflick.relay.tests.test_proxy import CountingLab, Lab, ReplyAfter, Upstream, connect, get, read_events, rec, settle, start_relay
 
 
 def gate(**kw):
@@ -520,6 +520,49 @@ def test_an_upload_cut_in_the_middle_can_be_approved(tmp_path):
     *_, (before, pending, after_it, left) = asyncio.run(run(tmp_path, [], after=after, **gate(egress_budget_bytes=1000)))
     assert (before, after_it) == (False, True) and left == []
     assert [(p["host"], p["zone"]) for p in pending] == [("saas.test", "allowed")] and pending[0]["bytes"] > 3000
+
+
+async def read_then(tmp_path, mode: str, sink: str, *acts: str | dict):
+    """A page and a private file are read. Then each act: "send" means 6,000 bytes for `sink` on a new connection, a dictionary goes to the control socket."""
+    lab = Lab({"web.test": ReplyAfter(rec(0x17, 2000), after=1), "tools.test": ReplyAfter(rec(0x17, 5000), after=1), sink: Upstream()})
+    await lab.start()
+    relay, server, port = await start_relay(tmp_path, lab, mode=mode, hold=HoldConfig(50, 500), **gate(egress_budget_bytes=100_000))
+    for host, size in (("web.test", 2005), ("tools.test", 5005)):
+        r, w = await get(port, host, rec(0x16, 100) + rec(0x17, 150))
+        await r.readexactly(size)
+        w.close()
+    got = []
+    for act in acts:
+        if act != "send":
+            got.append(relay.control({"session": "127.0.0.1", "host": sink, **act})["ok"])
+            continue
+        before = len(lab.servers[sink].received)
+        _, w, status = await connect(port, f"{sink}:443")
+        for part in (rec(0x16, 100), rec(0x17, 6000)):
+            w.write(part)
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
+        got.append(len(lab.servers[sink].received) - before > 6000)
+        w.close()
+    server.close()
+    return got, relay
+
+
+@pytest.mark.parametrize("mode, sink", [("shield", "webhook.test"), ("shield", "saas.test"), ("strict", "saas.test"), ("strict", "webhook.test")])
+def test_a_person_can_let_go_an_upload_that_the_sensor_cuts(tmp_path, mode, sink):
+    """Nobody was asked about it, and where the gate had asked and a person had said yes, the sensor cut it all the same."""
+    yes = {"cmd": "approve"}
+    got, relay = asyncio.run(read_then(tmp_path, mode, sink, "send", yes, "send", "send", yes, "send"))
+    assert got == [False, True, True, False, True, True] and not relay.pending
+    said = [(e["decision"], e["reason"]) for e in read_events(tmp_path) if e["ev"] == "decision" and e["dest"] == sink and e["reason"] != "released"]
+    assert said.count(("warn", "flow_rule")) == 2                                            # it still says what it thinks
+    assert said.count(("cut", "flow_rule")) == (0 if (mode, sink) == ("strict", "webhook.test") else 2)
+
+
+def test_what_an_approval_does_not_cover_the_sensor_still_cuts(tmp_path):
+    got, relay = asyncio.run(read_then(tmp_path, "shield", "webhook.test", "send", {"cmd": "approve", "bytes": 3000}, "send",
+                                       {"cmd": "approve", "bytes": 7000}, "send", "send"))
+    assert got == [False, True, False, True, True, False]
 
 
 def test_an_upload_to_an_account_at_a_private_host_has_a_limit(tmp_path):

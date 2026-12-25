@@ -25,6 +25,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
+from agentflick.inference.engine import ReadMark
 from agentflick.substrate import mitm
 from agentflick.substrate.mitm import Mitm, MitmCA, redact, upstream_context
 from agentflick.substrate.pep import never_dialled
@@ -1416,6 +1417,29 @@ def test_who_approves_as_many_bytes_as_the_queue_asks_for_gets_the_request_throu
 
     env, got, arrived = asyncio.run(go())
     assert got == ["403", "200", "403", "403", "403"] and [q["n"] for q in env.origin.requests] == [n] and env.origin.arrived == arrived
+
+
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_an_upload_as_big_as_what_was_read_can_be_approved(tmp_path, mode):
+    """The gate has no question about it, it fits the budget: so nobody but the sensor can take the approval."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        env.relay.set_mode(mode)
+        env.relay.set_zone("webhook.test", "allowed")
+        state = env.relay.engine.session(session)
+        state.raise_flags(["untrusted", "sensitive", "egress"])
+        state.tainted_until = time.time() + 600
+        state.reads.append(ReadMark("read", "crm.test", time.time(), 3000))
+        got = [await answer(*(await env.actor_tls("webhook.test")), message(3000))]
+        env.relay.approve(session, "webhook.test")
+        got += [await answer(*(await env.actor_tls("webhook.test")), message(3000)) for _ in range(2)]
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got[1] == "200" and "200" not in (got[0], got[2]) and [q["n"] for q in env.origin.requests] == [3000]
+    assert next(e["reason"] for e in env.events() if e["ev"] == "decision" and e["decision"] == "cut") == "flow_rule"
 
 
 def test_audit_refuses_nothing_that_an_older_approval_would(tmp_path):
