@@ -148,8 +148,8 @@ def entry(text: str) -> tuple[str, str]:
     """A line of the list: (host, ""), (host, SEND) or (host, the https address of one page). ValueError if it is none of them."""
     if not text.startswith("https://"):
         host, page = text.lower(), ""
-        if host.endswith(f" {SEND}"):
-            host, page = host.removesuffix(SEND).rstrip(), SEND
+        if ending := re.search(r"(\s*\+|\s+--)send$", host):  # also as in the command, and as people write it
+            host, page = host[:ending.start()], SEND
         host = host.rstrip(".")
     else:
         parts = urlsplit(text)
@@ -157,7 +157,7 @@ def entry(text: str) -> tuple[str, str]:
         if not parts.path or parts.fragment or "*" in text or not re.fullmatch(r"[\x21-\x7e]+", text):  # the gateway does not start with a `*` in one
             raise ValueError(f"not the whole https address of a page: {plain(text)}")
     if not HOSTNAME.fullmatch(host):
-        raise ValueError(f"not the name of a host (lower case, no port, no *): {plain(host)}")
+        raise ValueError(f"not the name of a host (no port, no *; after it only `{SEND}`, if the agents may send there): {plain(host)}")
     return host, page
 
 
@@ -175,12 +175,12 @@ def allowed(*paths: Path) -> list[tuple[str, str]]:
 
 def listed(host: str) -> bool:
     """Whether it is on the list that comes with this repository."""
-    return any(host == ours or ours.startswith("*.") and host.endswith(ours[1:]) for ours, _ in allowed(HERE / "hosts.txt"))
+    return any(host == ours or ours.startswith("*.") and f".{host}".endswith(ours[1:]) for ours, _ in allowed(HERE / "hosts.txt"))
 
 
 def zones(entries: list[tuple[str, str]], model: str) -> dict:
     """The gateway's address list."""
-    send = {host for host, page in entries if page == SEND} - {model}
+    send = {host for host, page in entries if page == SEND and not listed(host)} - {model}
     read = {host.removeprefix("*.") for host, page in entries if not page} - {model} - send
     text = json.dumps({"model": [model], "read_only": sorted(read), "allowed": sorted(send), "default": "external_sink"})
     return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "agentflick-zones", "namespace": "ate-system"},
@@ -330,6 +330,8 @@ def install() -> tuple[dict[str, str], str]:
     setup = fingerprint(HERE.parent / "credential-provider.sh", more=RELEASE + inspect.getsource(substrate))
     once("substrate", setup, "Agent Substrate (about two minutes)", substrate)
     entries = allowed()
+    for host in sorted({host for host, page in entries if page == SEND and listed(host)}):
+        print(f"  {HOME / 'hosts'}: `{SEND}` does not count for {host}. It is on the list that comes with AgentFlick, for reading only.")
     apply(zones(entries, model), {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "model", "namespace": "agentflick-keys"},
                                   "data": {"token": base64.b64encode(secret.encode()).decode()}})
     parts = (HERE.parent / name for name in ("Dockerfile", "pep.yaml", "relay-config.yaml", "worker-egress.yaml"))
@@ -708,11 +710,12 @@ def fetch(directory: str) -> None:
     report(top)
 
 
+SPENT = "it has sent as much as it may"
 REASONS = {
     "egress_policy_block": "not on your list", "plain_http": "http:// (only https leaves)", "not_tls": "not https",
-    "read_only_request": "more than reading, or a part of the host that is closed", "model_request": "not a question to the model", "gate_block": "more than this session may send",
+    "read_only_request": "more than reading, or a part of the host that is closed", "model_request": "not a question to the model", "gate_block": SPENT,
     "private_block": "its name leads into a private network, or does not exist",
-    "egress_budget": "more than this session may send", "session_budget": "more than this session may send",
+    "egress_budget": SPENT, "session_budget": SPENT, "cut": SPENT, "dest_budget": "all sandboxes together have sent it as much as they may in a day",
 }
 
 
@@ -725,7 +728,10 @@ def refusals(log: str) -> list[tuple[str, str, str, str]]:
         except ValueError:
             continue  # the first line may be cut
         if e.get("decision") == "cut" and e.get("ev") == "close":
-            what = (str(e.get("agent", "")).partition("/")[2], str(e["dest"]), REASONS.get(e.get("reason", ""), str(e.get("reason", ""))))
+            reason = str(e.get("reason", ""))
+            if reason == "gate_block" and e.get("zone") == "external_sink":  # there only the pages that the owner allowed, or that a search found
+                reason = "egress_policy_block"
+            what = (str(e.get("agent", "")).partition("/")[2], str(e["dest"]), REASONS.get(reason, reason))
             seen.pop(what, None)
             seen[what] = e["t"]
     return [(time.strftime("%H:%M", time.localtime(t)), *what) for what, t in seen.items()]
@@ -736,13 +742,20 @@ def why() -> None:
     found = refusals(run(*GATEWAY, "tail", "-c", "5000000", "/tmp/agentflick/events.jsonl"))[-25:]
     for row in found:
         print(plain("{:6} {:30} {:45} {}".format(*row)))
-    print("To let the agents read a host: local.py allow HOST, or a single page: local.py allow https://ADDRESS\n"
-          "To let them send something to it too: local.py allow HOST --send" if found
-          else "Nothing was refused since the gateway was started.")
+    if any(row[3] == SPENT for row in found):
+        print("Where it has sent as much as it may (4 KB): leave Claude with /exit and `start` again. If that does not help, the 64 KB of this sandbox are used up,\n"
+              "and only `start --fresh` helps, which makes a new one.")
+    if any(row[3] != SPENT for row in found):
+        print("To let the agents read a host: local.py allow HOST, or a single page: local.py allow https://ADDRESS\n"
+              "To let them send something to it too: local.py allow HOST --send")
+    if not found:
+        print("Nothing was refused since the gateway was started.")
 
 
 def allow(text: str, send: bool = False) -> None:
     awake()
+    if send and "://" in text:
+        raise Failed("To send is allowed for a whole host. Give only its name: local.py allow HOST --send")
     try:
         host, page = entry(f"{text} {SEND}" if send else text)
     except ValueError as exc:
@@ -764,6 +777,7 @@ def allow(text: str, send: bool = False) -> None:
     with alone("start"):
         entries = allowed()
         if (host, page) not in entries:
+            note("hosts", "changed")  # if the line goes again before the next `start`, that one has to take it back in the gateway
             with open(HOME / "hosts", "a") as f:
                 f.write(f"\n{f'{host} {SEND}' if page == SEND else page or host}\n")  # the line before may have no end
             entries = allowed()
