@@ -48,13 +48,14 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 ## Your code goes in and out through git
 
 - **In:** the commits of the branch you are on, with their whole history. Files that are not committed or are ignored by git, such as `.env`, stay
-  on your Mac. A secret that was ever committed to this branch goes in. Submodules and Git LFS files do not.
+  on your Mac. A secret that was ever committed to this branch goes in, and so do the name and the e-mail address that git has for you. Submodules and
+  Git LFS files do not.
 - **Out:** the agent's branches as `agentflick/<branch>`, and its files as they are now, committed or not, as `agentflick/now`. This happens every two
   minutes and at the end. Nothing is checked out or merged: `git diff ...agentflick/main` shows the work, `git merge agentflick/main` takes it.
-  What git ignores in there stays in there, and so do a git repository that the agent makes inside the project, and files over 50 MB until they are
-  committed.
-- `start` and `fetch` name the files that could run something on your Mac or in your CI once you merge or push them. Read those first. The list knows the usual
-  names only, and any code you run runs with your rights.
+  What git ignores in there stays in there. So do a git repository that the agent makes inside the project, files over 50 MB until they are committed,
+  branches whose names a Mac takes for one (`main` and `Main`), and all but the 100 branches worked on last: `start` and `fetch` name them.
+- `start` and `fetch` also name the files that could run something on your Mac or in your CI once you merge or push them: files with a name known for that, programs
+  and links. Read those first. Not every such name is known, and any code you run runs with your rights.
 - Push from your Mac: what you have merged, or one of the agent's branches as it is, `git push origin agentflick/BRANCH:refs/heads/BRANCH`. The sandbox
   has no login for GitHub or anything else, and needs none.
 - In a worktree of git, and if you have a remote called `agentflick`, the names begin with `agentflick-` and six characters instead.
