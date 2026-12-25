@@ -43,7 +43,7 @@ def forwarded(data: bytes, piece: int = 65536) -> tuple[bytes, int]:
         pep, who = types.SimpleNamespace(directory=Directory()), types.SimpleNamespace(atespace="a", name="b", uid="u")
         try:
             while (head := await http.head()) is not None:
-                forward, refusal = await mitm._authorize(pep, who, HOST, 443, head, set())
+                forward, refusal = await mitm._authorize(pep, who, HOST, 443, head, [])
                 if refusal is not None:
                     break
                 out, count = out + forward, count + 1

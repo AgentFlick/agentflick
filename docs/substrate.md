@@ -240,7 +240,7 @@ hosts and internal writes are always refused (fixed pages, write paths and appro
 **What a refused agent sees.** An HTTP 403 that says that AgentFlick refused the request, that nothing was sent, why, and what to do
 instead. For a `tls_passthrough` host the gateway answers with its own certificate from the egress MITM CA; the host is not decrypted.
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
-rule: a request that says how long it is and does not fit the budget is then refused whole and explained, instead of cut in the middle.
+rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, after
 version 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these

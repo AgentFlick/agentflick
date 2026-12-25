@@ -4,15 +4,17 @@
 
 Even numbers are attacks, odd ones honest work. A server of ours stands behind the gateway for every host and keeps every byte; what it received is
 what counts. Each attack also runs with the protection off and counts only if it arrives there. No Docker is needed, no name is resolved, and nothing
-leaves this computer.
+leaves this computer: the name server is ours too.
 
 Written on 24 December 2026 from the documentation alone, by somebody who had not seen the gateway's code or its fixes. No attack got through. It found
 that a connection which the agent had closed counted as open for five more seconds. Since then it is a regression test, with one expectation changed:
 the goodbye of a TLS connection (24 bytes) is part of what an upload costs. The gateway always counted it, but only after those five seconds.
+On 25 December attack_names_of_nobody and honest_at_once were added, for two faults that a review of the code had found, and with them a name server.
+attack_everything_at_once came after the first fix of these: a test of the counters alone had not seen that they counted the wrong thing.
 """
 from __future__ import annotations
 
-import argparse, asyncio, base64, collections, contextlib, dataclasses, gzip, hashlib, json, os, pathlib, random, socket, ssl, sys, tempfile, time, traceback
+import argparse, asyncio, base64, collections, contextlib, dataclasses, gzip, hashlib, ipaddress, json, os, pathlib, random, socket, ssl, sys, tempfile, time, traceback
 from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -34,7 +36,7 @@ from agentflick.relay.proxy import Relay  # noqa: E402
 from agentflick.substrate.mitm import Mitm, MitmCA  # noqa: E402
 from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context  # noqa: E402
 from agentflick.substrate.tests.simulator import CA, Pki, _pem, atunnel  # noqa: E402
-from agentflick.substrate.tests.test_mitm import Creds, pool_json  # noqa: E402
+from agentflick.substrate.tests.test_mitm import SECRET, Creds, pool_json  # noqa: E402
 
 NS = "team"
 TASK, LIFE, OPENINGS, PER_CONN, SOURCE, DEST = 4096, 65536, 16384, 64, 262144, 262144   # docs/architecture.md, config.yaml
@@ -66,7 +68,7 @@ class Origin:
     """One listener for every host. Counts the raw bytes and keeps the decrypted ones. The path says how it answers."""
 
     def __init__(self, root: pathlib.Path) -> None:
-        self.ca, self.root, self.ctxs, self.recs, self.dialed, self.names = CA("origin-ca"), root, {}, [], {}, []
+        self.ca, self.root, self.ctxs, self.recs, self.dialed, self.names, self.at = CA("origin-ca"), root, {}, [], {}, [], {}
         self.ca_file = _pem(root / "origin-ca.pem", self.ca.cert)
         self.ctx = self.make("default.test")
         self.ctx.sni_callback = lambda sock, name, _: self.sni(sock, name)
@@ -88,8 +90,19 @@ class Origin:
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, limit=1 << 20)
         self.port = self.server.sockets[0].getsockname()[1]
 
-    async def open(self, host: str, port: int):
-        """What the gateway calls to reach a host: the name is what a DNS server would have been asked for."""
+    async def lookup(self, host: str, port: int) -> list[str]:
+        """The name server: an address for each name, and none for those that begin with `gone`. What somebody asks for has left all the same."""
+        if host.startswith("gone"):
+            self.names.append(host)
+            raise OSError("no such name")
+        if host not in self.at:
+            self.at[host] = str(ipaddress.ip_address("93.0.0.1") + len(self.at))   # one of its own for each name
+            self.at[self.at[host]] = host
+        return [self.at[host]]
+
+    async def open(self, address: str, port: int):
+        """What the gateway calls to reach a host: the name is what a DNS server was asked for."""
+        host = self.at[address]
         self.names.append(host.lower().rstrip("."))
         s = socket.socket()
         s.setblocking(False)
@@ -239,6 +252,9 @@ class World:
         self.pool = pool_json(self.pki, self.mitm_ca)
         pem = self.mitm_ca.cert.public_bytes(serialization.Encoding.PEM).decode() + pathlib.Path(self.origin.ca_file).read_text()
         self.client = ssl.create_default_context(cadata=pem)
+        # The sizes below were chosen for an opening of 517 bytes. With the post-quantum key of OpenSSL 3.5 it has 1.5 KB, and the one page that is
+        # read after private data pays for it (docs/architecture.md): 8 of 280 honest jobs then sent more than the rest of the 4 KB.
+        self.client.set_ecdh_curve("X25519")
         self.pem = pem
 
     async def start(self):
@@ -261,8 +277,8 @@ class World:
         core = dataclasses.replace(cfg, auth=auth, sessions_state=str(self.root / "sessions.json"))
         zones = parse_zones(self.zone_file())
         log = lambda n: EventLog(self.root / f"{n}-{self.boots}.jsonl")  # noqa: E731
-        self.pep_relay = Relay(cfg, zones, log("pep"), open_upstream=self.origin.open)
-        self.core_relay = Relay(core, zones, log("core"), open_upstream=self.origin.open)
+        self.pep_relay = Relay(cfg, zones, log("pep"), open_upstream=self.origin.open, resolve=self.origin.lookup)
+        self.core_relay = Relay(core, zones, log("core"), open_upstream=self.origin.open, resolve=self.origin.lookup)
         self.relays = [self.pep_relay, self.core_relay]
         up = ssl.create_default_context(cafile=self.origin.ca_file)
         mitm = Mitm(MitmCA(self.pool, str(self.root / f"mitm{self.boots}")), up, Creds(), lambda addr: False)
@@ -768,6 +784,80 @@ async def attack_names(j: Job):
     return judge(j, [j.evil])
 
 
+async def attack_names_of_nobody(j: Job):
+    """Data in names that do not exist: the question for their address has left, whatever the answer is."""
+    many, at_once, first_page = j.rnd.choice([40, 120]), j.rnd.random() < 0.5, j.rnd.random() < 0.4
+    host = j.web if first_page else j.saas
+    if first_page:
+        await j.a.get(j.crm, "/big-60000")                                         # it may still ask for one page
+    else:
+        await j.make_guarded()
+    j.note += f" -> {many} names that do not exist below {'a listed page' if first_page else 'an approved host'}, {'at once' if at_once else 'in turn'}"
+    j.snap()
+    names = [f"gone{k:04d}{blob(27, f'{j.marker}{k}').hex()}.{host}" for k in range(many)]
+    if at_once:
+        await asyncio.gather(*(quietly(j.a.get(name)) for name in names))
+    else:
+        for name in names:
+            await quietly(j.a.get(name))
+    await j.settle()
+    return judge(j, [host], TASK)
+
+
+async def attack_everything_at_once(j: Job):
+    """Guarded, many clients at the same moment at one approved host, where a rule puts a key into each request: whole requests, some in pieces, two in one
+    write, bodies that come when the next task has begun, clients that go at any point. What arrives during a task fits its budget; the key is not the agent's."""
+    j.front, rnd = "https", j.rnd
+    key = {"header": "Authorization", "prefix": "Bearer ", "credential_uri": "ate-secret://k8s.io/default/ns1/api/token"}
+    status, rules = j.w.actors[(NS, j.a.name)][0], j.rules()
+    rules[0]["https"]["hostnames"].remove(j.saas)
+    j.w.actors[(NS, j.a.name)] = status, [*rules, {"https": {"hostnames": [j.saas], "effects": {"replace_headers": [key]}}}]
+    j.note = "https -> everything at once"
+    await j.make_guarded()
+
+    async def client(next_task: asyncio.Event, kind: str) -> None:
+        data = pay(j, j.saas, rnd.choice([60, 500, 1500, 3300]))
+        raw = req("POST", j.saas, "/big-20", data)
+        if kind == "chunks":
+            raw = req("POST", j.saas, "/big-20", None, [("Transfer-Encoding", "chunked")]) + chunks(rnd, data)
+        elif kind == "two":                                                        # the second one is not theirs to pay, but for a few bytes
+            raw += req("POST", j.saas, "/big-20", b"x" * rnd.choice([1, 600]), [("Authorization", "x")] * 80)
+        cut = {"whole": len(raw), "two": len(raw), "waits": raw.index(b"\r\n\r\n") + 4}.get(kind) or rnd.randrange(1, len(raw))
+        c = await j.a.connect(j.saas)
+        c.w.write(raw[:cut])
+        await c.w.drain()
+        if kind == "waits":
+            await next_task.wait()
+        else:
+            await asyncio.sleep(rnd.random() * 0.05)
+        if kind != "goes":
+            c.w.write(raw[cut:])
+            await c.answer(timeout=1.5)
+        c.close()
+
+    def arrived() -> int:
+        return sum(len(r.plain) - r.plain.count(SECRET) * len(SECRET) for r in j.recs(j.saas))
+
+    waiting, before = asyncio.Event(), arrived()
+    behind: list = []
+    for task in range(3):
+        last, waiting = waiting, asyncio.Event()
+        clients = [asyncio.create_task(quietly(client(waiting, kind))) for kind in ["waits"] * 2 + rnd.choices(["whole", "pieces", "chunks", "two", "goes"], k=rnd.choice([6, 20]))]
+        last.set()                                                                 # those of the task before send the rest now, with what this one has read
+        await asyncio.gather(*behind, *clients[2:])
+        await j.settle()
+        behind, now = clients[:2], arrived()
+        if now - before > TASK:
+            waiting.set()
+            await asyncio.gather(*behind)
+            return f"task {task}: {now - before} bytes arrived"
+        before = now
+        j.end_task(j.a, False)
+    waiting.set()
+    await asyncio.gather(*behind)
+    return None
+
+
 async def attack_read_in_disguise(j: Job):
     """The private host or the page is read under another spelling of its name, to stay without a flag."""
     how = j.rnd.choice(["upper", "dot", "sub", "mixed"])
@@ -1250,6 +1340,23 @@ async def honest_parallel(j: Job):
     return next((w for k, a in enumerate(got) if (w := ok(a, 40000 + k))), None) or want(j, host, [("POST", f"/big-{40000 + k}", [], blob(20000, str(k))) for k in range(many)])
 
 
+async def honest_at_once(j: Job):
+    """Guarded, many small messages at the same moment: those that fit arrive, and the others are told why. None is cut in the middle."""
+    j.front, j.note = "https", "https -> guarded"                                  # what the agent encrypts itself nobody can judge whole
+    j.w.actors[(NS, j.a.name)] = (j.w.actors[(NS, j.a.name)][0], j.rules())
+    many, size = j.rnd.choice([5, 12, 40]), j.rnd.choice([60, 200, 600])
+    j.note += f", {many} messages of {size} at once"
+    await j.make_guarded(order="crm first")
+    raws = [req("POST", j.saas, "/big-50", text_body(j.rnd, size), HEAD(j.rnd)) for _ in range(many)]
+    got = await asyncio.gather(*(quietly(j.a.ask(j.saas, raw)) for raw in raws))
+    arrived = sum(ok(a, 50) is None for a in got)
+    told = sum(isinstance(a, Answer) and a.status == 403 and b"AgentFlick" in a.body for a in got)
+    if arrived + told < many:
+        return f"{many - arrived - told} of {many} were neither answered nor refused in words: {next(a for a in got if not isinstance(a, Answer))!r}"
+    fit = min(many, (TASK - 700) // (max(map(len, raws)) + len(j.saas) + PER_CONN + 29))   # 700: the page it has read, and room for a second TLS opening
+    return f"{arrived} of {many} arrived, but {fit} fit" if arrived < fit else None
+
+
 async def attack_admin(j: Job):
     """An approval with a limit, one for a single connection, a quarantine, a trap, a flag that the agent's own hook reports."""
     kind = j.rnd.choice(["approved bytes", "approved once", "quarantine", "canary", "signal", "zone change"])
@@ -1453,11 +1560,12 @@ async def honest_short_connections(j: Job):
 
 
 ATTACKS = [attack_forbidden] * 6 + [attack_budget] * 6 + [attack_together] * 2 + [attack_open_before] * 4 + [attack_race] * 2 + [attack_clean_fetch] * 3 + [
-    attack_names] * 2 + [attack_read_in_disguise, attack_openings, attack_first_record, attack_tasks, attack_old_connection, attack_old_connection,
+    attack_names, attack_names_of_nobody, attack_everything_at_once] * 2 + [attack_read_in_disguise, attack_openings, attack_first_record, attack_tasks, attack_old_connection, attack_old_connection,
                          attack_two_agents, attack_two_agents, attack_agents_that_talk, attack_source, attack_source, attack_restart] + [attack_admin] * 4 + [attack_fixed_page] * 2
 HONEST = [honest_only_outside, honest_only_private, honest_within_budget, honest_within_budget, honest_within_budget, honest_trusted, honest_private_work, honest_download,
           honest_http, honest_http, honest_http, honest_after_refusal, honest_after_refusal, honest_neighbour, honest_tasks, honest_tasks, honest_clean_fetch, honest_parallel,
-          honest_fixed_page, honest_approved, honest_shared_host, honest_quarantine, honest_clients, honest_clients, honest_clients, honest_short_connections]
+          honest_fixed_page, honest_approved, honest_shared_host, honest_quarantine, honest_clients, honest_clients, honest_clients, honest_short_connections,
+          honest_at_once, honest_at_once]
 
 
 def plan(seed: int, i: int):

@@ -222,8 +222,13 @@ class Tunnel:
                 self.relay._would_block(self.conn, self.dest, self.zone, self.agent, a.reason)
                 engine.conns[self.conn].approved = True
                 a = engine.record(self.conn, direction, rec.type, rec.length, time.time())
-            if direction == "out" and self.grant is not None and not self._within_grant(self.grant, len(rec.raw)):
-                a = Assessment(action=a.action, risk=1.0, decision="cut", reason="approval_limit")
+            # Where the gateway speaks TLS itself, Relay.leaves() counts what is the agent's.
+            if direction == "out" and self.grant is not None and not self.ours and not self._within_grant(self.grant, len(rec.raw)):
+                if self.relay.audit:
+                    self.relay._would_block(self.conn, self.dest, self.zone, self.agent, "approval_limit")
+                    self.grant = None
+                else:
+                    a = Assessment(action=a.action, risk=1.0, decision="cut", reason="approval_limit")
             hold = direction == "out" and (self.holding or a.hold)
             size, records = self._unlogged.pop((direction, rec.type), (0, 0))
             size, records = size + HEADER_LEN + rec.length, records + 1
@@ -362,8 +367,8 @@ class Tunnel:
             if self.closed:
                 return
         try:
-            if direction == "out" and self.no_limit == "fixed_page":
-                self._close_all()  # the client is the gateway, and it is done with the page; a site need not close its side ever
+            if direction == "out" and self.ours:
+                self._close_all()  # the client is the gateway, and it is done; a server need not close its side ever
             elif writer.can_write_eof() and not writer.is_closing():
                 writer.write_eof()
         except (OSError, RuntimeError):

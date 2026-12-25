@@ -176,8 +176,8 @@ data → allowed SaaS). If the budget is greater than 0, the third flag is not r
 |---|---|
 | Hosts that hold private data (`sensitive_source`, `shared_store`) | opened; up to `gate.source_budget_bytes` (256 KB) per task may be sent there, [see below](#a-private-host-can-be-somebody-elses-account) |
 | Other zones that do not send data out | opened (`model`, `read_only`: only where the gateway [reads each request](substrate.md#2-address-list-both-ways)) |
-| Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session: everything after the TLS opening (record headers included), the name to resolve, and `gate.connection_cost_bytes` per connection |
-| Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte (a client's TLS goodbye is only dropped: no alarm, no approval request) |
+| Zones with only the `egress` flag (`allowed`: allowed SaaS), and `shared_saas` | up to the budget in bytes per session: everything after the TLS opening (record headers included), the name to resolve, also if it does not exist, and `gate.connection_cost_bytes` per connection |
+| Targets the attacker may control (`untrusted_content`, `external_sink`) and writes to an internal tool (`sensitive_write`) | never opened; connections already open are cut at the first byte the agent sends from then on, what it had sent before may still arrive (a client's TLS goodbye is only dropped: no alarm, no approval request) |
 
 `allowed` does not taint: poison in a document of an allowed SaaS goes unnoticed. A SaaS where outsiders can write belongs in
 `shared_saas` ([untrusted, egress], budget kept). In the attack matrix that turns "poison from allowed SaaS, data to SaaS" from
@@ -191,7 +191,8 @@ a session that has read private data but nothing from outside.
 used up the 4 KB, and jobs such as "answer three customers by mail" could not finish. The opening ends in the SaaS's TLS server; an attacker with
 an account there never reads it. Its limits, because the sender chooses the bytes (`Engine._opening`):
 
-- only for `allowed` and `shared_saas`; a clean first fetch goes to a host the attacker may own, so there every byte counts;
+- only for `allowed` and `shared_saas`; a clean first fetch goes to a host the attacker may own, so there every byte counts: with a
+  post-quantum key share about 1.7 of the 4 KB, for the one page;
 - one opening per connection, at most `flow.handshake_budget_bytes`, over at the client's first application record;
 - that first record is exempt only if it can be nothing but the TLS 1.3 Finished message: up to `flow.finished_max_bytes`, after the
   server's handshake, and not if the ClientHello announced 0-RTT data or the client behaves like TLS 1.2 (there the first
@@ -206,7 +207,16 @@ budget together (18 KB per task in `eval/attacks.py`, row "data hidden in TLS op
 allowance is per task: `end-task` starts a new one. `opening_budget_bytes: 0` leaves only the budget, and about two connections per task.
 Such a host does not belong in `allowed`. With a Substrate `https` rule
 the gateway makes the opening itself and nothing of the agent's is in it. So only the charge per connection counts there, also with
-`RELAY_HARDENED` (after version 0.0.3; before, two small messages on two connections used up the 4 KB of a hardened session).
+`RELAY_HARDENED` (after version 0.0.3; before, two small messages on two connections used up the 4 KB of a hardened session). The key that a
+rule puts into the request is not the agent's to pay for either: a request takes what the agent wrote, and 22 bytes for its TLS record.
+
+**Paid before it leaves.** Agents do many things at once, and what is only compared with the budget would let all of them count on the same
+room (`Engine.hold`). A name is paid for before the question goes to the DNS server, and stays paid whatever the answer is: a host's owner sees
+names that do not exist too. Under an `https` rule the gateway first reads the whole request if a budget applies, keeps room for it while it
+connects, and takes it from the budget in the step in which it writes it (`Engine.pay`). So of 40 small messages at the same moment those that fit
+arrive, and the others get the page. If the task ends or the host gets another zone while the body is still coming, nothing is sent and the agent
+gets `503` with `Retry-After: 0`: the request belongs to the new task, or to the new rules. A record that does not fit closes the task's budget, so
+that the next connection is refused in words, and takes nothing from the budgets below, because it did not leave.
 
 **The first web page after private data** is allowed once if the session has seen nothing from outside (`gate.clean_fetch_bytes`: unset = up
 to the budget, 0 = never). Why, and what it costs either way: [invisible-channels.md](invisible-channels.md#the-clean-first-web-request).
@@ -246,13 +256,14 @@ to do instead.
 | Front end | The agent sees |
 |---|---|
 | Docker relay (`CONNECT`) | `403 Refused by AgentFlick` with the text as body (Python shows the status line, curl only the number) |
-| Substrate gateway, `https` rule | the page; a request that declares its length and does not fit the budget is refused whole, before any of it is sent |
+| Substrate gateway, `https` rule | the page; a request that does not fit the budget is refused whole, before any of it is sent |
 | Substrate gateway, `tls_passthrough` rule | the page, under the gateway's own certificate from the egress MITM CA. The host itself is never decrypted; what the client sends to the page is thrown away |
 | Substrate gateway without a MITM CA | the TLS alert `access_denied` |
 | `ext_proc` | the page |
 
 Two cases stay silent: a `tls_passthrough` connection that uses up the budget in the middle is cut, because nothing can be written into
-a TLS session between two others, and so is a request under an `https` rule that did not say how long it is (`Transfer-Encoding: chunked`). The next connection gets the page. For services agents write to, use an `https` rule.
+a TLS session between two others, and so is an upload under an `https` rule that had begun before the session read both kinds of data. The next
+connection gets the page. For services agents write to, use an `https` rule.
 
 ## Lifetime budget (`gate.session_budget_bytes`) and restarts
 
@@ -420,7 +431,8 @@ docker compose exec relay python -m agentflick.relay.ctl config
   refusals made before a connection opens and, once per connection, the budget cut it did not make.
 - **Approvals.** A refusal is one queue entry per (session, host) with a counter, at most `max_pending_per_session` per session,
   and it expires after `approval_ttl_seconds`; so does an approval nobody used. The entry shows the flags the session carries and
-  the budget left, so the human sees what the approval unlocks. An approval is for one connection, or with
+  the budget left, so the human sees what the approval unlocks. Under an `https` rule the first request that does not fit the budget takes it, on a
+  connection that was open before too; one that fits leaves it alone, and one that is longer than what is left of the approval is refused in words. An approval is for one connection, or with
   `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
   open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
