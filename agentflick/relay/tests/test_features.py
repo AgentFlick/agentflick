@@ -97,6 +97,63 @@ def test_unused_approval_expires(tmp_path):
     assert status == 403
 
 
+# --- a server that is not there at the moment ------------------------------------------------------------------
+
+async def with_a_server_down(tmp_path, down: str, *acts, meanwhile=None):
+    """The first dial of `down` fails; `meanwhile(relay, port)` runs before it does. Each act is a host to connect to, or a request for the control socket."""
+    class Restarting(CountingLab):
+        async def open(self, host, port):
+            self.opened.append(host)
+            if host == down and self.opened.count(host) == 1:
+                if meanwhile:
+                    await meanwhile(relay, proxy)
+                raise ConnectionRefusedError
+            return await self.servers[host].open(host, port)
+
+    lab = Restarting(["web.test", "tools.test", "saas.test", "unknown.example"])
+    await lab.start()
+    relay, server, proxy = await start_relay(tmp_path, lab, mode="strict", **gate(egress_budget_bytes=4096))
+    got = []
+    for act in acts:
+        if isinstance(act, dict):
+            got.append(relay.control({"session": "127.0.0.1", **act})["ok"])
+            continue
+        _, w, status = await connect(proxy, f"{act}:443")
+        w.close()
+        got.append(int(status.split()[1]))
+    server.close()
+    return got, relay
+
+
+def test_a_server_that_was_down_does_not_use_up_the_first_page(tmp_path):
+    """Nothing was read there, but the session counted as fooled from then on: the second try waited for a person."""
+    got, relay = asyncio.run(with_a_server_down(tmp_path, "web.test", "tools.test", "web.test", "web.test", "web.test"))
+    assert got == [200, 502, 200, 403] and relay.engine.session("127.0.0.1").flags == {"sensitive", "untrusted", "egress"}
+
+
+def test_a_server_that_was_down_does_not_use_up_an_approval(tmp_path):
+    approve = {"cmd": "approve", "host": "unknown.example"}
+    got, relay = asyncio.run(with_a_server_down(tmp_path, "unknown.example", "web.test", "tools.test", "unknown.example", approve, *["unknown.example"] * 3))
+    assert got == [200, 200, 403, True, 502, 200, 403]
+
+
+def test_an_approval_does_not_come_back_after_the_end_of_its_task(tmp_path):
+    async def ends(relay, port):
+        relay.control({"cmd": "end_task", "session": "127.0.0.1"})
+    approve = {"cmd": "approve", "host": "unknown.example"}
+    got, relay = asyncio.run(with_a_server_down(tmp_path, "unknown.example", "web.test", "tools.test", "unknown.example", approve, "unknown.example", meanwhile=ends))
+    assert got[-1] == 502 and not relay.grants
+
+
+@pytest.mark.parametrize("other, flags", [("unknown.example", {"sensitive", "untrusted", "egress"}), ("web.test", {"sensitive", "untrusted", "egress"}),
+                                          ("saas.test", {"sensitive", "egress"}), ("tools.test", {"sensitive"})])
+def test_what_another_connection_read_in_the_meantime_still_counts(tmp_path, other, flags):
+    async def reads(relay, port):
+        relay.engine.admit("127.0.0.1", relay.zones.zone_of(other), force=True, dest=other)
+    got, relay = asyncio.run(with_a_server_down(tmp_path, "web.test", "tools.test", "web.test", meanwhile=reads))
+    assert got == [200, 502] and relay.engine.session("127.0.0.1").flags == flags
+
+
 # --- quarantine --------------------------------------------------------------------------------------------
 
 def test_quarantine_refuses_everything_but_trusted_until_lifted(tmp_path):

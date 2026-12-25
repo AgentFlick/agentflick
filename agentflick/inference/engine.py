@@ -488,6 +488,16 @@ class Engine:
                 s.clean_fetch = None  # an approved connection must not be marked read-only
         return True
 
+    def never_opened(self, s: SessionState, raised: dict[str, list[str]]) -> None:
+        """A connection that admit() let through could not be made. The flags that it raised (with SessionState.sources as they were right after) go
+        again, unless something else has raised them since: nothing was read there, and nothing left but the name, which stays paid for."""
+        for flag, sources in raised.items():
+            if s.sources.get(flag) is sources:
+                s.flags.discard(flag)
+                del s.sources[flag]
+                if flag == "untrusted":
+                    s.clean_fetch = None  # the first page is still to come
+
     def hold(self, session: str, zone: str, cost: int, dest: str = "", t: float = 0.0, named: bool = False) -> Hold | None:
         """Takes `cost` from the budgets before anything leaves; ask why_not() first, with no await in between. None: no budget applies.
 
