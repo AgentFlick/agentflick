@@ -31,7 +31,7 @@ That is why the sensor is the second line; the main defence is the gate, which l
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -109,6 +109,7 @@ class ConnState:
     fetch_left: int = 0
     first_out_app_t: float | None = None  # fetch_only: when the client's first 0x17 record (Finished) arrived
     approved: bool = False  # a human approved this connection: no budget cut applies
+    known: frozenset[str] | None = None  # the session's flags as that human saw them; None: it is approved for another reason
     paid: bool = False  # charged with gate.connection_cost_bytes: at admit() if the session was guarded then, else at its opening
     ours: bool = False  # the front end speaks TLS here itself (Substrate's `https` rules): it says what the agent sends (pay()), the records do not
     answered: bool = False  # the server has sent something
@@ -181,8 +182,9 @@ class Engine:
     def guarded(self, session: str) -> bool:
         return self.gate is not None and len(self.session(session).flags) == len(GATE_FLAGS)
 
-    def open(self, conn: str, session: str, dest: str, zone: str, approved: bool = False, paid: bool = False, ours: bool = False) -> None:
-        c = self.conns[conn] = ConnState(conn=conn, session=session, dest=dest, zone=zone, approved=approved, paid=paid, ours=ours)
+    def open(self, conn: str, session: str, dest: str, zone: str, approved: bool = False, paid: bool = False, ours: bool = False,
+             known: frozenset[str] | None = None) -> None:
+        c = self.conns[conn] = ConnState(conn=conn, session=session, dest=dest, zone=zone, approved=approved, known=known, paid=paid, ours=ours)
         s = self.sessions.get(session)
         if not approved and s is not None and s.clean_fetch is not None and zone == CLEAN_FETCH_ZONE:
             c.fetch_only, c.fetch_left, s.clean_fetch = True, s.clean_fetch, None
@@ -269,6 +271,17 @@ class Engine:
         if s and s.open_requests:
             out["open_requests"] = sorted(s.open_requests)
         return out
+
+    def read_since(self, session: str, known: Iterable[str], host: str) -> set[str]:
+        """The flags that the session got from elsewhere than `host` since somebody knew it to have `known`. Who approves a connection to `host` answers
+        for what the session carries then. What it reads later is not in that answer: an agent could wait for the approval, and then read."""
+        s = self.session(session)
+        return {flag for flag in s.flags - set(known) - {"egress"} if s.sources.get(flag) != host}
+
+    def approval_holds(self, c: ConnState) -> bool:
+        if c.approved and c.known is not None and self.read_since(c.session, c.known, c.dest):
+            c.approved = False
+        return c.approved
 
     def raise_flag(self, session: str, flag: str) -> bool:
         """The agent reports it touched something sensitive that the network cannot show (a local file). False: the flag was already up.
@@ -569,7 +582,7 @@ class Engine:
         that connects first and reads later cannot send on the old one.
         """
         gate = self.gate
-        if gate is None or c.approved:
+        if gate is None or self.approval_holds(c):
             return None
         zone_flags, s, closing = gate.flags.get(c.zone, frozenset()), self.session(c.session), 0 if told else cost
         if limit := self._source_limit(s.flags, zone_flags):

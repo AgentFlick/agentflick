@@ -55,6 +55,21 @@ def test_a_refusal_the_gate_did_not_cause_is_not_blamed_on_it(reason):
     assert said["title"] == "Refused: connection to h.example was not opened." and "two of three" not in said["sub"]
 
 
+def test_the_queue_is_asked_for_again_when_a_waiting_session_opens_something():
+    """What it reads meanwhile changes what an approval would let out."""
+    opened = {"ev": "open", "conn": "c1", "dest": "crm.example", "zone": "sensitive_source"}
+    waiting = {"config": {"pending": [{"session": "a", "host": "h.example", "zone": "sensitive_write"}]}}
+    assert page(opened, *[{"ev": "reset"}] * 4)["fetched"] == [] and page(waiting, opened, *[{"ev": "reset"}] * 4)["fetched"] == ["/api/admin/config"]
+
+
+def test_the_list_of_changes_says_how_long_an_approval_lasts():
+    """Each was called a one-time approval, also one for an hour."""
+    given = {"ev": "admin", "conn": "-", "dest": "h.example", "zone": "external_sink", "actor": "ctl", "reason": "gate_approve"}
+    said = page(given, {**given, "minutes": 60}, {**given, "minutes": 5, "limit": 2000}, {**given, "limit": 2000})["audit"]
+    assert [part.split(":")[0] for part in said.split("Approval")[1:]] == [" for 2000 bytes", " for 5 minutes for 2000 bytes", " for 60 minutes"]
+    assert said.count("One-time approval") == 1
+
+
 def test_whoever_approves_a_read_sees_what_could_carry_it_out():
     waiting = {"session": "ns/a", "agent": "ns/a", "host": "crm.example", "zone": "sensitive_source", "count": 1, "flags": ["egress", "untrusted"]}
     said = page({"config": {"pending": [{**waiting, "bytes": 210, "open_requests": ["*", "saas.example"]}, {**waiting, "bytes": 2**40 + 210}]}})["pending"]

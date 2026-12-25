@@ -450,6 +450,7 @@ class ApproveRequest(BaseModel):
     host: str = Field(min_length=1, max_length=253)
     minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection
     bytes: int | None = Field(default=None, gt=0)
+    seen: list[str] | None = Field(default=None, max_length=8)  # the flags that the page showed: the session may have read more since
 
 
 class ReplyTooLarge(HTTPException):
