@@ -700,7 +700,7 @@ def save(top: Path, actor: str) -> None:
         raise Failed("There is no branch in the sandbox.")
 
     def fetch(refs: list[str], end: float) -> None:
-        git(top, "-c", "protocol.ext.allow=always", "-c", "fetch.fsckObjects=true", *OLD, "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
+        git(top, "-c", "protocol.ext.allow=always", "-c", "fetch.fsckObjects=true", *OLD, "fetch", "--no-prune", "--no-tags", "--no-prune-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
             "--stdin", address(actor), stdin="".join(f"+{wanted[ref]}:{ref}\n" for ref in refs), timeout=max(1, end - time.monotonic()), memory=GIT_MEMORY)
 
     def bring(refs: list[str], end: float) -> None:

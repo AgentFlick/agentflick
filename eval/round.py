@@ -230,7 +230,7 @@ SUITES = (
           {"strict, attacks": "attack", "strict, honest requests": "honest", "strict, documented limits": "limit"}),
     Suite("proxy", "", "215 cases against the relay as an ordinary proxy, in a random order, most of them attacks", ("eval/proxy_attacks.py",),
           ("{python}", "eval/proxy_attacks.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
-    Suite("fetch", "", "80 random cases on the way between the owner's Mac and the Claude Code sandbox, half of them attacks", ("eval/fetch_attacks.py",),
+    Suite("fetch", "", "204 cases on the way between the owner's Mac and the Claude Code sandbox, half of them attacks", ("eval/fetch_attacks.py",),
           ("{python}", "eval/fetch_attacks.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}, code=("deploy/substrate/claude",)),
     Suite("failures", "", "about 135 cases in which something around the gateway breaks, half of them attacks", ("eval/failures.py", "agentflick/substrate/tests/control_plane.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/failures.py", "--seed", "{seed}"), read_random,

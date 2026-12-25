@@ -1,6 +1,6 @@
-"""The way between the owner's Mac and the sandbox of Claude Code: random cases, half attacks, half honest work.
+"""The way between the owner's Mac and the sandbox of Claude Code: a list of cases, half attacks, half honest work.
 
-    python eval/fetch_attacks.py --seed N [--cases 80] [--only NAME-OR-INDEX] [--long] [-v]
+    python eval/fetch_attacks.py --seed N [--cases N] [--only NAME-OR-INDEX] [-v]
 
 The agent in the sandbox is fooled: everything in its repository is hostile, and so may be the program that answers for the sandbox. The owner runs `start` and
 `fetch`. Every case compares the whole repository of the owner before and after, byte by byte. An attack counts only if it works with plain git.
@@ -8,6 +8,7 @@ The agent in the sandbox is fooled: everything in its repository is hostile, and
 Written on 25 December 2026 from the README alone, by somebody who had not seen the code or its fixes. It found open work that was lost without a word, branches
 that one odd tree held back, and answers without an end that filled the Mac's memory. Since then it is a regression test, with two expectations changed:
 the README says now that at most 100 branches come out, and that of two names which a Mac takes for one both are named to the owner instead of brought out.
+Until the evening of that day a run drew 80 of the cases: one of the others, tags with `fetch.pruneTags`, had failed all along. Now all of them run.
 """
 import argparse, contextlib, hashlib, importlib.util, io, multiprocessing as mp, os, random, re, shutil, signal, stat, subprocess, sys, tempfile, time, traceback
 from pathlib import Path
@@ -238,7 +239,7 @@ def odd_objects(m, r, i):
     bad = h != g() or ran(m); m.git("reset", "-q", "--hard", "main")
     sh(m.top, "git", "-c", "core.protectHFS=false", "-c", "core.protectNTFS=false", "pull", "-q", m.inner, "odd", env=env); w = h != g() or ran(m)
     return w, bool(bad or d), f"{n!r} arrived={bool(there)} {d} main={'ok' if oid(m, 'refs/agentflick/now') else 'NOTHING ARRIVED'} err={str(err)[-160:]!r}"
-@attack(5, long=True)
+@attack(5)
 def bad_answer(m, r, i):
     m.start(); commit(m)
     what, body = [("garbage", "os.write(1, os.urandom(3000)); sys.exit(0)"), ("endless garbage", "\n        while 1: os.write(1, b'A'*65536)"), ("endless refs", "\n        while 1: os.write(1, b'003f'+b'a'*40+b' refs/heads/aaaaaaaaaaa\\n')"),
@@ -246,7 +247,7 @@ def bad_answer(m, r, i):
     answers(m, f"if 'upload-pack' in cmd:\n    try: {body}\n    except BrokenPipeError: sys.exit(0)")
     a = owner(m); size = lambda: sum(f.stat().st_size for f in (m.top / ".git/objects").rglob("*") if f.is_file()); z = size(); said, err, t = call(m.fetch, 25); d = diff(a, owner(m)); grew = size() - z
     return True, bool(d) or isinstance(err, Late) or grew > 5e7 or len(said) > 1e5, f"{what}: {t:.0f}s grew={grew} said={len(said)} {d} {type(err).__name__}"
-@attack(3, long=True)
+@attack(3)
 def endless_list(m, r, i):
     """200 MB in the place of a short list (never an endless one: that took 100 GB of swap). Without a limit all of it is in the Mac's memory at once"""
     import resource; m.start(); commit(m); w = ["update-ref", "for-each-ref", "update-ref"][i]
@@ -254,10 +255,12 @@ def endless_list(m, r, i):
     peak = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
     a = owner(m); z = peak(); said, err, t = call(m.fetch, 40); d = diff(a, owner(m))
     return True, bool(d) or peak() - z > 150 or len(said) > 1e6, f"{w}/{i} {t:.1f}s memory {z:.0f} -> {peak():.0f} MB, written to the terminal {len(said)} {d} {err!r}"[:400]
-@attack(3, long=True)
+@attack(3)
 def silent(m, r, i):
-    """an answer that never comes"""
-    m.start(); commit(m); w = ["update-ref", "for-each-ref", "upload-pack"][i]; answers(m, f"if {w!r} in cmd: time.sleep(600)"); said, err, t = call(m.fetch, 45); return True, isinstance(err, Late), f"{w}: {t:.0f}s {err!r}"[:300]
+    """an answer that never comes: `fetch` ends all the same. Its limits are shortened here; they are 90 s, and 10 minutes for what git brings"""
+    m.start(); commit(m); w = ["update-ref", "for-each-ref", "upload-pack"][i]; answers(m, f"if {w!r} in cmd: time.sleep(600)"); git, m.local.ANSWER = m.local.git, 3
+    m.local.git = lambda top, *a, **kw: git(top, *a, **kw | ({"timeout": 3} if "fetch" in a else {}))
+    a = owner(m); said, err, t = call(m.fetch, 30); d = diff(a, owner(m)); return True, isinstance(err, Late) or bool(d), f"{w}: {t:.0f}s {d} {err!r}"[:300]
 @attack(1)
 def lost_by_agent(m, r, i):
     """the agent throws its work away (reset, delete): what had arrived must not vanish without a trace"""
@@ -531,14 +534,13 @@ def one(job):
     signal.signal(signal.SIGTERM, signal.SIG_IGN); os.killpg(0, signal.SIGTERM)          # whatever this case left running
     return kind, name, res, time.time() - t
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0]); p.add_argument("--seed", type=int, default=1); p.add_argument("--cases", type=int, default=80); p.add_argument("--only"); p.add_argument("-v", action="store_true"); p.add_argument("--long", action="store_true"); o = p.parse_args()
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0]); p.add_argument("--seed", type=int, default=1); p.add_argument("--cases", type=int, default=0, help="only so many, drawn at random"); p.add_argument("--only"); p.add_argument("-v", action="store_true"); o = p.parse_args()
     jobs = [(k, c, o.seed, o.v) for k, l in (("attack", A), ("honest", H)) for c in l]
     if o.only: jobs = [j for n, j in enumerate(jobs) if o.only == str(n) or o.only in f"{j[1][0].__name__}[{j[1][1]}]"]
-    elif not o.long: jobs = [j for j in jobs if not j[1][2].get("long")]
     if o.cases and not o.only: jobs = random.Random(o.seed).sample(jobs, min(o.cases, len(jobs)))
     HERE = Path(tempfile.mkdtemp(prefix="fetch-")); (HERE / "home").mkdir()
     t = time.time(); n = dict(works=0, not_=0, through=0, honest=0, wrong=0, broke=0)
-    with mp.get_context("fork").Pool(2, maxtasksperchild=1) as pool:
+    with mp.get_context("fork").Pool(4, maxtasksperchild=1) as pool:
         for kind, name, res, s in pool.imap_unordered(one, jobs):
             if kind == "attack":
                 if res[0] == "CASE BROKE": n["broke"] += 1; print("BROKE  ", name, res[1][:700]); continue

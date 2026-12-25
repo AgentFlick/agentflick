@@ -129,7 +129,7 @@ python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what t
 | `python eval/zone_attacks.py --seed N` | Does a session that knows secrets send out more than its budget, and does honest work fit in? 280 random cases |
 | `python eval/addon_attacks.py --seed N` | The same question for the add-on behind Substrate's own gateway, which sees the headers only. 400 random cases |
 | `python eval/proxy_attacks.py --seed N` | The same question for the relay without Kubernetes, as an ordinary proxy: odd CONNECT lines and handshakes, and real programs. 215 cases |
-| `python eval/fetch_attacks.py --seed N` | Can a hostile sandbox do something to the owner's Mac when its work is brought out, and does every honest project come out whole? 80 random cases |
+| `python eval/fetch_attacks.py --seed N` | Can a hostile sandbox do something to the owner's Mac when its work is brought out, and does every honest project come out whole? 204 cases |
 | `python eval/failures.py --seed N` | What gets out, and what stops working, when the control plane, the disk, the clock, a server or the gateway itself fails? About 135 cases |
 | `python eval/neighbours.py --seed N` | Can one hostile agent stop or slow the others on the same relay or gateway? 24 attacks, and about 8,000 pieces of honest work beside them |
 | `python eval/first_page.py --seed N` | An agent that has read private data may open one web page. Does it arrive, for curl, Go, Python and Node and 20 real sites, and is it the only one? Needs the internet |
