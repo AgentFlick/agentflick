@@ -121,11 +121,12 @@ class MitmCA:
             self.authority = x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski)
         except x509.ExtensionNotFound:
             self.authority = x509.AuthorityKeyIdentifier.from_issuer_public_key(self.cert.public_key())
-        self._contexts: dict[str, tuple[dt.datetime, ssl.SSLContext]] = {}
+        self._contexts: dict[tuple[str, str], tuple[dt.datetime, ssl.SSLContext]] = {}
 
-    def context(self, host: str) -> ssl.SSLContext:
+    def context(self, who: str, host: str) -> ssl.SSLContext:
+        """`who`: the certificate that one agent got tells the next one, by its date or by how fast it comes, that somebody was there before."""
         now = dt.datetime.now(dt.UTC)
-        hit = self._contexts.get(host)
+        hit = self._contexts.get((who, host))
         if hit and dt.timedelta(hours=1) < hit[0] - now < LEAF_LIFETIME + dt.timedelta(minutes=5):  # more is left only if the clock was fast when it was made
             return hit[1]
         key = ec.generate_private_key(ec.SECP384R1())
@@ -157,10 +158,10 @@ class MitmCA:
             for out in pipes:
                 os.close(out)
         ctx.set_alpn_protocols(["http/1.1"])
-        self._contexts.pop(host, None)
+        self._contexts.pop((who, host), None)
         if len(self._contexts) >= LEAF_CACHE_MAX:
             self._contexts.pop(next(iter(self._contexts)))  # oldest minted first (dict keeps insertion order)
-        self._contexts[host] = (expires, ctx)
+        self._contexts[who, host] = (expires, ctx)
         return ctx
 
 
@@ -338,7 +339,7 @@ class Mitm:
     async def serve(self, pep: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, who: Any,
                     host: str, port: int, prefix: bytes, source: str, conn: str) -> None:
         try:
-            tls = BioTLS(self.ca.context(host), reader, writer, prefix)
+            tls = BioTLS(self.ca.context(who.agent, host), reader, writer, prefix)
             await asyncio.wait_for(tls.handshake(), UPSTREAM_TIMEOUT)
         except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
             log.info("%s %s actor TLS handshake failed (does it trust the MITM CA?): %s", conn, host, exc)
@@ -763,7 +764,7 @@ class Mitm:
             return answer, None
         return up, admit
 
-    async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, prefix: bytes, text: str) -> None:
+    async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, who: str, host: str, prefix: bytes, text: str) -> None:
         """Answers a refused connection with a page that says so, instead of dropping it.
 
         Also for `tls_passthrough` hosts: the actor sees the gateway's certificate, never the host's. Its request is read, thrown away
@@ -771,7 +772,7 @@ class Mitm:
         """
         try:
             async with asyncio.timeout(UPSTREAM_TIMEOUT):
-                tls = BioTLS(self.ca.context(host), reader, writer, prefix)
+                tls = BioTLS(self.ca.context(who, host), reader, writer, prefix)
                 await tls.handshake()
                 if await HttpReader(tls).head() is not None:
                     await _last_answer(tls, page(text))

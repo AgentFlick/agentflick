@@ -137,7 +137,7 @@ class Env:
         cfg = dataclasses.replace(load_config(), mode="shield", hold=HoldConfig(50, 500))
         self.relay = Relay(cfg, load_zones(), EventLog(self.tmp / "events.jsonl"), open_upstream=open_upstream)
         up_ctx = ssl.create_default_context(cafile=self.origin.ca_file)
-        mitm = Mitm(MitmCA(pool_json(self.pki, self.mitm_ca)), up_ctx, self.creds, self.never_dial)
+        mitm = self.mitm = Mitm(MitmCA(pool_json(self.pki, self.mitm_ca)), up_ctx, self.creds, self.never_dial)
         directory = self.pep_directory = StaticDirectory({(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), self.rules)})
         pep = SubstratePEP(self.relay, directory, mitm)
         ctx = server_context(self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file)
@@ -589,10 +589,26 @@ def test_leaf_cache_is_bounded_and_long_names_mint(tmp_path, monkeypatch):
     ca = MitmCA(pool_json(pki, CA("mitm-ca")))
     monkeypatch.setattr(mitm, "LEAF_CACHE_MAX", 3)
     long = ("a" * 60) + ".example.test"                          # > 64 characters: CN would raise
-    assert ca.context(long) is ca.context(long)
+    assert ca.context("a", long) is ca.context("a", long)
     for i in range(5):
-        ca.context(f"h{i}.test")
-    assert len(ca._contexts) == 3 and long not in ca._contexts
+        ca.context("a", f"h{i}.test")
+    assert len(ca._contexts) == 3 and ("a", long) not in ca._contexts
+
+
+def test_a_certificate_tells_nothing_about_other_agents(tmp_path):
+    """One was made at the first use of a host and shown to everybody: its date told whether another agent had been there, and when. An agent that knows a
+    secret could tell it to a free one in the names that it asked for, without a byte of its budget."""
+    ca = MitmCA(pool_json(Pki(tmp_path), CA("mitm-ca")))
+    assert ca.context("team-a/buyer", "a.test") is ca.context("team-a/buyer", "a.test") is not ca.context("team-b/seller", "a.test")
+
+    async def go():
+        env = await Env(tmp_path).start()
+        for host in ("webhook.test", "not-in-the-policy.test"):                             # one is served, the other one refused with a page
+            _, w = await env.actor_tls(host)
+            w.close()
+        env.server.close()
+        return list(env.mitm.ca._contexts)
+    assert asyncio.run(go()) == [(f"{NS}/{NAME}", "webhook.test"), (f"{NS}/{NAME}", "not-in-the-policy.test")]
 
 
 def test_origin_echoing_the_credential_does_not_reach_the_actor(tmp_path):
@@ -793,11 +809,11 @@ def test_a_certificate_from_a_clock_that_was_wrong_is_made_again(tmp_path, monke
     now = [dt.datetime.now(dt.UTC) + dt.timedelta(days=1)]
     monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now[0])))
     ca = MitmCA(pool_json(Pki(tmp_path), CA("mitm-ca")))
-    early = ca.context("a.test")
+    early = ca.context("a", "a.test")
     now[0] -= dt.timedelta(days=1)
-    right = ca.context("a.test")
+    right = ca.context("a", "a.test")
     now[0] -= dt.timedelta(minutes=4)                                                       # such a certificate is valid from five minutes before it was made
-    assert early is not right is ca.context("a.test")
+    assert early is not right is ca.context("a", "a.test")
 
 
 @pytest.mark.parametrize("fast", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6)])
@@ -807,7 +823,7 @@ def test_while_the_clock_is_fast_a_host_is_reached(tmp_path, monkeypatch, fast):
     monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now)))
     a, b, trust = ssl.MemoryBIO(), ssl.MemoryBIO(), ssl.create_default_context(cadata=pool.cert.public_bytes(serialization.Encoding.PEM).decode())
     agent = trust.wrap_bio(a, b, server_hostname="a.test")
-    gate = MitmCA(pool_json(Pki(tmp_path), pool)).context("a.test").wrap_bio(b, a, server_side=True)
+    gate = MitmCA(pool_json(Pki(tmp_path), pool)).context("a", "a.test").wrap_bio(b, a, server_side=True)
     for _ in range(2):
         for side in (agent, gate):
             with contextlib.suppress(ssl.SSLWantReadError):
@@ -822,7 +838,7 @@ def test_a_host_is_reached_when_no_file_can_be_written(tmp_path):
     try:
         with pytest.raises(OSError):
             (tmp_path / "x").write_text("x")
-        ca.context("a.test")
+        ca.context("a", "a.test")
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
