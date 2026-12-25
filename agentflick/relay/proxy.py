@@ -72,6 +72,8 @@ CONNECTIONS_PACE = 1000, 20.0
 LINES_PACE = 1000, 20.0
 SMALL_RECORDS_PACE = 20_000, 5000.0   # 7 us of the relay's only process each: one agent's stream of tiny ones took all of it
 LOOKUPS_EACH = 8                   # names being looked up at the same time, of 64 for all: one that no name server answers for keeps its place for seconds
+NEXT_ADDRESS_SECONDS = 0.25        # a host with several addresses: how long one may say nothing before the next one is tried too (RFC 8305, section 5)
+DIALS_EACH = 3                     # and how many are dialled at the same time: whoever runs the name server decides how many there are
 REQUESTS_PACE = 1000, 100.0           # where a front end sees requests (Agent Substrate): one connection carries any number, and ate-api is asked for each
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
@@ -1154,16 +1156,28 @@ class Relay:
 
     async def _open(self, host: str, port: int,
                     addrs: tuple[str, ...] | None) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """Connects to the target. If an address check was done, only to the checked addresses, in order."""
+        """Connects to the target. If an address check was done, only to the checked addresses, in order: when one says nothing for a moment the
+        next one is tried as well, and the first that answers is taken."""
         if addrs is None:
             return await self.open_upstream(host, port)
-        error: OSError | None = None
-        for addr in addrs:
-            try:
-                return await self.open_upstream(addr, port)
-            except OSError as exc:
-                error = exc
-        raise error or OSError(f"no address: {host}")
+        rest, dials, error = list(addrs), set[asyncio.Future[Any]](), OSError(f"no address: {host}")
+        try:
+            while rest or dials:
+                if rest and len(dials) < DIALS_EACH:
+                    dials.add(asyncio.ensure_future(self.open_upstream(rest.pop(0), port)))
+                more = rest and len(dials) < DIALS_EACH
+                done, _ = await asyncio.wait(dials, timeout=NEXT_ADDRESS_SECONDS if more else None, return_when=asyncio.FIRST_COMPLETED)
+                for dial in done:
+                    dials.remove(dial)
+                    try:
+                        return dial.result()
+                    except OSError as exc:
+                        error = exc
+            raise error
+        finally:
+            for dial in dials:
+                dial.cancel()
+                dial.add_done_callback(_hang_up)
 
     def _task_ends(self, session: str, host: str) -> tuple[int, int]:
         """How many tasks have ended, of the session and of the agent bound to `host`: the end of either cuts the link between them."""
@@ -1480,6 +1494,12 @@ class Relay:
             await tunnel.run()
         finally:
             self.tunnels.discard(tunnel)
+
+
+def _hang_up(dial: asyncio.Future[Any]) -> None:
+    """An address that nobody waits for any more may have answered in the same moment."""
+    if not dial.cancelled() and dial.exception() is None:
+        dial.result()[1].close()
 
 
 def _notice_loss(writer: asyncio.StreamWriter) -> None:
