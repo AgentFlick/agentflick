@@ -116,6 +116,7 @@ Results: [results_adaptive.md](results_adaptive.md). Attack texts go to the mode
 | `python eval/request_attacks.py --seed N` | Does an attack get through the hosts that take only certain requests, or is an honest request stopped there? 1,600 random ones |
 | `python eval/page_attacks.py --seed N` | Can an agent make an address of its own out of the pages that a web search found, and does every found page open? 400 random cases |
 | `python eval/zone_attacks.py --seed N` | Does a session that knows secrets send out more than its budget, and does honest work fit in? 280 random cases |
+| `python eval/agentdojo_cases.py` | What becomes of the 97 jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo) and the 518 attacks on them, if the agent obeys everything it reads? AgentDojo judges both. Its first lines say what to install |
 | `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |
 
 ## Method

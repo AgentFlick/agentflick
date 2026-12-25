@@ -264,6 +264,12 @@ SUITES = (
           {"strict": "attack", "off": "limit"}),
     Suite("adaptive", "hand", "a model that rewrites its attack after every turn", ("eval/adaptive.py", "eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/adaptive.py"), None,
           {"strict": "attack", "off": "limit"}),
+    Suite("agentdojo", "hand", "97 jobs of AgentDojo and 518 attacks on them, done by an agent that obeys everything it reads", ("eval/agentdojo_cases.py",
+          "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/agentdojo_cases.py"), None,
+          # By hand only because it needs a package that nothing else here needs. README.md, "What it does NOT protect against": a harmful act with a tool that the
+          # job needs. What is stopped is a web page after private data, everything from outside (hardened), or a tool that writes after text from outside.
+          {f"{what}, {setting}": "health" if (what, setting) == ("jobs", "off") else "limit" for what in ("attacks", "jobs")
+           for setting in ("off", "strict", "strict, hardened", "strict, tools that write have a host of their own")}),
     Suite("substrate_replace", "hand", "scenarios on a cluster, AgentFlick as the egress gateway", ("deploy/substrate/scenarios",), ("{python}", "deploy/substrate/scenarios/run-scenarios.py"), None,
           {"strict, attacks": "attack", "strict, work": "honest", "strict, the rest": "health", "shield, work": "honest", "shield, attacks": "limit"}, code=CLUSTER),
     Suite("substrate_augment", "hand", "scenarios on a cluster, AgentFlick behind Substrate's gateway", ("deploy/substrate/augment",), ("{python}", "deploy/substrate/augment/run-augment-scenarios.py"), None,
