@@ -434,7 +434,7 @@ def test_big_files_stay_in_there(local, shop, tmp_path, capsys):
 @pytest.mark.parametrize("trouble, named", [
     ("mkdir app; git init -q app; echo x > app/x", "app/"),                                            # git takes nothing at all while one of these is there
     ("git init -q app; cd app; git config user.name a; git config user.email a@b; echo x > x; git add x; git commit -qm x", "app/"),
-    ("echo x > k.key; chmod 0 k.key", "k.key"),
+    pytest.param("echo x > k.key; chmod 0 k.key", "k.key", marks=pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")),
     ("git checkout -q --orphan fresh", ""),
     ("git checkout -q --orphan fresh; git rm -qrf .", ""),
     ("rm .git/index", ""),
