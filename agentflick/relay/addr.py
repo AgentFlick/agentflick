@@ -150,8 +150,9 @@ class AddressBook:
             self._background = asyncio.create_task(self.refresh(wanted))
 
     async def settled(self) -> None:
-        """Waits for the refresh that ensure() has started in the background, if there is one."""
-        if self._background is not None:
+        """Waits for the refresh that ensure() has started in the background, if the addresses at hand are as old as they may get. The retry for
+        a name that never had one is not worth it: with a name server that stays silent every connection would wait."""
+        if self._background is not None and time.monotonic() - self._refreshed >= self.refresh_seconds:
             await asyncio.wait([self._background])
 
     async def refresh(self, hosts: Iterable[str], force: bool = False) -> None:

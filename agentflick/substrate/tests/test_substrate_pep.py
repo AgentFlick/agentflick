@@ -356,6 +356,34 @@ def test_each_actor_has_a_share_of_its_own(tmp_path, monkeypatch):
     assert [(e["reason"], e["agent"]) for e in env.events() if e["ev"] == "anomaly"] == [("pace", f"{NS}/{NAME}")]
 
 
+def test_an_actor_that_hangs_up_during_a_lookup_is_no_fault(tmp_path):
+    """Between its CONNECT and the answer the gateway asks for the policy. The actor may be gone by then: nobody is left to tell."""
+    faults = []
+
+    class Slow(StaticDirectory):
+        async def egress_policy(self, *who):
+            await asyncio.sleep(0.2)
+            return await super().egress_policy(*who)
+
+    async def go():
+        asyncio.get_running_loop().set_exception_handler(lambda _, ctx: faults.append(ctx))
+        env = await Env(tmp_path).start()
+        server = await asyncio.start_server(SubstratePEP(env.relay, Slow(env.actors)).handle, "127.0.0.1", 0, ssl=env.ctx)
+        opening = asyncio.create_task(atunnel(env.pki, server.sockets[0].getsockname()[1], env.cert))
+        while not env.relay.open_now:
+            await asyncio.sleep(0.01)
+        opening.cancel()                                                      # the connection is dropped, not closed
+        await asyncio.gather(opening, return_exceptions=True)
+        for t in [t for t in asyncio.get_running_loop()._transports.values() if t._sock.getsockname()[1] != server.sockets[0].getsockname()[1]]:
+            t.abort()
+        await asyncio.sleep(0.5)
+        server.close()
+        env.server.close()
+        return dict(env.relay.open_now)
+
+    assert asyncio.run(go()) == {} and faults == []
+
+
 def test_policy_matching():
     # cases from substrate internal/egresspolicy and egress_policy.rs tests
     assert host_matches("*.example.com", "api.example.com")

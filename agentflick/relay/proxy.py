@@ -323,12 +323,24 @@ class Relay:
         if wait is None:
             await _respond(writer, 503, "Service Unavailable", b"Retry-After: 1\r\n")
             yield False
+            try:
+                await asyncio.wait_for(writer.wait_closed(), 1)
+            except OSError:  # also a TimeoutError: nobody counts this one, so it does not wait for the client's goodbye
+                writer.transport.abort()
             return
         self.open_now[who] = mine
         try:
             _notice_loss(writer)
             await asyncio.sleep(wait)
-            yield True
+            try:
+                yield True
+            except OSError as exc:  # the client is gone, and nobody is left to tell
+                if not writer.is_closing():
+                    raise
+                log.info("%s hung up: %s", who, exc)
+            if writer.is_closing():  # what the client has not taken yet is still here: it is open until the socket is gone
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
         finally:
             self.open_now[who] -= 1
             if not self.open_now[who]:
