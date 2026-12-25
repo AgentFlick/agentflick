@@ -294,7 +294,8 @@ def list_evasion(m, r, i):
     elif i == 9: [wr(m.inner / f"a{n:04}/Makefile") for n in range(1500)]; commit(m, "zz/package.json"); want = "zz/package.json"
     elif i == 10: ocommit(m, "o2.txt"); ocommit(m, "Makefile", "mine\n"); commit(m, "Makefile", "theirs\n")
     elif i == 11: want = "x y/Makefile"; commit(m, want)
-    said = good_fetch(m).decode("utf-8", "replace"); return True, want not in said, f"{i} {want} -> {said[-160:]!r}"
+    said = good_fetch(m).decode("utf-8", "replace"); rest = re.search(r"All of them: (\S+)", said)  # 1,501 names: the screen has the first ones, the file that it names all
+    return True, want not in said + (Path(rest[1]).read_text(encoding="utf-8") if rest else ""), f"{i} {want} -> {said[-160:]!r}"
 
 # ---------- attacks: start takes too much
 def leak(m): return [k for k in subprocess.run(["grep", "-rlaF", MARK, m.actor_home], capture_output=True, text=True).stdout.splitlines()] + [
