@@ -136,12 +136,33 @@ Ready-made pieces (client settings, zone files, alert rules, a task boundary): [
 For a second agent, add `AGENT_B_TOKEN` to `.env` and put it on the network `agentflick-agents-b`: on the first one's network the two could
 pass each other data past the relay, and one of them could send what the other has read. For a third, add a network like these two to
 `deploy/compose.yml` and its alias to `RELAY_LISTEN_HOSTS`. For other names, add an entry to the relay's configuration
-(`agentflick/relay/config.yaml`, `auth.agents`); you write either the name of the environment variable (`token_env`) or a
-digest (`token_sha256`), never the key itself. To generate a digest:
+(`agentflick/relay/config.yaml`, `auth.agents`, [then build again](#other-settings)); you write either the name of the environment variable (`token_env`, and
+then `deploy/compose.yml` has to hand it on, with a line like the one of `AGENT_B_TOKEN`) or a digest (`token_sha256`), never the key itself. To generate a digest:
 
 ```bash
 docker compose exec relay python -m agentflick.relay.ctl token <agent-name>
 ```
+
+### Other settings
+
+What has a name in this document is a line in `.env`, and `docker compose up -d` takes it over. Everything else (limits, agent names, `gate.initial`) stands
+in `agentflick/relay/config.yaml`, which is part of the image. A restart keeps the old one, so after a change:
+
+```bash
+docker compose up -d --build relay
+```
+
+### Without Docker
+
+`pip install agentflick` brings the relay too. It wants your zone file and two places to write to:
+
+```bash
+RELAY_ZONES=~/zones.yaml RELAY_EVENTS_PATH=~/relay-events.jsonl RELAY_CTL_SOCKET=~/relay.sock python -m agentflick.relay.main
+```
+
+It listens on `127.0.0.1:8080`, and a program with `HTTPS_PROXY=http://127.0.0.1:8080` goes through it. `python -m agentflick.relay.ctl`, with the same
+`RELAY_CTL_SOCKET`, is how you talk to it. Nothing here closes the other ways out: a program that ignores the proxy goes past the relay. For that there are
+the Docker networks above, the sandbox below, or Kubernetes. To use only the decisions, without a relay: [README](../README.md#minimal-usage).
 
 ### The model provider without `trusted`
 
@@ -306,7 +327,7 @@ Tested on kind (Kubernetes 1.37, kindnet): every channel open without the policy
 the pod's own node: Kubernetes lets a plugin allow that traffic whatever the policy says.
 
 A secret that does not come over the network (a local file, an environment variable) is invisible to the relay. For an agent with private
-data of its own set `gate.initial: [sensitive]`: every session starts guarded. Two other ways only add to it, because they know secrets by
+data of its own set `gate.initial: [sensitive]` in `agentflick/relay/config.yaml` ([then build again](#other-settings)): every session starts guarded. Two other ways only add to it, because they know secrets by
 their usual file names: the agent's own hook (`deploy/claude-code-hook.sh`), and a host monitor such as Falco or Tetragon running
 `python -m agentflick.relay.ctl flag <agent> sensitive` when the agent opens a secret file. All of them only raise flags.
 

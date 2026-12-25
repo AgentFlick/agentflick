@@ -309,6 +309,8 @@ take so much at once and then so much a second:
 | Names being looked up | 8 | the next one when a name server has answered, or nobody has | they wait; what waits for more than 5 seconds gets a `502` |
 | TLS records under 1 KB | 20,000 | 5,000 a second | the connection waits |
 | Requests, where the relay sees them (Agent Substrate) | 1,000 | 100 a second | they wait; in augment mode for 1.5 seconds at most, then `429` |
+| Questions to a `model` or `read_only` host, which the gateway reads whole (Agent Substrate) | 32 MB together | as room comes free | what does not fit waits |
+| Lines in the head of a request (Agent Substrate) | 256, in 64 KB | | `400` |
 | Log lines for single records | 1,000 | 20 a second | several records share a line; no byte is left out |
 
 - **Who is "one agent"?** Its identity; without identities, its address. Until a connection has said who it is, it counts for its address.

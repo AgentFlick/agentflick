@@ -15,8 +15,8 @@ Three ways to run it:
   ([details](#agent-substrate)).
 - **Claude Code on your Mac:** one command opens it in a Substrate sandbox in local Docker. It reaches only the hosts you list and,
   to read, the pages that its web search finds, and holds no key ([details](deploy/substrate/claude/README.md)).
-- **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or the Python library; see
-  [docs/install.md](docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
+- **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or without Docker as a Python package;
+  see [docs/install.md](docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
 
 ## How it works
 

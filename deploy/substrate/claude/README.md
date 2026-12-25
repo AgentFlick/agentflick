@@ -53,9 +53,10 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 - **Out:** the agent's branches as `agentflick/<branch>`, and its files as they are now, committed or not, as `agentflick/now`. This happens every two
   minutes and at the end. Nothing is checked out or merged: `git diff ...agentflick/main` shows the work, `git merge agentflick/main` takes it.
   What git ignores in there stays in there. So do a git repository that the agent makes inside the project, files over 50 MB until they are committed,
-  branches whose names a Mac takes for one (`main` and `Main`), and all but the 100 branches worked on last: `start` and `fetch` name them.
+  branches whose names a Mac takes for one (`main` and `Main`), what your git refuses because it is broken (the reason is in `~/.agentflick/log`), and all
+  but the 100 branches worked on last: `start` and `fetch` name them.
 - `start` and `fetch` also name the files that could run something on your Mac or in your CI once you merge or push them: files with a name known for that, programs
-  and links. Read those first. Not every such name is known, and any code you run runs with your rights.
+  links and submodules (a diff shows only which commit a submodule points to). Read those first. Not every such name is known, and any code you run runs with your rights.
 - Push from your Mac: what you have merged, or one of the agent's branches as it is, `git push origin agentflick/BRANCH:refs/heads/BRANCH`. The sandbox
   has no login for GitHub or anything else, and needs none.
 - In a worktree of git, and if you have a remote called `agentflick`, the names begin with `agentflick-` and six characters instead.
@@ -80,7 +81,8 @@ Assume that the agent was fooled by something it read. Then it still
 - **can put something harmful into the code it gives you.** Read before you merge or push.
 - **can carry data out through a host on your list,** in the addresses that it reads there. Nothing limits how much, and whoever runs the host sees it.
   The hosts in hosts.txt were chosen so that nobody else does, not the owners of the packages, repositories and pages there either. A little is public
-  all the same: PyPI publishes every download, npm how many there were, and GitHub counts clones. Each of them can mean a few bits.
+  all the same: PyPI publishes every download and every look at a package in its index, npm how many downloads there were, and GitHub counts clones.
+  Each of them can mean a few bits.
 - **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
   among those that the search gave, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
 - **can send what it wants to a host that you allowed with `--send`,** up to those 4 KB. Nobody looks at what it is.

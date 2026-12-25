@@ -25,7 +25,8 @@ trusted: []
 agent: []
 
 # Internal hosts that change something (`sensitive_write`), and internal data that others also write: notes, internal tickets (`shared_store`).
-# Nothing limits what goes into a shared store. If outsiders can read it, like the answer to a customer's ticket, it is `shared_saas`.
+# Once a session has seen outside content and private data, one task may send 256 KB to the shared stores and the private hosts together. If outsiders
+# can read a store, like the answer to a customer's ticket, it is `shared_saas`.
 # The relay cannot see URL paths: reading and writing can be told apart only by separate host names.
 sensitive_write: []
 shared_store: []

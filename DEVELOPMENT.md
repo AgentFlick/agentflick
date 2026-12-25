@@ -43,7 +43,7 @@ cd agentflick
 ```
 
 ```bash
-cp .env.example .env
+cp .env.example .env && chmod 600 .env
 ```
 
 If you want to change settings from the panel, generate an admin key (optional; without it the Admin tab is

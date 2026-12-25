@@ -52,7 +52,7 @@ The chart puts it into the ConfigMap `agentflick-zones`.
 
 **A `trusted` host has no limit.** With an API key of the attacker's own, the model provider is a place to send data to like any other. List it
 only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
-AgentFlick then takes every other key out of the requests to it.
+AgentFlick then takes every other key out of the requests to it, and refuses one with trailers (`400`), where a key could stand too.
 
 **Hosts that take only certain requests** (replace, `https` rules, after version 0.0.3). In `strict` the gateway reads every request to a host in one
 of these two zones and refuses what does not belong there. What passes has no limit, so a coding agent that has your code in its head can
@@ -75,10 +75,12 @@ runs it:
 - **Other hosts where strangers have a place of their own:** at `gitlab.com` and `codeberg.org` only `git clone` and `git fetch` pass. At
   `readthedocs.io` plain pages pass, but nothing below `/_/`, where the pages report who read them. `github.io` passes as it is. For a host like these
   that AgentFlick does not know, ask first what it shows to the owners of its pages.
-- **What is left:** hosts that show how often something was read. PyPI publishes a line for every download (when, which file, from which country), npm
-  a count, and GitHub shows the owner of a repository how often it was cloned. An attacker can own many files, so a fooled agent can say a few bits with
-  every download, and no budget limits how many there are: a key takes some hundred of them. Nothing else in the request helps it, because the gateway
-  writes every address in one spelling: PyPI publishes the path as it was sent, and `%63` for `c` would be a bit for every letter.
+- **What is left:** hosts that show how often something was read. PyPI publishes a line for every download and for every look at a package in its index
+  (when, which one, from which country), npm a count, and GitHub shows the owner of a repository how often it was cloned. An attacker can own many
+  packages, so a fooled agent can say a few bits with every one of these, and no budget limits how many there are: a key takes some hundred of them.
+  Nothing else in the request helps it, because the gateway writes every address in one spelling: PyPI publishes the path as it was sent, and `%63` for
+  `c` would be a bit for every letter. PyPI also takes `/simple/TEXT/../six/` for `/simple/six/`, so an address with `..`, `.` or an empty part is
+  refused there.
 
 **A private host where strangers have accounts too**, such as a CRM or a git server with one name for all its customers, is the attacker's account
 with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)):
