@@ -9,6 +9,7 @@ NetworkPolicy that lets workers reach this pod (the default one only allows app:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import itertools
 import logging
@@ -44,6 +45,29 @@ asyncio.sslproto.SSLProtocol.max_size = 64 * 1024
 # is this one method. Without it the one of the class above does the work, as in later versions.
 if "_write_ready" in asyncio.selector_events._SelectorSocketTransport.close.__code__.co_names:
     del asyncio.selector_events._SelectorSocketTransport.close
+# After `close()` Python gives a TLS connection half a minute, and none once the client sends something more: what was still on its way to it is lost. Here
+# the client gets all of it. What it sends meanwhile is thrown away, and the half minute begins when nothing waits for it here any more.
+_shut_down, _time_is_up = asyncio.sslproto.SSLProtocol._do_shutdown, asyncio.sslproto.SSLProtocol._check_shutdown_timeout
+
+
+def _shut_down_in_peace(self: asyncio.sslproto.SSLProtocol) -> None:
+    if self._server_side:
+        with contextlib.suppress(ssl.SSLError):
+            while self._sslobj.read(self.max_size):
+                pass
+        self._control_ssl_reading()
+    _shut_down(self)
+
+
+def _time_is_up_when_all_is_taken(self: asyncio.sslproto.SSLProtocol) -> None:
+    if self._server_side and (self._get_write_buffer_size() or self._transport.get_write_buffer_size()):
+        self._shutdown_timeout_handle = self._loop.call_later(self._ssl_shutdown_timeout, self._check_shutdown_timeout)
+    else:
+        _time_is_up(self)
+
+
+asyncio.sslproto.SSLProtocol._do_shutdown, asyncio.sslproto.SSLProtocol._check_shutdown_timeout = _shut_down_in_peace, _time_is_up_when_all_is_taken
+
 # During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
 # actor read through it is unknown here. The rest is for the clocks of several ate-api pods, which differ a little.
 OVERLAP = 30.0
