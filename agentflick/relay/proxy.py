@@ -1416,9 +1416,12 @@ class Relay:
         grant = self._take_grant(session, host) if mode == "strict" and not fixed_page and conn_id not in self.engine.holds else None
         granted = grant is not None or audited or mode != "strict"
         asked |= {"t": time.time()}
+        state = self.engine.session(session)
+        before = frozenset(state.flags)
         if not self.engine.admit(session, gate_zone, force=granted, paid=name is not None, **asked) and mode == "strict":
             await self._gate_block(writer, conn_id, session, host, zone, agent, self.engine.why_not(session, gate_zone, **asked) or "gate_block")
             return
+        raised = {flag: state.sources[flag] for flag in state.flags - before}
         paid = mode == "strict" and self.engine.guarded(session)  # read here: during the dial below the session may become guarded
         peer_by_ip = False
         if zone == "agent":
@@ -1445,6 +1448,9 @@ class Relay:
                 self._open(host, port, addrs), self.cfg.connect_timeout_seconds
             )
         except (OSError, TimeoutError) as exc:
+            self.engine.never_opened(state, raised)
+            if grant is not None and self._changed(session, host, zone, mode, epoch, task_ends) is None:
+                self.grants.setdefault((session, host), grant)  # it was for a connection
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, reason="upstream_error",
                       agent=agent)
             log.info("%s %s:%d could not connect: %s", conn_id, host, port, exc)

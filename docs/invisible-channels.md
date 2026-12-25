@@ -41,7 +41,8 @@ Proposals, in order of how easy they are to measure:
 ## The clean first web request
 
 An agent that has read private data but nothing from outside may still open one web page. Poisoned content cannot abuse this: nobody
-outside has told the agent anything yet. (Only for hosts listed as `untrusted_content`; an unlisted host stays closed.) It does not hold
+outside has told the agent anything yet. (Only for hosts listed as `untrusted_content`; an unlisted host stays closed. A page whose server could
+not be reached does not count, only its name is paid for.) It does not hold
 if the attacker was inside before: a model trained to leak on a trigger, or an agent process that was taken over. Then that one request
 carries the secret, up to `gate.clean_fetch_bytes` (unset: the whole budget, 4 KB).
 
