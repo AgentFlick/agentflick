@@ -799,6 +799,21 @@ def test_a_certificate_from_a_clock_that_was_wrong_is_made_again(tmp_path, monke
     assert early is not right is ca.context("a.test")
 
 
+@pytest.mark.parametrize("fast", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6)])
+def test_while_the_clock_is_fast_a_host_is_reached(tmp_path, monkeypatch, fast):
+    """A certificate from a clock ten minutes fast was "not yet valid" for the agent."""
+    pool, now = CA("mitm-ca"), dt.datetime.now(dt.UTC) + fast
+    monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now)))
+    a, b, trust = ssl.MemoryBIO(), ssl.MemoryBIO(), ssl.create_default_context(cadata=pool.cert.public_bytes(serialization.Encoding.PEM).decode())
+    agent = trust.wrap_bio(a, b, server_hostname="a.test")
+    gate = MitmCA(pool_json(Pki(tmp_path), pool)).context("a.test").wrap_bio(b, a, server_side=True)
+    for _ in range(2):
+        for side in (agent, gate):
+            with contextlib.suppress(ssl.SSLWantReadError):
+                side.do_handshake()
+    assert agent.version() == "TLSv1.3"
+
+
 def test_a_host_is_reached_when_no_file_can_be_written(tmp_path):
     """On a full disk every host that was asked for the first time got a reset connection, the model too. Its key went through a file."""
     ca, (soft, hard) = MitmCA(pool_json(Pki(tmp_path), CA("mitm-ca"))), resource.getrlimit(resource.RLIMIT_FSIZE)
