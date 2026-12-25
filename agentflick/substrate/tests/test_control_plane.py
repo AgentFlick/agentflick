@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 
 import grpc
 import pytest
+from google.protobuf.timestamp_pb2 import Timestamp
 
+from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.events import EventLog
+from agentflick.relay.proxy import Relay
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
+from agentflick.substrate.pep import ActivationTracker
 from agentflick.substrate.tests.control_plane import UID, ControlPlane, write_bundle
 from agentflick.substrate.tests.simulator import CA, Pki, atunnel, client_hello
 from agentflick.substrate.tests.test_mitm import pool_json
@@ -45,10 +52,40 @@ def test_directory_reads_actors_policies_and_tokens(tmp_path):
         rules = await d.egress_policy("team-a", "buyer")
         assert rules == [{"tls_passthrough": {"hostnames": ["saas.test", "localhost"], "ports": {"numbers": [443]}}}]
         assert await d.egress_policy("team-a", "nobody") is None
-        assert await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 60) == "jwt-for-a+b"
+        assert (await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 60)).startswith("jwt-for-a+b.")
         with pytest.raises(LookupError, match="PERMISSION_DENIED"):
             await d.mint_actor_jwt("team-a", "nobody", [], 60)
     run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("ahead", [-3600, 0, 3600])
+@pytest.mark.parametrize("age, known", [(600, False), (-90, True)])
+def test_a_wrong_clock_makes_no_old_actor_new_and_no_new_one_old(tmp_path, caplog, ahead, age, known):
+    """After a restart the gateway knew an actor from before by its age, and measured that with its own clock: with one that was an hour slow, an agent
+    that had read the CRM and a poisoned page began again with nothing remembered."""
+    async def scenario(api):
+        relay = Relay(dataclasses.replace(load_config(), mode="strict"), load_zones(), EventLog(tmp_path / "events.jsonl"), open_upstream=None)
+        gate, api.ahead = ActivationTracker(relay), ahead
+        api.created = Timestamp(seconds=int(time.time() + ahead - age))
+        d = directory(api)
+        gate.track("team-a/buyer", await d.status("team-a", "buyer"))
+        calls = len(api.peers)
+        await d.status("team-a", "buyer")
+        assert len(api.peers) == calls + 1                                                 # the time is asked for once
+        return relay.engine.session("team-a/buyer").flags
+    assert ("sensitive" not in run(tmp_path, scenario)) is known and "jwt-for" not in caplog.text
+
+
+def test_a_time_that_could_not_be_asked_for_is_asked_for_again(tmp_path, caplog):
+    async def scenario(api):
+        api.ahead, api.signs = 3600, False
+        d = directory(api)
+        here = [(await d.status("team-a", "buyer")).since for _ in range(2)]
+        api.signs = True
+        there = [(await d.status("team-a", "buyer")).since for _ in range(2)]
+        assert abs(here[0] - time.time()) < 60 and there[0] == there[1] and abs(there[0] - here[0] - 3600) < 5
+    run(tmp_path, scenario)
+    assert caplog.text.count("what time it is") == 1
 
 
 def test_policy_is_cached_but_an_outage_is_not_an_answer(tmp_path):
@@ -139,7 +176,7 @@ def test_both_clients_pick_up_a_rotated_certificate(tmp_path):
         write_bundle(Path(api.bundle), api.ca, "agentflick-egress")
         await d.status("team-a", "buyer")
         await creds.fetch("ate-secret://x", "spiffe://a")
-        assert api.peers[2] == api.peers[3] != api.peers[0]
+        assert api.peers[-2] == api.peers[-1] != api.peers[0]
         with pytest.raises(LookupError, match="NOT_FOUND"):
             await creds.fetch("ate-secret://missing", "spiffe://a")
     run(tmp_path, scenario)

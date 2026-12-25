@@ -25,7 +25,6 @@ import os
 import re
 import socket
 import ssl
-import tempfile
 import weakref
 from functools import partial
 from pathlib import Path
@@ -110,7 +109,7 @@ class CredentialSource(Protocol):
 class MitmCA:
     """Mints leaf certificates from the egress MITM CA pool (substrate internal/localca JSON)."""
 
-    def __init__(self, pool_file: str, workdir: str) -> None:
+    def __init__(self, pool_file: str) -> None:
         pool = json.loads(Path(pool_file).read_text())
         active = pool.get("ActiveForSigning") or ""
         cas = pool["CAs"]
@@ -122,14 +121,12 @@ class MitmCA:
             self.authority = x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski)
         except x509.ExtensionNotFound:
             self.authority = x509.AuthorityKeyIdentifier.from_issuer_public_key(self.cert.public_key())
-        self.workdir = Path(workdir)
-        self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._contexts: dict[str, tuple[dt.datetime, ssl.SSLContext]] = {}
 
     def context(self, host: str) -> ssl.SSLContext:
         now = dt.datetime.now(dt.UTC)
         hit = self._contexts.get(host)
-        if hit and hit[0] - now > dt.timedelta(hours=1):
+        if hit and dt.timedelta(hours=1) < hit[0] - now < LEAF_LIFETIME + dt.timedelta(minutes=5):  # more is left only if the clock was fast when it was made
             return hit[1]
         key = ec.generate_private_key(ec.SECP384R1())
         expires = now + LEAF_LIFETIME
@@ -145,18 +142,20 @@ class MitmCA:
                 .add_extension(self.authority, critical=False)
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
                 .sign(self.key, hashes.SHA384()))
-        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                serialization.NoEncryption()) + leaf.public_bytes(serialization.Encoding.PEM)
-        # ssl only loads keys from files: a private tmpfs file, removed right after loading
-        fd, path = tempfile.mkstemp(dir=self.workdir)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        pipes = []  # ssl loads keys from files only, and one of these is on no disk
         try:
-            os.write(fd, pem)
-            os.close(fd)
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            ctx.load_cert_chain(path)
+            for pem in (leaf.public_bytes(serialization.Encoding.PEM),
+                        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())):
+                out, into = os.pipe()
+                pipes.append(out)
+                os.write(into, pem)
+                os.close(into)
+            ctx.load_cert_chain(*(f"/dev/fd/{out}" for out in pipes))
         finally:
-            os.unlink(path)
+            for out in pipes:
+                os.close(out)
         ctx.set_alpn_protocols(["http/1.1"])
         self._contexts.pop(host, None)
         if len(self._contexts) >= LEAF_CACHE_MAX:
@@ -216,6 +215,11 @@ class BioTLS:
     async def write(self, data: bytes) -> None:
         self.wrote += len(data)
         self.obj.write(data)
+        await self._flush()
+
+    async def goodbye(self) -> None:
+        with contextlib.suppress(ssl.SSLError):  # it would wait for the client's
+            self.obj.unwrap()
         await self._flush()
 
 
@@ -424,7 +428,7 @@ class Mitm:
                         refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
                     else:
                         found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
-                        pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected, found))
+                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found))
                 if refusal is None:
                     refusal = ask(len(forward) - own + len(question or b""), now=True)
                 if refusal is not None:
@@ -483,8 +487,10 @@ class Mitm:
                 await _last_answer(tls, up)
                 return
             came: asyncio.Queue[bytes] = asyncio.Queue()
+            whole = False
 
             async def read() -> None:
+                nonlocal whole
                 left = FIXED_PAGE_MAX
                 try:
                     async with asyncio.timeout(FIXED_PAGE_TIME):
@@ -498,6 +504,7 @@ class Mitm:
                             came.put_nowait(data)
                             left -= len(data)
                             data = await asyncio.wait_for(anext(pieces, b""), FIXED_PAGE_IDLE)
+                        whole = not data and said_goodbye(up[1])
                 except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError) as exc:
                     log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
                 finally:
@@ -511,6 +518,8 @@ class Mitm:
                         await tls.write(data)
                         if head.startswith(b"HEAD "):
                             break
+                    if whole:
+                        await tls.goodbye()
             except (TimeoutError, ConnectionError, ssl.SSLError) as exc:
                 log.info("%s %s the agent did not take the whole page: %s", conn, host, type(exc).__name__)
             finally:
@@ -781,11 +790,11 @@ class Mitm:
                 return
 
     @staticmethod
-    async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None) -> None:
+    async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None) -> None:
         held = b""  # tail that may be the start of a secret split across reads
         line = b""  # the event of a model's answer that has not ended yet
         try:
-            while data := await up_r.read(65536):
+            while data := await up[0].read(65536):
                 if found is not None:  # before the agent has them: it may ask at once
                     line += data
                     if EVENT_END.search(data):  # not with every piece: one event can have many
@@ -799,8 +808,21 @@ class Mitm:
                     await tls.write(out)
             if held:
                 await tls.write(held)
+            if said_goodbye(up[1]):
+                await tls.goodbye()
         finally:
             tls.w.close()  # origin closed (or was cut): end the actor's connection too
+
+
+def said_goodbye(w: asyncio.StreamWriter) -> bool:
+    """Whether what the server sent ended as TLS says it must. If not, and the answer had no length, part of it may be missing: the client should know."""
+    try:
+        w.get_extra_info("ssl_object").read(1)
+    except ssl.SSLZeroReturnError:
+        return True
+    except ssl.SSLError:
+        pass
+    return False
 
 
 def found_pages(data: bytes) -> tuple[list[str], bytes]:

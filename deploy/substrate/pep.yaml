@@ -86,7 +86,7 @@ spec:
       - name: zones   # your address list; no default on purpose: without it the pod does not start (docs/substrate.md)
         configMap: {name: agentflick-zones}
       - name: tmp
-        emptyDir: {medium: Memory, sizeLimit: 512Mi}   # MITM leaf keys pass through here; keep them off the node disk. The event log keeps to events_max_bytes, twice
+        emptyDir: {medium: Memory, sizeLimit: 512Mi}   # The event log keeps to events_max_bytes, twice
       - name: servicedns
         projected:
           sources:

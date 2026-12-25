@@ -7,6 +7,9 @@ egress_gateway role (read actors and their egress policies) to the SPIFFE IDs in
 
 from __future__ import annotations
 
+import base64
+import json
+import logging
 import os
 import sys
 import time
@@ -20,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).with_name("gen")))  # generated stubs impo
 from ateapi.v1 import ateapi_pb2, ateapi_pb2_grpc  # noqa: E402
 
 from agentflick.substrate.pep import ActorStatus  # noqa: E402
+
+log = logging.getLogger("agentflick.substrate")
 
 RPC_TIMEOUT = 5.0
 POLICY_TTL = 10.0  # like atenet-egress --egress-policy-cache-ttl
@@ -86,6 +91,7 @@ class AteApiDirectory:
         self.timeout = timeout
         # shortcut: one entry per actor name stays until a restart; drop the expired ones when ActivationTracker drops its actors.
         self._policies: dict[tuple[str, str], tuple[float, str, list[dict[str, Any]] | None]] = {}
+        self._started, self._since, self._warned = time.monotonic(), None, False
         self._uids: dict[tuple[str, str], str] = {}  # an actor may be deleted and another one made with its name: that one has a policy of its own
 
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
@@ -104,7 +110,22 @@ class AteApiDirectory:
                            meta.create_time.ToMilliseconds() / 1000, meta.update_time.ToMilliseconds() / 1000,
                            # set only if the caller of CreateActor named a tag; empty for the template's own golden snapshot
                            f"{actor.source_tag.atespace}/{actor.source_tag.name}" if actor.HasField("source_tag") else "",
-                           meta.version)
+                           meta.version, await self._start_there(atespace, name))
+
+    async def _start_there(self, atespace: str, name: str) -> float:
+        """When this gateway started, by the clock of ate-api, which stamps the records of the actors. By a clock here that is an hour slow, an actor
+        that is an hour old would be a new one. Asked for once: a token for an actor has the time on it, and this one is thrown away."""
+        if self._since is None:
+            asked = time.monotonic()
+            try:
+                claims = (await self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 60)).split(".")[1]
+                self._since = json.loads(base64.urlsafe_b64decode(claims + "=="))["iat"] - (asked - self._started)
+            except (LookupError, ValueError, TypeError) as exc:  # the next actor asks again
+                if not self._warned:
+                    log.warning("ate-api does not say what time it is (%s): whether an actor is older than this gateway is judged by the clock here", exc)
+                self._warned = True
+                return time.time() - (time.monotonic() - self._started)
+        return self._since
 
     async def egress_policy(self, atespace: str, name: str, uid: str = "") -> list[dict[str, Any]] | None:
         """`uid`: of the actor that asks, as its certificate has it. Without one it is the actor that status() saw last."""

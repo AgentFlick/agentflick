@@ -45,7 +45,7 @@ asyncio.sslproto.SSLProtocol.max_size = 64 * 1024
 if "_write_ready" in asyncio.selector_events._SelectorSocketTransport.close.__code__.co_names:
     del asyncio.selector_events._SelectorSocketTransport.close
 # During a rollout the pod before this one goes on serving until this one is ready and its own grace period is over (some 20 seconds). What an
-# actor read through it is unknown here. The rest is for clocks that differ between ate-api and this pod.
+# actor read through it is unknown here. The rest is for the clocks of several ate-api pods, which differ a little.
 OVERLAP = 30.0
 LIVE_STATES = ("ACTOR_STATE_RESUMING", "ACTOR_STATE_RUNNING")  # placed on a worker (egress.go validateActor)
 
@@ -60,6 +60,7 @@ class ActorStatus:
     changed: float = math.inf  # when its record last changed: the current activation is at least this old
     source: str = ""  # "atespace/tag" if the actor was started from a tag, i.e. from what another actor left behind
     version: int = 0  # of its record: grows with every change
+    since: float | None = None  # when this gateway started, by the clock that `created` and `changed` come from
 
 
 class ActorDirectory(Protocol):
@@ -159,7 +160,7 @@ class ActivationTracker:
         self.relay = relay
         self.clean_tags = tuple(clean_tags)  # "atespace/tag" patterns whose content the operator vouches for
         self.requests_outlive = requests_outlive  # another process carries them (Substrate's Envoy): they do not end with this one
-        self._since = time.time() + OVERLAP  # actors and activations older than this have a past this gateway did not see
+        self._start = time.time()
         # shortcut: about 1 KB per actor (here and in the engine) stays until a restart; when a pod sees a million actors, drop those ate-api no
         # longer knows.
         self._actors: dict[str, _Past] = {}
@@ -175,10 +176,11 @@ class ActivationTracker:
         past = self._actors.get(agent)
         if past is None:
             past = self._actors[agent] = _Past({})
+            since = (self._start if status.since is None else status.since) + OVERLAP  # what is older has a past this gateway did not see
             # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
             # ate-api reports the activation's own start time.
-            if inherited or not (status.created > self._since or (fresh and status.instance and status.changed > self._since)):
-                ours = status.created > self._since or (status.changed > self._since and (status.instance or status.state == "ACTOR_STATE_RESUMING"))
+            if inherited or not (status.created > since or (fresh and status.instance and status.changed > since)):
+                ours = status.created > since or (status.changed > since and (status.instance or status.state == "ACTOR_STATE_RESUMING"))
                 self.relay.unknown_past(agent, open_requests=self.requests_outlive and not ours)
         if (status.created, status.version) < past.newest:
             return  # answers can arrive out of order: this one is about an older record

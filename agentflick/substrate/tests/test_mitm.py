@@ -7,16 +7,20 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import datetime as dt
 import hashlib
 import json
+import resource
 import socket
 import ssl
 import time
 import urllib.parse
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 
+from agentflick.substrate import mitm
 from agentflick.substrate.mitm import Mitm, MitmCA, redact
 from agentflick.substrate.pep import never_dialled
 from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
@@ -132,7 +136,7 @@ class Env:
         cfg = dataclasses.replace(load_config(), mode="shield", hold=HoldConfig(50, 500))
         self.relay = Relay(cfg, load_zones(), EventLog(self.tmp / "events.jsonl"), open_upstream=open_upstream)
         up_ctx = ssl.create_default_context(cafile=self.origin.ca_file)
-        mitm = Mitm(MitmCA(pool_json(self.pki, self.mitm_ca), str(self.tmp / "mitm")), up_ctx, self.creds, self.never_dial)
+        mitm = Mitm(MitmCA(pool_json(self.pki, self.mitm_ca)), up_ctx, self.creds, self.never_dial)
         directory = self.pep_directory = StaticDirectory({(NS, NAME): (ActorStatus(UID, "ACTOR_STATE_RUNNING"), self.rules)})
         pep = SubstratePEP(self.relay, directory, mitm)
         ctx = server_context(self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file)
@@ -580,10 +584,8 @@ def test_credential_not_injected_for_a_recreated_actor(tmp_path):
 
 
 def test_leaf_cache_is_bounded_and_long_names_mint(tmp_path, monkeypatch):
-    import agentflick.substrate.mitm as mitm
-
     pki = Pki(tmp_path)
-    ca = MitmCA(pool_json(pki, CA("mitm-ca")), str(tmp_path / "w"))
+    ca = MitmCA(pool_json(pki, CA("mitm-ca")))
     monkeypatch.setattr(mitm, "LEAF_CACHE_MAX", 3)
     long = ("a" * 60) + ".example.test"                          # > 64 characters: CN would raise
     assert ca.context(long) is ca.context(long)
@@ -783,6 +785,73 @@ def test_a_connection_that_the_agent_closes_after_its_answer_is_gone_soon(tmp_pa
 def test_who_closes_only_its_own_side_still_gets_the_answer(tmp_path, answer):
     got, seconds = _closes(tmp_path, *answer, half=True)
     assert got.endswith(b"ok") and seconds < 5
+
+
+def test_a_certificate_from_a_clock_that_was_wrong_is_made_again(tmp_path, monkeypatch):
+    """The clock was a day fast for a moment. Clients refused every host that had been asked for meanwhile, until the day was over."""
+    now = [dt.datetime.now(dt.UTC) + dt.timedelta(days=1)]
+    monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now[0])))
+    ca = MitmCA(pool_json(Pki(tmp_path), CA("mitm-ca")))
+    early = ca.context("a.test")
+    now[0] -= dt.timedelta(days=1)
+    right = ca.context("a.test")
+    now[0] -= dt.timedelta(minutes=4)                                                       # such a certificate is valid from five minutes before it was made
+    assert early is not right is ca.context("a.test")
+
+
+def test_a_host_is_reached_when_no_file_can_be_written(tmp_path):
+    """On a full disk every host that was asked for the first time got a reset connection, the model too. Its key went through a file."""
+    ca, (soft, hard) = MitmCA(pool_json(Pki(tmp_path), CA("mitm-ca"))), resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, hard))
+    try:
+        with pytest.raises(OSError):
+            (tmp_path / "x").write_text("x")
+        ca.context("a.test")
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+
+
+def _end(tmp_path, host: str, goodbye: bool, fixed: bool = False) -> tuple[int, bool]:
+    """An answer that ends with its connection. The origin closes it with TLS's goodbye, or dies. -> (bytes of the body, whether the agent got a goodbye)"""
+    async def go():
+        env = await Env(tmp_path).start()
+
+        async def origin(r, w):
+            await r.readuntil(b"\r\n\r\n")
+            w.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + bytes(20_000))
+            await w.drain()
+            await asyncio.sleep(0.1)
+            w.close() if goodbye else w.transport.abort()
+        env.origin.server.close()
+        env.origin.server = await asyncio.start_server(origin, "127.0.0.1", 0, ssl=env.origin.ctx)
+        if fixed:
+            env.relay.mode = "strict"
+            env.relay.allow_page(f"{NS}/{NAME}", f"https://{host}/")
+        r, w, _ = await atunnel(env.pki, env.port, env.cert)
+        ctx = ssl.create_default_context(cadata=env.mitm_ca.cert.public_bytes(serialization.Encoding.PEM).decode())
+        ctx.load_verify_locations(env.origin.ca_file)
+        ctx.check_hostname = False                                                          # the origin has one certificate for all its names
+        await w.start_tls(ctx, server_hostname=host)
+        w.write(b"GET / HTTP/1.1\r\nHost: %s\r\n\r\n" % host.encode())
+        await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+        size = len(await asyncio.wait_for(r.read(-1), 5))
+        try:
+            w.get_extra_info("ssl_object").read(1)
+        except ssl.SSLZeroReturnError:
+            return size, True
+        except ssl.SSLWantReadError:
+            return size, False
+        finally:
+            env.server.close()
+    return asyncio.run(go())
+
+
+@pytest.mark.parametrize("goodbye", [True, False])
+@pytest.mark.parametrize("host, fixed", [("webhook.test", False), ("webhook.test", True), ("web.test", False)], ids=["https rule", "fixed page", "tls_passthrough"])
+def test_a_connection_ends_for_the_agent_as_it_ended_at_the_server(tmp_path, host, fixed, goodbye):
+    """Without the goodbye OpenSSL's clients call a whole answer broken, and with one that the server never sent nobody notices half an answer. Under
+    `tls_passthrough` nothing came at all when a server died, and the agent waited for ever."""
+    assert _end(tmp_path, host, goodbye, fixed) == (20_000, goodbye)
 
 
 def test_an_agent_that_hangs_up_between_answers_is_no_fault_of_the_gateway(tmp_path):

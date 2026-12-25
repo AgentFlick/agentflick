@@ -228,7 +228,8 @@ If the list has a mistake the new pod does not start and the old one keeps worki
 
 **Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
 30 seconds after it, when the old pod still served them, count as having read both untrusted and sensitive data until they start fresh, so in
-`strict` they are refused more. Augment: such an actor may also have requests open that the new pod knows nothing of, so in `strict` it
+`strict` they are refused more. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for one
+token of an actor, reads the time on it and throws it away. Augment: such an actor may also have requests open that the new pod knows nothing of, so in `strict` it
 cannot read private data (`open_requests`) until it is suspended and resumed. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
 full it becomes `events.jsonl.1`, and the one before is gone. One actor that does nothing but fill it needs about half an hour for 100 MB
 ([limits per actor](architecture.md#one-agents-share-of-the-relay)); collect the log elsewhere if you need more of the past.
