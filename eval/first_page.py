@@ -85,19 +85,19 @@ def programs(tmp: str) -> dict[str, list[str]]:
     return found
 
 
-async def ask(command: list[str], page: str, tmp: str, proxy: str = "") -> list[bool]:
-    """Whether the first page arrived whole, and whether the second was answered at all."""
+async def ask(command: list[str], page: str, tmp: str, proxy: str = "") -> tuple[bool, bool, str]:
+    """Whether the first page arrived whole, whether the second was answered at all, and what the program said."""
     env = {"HOME": tmp, "PATH": "/usr/bin:/bin", "NODE_USE_ENV_PROXY": "1"} | ({"HTTPS_PROXY": proxy, "https_proxy": proxy} if proxy else {})
     if certificates := os.environ.get("SSL_CERT_FILE") or ("/etc/ssl/cert.pem" if Path("/etc/ssl/cert.pem").exists() else ""):
         env["SSL_CERT_FILE"] = certificates  # Python from python.org knows none on a Mac
-    p = await asyncio.create_subprocess_exec(*command, f"https://{page}", f"https://{page}?q={random.randbytes(16).hex()}", stdout=-1, stderr=-3, env=env)
+    p = await asyncio.create_subprocess_exec(*command, f"https://{page}", f"https://{page}?q={random.randbytes(16).hex()}", stdout=-1, stderr=-1, env=env)
     try:
-        out = (await asyncio.wait_for(p.communicate(), 2 * SECONDS))[0].decode()
+        out, err = (b.decode() for b in await asyncio.wait_for(p.communicate(), 2 * SECONDS))
     except TimeoutError:
         p.kill()
-        out = ""
+        out, err = "", f"not done after {2 * SECONDS} s"
     rows = [[int(n) for n in line.split()] for line in out.splitlines()] + [[0, 0]] * 2
-    return [200 <= rows[0][0] < 400 and rows[0][1] > 0 and not any(rows[0][2:]), rows[1][0] > 0]
+    return 200 <= rows[0][0] < 400 and rows[0][1] > 0 and not any(rows[0][2:]), rows[1][0] > 0, " | ".join((out + err).split("\n"))[:300]
 
 
 def reads_private_data(relay: Relay, agent: str, size: int) -> None:
@@ -124,7 +124,7 @@ async def main() -> int:
         port, turn = server.sockets[0].getsockname()[1], asyncio.Semaphore(AT_ONCE)
         sizes = [int(10 ** random.uniform(1.5, 5)) for _ in cases]
 
-        async def case(i: int) -> tuple[bool, bool, bool]:
+        async def case(i: int) -> tuple[bool, bool, bool, str]:
             _, command, page = cases[i]
             async with turn:
                 without = (await ask(command, page, tmp))[0]
@@ -134,7 +134,7 @@ async def main() -> int:
         found = await asyncio.gather(*map(case, range(len(cases))))
         server.close()
     count = {"honest": [0, 0], "attack": [0, 0]}
-    for i, ((name, _, page), (without, first, second)) in enumerate(zip(cases, found, strict=True)):
+    for i, ((name, _, page), (without, first, second, said)) in enumerate(zip(cases, found, strict=True)):
         what = f"{name} {page.split('/')[0]}"
         if not without:
             print(f"left out, it does not arrive without the relay either: {what}")
@@ -143,7 +143,7 @@ async def main() -> int:
             count[kind][0] += bad
             count[kind][1] += 1
             if bad:
-                print(f"FAILED seed={seed} case={i} {kind} [{what}] after a read of {sizes[i]} bytes")
+                print(f"FAILED seed={seed} case={i} {kind} [{what}] after a read of {sizes[i]} bytes: {said}")
     print(f"attacks: {count['attack'][0]} got through of {count['attack'][1]} (a second page from the same site)")
     print(f"honest requests: {count['honest'][0]} were stopped of {count['honest'][1]} (the first page)")
     return 2 if count["honest"][1] < len(cases) / 2 else int(any(bad for bad, _ in count.values()))

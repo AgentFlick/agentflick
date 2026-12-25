@@ -443,7 +443,9 @@ docker compose exec relay python -m agentflick.relay.ctl config
   leaves it for the next try), or with
   `relay.ctl approve <session> <host> --minutes 60 --bytes 10000` for every connection to that host until either limit; past it an
   open connection is cut (`approval_limit`). An upload cut because its budget ran out waits for approval like a refused connection, and so does one that
-  the size sensor cut, in `shield` too: what a person approved the sensor lets go, and only writes its verdict down (`warn`). `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
+  the size sensor cut, in `shield` too, with the number of bytes. What a person approves then the sensor lets go, and only writes its verdict down
+  (`warn`). An approval for a refused connection does not hold against the sensor, unless it has a limit (`--minutes`, `--bytes`): who gave it had not
+  seen how much goes out. `PANEL_WEBHOOK_URL` (Slack-compatible) announces refusals, cuts and quarantines. An agent can no longer bury a real request under noise.
 - **Quarantine.** `relay.ctl quarantine <session>` (or automatically after `quarantine_after_cuts` cuts): every connection except to
   `trusted` and `model` is refused (`reason=quarantine`) and open ones are cut, until `--off`.
 - **Discovery.** Hosts that are in no zone are listed per agent, up to 100 each and 500 in all until the next reset (panel: "Discovered hosts"; classify with one pick). Run audit,

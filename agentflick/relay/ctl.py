@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("host")
     z.add_argument("zone", choices=[*ZONES, "none"])
     sub.add_parser("zones-reset")
-    a = sub.add_parser("approve", help="approve a connection refused by the Two-of-Three Rule (once, unless a limit is given)")
+    a = sub.add_parser("approve", help="approve a connection that was refused or an upload that was cut (once, unless a limit is given)")
     a.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
     a.add_argument("host")
     a.add_argument("--minutes", type=float, help="every connection to that host for this long")
