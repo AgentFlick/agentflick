@@ -536,6 +536,11 @@ def project(directory: str) -> tuple[Path, str]:
     return Path(top), f"{word}-{mark(top)}"
 
 
+def branch_of(top: Path) -> str:
+    """The branch that the user is on, if any. Not by git's short name: it is `heads/v2` where a tag is called `v2` too."""
+    return git(top, "symbolic-ref", "-q", "HEAD", check=False).strip().removeprefix("refs/heads/")
+
+
 def mark(top: Path | str) -> str:
     return hashlib.sha256(str(top).encode()).hexdigest()[:6]
 
@@ -586,9 +591,10 @@ def suspend(actor: str) -> None:
 
 
 # In the sandbox, for the user's branch $1, whose commits are there as mac/$1. No branch changes under a Claude at work, and no commit is lost.
-COME_IN = """git rev-parse -q --verify HEAD >/dev/null || exec git reset -q --hard "refs/remotes/mac/$1"
-if [ "$(git symbolic-ref -q --short HEAD)" != "$1" ]; then
-  if tmux has-session -t claude 2>/dev/null || [ -n "$(git status --porcelain)" ]; then echo elsewhere; exit; fi
+# In a new sandbox $1 is a branch without a commit: the merge makes it the first one, and like any other merge it leaves alone what is in its way.
+COME_IN = """if [ "$(git symbolic-ref -q HEAD)" != "refs/heads/$1" ]; then
+  if tmux has-session -t claude 2>/dev/null || [ -n "$(git status --porcelain)" ] || [ -n "$(git rev-list -1 HEAD --not --branches --remotes 2>/dev/null)" ]; then
+    echo elsewhere; exit; fi
   git checkout -q "$1" -- 2>/dev/null || git checkout -q --no-track -b "$1" "refs/remotes/mac/$1"
 fi
 git merge -q --ff-only "refs/remotes/mac/$1" 2>/dev/null || echo apart"""
@@ -644,7 +650,7 @@ def save(top: Path, actor: str) -> None:
         print("  What the agent has not committed could not be saved this time. Its branches follow.")
     # Asked for one by one and by commit, never `refs/heads/*`: what the sandbox's git lists on its own could be anything, and without end.
     commits = {name.removeprefix("heads/") if name != "agentflick/now" else "": commit for commit, name in map(re.Match.groups, BRANCH.finditer(inside(actor, BRANCHES)))}
-    now, mine = commits.pop("", None), git(top, "symbolic-ref", "-q", "--short", "HEAD", check=False).strip()
+    now, mine = commits.pop("", None), branch_of(top)
     names = sorted(commits, key=lambda name: name != mine)
     if older := names[MANY:]:
         print(plain(f"  Only in the sandbox, because at most {MANY} branches come out, the ones worked on last: {some(older)}"))
@@ -762,7 +768,7 @@ def report(top: Path) -> None:
 
 def start(directory: str, claude: list[str], fresh: bool) -> None:
     top, actor = project(directory)
-    branch = run("git", "-C", top, "symbolic-ref", "-q", "--short", "HEAD", check=False).strip()
+    branch = branch_of(top)
     if not branch:
         raise Failed("Check out a branch first: the agent works on the branch you are on.")
     if low := low_disk(5):
