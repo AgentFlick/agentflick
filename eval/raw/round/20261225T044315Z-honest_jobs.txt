@@ -1,0 +1,53 @@
+seed 72260596: 197 installs, 181 git clones, 191 documentation pages, by address
+STOPPED: only 4788 MB of the disk left
+lowest free memory: 1341 MB
+lowest free disk: 4788 MB
+installs: 0 stopped of 196 that work without the gateway (1 more fail there too, 0 worked later)
+git clones: 0 stopped of 174 that work without the gateway (7 more fail there too, 0 worked later)
+documentation pages, by address: 44 stopped of 189 that work without the gateway (2 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://pydub.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.python-excel.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://aiosqlite.omnilib.dev: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://arrow.apache.org/docs/python: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-core: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-helper-annotate-as-pure: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-template: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://catt.rs/en/stable/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://d3js.org/d3-color/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://developer.nvidia.com/cuda-zone: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/cairocffi/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/pydyf/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/weasyprint/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/aria-query: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/babel__traverse: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/d3-interpolate: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/ws: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-firestore: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/mkdocs/get-deps/releases: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python/tree/main/exporter/opentelemetry-exporter-http-transport: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://gspread.readthedocs.io/en/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://hitchdev.com/strictyaml/using: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://istanbul.js.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://lodash.com/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://matplotlib.org/cycler/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://modal.com/docs: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://propcache.readthedocs.io/en/latest/changes/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://py.sdk.modelcontextprotocol.io/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://radix-ui.com/primitives: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://react.dev/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://reference.langchain.com/python/integrations/langchain_anthropic/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://semgrep.dev/docs: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://superchupu.dev/tinyglobby: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://tanstack.com/query: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://typescript-eslint.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://typescript-eslint.io/packages/typescript-eslint/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://unifiedjs.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.fatiando.org/pooch: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.mongodb.com/docs/languages/python/pymongo-driver/current/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.python-httpx.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.reddit.com/r/LangChain/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.sphinx-doc.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://zod.dev: 403
+honest jobs ended with 1
+exit 0
