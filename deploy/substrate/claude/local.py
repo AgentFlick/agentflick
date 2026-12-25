@@ -96,6 +96,18 @@ def family(pid: int) -> dict[int, int]:
     return {child: kb * 1024 for child, _, kb in rows if child in found}
 
 
+def tell(pids: list[int], what: int) -> list[int]:
+    """Sends a signal, and says who is still there to get it."""
+    there = []
+    for pid in pids:
+        try:
+            os.kill(pid, what)
+            there.append(pid)
+        except ProcessLookupError:
+            pass
+    return there
+
+
 def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | None = None, timeout: float | None = None, memory: int = 0) -> str:
     """Runs a program and returns what it printed. Everything but its input goes into `log`; if it fails, its last lines end this one.
     One that takes longer than `timeout`, says more than MOST or needs more than `memory` is ended, with all that it started."""
@@ -129,11 +141,15 @@ def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | 
                 if wrong:
                     raise Failed(f"{shlex.join(line[:4])} ... {wrong}, and was ended.")
         except BaseException:
-            for one in family(program.pid):
-                try:
-                    os.kill(one, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+            ours, end = list(family(program.pid)), time.monotonic() + 2
+            try:
+                left = tell(ours, signal.SIGTERM)  # git removes its lock files then: one that stays would stop every later save
+                while left and time.monotonic() < end:
+                    time.sleep(0.05)
+                    program.poll()
+                    left = tell(left, 0)
+            finally:
+                tell(ours, signal.SIGKILL)
             raise
         program.wait()
     out, err = (said.decode(errors="replace").replace("\r\n", "\n").replace("\r", "\n") for said in heard)
