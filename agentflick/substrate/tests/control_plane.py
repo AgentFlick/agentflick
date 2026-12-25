@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import time
 from pathlib import Path
@@ -43,6 +45,8 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         self.rule = "tls_passthrough"
         self.hostnames = ["saas.test", "localhost"]
         self.down = False
+        self.ahead = 0.0  # seconds, of the gateway's clock
+        self.signs = True
         self.gate: asyncio.Event | None = None  # a policy that was read leaves only after it
         self.waiting = 0
         self.source_tag: dict[str, str] | None = None
@@ -88,7 +92,10 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         await self._seen(context)
         if request.actor.name != "buyer":
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, "not yours")
-        return ateapi_pb2.MintActorJwtResponse(actor_jwt=f"jwt-for-{'+'.join(request.audiences)}")
+        if not self.signs:
+            await context.abort(grpc.StatusCode.INTERNAL, "while signing actor JWT")
+        claims = base64.urlsafe_b64encode(json.dumps({"aud": list(request.audiences), "iat": int(time.time() + self.ahead)}).encode()).rstrip(b"=")
+        return ateapi_pb2.MintActorJwtResponse(actor_jwt=f"jwt-for-{'+'.join(request.audiences)}.{claims.decode()}.signature")
 
     async def FetchSecret(self, request, context):
         await self._seen(context)

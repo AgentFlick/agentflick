@@ -281,7 +281,7 @@ class World:
         self.core_relay = Relay(core, zones, log("core"), open_upstream=self.origin.open, resolve=self.origin.lookup)
         self.relays = [self.pep_relay, self.core_relay]
         up = ssl.create_default_context(cafile=self.origin.ca_file)
-        mitm = Mitm(MitmCA(self.pool, str(self.root / f"mitm{self.boots}")), up, Creds(), lambda addr: False)
+        mitm = Mitm(MitmCA(self.pool), up, Creds(), lambda addr: False)
         pep = SubstratePEP(self.pep_relay, StaticDirectory(self.actors), mitm)
         ctx = server_context(self.pki.server_cert, self.pki.server_key, self.pki.actor_ca_file)
         s1 = await asyncio.start_server(pep.handle, "127.0.0.1", 0, ssl=ctx)

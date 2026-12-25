@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
+from types import SimpleNamespace
 
 import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
@@ -170,7 +171,8 @@ def test_a_long_line_is_looked_at_once_and_never_kept_without_end(monkeypatch, s
         reader.feed_data(lines)
         reader.feed_eof()
         reader.read = lambda _, read=reader.read: read(16384)
-        await Mitm._pipe_back(reader, Tls(), set(), found.append)
+        await Mitm._pipe_back((reader, SimpleNamespace(get_extra_info=lambda _: ssl.create_default_context().wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO(), server_hostname=SITE))),
+                              Tls(), set(), found.append)
     asyncio.run(go())
     assert found[:2] == [GUIDE + "#part", OLD] and sum(looked) < 2 * len(ANSWER) + 16384 * 2 + (size if kept else 2_100_000)
 

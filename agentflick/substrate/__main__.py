@@ -45,7 +45,7 @@ async def main() -> None:
         if address := env.get("CREDPROVIDER_ADDRESS"):
             creds = CredentialProviderClient(address, env["CREDPROVIDER_SERVER_NAME"], env["ATEAPI_CA_FILE"],
                                              env["ATEAPI_CLIENT_BUNDLE"])
-        mitm = Mitm(MitmCA(env.get("MITM_CA_POOL", "/run/ca-state/mitm-pool.json"), "/tmp/agentflick/mitm"),
+        mitm = Mitm(MitmCA(env.get("MITM_CA_POOL", "/run/ca-state/mitm-pool.json")),
                     upstream, creds)
     pep = SubstratePEP(relay, directory, mitm, clean_source_tags(env))
     ctx = server_context(env["SERVING_BUNDLE"], None, env["ACTOR_CA_FILE"])

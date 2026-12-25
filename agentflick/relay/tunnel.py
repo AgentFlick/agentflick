@@ -371,6 +371,8 @@ class Tunnel:
                 self._close_all()  # the client is the gateway, and it is done; a server need not close its side ever
             elif writer.can_write_eof() and not writer.is_closing():
                 writer.write_eof()
+            elif direction == "in":
+                self._close_all()  # over TLS to the client there is no half-closing, and it would wait for a server that is gone
         except (OSError, RuntimeError):
             self._close_all()
 
