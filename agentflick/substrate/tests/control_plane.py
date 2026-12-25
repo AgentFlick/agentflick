@@ -21,10 +21,10 @@ from credprovider.v1 import credprovider_pb2, credprovider_pb2_grpc  # on sys.pa
 UID = "3f2a-uid"
 
 
-def write_bundle(path: Path, ca: CA, name: str) -> str:
+def write_bundle(path: Path, ca: CA, name: str, host: str = "pep") -> str:
     """A podCertificate credential bundle: private key first, then the chain. Replaced in one step, as kubelet does."""
     cert, key = ca.issue(name, uris=[f"spiffe://cluster.local/ns/ate-system/sa/{name}"],
-                         eku=[ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH], server_name="pep")
+                         eku=[ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH], server_name=host)
     tmp = path.with_suffix(".tmp")
     tmp.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                       serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))

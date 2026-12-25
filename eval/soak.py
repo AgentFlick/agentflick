@@ -7,8 +7,12 @@ a search found. A server of ours stands behind it for every host, so no name is 
 clients ask (eval/request_attacks.py): package indexes, pages, git, questions to a model whose every answer brings ten new pages, and one of those pages.
 One request in 25 goes to a host that nobody listed and has to be refused. After 300 requests an agent is deleted, and a new one takes its place.
 
-Without a pause five minutes hold the requests of days, but not their hours: what comes with time alone (a certificate that runs out) needs
-`--minutes 1440 --pause 2`, which hardly keeps a computer busy.
+Around the gateway goes on what goes on in a cluster: every certificate that is short-lived there is replaced before it runs out (its own, its client
+certificate for ate-api, those of the agents), and at half time an administrator changes the CA that signs for the hosts. Even in five minutes a gateway
+that does not take the new ones fails.
+
+Without a pause five minutes hold the requests of days, but not their hours: what comes with time alone needs `--minutes 1440 --pause 2`, which hardly
+keeps a computer busy.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import datetime as dt
 import json
 import os
 import random
@@ -35,8 +40,8 @@ sys.path.insert(0, str(ROOT))
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 
 from agentflick.substrate.ateapi_client import ateapi_pb2  # noqa: E402
-from agentflick.substrate.tests.control_plane import ControlPlane  # noqa: E402
-from agentflick.substrate.tests.simulator import CA, Pki, _pem, atunnel  # noqa: E402
+from agentflick.substrate.tests.control_plane import ControlPlane, write_bundle  # noqa: E402
+from agentflick.substrate.tests.simulator import CA, PEP_HOST, Pki, _pem, atunnel  # noqa: E402
 from agentflick.substrate.tests.test_mitm import pool_json  # noqa: E402
 from eval.request_attacks import HOSTS, MODEL, READ_ONLY, RULES, Case, Server, make, send  # noqa: E402
 
@@ -92,9 +97,11 @@ class Agent:
         self.place.control.actors.pop(("team-a", self.name), None)
         self.name, uid = f"agent-{random.getrandbits(40):x}", f"uid-{random.getrandbits(64):x}"
         self.place.control.actors["team-a", self.name] = uid
-        self.cert, self.found, self.asked = self.place.pki.atunnel_cert("team-a", self.name, uid), [], 0
+        self.uid, self.found, self.asked, self.born = uid, [], 0, 0.0
 
     async def actor_tls(self, host: str):
+        if time.time() > self.born + self.place.soon:
+            self.cert, self.born = self.place.pki.atunnel_cert("team-a", self.name, self.uid), time.time()
         r, w, status = await atunnel(self.place.pki, self.place.port, self.cert)
         assert status.startswith(b"HTTP/1.1 200"), status
         await w.start_tls(self.place.tls, server_hostname=host)
@@ -137,11 +144,21 @@ def size(pid: int) -> tuple[float, int]:
 
 
 async def run(minutes: float, agents: int, tmp: Path, pause: float = 0) -> tuple[list[tuple], list[str]]:
-    pki, origin, mitm = Pki(tmp), CA("origin-ca"), CA("egress-mitm-ca")
+    CA.LIFE = dt.timedelta(days=30)
+    pki, origin, mitm, next_mitm = Pki(tmp), CA("origin-ca"), CA("egress-mitm-ca"), CA("egress-mitm-ca-2")
     control = await Control(tmp).start()
+    soon = max(30.0, min(300.0, minutes * 60 / 10))  # seconds after which a certificate is replaced; the gateway looks every 30 seconds
+    pki.actor_ca.LIFE = pki.serving_ca.LIFE = control.ca.LIFE = dt.timedelta(seconds=4 * soon)
     world = World(SimpleNamespace(origin=SimpleNamespace(ca=origin), pki=pki), HOSTS + SITES)
     server = await asyncio.start_server(world.handle, "127.0.0.1", 0, ssl=world.ctx, limit=1 << 20)
-    (tmp / "serving.pem").write_bytes(Path(pki.server_key).read_bytes() + Path(pki.server_cert).read_bytes())
+
+    async def renew() -> None:
+        while True:
+            write_bundle(tmp / "serving.pem", pki.serving_ca, "agentflick-egress", PEP_HOST)
+            write_bundle(tmp / "client.pem", control.ca, "agentflick-egress")
+            await asyncio.sleep(soon)
+    renewing = asyncio.create_task(renew())
+    await asyncio.sleep(0)
     (tmp / "zones.yaml").write_text(json.dumps({"model": list(MODEL), "read_only": READ_ONLY, "default": "external_sink"}))
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
@@ -153,7 +170,8 @@ async def run(minutes: float, agents: int, tmp: Path, pause: float = 0) -> tuple
         "RELAY_EVENTS_PATH": str(tmp / "events.jsonl"), "RELAY_SESSIONS_STATE": str(tmp / "sessions.json"), "RELAY_CTL_SOCKET": f"/tmp/afs-{os.getpid()}.sock",
         "RELAY_MODE": "strict", "RELAY_HARDENED": "true", "SEARCH_PAGES": "true"}
     gateway = subprocess.Popen([sys.executable, "-c", GATEWAY, str(server.sockets[0].getsockname()[1])], env=env | {"GRPC_ENABLE_FORK_SUPPORT": "0"}, cwd=tmp, stderr=open(tmp / "log", "w"))
-    place = SimpleNamespace(pki=pki, port=port, control=control, tls=ssl.create_default_context(cadata=mitm.cert.public_bytes(serialization.Encoding.PEM).decode()))
+    pem = [ca.cert.public_bytes(serialization.Encoding.PEM).decode() for ca in (mitm, next_mitm)]
+    place = SimpleNamespace(pki=pki, port=port, control=control, soon=soon, tls=ssl.create_default_context(cadata="".join(pem)))
     rows, wrong = [], []
     try:
         for _ in range(200):
@@ -175,9 +193,14 @@ async def run(minutes: float, agents: int, tmp: Path, pause: float = 0) -> tuple
             wrong += [w for _, w in now if w]
             rows.append((i * part / 60, len(now), sum(1 for _, w in now if w), 1000 * took[len(took) // 2], 1000 * took[int(len(took) * 0.95)], *await asyncio.to_thread(size, gateway.pid)))
             print("{:7.1f} min {:8,} requests {:5} wrong {:8.0f} ms {:8.0f} ms (p95) {:8.0f} MB {:6} files".format(*rows[-1]), flush=True)
+            if i == 5:
+                pool_json(pki, next_mitm)
+            if i == 7:  # the agents had both; now the old one is taken away from them
+                place.tls = ssl.create_default_context(cadata=pem[1])
         else:
             await working
     finally:
+        renewing.cancel()
         if gateway.poll() is not None:
             wrong.append(f"the gateway ended by itself, with {gateway.returncode}: {(tmp / 'log').read_text()[-600:]}")
         gateway.terminate()
