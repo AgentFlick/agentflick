@@ -511,6 +511,41 @@ for name in ('heads/x:refs/heads/main', 'heads/*', 'heads/good', 'heads/a b', 't
     assert mine("rev-parse", "agentflick/good") == commit and len(mine("for-each-ref", "refs/remotes/agentflick").split("\n")) <= 103
 
 
+@pytest.mark.parametrize("blank", ["\u3000", "\u2028", "\x85", "\u00a0"])
+def test_a_blank_that_git_allows_in_a_name_ends_no_name(local, shop, tmp_path, capsys, blank):
+    """The agent chooses the names of its branches. Read as two words, one of them deleted a branch of the owner's, and one of them ended every later `start`."""
+    mine, its = shop
+    top, odd = tmp_path / "shop", f"z{blank}refs/heads/unpushed"
+    mine("branch", "unpushed")
+    local.send(top, ACTOR, "main")
+    for name in ("x", odd):
+        its("commit", "-q", "--allow-empty", "-m", "its work")
+        its("branch", name)
+    local.save(top, ACTOR)
+    local.report(top)
+    assert "agentflick/x: new commits: 1" in capsys.readouterr().out
+    for name in ("x", odd):
+        its("branch", "-D", name)
+    its("branch", "x/y")                                                                   # git cannot have both, so the old ones make room
+    local.save(top, ACTOR)
+    local.keep(top)
+    assert mine("for-each-ref", "--format=%(refname:short)", "refs/heads").split() == ["main", "unpushed"]
+    assert mine("for-each-ref", "--format=%(refname:short)", "refs/remotes").split() == ["agentflick/main", "agentflick/x/y"]
+    assert [name.partition("/")[2] for name in mine("for-each-ref", "--format=%(refname:lstrip=2)", "refs/agentflick/kept-*/**").split("\n")] == ["x", odd]
+
+
+def test_a_long_list_of_branches_is_read_in_no_time(local, shop, tmp_path):
+    """Each was compared with each: 12,000 of them, less than a megabyte, kept `save` busy for a minute and a half."""
+    mine, its = shop
+    local.send(tmp_path / "shop", ACTOR, "main")
+    commit = mine("rev-parse", "HEAD")
+    hostile(tmp_path, "git", f"""if 'for-each-ref' not in sys.argv: os.execv({shutil.which('git')!r}, ['git', *sys.argv[1:]])
+for n in range(200_000): print(f'{commit} refs/heads/feature/{{n}}')""")
+    began = time.monotonic()
+    local.save(tmp_path / "shop", ACTOR)
+    assert time.monotonic() - began < 10 and len(mine("for-each-ref", "refs/remotes/agentflick").split("\n")) == 100
+
+
 def test_what_was_saved_outlives_the_sandbox(local, shop, tmp_path, monkeypatch):
     mine, its = shop
     monkeypatch.setattr(local.time, "strftime", lambda *args, n=itertools.count(): str(next(n)))
