@@ -391,6 +391,53 @@ def test_the_agent_stands_on_my_branch_unless_work_is_open(local, shop, tmp_path
         file.unlink()
 
 
+@pytest.mark.parametrize("at_work", [True, False])
+@pytest.mark.parametrize("trouble", [
+    "git checkout -q --orphan pages; git rm -qrf .; echo hour > work.txt; git add work.txt",
+    "git checkout -q --orphan pages; echo hour > work.txt",
+    "rm -rf .git; git init -q -b main; echo hour > work.txt; echo changed > a.txt",
+    "git checkout -q --detach; echo hour > work.txt; git add work.txt; git commit -qm hour",
+])
+def test_a_start_loses_nothing_that_is_on_no_branch(local, shop, tmp_path, capsys, trouble, at_work):
+    """A branch without a commit was taken for a new sandbox, and emptied. Commits on no branch had no name any more once the branch was checked out."""
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    local.send(top, ACTOR, "main")
+    if at_work:
+        (tmp_path / "claude-is-at-work").touch()
+    subprocess.run(["sh", "-ec", trouble], cwd=inner, env=local.ENV | {f"GIT_{who}_{what}": "a@b" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}, check=True)
+    was = {p.name: p.read_text() for p in inner.iterdir() if p.is_file()}
+    write(top, b_txt="mine\n")
+    mine("add", "b.txt")
+    mine("commit", "-qm", "mine")
+    local.send(top, ACTOR, "main")
+    assert {p.name: p.read_text() for p in inner.iterdir() if p.is_file()} == was and "does not stand on them" in capsys.readouterr().out
+    local.save(top, ACTOR)
+    assert mine("show", "agentflick/now:work.txt") == "hour"
+
+
+def test_a_tag_may_have_the_name_of_my_branch(local, shop, tmp_path, monkeypatch, capsys):
+    """Git's short name for the branch is `heads/v2` then. The agent stood on no branch, and its commits came out under no name."""
+    mine, its = shop
+    top, inner = tmp_path / "shop", tmp_path / "actor" / "work" / "shop"
+    mine("checkout", "-qb", "v2")
+    mine("tag", "v2")
+    monkeypatch.setattr(local, "project", lambda directory: (top, ACTOR))
+    monkeypatch.setattr(local, "install", lambda: pytest.fail(local.branch_of(top)))
+    with pytest.raises(pytest.fail.Exception, match="^v2$"):
+        local.start(str(top), [], False)
+    for text in ("one", "two"):
+        local.send(top, ACTOR, "v2")
+        its("tag", "-f", "v2")                                                             # and one of the agent's own
+        write(inner, a_txt=text)
+        its("commit", "-qam", text)
+        assert its("symbolic-ref", "HEAD") == "refs/heads/v2" and not capsys.readouterr().out
+    monkeypatch.setattr(local, "MANY", 1)                                                  # the branch I am on comes out first
+    its("update-ref", "refs/heads/a", "HEAD")
+    local.save(top, ACTOR)
+    assert mine("show", "refs/remotes/agentflick/v2:a.txt") == "two"
+
+
 def test_a_shallow_clone_goes_in_too(local, shop, tmp_path):
     mine, its = shop
     write(tmp_path / "shop", a_txt="two\n")
