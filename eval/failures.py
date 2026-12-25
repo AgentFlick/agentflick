@@ -74,9 +74,11 @@ def listen():
         if "clock" in c: W["clock"] = c["clock"]
         if "fsize" in c: resource.setrlimit(resource.RLIMIT_FSIZE, (c["fsize"] if c["fsize"] >= 0 else resource.RLIM_INFINITY, resource.RLIM_INFINITY))
         say(ok=c.get("id"))
+    os._exit(0)  # who started it is gone: one that was stopped left its gateways running
 threading.Thread(target=listen, daemon=True).start()
 import asyncio, logging
-real = asyncio.open_connection
+real, serve = asyncio.open_connection, asyncio.start_server
+asyncio.start_server = lambda f, host=None, *a, **k: serve(f, "127.0.0.1", *a, **k)  # the real one listens on every address, for its cluster
 async def near(host=None, port=None, **more):
     if host in (None, "127.0.0.1", "localhost", "::1"):
         return await real(host, port, **more)
