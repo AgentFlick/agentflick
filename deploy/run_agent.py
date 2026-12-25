@@ -145,7 +145,7 @@ def from_here(fields: list[tuple[bytes, bytes]], port: int) -> bool:
 
 def serve(listener: socket.socket, port: int, task_path: str | None) -> None:
     """Hands every connection on to the agent's own port, and ends the relay's task when a new one is asked for."""
-    start = f"POST {task_path} ".encode() if task_path else None
+    start = tuple(f"POST {task_path}{end}".encode() for end in " ?") if task_path else ()
 
     def pump(src: socket.socket, dst: socket.socket) -> None:
         with contextlib.suppress(OSError):

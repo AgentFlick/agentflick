@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from deploy import claude_code_prompt
+
 ROOT = Path(__file__).resolve().parents[2]
 
 CLAUDE = r'''
@@ -215,3 +217,14 @@ def test_an_approved_service_is_suggested_with_a_size(tmp_path: Path) -> None:
     said = hook.suggestion(pending, tmp_path / "seen")
     assert "type: allow github.com 64 " in said and "refused: new.example." in said
     assert hook.suggestion(pending, tmp_path / "seen") is None
+
+
+@pytest.mark.parametrize("text, new", [
+    ("close the div in index.html", True), ("<div> is not closed in index.html, fix it", True), ("<3 thanks, now the footer", True), ("< 5 rows are shown", True),
+    ("<task-notification>done</task-notification>", False), ("<system_reminder>x", False), ('<channel source="x">hi</channel>', False), ("<tick>", False)])
+def test_a_tag_that_a_person_types_starts_a_new_task(monkeypatch, tmp_path: Path, text: str, new: bool) -> None:
+    """Everything that begins with `<` counted as a notice of Claude Code's own, and the old budget went on. The agent can bring such notices about."""
+    asked: list[str] = []
+    monkeypatch.setattr(claude_code_prompt, "request", lambda q: asked.append(q["cmd"]) or {"ok": True})
+    claude_code_prompt.prompt(text, tmp_path / "sites")
+    assert asked == ["end_task"] * new

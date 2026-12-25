@@ -3,7 +3,8 @@
 An install asks for dozens of packages, far more than the few KB a guarded session may send to a service that also accepts uploads.
 Here nothing can be uploaded: only GET, only addresses in the shape of a package name or a package file, and nothing else of the request
 (query, body, headers, credentials) goes on. The one exception is `npm audit`: names and versions, rebuilt here, to npm only. What is left
-is the choice of the names and versions themselves, so their number per session is limited too (MAX_NAMES, MAX_MISSES, MAX_MISS_CHARS).
+is the choice of the names and versions themselves, so their number per session is limited too (MAX_NAMES, MAX_MISSES, MAX_MISS_CHARS), and
+the number of downloads (MAX_REQUESTS): the registries publish who downloaded what, and which of 256 versions it was is a byte.
 
 A package file is refused when OSV (osv.dev, which learns the name and version) lists it as malicious, when OSV cannot be asked, and when
 it was published less than MIN_AGE_DAYS ago: most hostile releases are found and taken down within days.
@@ -41,11 +42,12 @@ JSON_INDEX = "application/vnd.pypi.simple.v1+json"  # with the upload times that
 FILES_HOST, NPM_HOST = b"https://files.pythonhosted.org/", b"https://registry.npmjs.org/"
 MIN_AGE_DAYS = 3
 MAX_NAMES = 3000  # different packages per session, and different versions in its audits
+MAX_REQUESTS = 10_000  # twice what the biggest install asks for; at most some 20 KB can be spelled out in them
 MAX_MISSES = 50   # packages and files that do not exist: a typo now and then, not a message spelled out in names. Also versions with words
                   # (1.0.0-beta.2) in audits, unless they were downloaded here
 MAX_MISS_CHARS = 4096  # and their addresses together: what one task may send to an approved service
 MAX_AUDIT_BYTES = 1024 * 1024
-TOO_MANY = "this session has asked for too many different packages, or for too many that do not exist"
+TOO_MANY = "this session has asked for too many packages, or for too many that do not exist"
 
 
 def upstream(path: str) -> tuple[str, str] | None:
@@ -127,6 +129,7 @@ def connect(host: str) -> http.client.HTTPConnection:
 
 class Handler(BaseHTTPRequestHandler):
     names: set[tuple[str, str]] = set()
+    asked = 0
     misses: set[str] = set()
     checked: dict[tuple[str, str, str], bool] = {}
     audited: set[tuple[str, str]] = set()
@@ -164,8 +167,9 @@ class Handler(BaseHTTPRequestHandler):
             self.names.add((ecosystem, name))
             # Every request under way may turn out to be a miss, so no more go out at once than misses are left.
             self.lock.wait_for(lambda: room({*self.misses, *self.unsure}) or not room(self.misses))
-            full = len(self.names) > MAX_NAMES or not room(self.misses)
+            full = len(self.names) > MAX_NAMES or not room(self.misses) or Handler.asked >= MAX_REQUESTS
             if not full:
+                Handler.asked += 1
                 self.waiting = self.path
                 self.unsure.append(self.path)
         if full:

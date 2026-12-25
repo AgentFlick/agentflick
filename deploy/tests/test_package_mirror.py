@@ -49,6 +49,7 @@ def ask(monkeypatch: pytest.MonkeyPatch):
     seen: list[tuple[str, str, dict[str, str]]] = []
     registry_is_well.clear()
     monkeypatch.setattr(mirror.Handler, "names", set())
+    monkeypatch.setattr(mirror.Handler, "asked", 0, raising=False)
     monkeypatch.setattr(mirror.Handler, "misses", set())
     monkeypatch.setattr(mirror.Handler, "checked", {})
     monkeypatch.setattr(mirror.Handler, "audited", set())
@@ -164,6 +165,15 @@ def test_versions_cannot_spell_out_a_message_either(ask) -> None:
     go, _ = ask
     assert [go("GET", f"/no-such/-/no-such-1.0.{i}.tgz")[0] for i in range(mirror.MAX_MISSES)] == [404] * mirror.MAX_MISSES
     assert go("GET", "/no-such/-/no-such-2.0.0.tgz")[0] == 403
+
+
+@pytest.mark.parametrize("path", ["/left/-/left-1.0.{}.tgz", "/left{}"])
+def test_packages_that_exist_cannot_spell_out_a_message_without_end(ask, monkeypatch, path: str) -> None:
+    """Which of 256 versions is downloaded is a byte, and one package counted once: 6,000 bytes went out as one name of 3,000."""
+    go, seen = ask
+    monkeypatch.setattr(mirror, "MAX_REQUESTS", 40, raising=False)
+    got = [go("GET", path.format(i % 5))[0] for i in range(60)]
+    assert got == [200] * 40 + [403] * 20 and sum(method == "GET" for method, *_ in seen) == 40
 
 
 @pytest.mark.parametrize("path", ["/busy-{}", "/osv-down/-/osv-down-1.0.{}.tgz"])
