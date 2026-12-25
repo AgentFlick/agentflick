@@ -183,6 +183,12 @@ tried(lambda: renamed(home / "dotfiles", "zshrc"))
     assert (home / "work.txt").exists()
 
 
+def test_a_zone_list_that_loses_a_part_starts_nothing(tmp_path: Path) -> None:
+    process = start(tmp_path, "print('ran')", zones="sensitive_source: [crm.localhost]\nsensitive_source: [files.localhost]\n")
+    out, err = process.communicate(timeout=20)
+    assert process.returncode != 0 and "`sensitive_source` is there twice" in err and "ran" not in out
+
+
 def test_the_agent_uses_the_model_without_holding_the_key(tmp_path: Path) -> None:
     zones = tmp_path / "zones.yaml"
     process = start(tmp_path, CONNECT + """

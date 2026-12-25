@@ -15,7 +15,7 @@ import yaml
 from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, load_zones, parse_config
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
-from agentflick.relay.tests.test_proxy import CountingLab, PeerWriter, connect, read_events, settle
+from agentflick.relay.tests.test_proxy import CountingLab, PeerWriter, connect, read_events, rec, settle
 
 
 TOK_A, TOK_B = "a" * 32, "b" * 32
@@ -125,7 +125,7 @@ def test_valid_credentials_open_tunnel_and_events_carry_agent_name(tmp_path):
         async with Net(tmp_path, "reject", mode="shield") as n:
             status = await n.go("saas.test", b"proxy-AUTHORIZATION:basic " + base64.b64encode(f"agent-a:{TOK_A}".encode()) + b"\r\n")
             w = n.writers[-1]
-            w.write(bytes([0x16, 3, 3, 0, 5]) + b"\x00" * 5)
+            w.write(rec(0x16, 100))
             await w.drain()
             await settle()
             return n, status

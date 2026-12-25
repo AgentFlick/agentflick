@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from agentflick.relay.addr import AddressBook, canonical, is_internal
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import AgentIdentity, AuthConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.main import listen
 from agentflick.relay.proxy import Relay
@@ -76,8 +76,10 @@ class Net:
 
 
 async def start(tmp_path: Path, net: Net, mode: str, zones=None, private: bool = True, outside: bool = False,
-                shared: bool = True):
+                shared: bool = True, auth: AuthConfig | None = None):
     cfg = load_config()
+    if auth is not None:
+        cfg = dataclasses.replace(cfg, auth=auth)
     check = dataclasses.replace(cfg.address_check, deny_private_unlisted=private, deny_private_outside=outside,
                                 deny_shared_zones=shared)
     cfg = dataclasses.replace(cfg, mode=mode, address_check=check)
@@ -304,6 +306,19 @@ def test_listed_names_pass_on_internal_addresses(tmp_path, target, addr):
     net = Net(TABLE | {"api.tools.test": [TOOLS]})
     _, net, statuses = run(tmp_path, "shield", [target], net=net)
     assert statuses == [b"HTTP/1.1 200 Connection Established"] and net.opened == [addr]
+
+
+PEER = AuthConfig("session_by_ip", {"peer": AgentIdentity("peer", bytes(32), frozenset({"peer.test"}))}, {"peer.test": "peer"})
+
+
+@pytest.mark.parametrize("zone", [None, "agent", "allowed"])
+def test_an_agent_with_an_identity_is_one_wherever_the_zone_list_has_it(tmp_path, zone):
+    """config.yaml promises it. With the name in `auth.agents` alone its internal address was refused, and another name for it was not recognised."""
+    zones = load_zones() if zone is None else load_zones().with_host("peer.test", zone)
+    net = Net(TABLE | {"peer.test": ["10.9.0.20"], "alias.example": ["10.9.0.20"], "public.example": ["93.184.216.35"]})
+    _, net, statuses = run(tmp_path, "strict", ["peer.test:443", "alias.example:443"], net=net, zones=zones, outside=True, auth=PEER)
+    assert statuses == [b"HTTP/1.1 200 Connection Established", b"HTTP/1.1 403 Refused by AgentFlick"] and net.opened == ["10.9.0.20"]
+    assert [(e["reason"], e["alias_of"]) for e in events(tmp_path) if e.get("decision") == "cut"] == [("alias_block", "peer.test")]
 
 
 def test_off_mode_applies_no_rule(tmp_path):

@@ -54,7 +54,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from agentflick.relay.config import ConfigError, Zones, normalize_host, parse_zones  # noqa: E402
+from agentflick.relay.config import ConfigError, Zones, load_zones, normalize_host  # noqa: E402
 from agentflick.relay.ctl import request  # noqa: E402
 from agentflick.relay.model_door import serve as model_door  # noqa: E402
 
@@ -231,9 +231,9 @@ def main() -> int:
         sys.exit(f"not found: {command[0]}")
 
     try:
-        zones = parse_zones(yaml.safe_load(args.zones.read_text(encoding="utf-8")) or {})
+        zones = load_zones(args.zones)
     except ConfigError as exc:
-        sys.exit(f"{args.zones}: {exc}")
+        sys.exit(str(exc))
     door, model = None, {}
     if args.model:
         key = take_key(args.key) if args.key else ""

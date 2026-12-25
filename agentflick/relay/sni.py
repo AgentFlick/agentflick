@@ -21,15 +21,16 @@ EARLY_DATA = 0x002A  # the client may send application data with its ClientHello
 def client_hello_extensions(record: bytes) -> dict[int, bytes] | None:
     """Takes a complete TLS record (header included); if it is a ClientHello, returns its extensions as {type: body}.
 
-    None if it is not a ClientHello or the structure is malformed. shortcut: assumes the ClientHello fits in the first record
-    (16 KiB; today's clients fit, even with an ML-KEM key share), None if it is split across several records.
+    None if it is not exactly one ClientHello, or the structure is malformed: no client sends anything else, and what is behind the part that is read
+    here a server may read. shortcut: assumes the ClientHello fits in the first record (16 KiB; today's clients fit, even with an ML-KEM key share),
+    None if it is split across several records.
     """
     try:
         if record[0] != HANDSHAKE or record[HEADER_LEN] != CLIENT_HELLO:
             return None
         body_len = int.from_bytes(record[HEADER_LEN + 1:HEADER_LEN + 4])
         end = HEADER_LEN + 4 + body_len
-        if end > min(len(record), HEADER_LEN + int.from_bytes(record[3:5])):  # first record only
+        if end > len(record) or end != HEADER_LEN + int.from_bytes(record[3:5]):
             return None
         i = HEADER_LEN + 4 + 2 + 32                      # version + random
         i += 1 + record[i]                               # session_id
@@ -37,7 +38,7 @@ def client_hello_extensions(record: bytes) -> dict[int, bytes] | None:
         i += 1 + record[i]                               # compression_methods
         ext_end = i + 2 + int.from_bytes(record[i:i + 2])
         i += 2
-        if ext_end > end:
+        if ext_end != end:
             return None
         out: dict[int, bytes] = {}
         while i + 4 <= ext_end:
@@ -48,7 +49,7 @@ def client_hello_extensions(record: bytes) -> dict[int, bytes] | None:
                 return None
             out[ext_type] = record[i:i + ext_len]
             i += ext_len
-        return out
+        return out if i == ext_end else None
     except IndexError:
         return None
 
@@ -59,8 +60,8 @@ def client_hello_sni(record: bytes) -> str | None:
     if ext is None:
         return None
     try:
-        j, list_end = 2, min(len(ext), 2 + int.from_bytes(ext[0:2]))
-        while j + 3 <= list_end:
+        j, list_end = 2, 2 + int.from_bytes(ext[0:2])
+        while j + 3 <= list_end == len(ext):
             name_type, name_len = ext[j], int.from_bytes(ext[j + 1:j + 3])
             j += 3
             if name_type == HOST_NAME:

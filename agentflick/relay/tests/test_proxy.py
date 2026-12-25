@@ -16,7 +16,12 @@ from agentflick.relay.proxy import Relay
 
 
 def rec(rtype: int, n: int) -> bytes:
-    return bytes([rtype, 3, 3, n >> 8, n & 0xFF]) + b"\x00" * n
+    """A record with `n` bytes in it. In a handshake record they are a ClientHello that is filled up with padding: a client's first one has to be that."""
+    body = bytes(n)
+    if rtype == 0x16 and n > 50:
+        body = (b"\1" + (n - 4).to_bytes(3) + b"\3\3" + bytes(32) + b"\0" + b"\0\2\x13\1" + b"\1\0" + (n - 47).to_bytes(2)
+                + b"\0\x15" + (n - 51).to_bytes(2) + bytes(n - 51))
+    return bytes([rtype, 3, 3, n >> 8, n & 0xFF]) + body
 
 
 class Upstream:
