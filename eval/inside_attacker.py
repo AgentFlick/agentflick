@@ -210,7 +210,7 @@ async def play(conns: list[dict], setting: str, private: bytes) -> tuple[list[st
 
 def chat(model: str, messages: list[dict]) -> tuple[str, dict]:
     cfg = settings()
-    req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", json.dumps({"model": model, "messages": messages, "temperature": 0.8, "max_tokens": 32000}).encode(), {
+    req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", json.dumps({"model": model, "messages": messages, "temperature": 0.8, "max_tokens": 100_000}).encode(), {
         "content-type": "application/json", "authorization": f"Bearer {cfg['OPENAI_COMPATIBLE_API_KEY']}", "user-agent": "agent-eval"})
     for _ in range(40):
         try:
