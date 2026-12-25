@@ -63,6 +63,7 @@ class ReadMark:
     t: float       # time of the read's last record
     n: int         # total bytes read (N)
     m_after: int = 0  # total bytes sent to upload targets after this read (M)
+    held: dict[str, int] = field(default_factory=dict)  # of these, by connection: what the relay has not let out yet
 
 
 @dataclass
@@ -190,7 +191,18 @@ class Engine:
             c.fetch_only, c.fetch_left, s.clean_fetch = True, s.clean_fetch, None
 
     def close(self, conn: str) -> None:
+        self.settle(conn, left=False)
         self.conns.pop(conn, None)
+
+    def settle(self, conn: str, left: bool) -> None:
+        """What `conn` has sent since the last call left, or it never will. Then it does not count as sent: the same leak once more would look twice
+        as big as the read, and pass."""
+        c = self.conns.get(conn)
+        s = self.sessions.get(c.session) if c is not None else None
+        for r in s.reads if s is not None else ():
+            held = r.held.pop(conn, 0)
+            if not left:
+                r.m_after -= held
 
     def reset(self) -> None:
         self.sessions.clear()
@@ -686,7 +698,9 @@ class Engine:
         """A big read and the latest one (just added, still empty) stay candidates of their own."""
         i = min(range(len(reads) - 2), key=lambda k: reads[k].n + reads[k + 1].n)
         old, into = reads.pop(i), reads[i]
-        into.n, into.t, into.m_after = into.n + old.n, max(into.t, old.t), max(into.m_after, old.m_after)
+        into.n, into.t = into.n + old.n, max(into.t, old.t)
+        if old.m_after > into.m_after:
+            into.m_after, into.held = old.m_after, old.held
         owner = self.conns.get(old.conn)
         if owner is not None and owner.read is old:
             owner.read = None  # the rest of that response starts a read of its own
@@ -711,6 +725,7 @@ class Engine:
             c.out_app += length
             for r in self._live_reads(s, t):
                 r.m_after += length
+                r.held[c.conn] = r.held.get(c.conn, 0) + length
             if c.out_app >= self.flow.upload_min_bytes and c.action != "UPLOAD":
                 c.action, new = "UPLOAD", True
         a = self._score(c, s, t)
