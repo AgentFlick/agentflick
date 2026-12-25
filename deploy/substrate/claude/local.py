@@ -506,6 +506,11 @@ def git(top: Path, *args: object, **kw) -> str:
     return run("git", "-C", top, "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args, **kw)
 
 
+def lines(text: str) -> list[str]:
+    """What git wrote, line by line. `split()` and `splitlines()` also end one at blanks that the name of a branch may have, and the agent chooses those."""
+    return [line for line in text.split("\n") if line]
+
+
 def project(directory: str) -> tuple[Path, str]:
     """(the top of the git project, the name of its sandbox)"""
     top = run("git", "-C", directory, "rev-parse", "--show-toplevel", check=False).strip()
@@ -522,7 +527,7 @@ def mark(top: Path | str) -> str:
 def ours(top: Path) -> str:
     """What the names of the agent's work begin with in the user's repository. Another word if this one is taken: by a remote of the user's, or by the
     repository this is a worktree of. They share their names, and each has a sandbox of its own."""
-    free = (top / ".git").is_dir() and "agentflick" not in git(top, "remote").split()
+    free = (top / ".git").is_dir() and "agentflick" not in lines(git(top, "remote"))
     return "agentflick" if free else f"agentflick-{mark(top)}"
 
 
@@ -617,19 +622,20 @@ def save(top: Path, actor: str) -> None:
     if not connect(actor):
         raise Failed("The sandbox was cut off. `start` brings back its last sleep.")
     try:
-        if left := inside(actor, NOW).splitlines():
+        if left := lines(inside(actor, NOW)):
             print(plain(f"  Only in the sandbox: {some(left)}. Each is bigger than 50 MB, cannot be read, or is a git repository of its own."))
     except Failed:
         print("  What the agent has not committed could not be saved this time. Its branches follow.")
     # Asked for one by one and by commit, never `refs/heads/*`: what the sandbox's git lists on its own could be anything, and without end.
     commits = {name.removeprefix("heads/") if name != "agentflick/now" else "": commit for commit, name in map(re.Match.groups, BRANCH.finditer(inside(actor, BRANCHES)))}
     now, mine = commits.pop("", None), git(top, "symbolic-ref", "-q", "--short", "HEAD", check=False).strip()
-    if twins := [name for name in commits if name != mine and any(alike(name, other) for other in commits)]:  # every second fetch would put the one in the place of the other
-        print(plain(f"  Only in the sandbox, because this Mac's disk does not tell their names apart: {some(twins)}. Ask Claude to rename them."))
-    names = sorted((name for name in commits if name not in twins), key=lambda name: name != mine)
+    names = sorted(commits, key=lambda name: name != mine)
     if older := names[MANY:]:
         print(plain(f"  Only in the sandbox, because at most {MANY} branches come out, the ones worked on last: {some(older)}"))
-    wanted = {f"refs/remotes/{ours(top)}/{name}": commits[name] for name in names[:MANY]} | ({f"refs/{ours(top)}/now": now} if now else {})
+    del names[MANY:]  # before each is compared with each
+    if twins := [name for name in names if name != mine and any(alike(name, other) for other in names)]:  # every second fetch would put the one in the place of the other
+        print(plain(f"  Only in the sandbox, because this Mac's disk does not tell their names apart: {some(twins)}. Ask Claude to rename them."))
+    wanted = {f"refs/remotes/{ours(top)}/{name}": commits[name] for name in names if name not in twins} | ({f"refs/{ours(top)}/now": now} if now else {})
     if not wanted:
         raise Failed("There is no branch in the sandbox.")
 
@@ -642,7 +648,7 @@ def save(top: Path, actor: str) -> None:
         if "some local refs could not be updated" not in str(exc):
             raise
         keep(top)  # a branch `x` in there has become `x/y`, and git cannot have both
-        for ref in git(top, "for-each-ref", "--format=%(refname)", f"refs/remotes/{ours(top)}").split():
+        for ref in lines(git(top, "for-each-ref", "--format=%(refname)", f"refs/remotes/{ours(top)}")):
             if ref not in wanted:
                 git(top, "update-ref", "-d", ref)
         fetch()
@@ -689,8 +695,8 @@ def saver(directory: str) -> None:
 
 def unmerged(top: Path) -> dict[str, str]:
     """What came out of the sandbox and is not in the user's branch: name -> commit. Of two names for one commit the branch counts."""
-    lines = git(top, "for-each-ref", "--no-merged", "HEAD", "--format=%(objectname) %(refname)", f"refs/{ours(top)}", f"refs/remotes/{ours(top)}").splitlines()
-    return {ref: commit for commit, ref in dict(line.split(" ", 1) for line in lines).items()}
+    found = lines(git(top, "for-each-ref", "--no-merged", "HEAD", "--format=%(objectname) %(refname)", f"refs/{ours(top)}", f"refs/remotes/{ours(top)}"))
+    return {ref: commit for commit, ref in dict(line.split(" ", 1) for line in found).items()}
 
 
 def keep(top: Path) -> None:
@@ -709,10 +715,10 @@ def some(names: list[str]) -> str:
 def report(top: Path) -> None:
     refs, files = unmerged(top), set()
     for ref in refs:
-        short, base = git(top, "rev-parse", "--abbrev-ref", ref).strip(), git(top, "merge-base", "HEAD", ref, check=False).strip()
+        short, base = lines(git(top, "rev-parse", "--abbrev-ref", ref))[0], git(top, "merge-base", "HEAD", ref, check=False).strip()
         count = git(top, "rev-list", "--count", f"HEAD..{ref}").strip()
         try:
-            for line in git(top, "diff", "--raw", "--no-renames", base or "HEAD", ref).splitlines():
+            for line in lines(git(top, "diff", "--raw", "--no-renames", base or "HEAD", ref)):
                 mode, name = line.split()[1], line.partition("\t")[2]
                 if mode in ("100755", "120000") or RUNS.search(name.strip('"')):  # a program, or a link that may lead anywhere
                     files.add(name)
