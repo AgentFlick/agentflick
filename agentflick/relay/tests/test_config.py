@@ -7,6 +7,7 @@ from agentflick.relay.config import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_ZONES_PATH,
     ConfigError,
+    _read_yaml,
     load_config,
     load_zones,
     parse_config,
@@ -120,6 +121,16 @@ def test_a_part_that_is_there_twice_is_an_error(tmp_path, load, body):
     (tmp_path / "file.yaml").write_text(body)
     with pytest.raises(ConfigError, match="file.yaml.* twice"):
         load(tmp_path / "file.yaml")
+
+
+@pytest.mark.parametrize("body, is_", [
+    ("a: &a {k: 1}\nb: &b\n  <<: *a\n  k: 2\nc:\n  <<: *b\n  k: 3\n", {"a": {"k": 1}, "b": {"k": 2}, "c": {"k": 3}}),
+    ("x:\n  base: &base {k: 1}\n  own: &own\n    <<: *base\n    k: 2\nz:\n  <<: *own\n", {"x": {"base": {"k": 1}, "own": {"k": 2}}, "z": {"k": 2}}),
+    ("a: &a {k: 1}\nb: &b {l: 2}\nc:\n  <<: *a\n  <<: *b\n", {"a": {"k": 1}, "b": {"l": 2}, "c": {"k": 1, "l": 2}}),
+])
+def test_what_a_part_takes_from_another_is_not_there_twice(tmp_path, body, is_):
+    (tmp_path / "file.yaml").write_text(body)
+    assert _read_yaml(tmp_path / "file.yaml") == is_
 
 
 @pytest.mark.parametrize("body", ["? [a.test]\n: x\n", "? {a.test: b}\n: x\n", "allowed: [a.test]\n? [b.test]\n: x\n"])
