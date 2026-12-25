@@ -246,7 +246,7 @@ stops legitimate work. Decide from your own traffic:
 4. When the list holds only what you want stopped: `docker compose exec relay python -m agentflick.relay.ctl mode strict`, and
    `RELAY_MODE=strict` in `.env` to keep it. Refusals wait for approval in the panel.
 5. An agent that has been running keeps what it did in `shield`: if it read private data and outside content, it is guarded at once. Restart such
-   agents with an empty context, then tell the relay: `docker compose exec relay python -m agentflick.relay.ctl end-task <agent> --clean`.
+   agents with an empty context and with none of their programs left (a new container does both), then tell the relay: `docker compose exec relay python -m agentflick.relay.ctl end-task <agent> --clean`.
 
 The replay follows the recorded steps, so it cannot know what an agent would have done after a refusal; for that,
 `relay.ctl audit on` in `strict` logs refusals without enforcing them (data really leaves meanwhile).

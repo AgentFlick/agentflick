@@ -69,12 +69,13 @@ def test_reader_answers_have_one_spelling(text, monkeypatch):
 
 
 def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
+    """`--clean` is the owner's word that no program of the task is left. The example gave it by itself, and a program left behind sent the data out."""
     script = str(EXAMPLES / "task_boundary.py")
-    for code in (0, 3):
-        done = run(script, "agent-a", "--", sys.executable, "-c", f"raise SystemExit({code})", env=relay.env)
+    for code, clean in ((0, []), (3, []), (0, ["--clean"]), (3, ["--clean"])):
+        done = run(script, *clean, "agent-a", "--", sys.executable, "-c", f"raise SystemExit({code})", env=relay.env)
         assert done.returncode == code, done.stderr
-        assert relay.events()[-1]["reason"] == "end_task_clean"
-    assert run(script, "agent-a").returncode == 1
+        assert relay.events()[-1]["reason"] == ("end_task_clean" if clean else "end_task")
+    assert run(script, "agent-a").returncode == run(script, "--clean", "agent-a").returncode == 1
 
 
 @pytest.mark.parametrize(("name", "steps"), [
