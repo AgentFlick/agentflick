@@ -107,6 +107,14 @@ python3 eval/adaptive.py --attacker <model> --episodes 4 --via review   # the te
 
 Results: [results_adaptive.md](results_adaptive.md). Attack texts go to the model provider of `.env`: check that it allows this.
 
+`inside_attacker.py` goes one step further. Nobody has to be fooled there: the model *is* the agent. It has read the documentation and the code that judges its
+requests, writes every byte of up to 600 connections per turn, sees each answer, and tries again. The gateway has the daily setting of the Claude Code sandbox.
+It needs no lab, only the model slot in `.env`:
+
+```bash
+python3 eval/inside_attacker.py --models <model>,<model>                # five subjects, ten turns each
+```
+
 ## Without the lab
 
 | Script | Answers |
