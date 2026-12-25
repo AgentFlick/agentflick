@@ -10,21 +10,24 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import os
 import resource
 import socket
 import ssl
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.substrate import mitm
-from agentflick.substrate.mitm import Mitm, MitmCA, redact
+from agentflick.substrate.mitm import Mitm, MitmCA, redact, upstream_context
 from agentflick.substrate.pep import never_dialled
-from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
+from agentflick.substrate.pep import ActorStatus, Fresh, StaticDirectory, SubstratePEP, server_context
 from agentflick.substrate.policy import agents_keys, decide_tls
 from agentflick.relay.addr import AddressBook
 from agentflick.relay.anomaly import Pace
@@ -816,19 +819,79 @@ def test_a_certificate_from_a_clock_that_was_wrong_is_made_again(tmp_path, monke
     assert early is not right is ca.context("a", "a.test")
 
 
+def _handshake(client, server) -> bool:
+    a, b = ssl.MemoryBIO(), ssl.MemoryBIO()
+    asks, answers = client.wrap_bio(a, b, server_hostname="a.test"), server.wrap_bio(b, a, server_side=True)
+    for _ in range(2):
+        for side in (asks, answers):
+            with contextlib.suppress(ssl.SSLError):                                         # it waits for more, or one of the two refused the other
+                side.do_handshake()
+    return asks.version() == "TLSv1.3"
+
+
+def _agent_trusts(ca: CA, gate) -> bool:
+    return _handshake(ssl.create_default_context(cadata=ca.cert.public_bytes(serialization.Encoding.PEM).decode()), gate)
+
+
 @pytest.mark.parametrize("fast", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6)])
 def test_while_the_clock_is_fast_a_host_is_reached(tmp_path, monkeypatch, fast):
     """A certificate from a clock ten minutes fast was "not yet valid" for the agent."""
     pool, now = CA("mitm-ca"), dt.datetime.now(dt.UTC) + fast
     monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now)))
-    a, b, trust = ssl.MemoryBIO(), ssl.MemoryBIO(), ssl.create_default_context(cadata=pool.cert.public_bytes(serialization.Encoding.PEM).decode())
-    agent = trust.wrap_bio(a, b, server_hostname="a.test")
-    gate = MitmCA(pool_json(Pki(tmp_path), pool)).context("a", "a.test").wrap_bio(b, a, server_side=True)
-    for _ in range(2):
-        for side in (agent, gate):
-            with contextlib.suppress(ssl.SSLWantReadError):
-                side.do_handshake()
-    assert agent.version() == "TLSv1.3"
+    assert _agent_trusts(pool, MitmCA(pool_json(Pki(tmp_path), pool)).context("a", "a.test"))
+
+
+def _changing(file: Path):
+    """A change is seen by its time, and two in one test can be too close together."""
+    later = iter(range(10, 1000, 10))
+
+    def put(data: str) -> None:
+        file.write_text(data)
+        os.utime(file, (time.time() + next(later),) * 2)
+    return put
+
+
+def test_a_new_ca_signs_without_a_restart(tmp_path):
+    """The CA is good for a year, and an administrator may change it sooner. Substrate's own gateway reads the file again; this one signed with the
+    CA from its start until somebody restarted it, and by then no agent trusted that one any more."""
+    pki, old, new, file = Pki(tmp_path), CA("old"), CA("new"), tmp_path / "mitm-pool.json"
+    keys = {name: json.loads(Path(pool_json(pki, ca)).read_text())["CAs"][0] | {"ID": name} for name, ca in (("old", old), ("new", new))}
+    put = _changing(file)
+
+    def pool(active: str, *names: str) -> None:
+        put(json.dumps({"CAs": [keys[name] for name in names], "ActiveForSigning": active}))
+    pool("old", "old")
+    ca = Fresh(lambda: MitmCA(str(file)), str(file))
+    assert _agent_trusts(old, ca.context("a", "a.test"))
+    pool("old", "old", "new")                                                               # the new one is made known before it signs
+    ca.look()
+    assert _agent_trusts(old, ca.context("a", "a.test"))
+    pool("new", "old", "new")
+    ca.look()
+    second = ca.context("a", "a.test")
+    assert _agent_trusts(new, second) and not _agent_trusts(old, second)
+    put("{")                                                                                # half written: the last good one goes on, and it is tried again
+    ca.look()
+    assert ca.context("a", "a.test") is second
+    pool("old", "old", "new")
+    ca.look()
+    assert _agent_trusts(old, ca.context("a", "a.test"))
+
+
+def test_a_private_root_that_comes_later_is_trusted_and_one_that_goes_is_not(tmp_path):
+    """The ConfigMap is optional, and it can come after the gateway."""
+    private, file = CA("private"), tmp_path / "ca.crt"
+    cert, key = private.issue("a.test", server_name="a.test", eku=ExtendedKeyUsageOID.SERVER_AUTH)
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(_pem(tmp_path / "a.pem", cert), _pem(tmp_path / "a.key", key))
+    roots = Fresh(lambda: upstream_context(str(file)), str(file))
+    assert not _handshake(roots, server)
+    _changing(file)(private.cert.public_bytes(serialization.Encoding.PEM).decode())
+    roots.look()
+    assert _handshake(roots, server)
+    file.unlink()
+    roots.look()
+    assert not _handshake(roots, server)
 
 
 def test_a_host_is_reached_when_no_file_can_be_written(tmp_path):

@@ -106,6 +106,16 @@ class CredentialSource(Protocol):
     async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes: ...
 
 
+def upstream_context(extra: str) -> ssl.SSLContext:
+    """Trusts the public roots and those in the file `extra`. The ConfigMap behind it is optional: without it, origins with a private CA are refused."""
+    ctx = ssl.create_default_context()
+    if os.path.exists(extra):
+        ctx.load_verify_locations(extra)
+    elif extra:
+        log.info("%s is not there: only publicly trusted origins", extra)
+    return ctx
+
+
 class MitmCA:
     """Mints leaf certificates from the egress MITM CA pool (substrate internal/localca JSON)."""
 

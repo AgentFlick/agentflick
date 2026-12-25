@@ -234,6 +234,10 @@ cannot read private data (`open_requests`) until it is suspended and resumed. Re
 full it becomes `events.jsonl.1`, and the one before is gone. One actor that does nothing but fill it needs about half an hour for 100 MB
 ([limits per actor](architecture.md#one-agents-share-of-the-relay)); collect the log elsewhere if you need more of the past.
 
+**Certificates need no restart.** Half a minute after its file changed, a new one counts for new connections: the gateway's own certificate, the
+Actor Identity CA (a root that was taken away opens no tunnel any more), the egress MITM CA that signs for the hosts, and the roots for origins with a private
+CA (ConfigMap `agentflick-upstream-ca`). If a file cannot be read, the last good one goes on and the log says so every 30 seconds.
+
 **Trust no actor's past** (`strict` only): `--set hardened=true` (plain manifests: `RELAY_HARDENED`). Every actor counts from birth as fooled and as
 knowing a secret, so poison in internal data, a key in its environment or a backdoored model no longer matter. The price: web pages, unlisted
 hosts and internal writes are always refused (fixed pages, write paths and approvals still open them), and an allowed host gets only the budget.

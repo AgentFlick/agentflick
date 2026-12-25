@@ -193,9 +193,10 @@ def credentials(bundle: str, client_ca: str):
         now = [os.stat(bundle).st_mtime, os.stat(client_ca).st_mtime]
         if now == seen:
             return None
-        seen[:] = now
+        fresh = config()
+        seen[:] = now  # only now: files that cannot be read yet are tried again
         log.info("serving certificate reloaded")
-        return config()
+        return fresh
     return grpc.dynamic_ssl_server_credentials(config(), fetch, require_client_authentication=True)
 
 

@@ -151,25 +151,33 @@ def server_context(cert: str, key: str | None, actor_ca: str) -> ssl.SSLContext:
     return ctx
 
 
-async def reload_on_change(ctx: ssl.SSLContext, cert: str, key: str | None, actor_ca: str,
-                           interval: float = 30.0) -> None:
-    """Reloads the serving cert and the Actor Identity CA into `ctx` when their files change; new handshakes use
-    them. The podCertificate is short-lived and kubelet rotates it in place: without this the PEP keeps serving
-    the old cert until it expires and atunnel refuses it. A failed reload keeps the old cert."""
-    paths = tuple(p for p in (cert, key, actor_ca) if p)
-    seen = tuple(os.stat(p).st_mtime for p in paths)
-    while True:
-        await asyncio.sleep(interval)
+class Fresh:
+    """Stands in for what `make` made from files, and makes it again when they change: the pod certificate is short-lived, and an administrator may
+    add a CA, sign with another one, or take one away. (An SSL context can learn a root, but it forgets none: hence a new one each time.)"""
+
+    def __init__(self, make: Callable[[], Any], *paths: str) -> None:
+        self.make, self.paths = make, paths
+        self.times = self._times()
+        self.now = make()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.now, name)
+
+    def _times(self) -> list[int]:
+        return [os.stat(p).st_mtime_ns if os.path.exists(p) else 0 for p in self.paths]
+
+    def look(self) -> None:
         try:
-            now = tuple(os.stat(p).st_mtime for p in paths)
-            if now != seen:
-                ctx.load_cert_chain(cert, key)
-                # shortcut: a rotated-out CA root stays trusted until restart (load_verify_locations only adds)
-                ctx.load_verify_locations(actor_ca)
-                seen = now
-                log.info("serving cert / actor CA reloaded")
-        except (OSError, ssl.SSLError):
-            log.exception("serving cert reload failed, keeping the old one")
+            if (times := self._times()) != self.times:
+                self.now, self.times = self.make(), times
+                log.info("loaded again: %s", ", ".join(self.paths))
+        except (OSError, ValueError, LookupError, TypeError):
+            log.exception("not loaded, the last one goes on: %s", ", ".join(self.paths))
+
+    async def follow(self, interval: float = 30.0) -> None:
+        while True:
+            await asyncio.sleep(interval)
+            self.look()
 
 
 @dataclass(slots=True)
