@@ -375,6 +375,14 @@ FETCH = "/info/refs?service=git-upload-pack"
     ("a.readthedocs.io", "/_proxito_404_/en/SECRET", False), ("app.readthedocs.org", "/api/v3/embed/?url=https://webhook.test/SECRET", False),
     ("a.readthedocs.io:8443", "/_/api/v3/search/", False), ("readthedocs.org", "/api/v3/embed/?url=https://webhook.test/SECRET", False),
     ("a.github.io", "/any/page.html?x=y", True),
+    ("github.com", "/o/.github", True), ("github.com", "/./SECRET", False), ("github.com", "/SECRET/..", False), ("github.com", "/./SECRET" + FETCH, False),
+    # Everybody can read which pages of PyPI's index were asked for, with the path as it was sent, if there was an answer. And it takes `/simple/SECRET/../six/` for `/simple/six/`
+    ("pypi.org", "/simple/", True), ("pypi.org", "/simple/Ruamel.yaml/", True), ("pypi.org", "/simple/six?format=application/vnd.pypi.simple.v1+json", True),
+    ("pypi.org", "/simple/six/?format=a/b", True), ("pypi.org", "/pypi/six/1%210.17/json", True), ("pypi.org", "/project/six/", True), ("pypi.org", "/search/?q=a%2Fb", True), ("pypi.org", "/", True),
+    ("pypi.org", "/simple/SECRET/../six/", False), ("pypi.org", "/simple/SECRET/%2e%2E/six/", False), ("pypi.org", "/simple/six/SECRET/..", False), ("pypi.org", "/simple/././six/", False),
+    ("pypi.org", "/simple/six/.", False), ("pypi.org", "/simple///six/", False), ("pypi.org", "/simple/six//", False), ("pypi.org", "//simple/six/", False), ("pypi.org", "/simple/six/SECRET/", False),
+    ("pypi.org", "/simple/SECRET%2F..%2Fsix/", False), ("pypi.org", "/simple/SECRET%252F..%252Fsix/", False), ("pypi.org", "/simple/SECRET\\..\\six/", False), ("pypi.org", "/simple/six;SECRET/", False),
+    ("pypi.org", "/x/../simple/SECRET/../six/", False),
 ])
 def test_where_strangers_have_a_place_only_what_nobody_is_shown_passes(host, target, passes):
     method, headers = ("POST", PACK) if target.endswith("-pack") and "?" not in target else ("GET", {})

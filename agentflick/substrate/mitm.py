@@ -70,15 +70,19 @@ FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: *
 # - GitLab reports who downloads an archive to the owner of the group, and below /api/ it opens addresses that a project has set. Codeberg counts
 #   downloads. A `git fetch` tells nobody more than that there was one.
 # - Read the Docs shows the owner of a site which pages were read. It learns that from a script in the page, which asks for an address below /_/.
+# - PyPI publishes every look into its index that had an answer, with the path as it was sent, and it answers `/simple/TEXT/../six/` like `/simple/six/`.
+#   So the path is plain there, with one name below /simple/. Which package it was still says a little: docs/substrate.md.
 FETCH = r"/info/refs\?service=git-upload-pack|/git-upload-pack"
 PARTS = (
-    (re.compile(r"github\.com"), re.compile(rf"(?:/[\w.-]+){{2}}(?:/|{FETCH})?"),
+    (re.compile(r"github\.com"), re.compile(rf"(?:/(?!\.\.?(?:/|\Z))[\w.-]+){{2}}(?:/|{FETCH})?"),
      "GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. "
      "Single files, such as the README.md or README.rst of a folder, are at raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH"),
     (re.compile(r"codeberg\.org"), re.compile(rf"(?:/(?!\.\.?/)[\w.-]+){{2}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
     (re.compile(r"gitlab\.com"), re.compile(rf"(?!/(?:api|v2)/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
     (re.compile(r"(?:.+\.)?(?:readthedocs|rtfd)\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
      "Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass"),
+    (re.compile(r"pypi\.org"), re.compile(r"(?!/simple/[^/?]+/[^?])(?:/(?!\.\.?(?:[/?]|\Z))(?:[\w.!+~@-]|%(?!25|2F|5C))+)*/?(?:\?.*)?"),
+     "PyPI publishes which pages of its index are read, with the address as it was sent, so only plain addresses pass, and /simple/NAME/ below /simple/"),
 )
 # What github.com has elsewhere too, where the owner is not shown who read it: the agent is sent there, and GitHub does not hear of it.
 GITHUB_ELSEWHERE = (
