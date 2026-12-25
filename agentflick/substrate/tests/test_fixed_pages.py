@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import ssl
 import time
 
 import pytest
 
 from agentflick.relay.config import ConfigError, parse_page
+from agentflick.substrate.mitm import _one_answer
 from agentflick.substrate.tests.test_mitm import Env, guard, request
 
 URL = "https://webhook.test/status?day=today"
@@ -273,6 +275,40 @@ def test_a_question_for_the_head_gets_the_head_and_the_site_cannot_tell(tmp_path
 
 
 OK, LONG = b"HTTP/1.1 200 OK\r\n", b"x" * 70_000
+
+
+def test_a_page_in_chunks_passes_as_it_came_in_large_pieces_and_to_its_end():
+    """A site that sent its page in chunks of one byte cost the gateway a step, an entry in memory and a TLS record for each, and other actors waited."""
+    async def taken(body: bytes, cuts: list[int]) -> tuple[bytes, int]:
+        r = asyncio.StreamReader()
+        head = OK + b"Transfer-Encoding: chunked\r\n\r\n"
+        r.feed_data(head)
+
+        async def feed():
+            for a, b in zip([0, *cuts], [*cuts, len(body)], strict=True):
+                r.feed_data(body[a:b])
+                await asyncio.sleep(0)
+            r.feed_eof()
+        feeding = asyncio.create_task(feed())
+        got = [piece async for piece in _one_answer(r)]
+        await feeding
+        assert got[0] == head[:-2] + b"Connection: close\r\n\r\n"
+        return b"".join(got[1:]), len(got)
+
+    rng = random.Random(7)
+    for n in range(300):
+        sizes = [rng.choice((1, 1, 2, 9, 200, 5000)) for _ in range(rng.randrange(9))]
+        line = [rng.choice(("%x", "%X", "0%x", "%x ", "%x;a=b", '%x;q="0"')) % size for size in sizes]
+        body = "".join(f"{a}\r\n{chr(10) * size}\r\n" for a, size in zip(line, sizes, strict=True)).encode()  # chunks of line breaks: no end is found in them
+        body += rng.choice((b"0\r\n\r\n", b"000;x\r\n\r\n", b"0\r\nA: 1\r\nB: 0\r\n\r\n"))
+        behind = rng.choice((b"", b"HTTP/1.1 200 OK\r\n\r\n"))
+        cuts = sorted(rng.randrange(len(body + behind) + 1) for _ in range(rng.randrange(6))) if n % 5 else list(range(1, len(body + behind)))
+        assert asyncio.run(taken(body + behind, cuts))[0] == body, (n, body[:80], cuts[:9])
+    small = b"1\r\nx\r\n" * 20_000 + b"0\r\n\r\n"
+    assert asyncio.run(taken(small, [])) == (small, 1 + -(-len(small) // 65536))
+    for bad in (b"x\r\n", b"-1\r\n\r\n", b"0_1\r\nx\r\n0\r\n\r\n", b"\r\n", b"1" * 70_000):
+        with pytest.raises(ValueError):
+            asyncio.run(taken(bad, []))
 
 
 @pytest.mark.parametrize("answer, body", [
