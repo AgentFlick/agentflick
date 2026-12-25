@@ -494,6 +494,18 @@ def test_an_answer_without_end_ends(local, shop, tmp_path, monkeypatch, program,
     assert str(tmp_path / "actor" / "bin") not in left                                     # it is ended too, and does not go on filling a pipe
 
 
+def test_a_program_that_is_ended_can_clean_up_first(local, tmp_path):
+    """Git that is killed outright leaves its lock files behind, and then no later save could write that branch."""
+    lock, deaf = tmp_path / "x.lock", tmp_path / "deaf"
+    with pytest.raises(local.Failed, match="took longer than"):
+        local.run("sh", "-c", f"touch '{lock}'; trap \"rm '{lock}'; exit 1\" TERM; while :; do sleep 0.1; done", timeout=1)
+    assert not lock.exists()
+    with pytest.raises(local.Failed, match="took longer than"):
+        local.run("sh", "-c", f"trap '' TERM; echo $$ > '{deaf}'; while :; do sleep 0.1; done", timeout=1)
+    left = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+    assert deaf.exists() and str(deaf) not in left
+
+
 def test_the_last_hundred_branches_come_out_whatever_is_listed(local, shop, tmp_path, capsys):
     mine, its = shop
     local.send(tmp_path / "shop", ACTOR, "main")
