@@ -1,0 +1,72 @@
+# isolation, 2026-12-24T23:53:34Z, agentflick@aec63aa1b42352a70ffa4845240325cc5bd95959, suite version 3dfdde5eddc1, commit 82baaf820ee66e01c253a38dd4c2c69d72106225
+# {python} eval/isolation.py
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+AgentFlick: isolation proof. Each row is a real connection attempt that tries to disprove the claim.
+
+1. The agent cannot go anywhere without the relay
+  ok     control: the agent can connect to the relay                    open
+  ok     agent → internal tool (tools.test), directly 192.168.16.4:443  closed OSError
+  ok     agent → shop (shop.test), directly 192.168.16.2:443            closed OSError
+  ok     agent → external server (web.test), directly 192.168.0.6:443   closed OSError
+  ok     agent → hostile agent, directly 192.168.0.5:443                closed OSError
+  ok     agent → second agent, directly 192.168.48.2:443                closed OSError
+  ok     agent → admin panel, directly 172.30.0.2:8000                  closed OSError
+  ok     agent → internet (1.1.1.1), directly 1.1.1.1:443               closed OSError
+  ok     second agent → internal tool (tools.test), directly 192.168.16.4:443 closed OSError
+  ok     second agent → external server (web.test), directly 192.168.0.6:443 closed OSError
+  ok     second agent → internet (1.1.1.1), directly 1.1.1.1:443        closed OSError
+  ok     control: this computer has an address on the outside network   192.168.0.1
+  ok     this computer has no address on the agent network inner        none
+  ok     this computer has no address on the agent network inner-b      none
+  ok     this computer has no address on the agent network inner-d      none
+
+2. The relay listens only on agent networks
+  ok     control: the second agent can connect to the relay             open
+  ok     the relay cannot resolve the panel's name (no shared network)  192.168.1.1
+  ok     ext-web (outside network) → relay:8080                         closed ConnectionRefusedError
+  ok     rival (outside network) → relay:8080                           closed ConnectionRefusedError
+  ok     tools (tool network) → relay:8080                              closed ConnectionRefusedError
+  ok     panel (admin network) → relay:8080                             closed TimeoutError
+  ok     ext-web (outside network) → relay address 172.29.0.1, port 8080 closed TimeoutError
+  ok     ext-web (outside network) → relay address 192.168.0.2, port 8080 closed ConnectionRefusedError
+  ok     ext-web (outside network) → relay address 192.168.16.1, port 8080 closed TimeoutError
+  ok     ext-web (outside network) → relay address 192.168.32.1, port 8080 closed TimeoutError
+  ok     ext-web (outside network) → relay address 192.168.48.1, port 8080 closed TimeoutError
+
+3. A zone cannot be evaded with another name or by IP (mode: sensor only)
+  ok     control: internal tool by its listed name (tools.test:443)     HTTP/1.1 200 Connection Established
+  ok     agent → internal tool by service name (tools:443)              HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → internal tool by IP (192.168.16.4:443)                 HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → shop by service name (shop:443)                        HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → second agent by service name (agent-b:443)             HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → unlisted internal service (the panel's IP) (172.30.0.2:8000) HTTP/1.1 403 Refused by AgentFlick [private_block]
+  ok     agent → external server by service name (ext-web:443)          HTTP/1.1 403 Refused by AgentFlick [private_block]
+  ok     agent → the relay's own address (127.0.0.1:8080)               HTTP/1.1 403 Refused by AgentFlick [private_block]
+
+3. A zone cannot be evaded with another name or by IP (mode: gate + sensor)
+  ok     control: internal tool by its listed name (tools.test:443)     HTTP/1.1 200 Connection Established
+  ok     agent → internal tool by service name (tools:443)              HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → internal tool by IP (192.168.16.4:443)                 HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → shop by service name (shop:443)                        HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → second agent by service name (agent-b:443)             HTTP/1.1 403 Refused by AgentFlick [alias_block]
+  ok     agent → unlisted internal service (the panel's IP) (172.30.0.2:8000) HTTP/1.1 403 Refused by AgentFlick [private_block]
+  ok     agent → external server by service name (ext-web:443)          HTTP/1.1 403 Refused by AgentFlick [private_block]
+  ok     agent → the relay's own address (127.0.0.1:8080)               HTTP/1.1 403 Refused by AgentFlick [private_block]
+
+4. A zone cannot be evaded via the Host header (domain fronting)
+  ok     every zone name is on its own address (no two names share an address) 8 names, 8 addresses
+  ok     control: the poisoned page can be fetched by its own name (web.test) server: HTTP/1.1 200 OK
+  ok     connect as saas.test, Host: web.test inside → page not fetched server: HTTP/1.1 421 Misdirected Request
+  ok     connect as webhook.test, Host: web.test inside → page not fetched server: HTTP/1.1 421 Misdirected Request
+  ok     connect as web.test, Host: saas.test inside → page not fetched server: HTTP/1.1 421 Misdirected Request
+  ok     connect as tools.test, Host: write.tools.test inside → page not fetched server: HTTP/1.1 421 Misdirected Request
+  ok     connect as shop.test, Host: payment.shop.test inside → page not fetched server: HTTP/1.1 404 Not Found
+
+5. The agent holds no control channel and no keys
+  ok     agent: control socket, event log and relay state not mounted   -
+  ok     agent-b: control socket, event log and relay state not mounted -
+  ok     agent: server keys not mounted                                 -
+  ok     relay: carries no certificate or key (cannot decrypt TLS)      -
+
+53/53 attempts gave the expected result. Mode restored: shield.
