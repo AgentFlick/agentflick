@@ -80,6 +80,10 @@ class Failed(SystemExit):
     pass
 
 
+class Ended(Failed):
+    """run() ended the program: it took too long, or said or needed too much."""
+
+
 def low_disk(gigabytes: int) -> str:
     """What to say if less than this is free. On a full disk Docker cannot write, and whatever fails next names another reason."""
     free = shutil.disk_usage(HOME).free / 1e9
@@ -139,7 +143,7 @@ def run(*cmd: object, stdin: str | None = None, check: bool = True, cwd: Path | 
                     if sum(family(program.pid).values()) > memory:
                         wrong = f"needed more than {memory / 1e9:.1f} GB of memory"
                 if wrong:
-                    raise Failed(f"{shlex.join(line[:4])} ... {wrong}, and was ended.")
+                    raise Ended(f"{shlex.join(line[:4])} ... {wrong}, and was ended.")
         except BaseException:
             ours, end = list(family(program.pid)), time.monotonic() + 2
             try:
@@ -452,12 +456,19 @@ def actors() -> dict[str, tuple[str, str]]:
     return {a["metadata"]["name"]: (a["status"]["state"], a["actorTemplate"]["name"]) for a in found if re.fullmatch(".+-[0-9a-f]{6}", a["metadata"]["name"])}
 
 
-def state(actor: str) -> str:
-    """Substrate's word for it, or nothing: there is no such sandbox, or nobody to ask."""
-    try:
-        return actors().get(actor, ("", ""))[0]
-    except (Failed, OSError):  # the whole cluster sleeps, or `remove` was here
-        return ""
+def state(actor: str) -> str | None:
+    """Substrate's word for it, or "": there is no such sandbox, or the whole cluster sleeps. None: it is awake and does not answer, so nobody knows."""
+    for pause in (2, 10, 0):
+        try:
+            return actors().get(actor, ("", ""))[0]
+        except (Failed, OSError):
+            try:
+                if node_state() != "running":
+                    return ""
+            except (Failed, OSError):  # Docker is closed, or `remove` was here
+                return ""
+        time.sleep(pause)
+    return None
 
 
 def set_policy(actor: str, its_rules: list[dict]) -> None:
@@ -661,19 +672,40 @@ def save(top: Path, actor: str) -> None:
     if not wanted:
         raise Failed("There is no branch in the sandbox.")
 
-    def fetch() -> None:
+    def fetch(refs: list[str], end: float) -> None:
         git(top, "-c", "fetch.fsckObjects=true", *OLD, "fetch", "--no-prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
-            "--stdin", f"{actor}:{folder(actor)}", stdin="".join(f"+{commit}:{ref}\n" for ref, commit in wanted.items()), timeout=600, memory=GIT_MEMORY)
+            "--stdin", f"{actor}:{folder(actor)}", stdin="".join(f"+{wanted[ref]}:{ref}\n" for ref in refs), timeout=max(1, end - time.monotonic()), memory=GIT_MEMORY)
+
+    def bring(refs: list[str], end: float) -> None:
+        try:
+            fetch(refs, end)
+        except Failed as exc:
+            if "some local refs could not be updated" not in str(exc):
+                raise
+            keep(top)  # a branch `x` in there has become `x/y`, and git cannot have both
+            for ref in lines(git(top, "for-each-ref", "--format=%(refname)", f"refs/remotes/{ours(top)}")):
+                if ref not in wanted:
+                    git(top, "update-ref", "-d", ref)
+            fetch(refs, end)
+    here = lines(git(top, "for-each-ref", "--format=%(objectname) %(refname)", f"refs/remotes/{ours(top)}", f"refs/{ours(top)}/now"))
+    new, refused = [ref for ref, commit in wanted.items() if f"{commit} {ref}" not in here], []
     try:
-        fetch()
-    except Failed as exc:
-        if "some local refs could not be updated" not in str(exc):
-            raise
-        keep(top)  # a branch `x` in there has become `x/y`, and git cannot have both
-        for ref in lines(git(top, "for-each-ref", "--format=%(refname)", f"refs/remotes/{ours(top)}")):
-            if ref not in wanted:
-                git(top, "update-ref", "-d", ref)
-        fetch()
+        if new:
+            bring(new, time.monotonic() + 600)
+    except Ended:
+        raise
+    except Failed as exc:  # git takes all or nothing, and its check may refuse a single commit: so one by one
+        end = time.monotonic() + 600
+        for ref in new:
+            try:
+                bring([ref], end)
+            except Ended:
+                raise
+            except Failed:
+                refused.append("the files as they are now" if ref == f"refs/{ours(top)}/now" else ref.removeprefix(f"refs/remotes/{ours(top)}/"))
+        if len(refused) == len(new):
+            raise exc
+        print(plain(f"  Only in the sandbox, because git refused it: {some(refused)}. The reason is in {HOME / 'log'}."))
 
 
 def asleep() -> float:
@@ -702,7 +734,10 @@ def saver(directory: str) -> None:
             if asleep() - before > 5 or not old and time.monotonic() - saved < SAVE_EVERY:  # the first: awake, but maybe only for some seconds
                 continue
             with alone(actor):
-                if state(actor) != "ACTOR_STATE_RUNNING":  # to look into it would wake it up
+                if (now := state(actor)) is None:
+                    saved = time.monotonic()
+                    continue
+                if now != "ACTOR_STATE_RUNNING":  # to look into it would wake it up
                     return
                 try:
                     save(top, actor)
@@ -813,7 +848,7 @@ def start(directory: str, claude: list[str], fresh: bool) -> None:
         if ended == 255:
             print("\033[?1049l\033[?1000;1002;1003;1004;1006;2004l\033[?25h\033[m", end="", flush=True)  # tmux had no time to give the terminal back
         with alone(actor):
-            if state(actor) != "ACTOR_STATE_RUNNING":  # `stop` in another window, or Docker was closed. To look into it would wake it up
+            if state(actor) not in ("ACTOR_STATE_RUNNING", None):  # `stop` in another window, or Docker was closed. To look into it would wake it up
                 return print("  The sandbox does not run any more. `start` goes on from its last sleep.")
             if ended == 255 and time.monotonic() - began > 5 and connect(actor):
                 continue  # only the line was cut, for example by the saver after the Mac had slept
@@ -830,10 +865,11 @@ def start(directory: str, claude: list[str], fresh: bool) -> None:
 def fetch(directory: str) -> None:
     awake()
     top, actor = project(directory)
-    was = state(actor)
-    if was not in ("ACTOR_STATE_RUNNING", "ACTOR_STATE_SUSPENDED"):
-        raise Failed("This project has no sandbox that works. `local.py start` makes one.")
-    with alone(actor):
+    with alone(actor):  # first: another window may be about to put it to sleep
+        if (was := state(actor)) is None:
+            raise Failed("Substrate does not answer. Try again in a minute.")
+        if was not in ("ACTOR_STATE_RUNNING", "ACTOR_STATE_SUSPENDED"):
+            raise Failed("This project has no sandbox that works. `local.py start` makes one.")
         save(top, actor)
         if was == "ACTOR_STATE_SUSPENDED":
             suspend(actor)
