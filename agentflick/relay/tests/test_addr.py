@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import time
 from pathlib import Path
 
 import pytest
@@ -399,6 +400,72 @@ def test_unresolvable_name_is_a_gateway_error(tmp_path):
     _, net, statuses = run(tmp_path, "shield", ["missing.example:443"])
     assert statuses == [b"HTTP/1.1 502 Bad Gateway"] and net.opened == []
     assert [e["reason"] for e in events(tmp_path) if e["ev"] == "close"] == ["upstream_error"]
+
+
+class Hang:
+    """The end of a connection nobody took."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize("answers, taken, dialled, at_most", [
+    ({"a": None, "b": 0.0}, "b", "ab", 1.0),                       # a dead machine behind the name, or IPv6 that leads nowhere
+    ({"a": 0.4, "b": 2.0}, "a", "ab", 1.0),                        # far away, not dead: it is not given up when the next one is tried
+    ({"a": OSError("refused"), "b": 0.0}, "b", "ab", 0.2),
+    ({"a": 0.0, "b": 0.0}, "a", "a", 0.2),
+    ({"a": None, "b": None, "c": 0.3, "d": 0.0}, "c", "abc", 1.5),  # never more than three at a time
+    ({"a": OSError("refused"), "b": OSError("unreachable")}, None, "ab", 0.2),
+    ({"a": None, "b": None}, None, "ab", 1.3)])
+def test_a_silent_address_does_not_hold_up_the_next_one(answers: dict, taken: str | None, dialled: str, at_most: float) -> None:
+    """A connection to a host whose first address said nothing ended after five seconds, and the second one was never tried."""
+    dials: list[str] = []
+    ends = {addr: Hang() for addr in answers}
+
+    async def dial(addr: str, port: int):
+        dials.append(addr)
+        if isinstance(what := answers[addr], OSError):
+            raise what
+        await asyncio.sleep(3600 if what is None else what)
+        return addr, ends[addr]
+
+    async def go():
+        relay = Relay(dataclasses.replace(load_config(), mode="shield"), load_zones(), None, open_upstream=dial)
+        start = time.monotonic()
+        try:
+            got = (await asyncio.wait_for(relay._open("dual.example", 443, tuple(answers)), 1.2))[0]
+        except (OSError, TimeoutError):
+            got = None
+        took = time.monotonic() - start
+        await asyncio.sleep(0)
+        return got, took, len(asyncio.all_tasks())
+
+    got, took, tasks = asyncio.run(go())
+    assert (got, "".join(dials)) == (taken, dialled) and took < at_most and tasks == 1       # and none goes on dialling
+
+
+def test_of_two_addresses_that_answer_at_once_one_is_hung_up() -> None:
+    ends, both = {"a": Hang(), "b": Hang()}, None
+
+    async def dial(addr: str, port: int):
+        nonlocal both
+        both = both or asyncio.Event()
+        if addr == "b":
+            both.set()
+        await both.wait()
+        return addr, ends[addr]
+
+    async def go() -> str:
+        relay = Relay(dataclasses.replace(load_config(), mode="shield"), load_zones(), None, open_upstream=dial)
+        got = (await asyncio.wait_for(relay._open("dual.example", 443, ("a", "b")), 2))[0]
+        await asyncio.sleep(0.01)
+        return got
+
+    got = asyncio.run(go())
+    assert [end.closed for end in ends.values()] == [got != addr for addr in ends]
 
 
 def test_fake_upstream_without_resolver_skips_the_check(tmp_path):
