@@ -217,7 +217,8 @@ def test_internal_address_rule_can_be_turned_off_but_alias_rule_stays(tmp_path):
 
 
 @pytest.mark.parametrize("private", [True, False])
-def test_an_internal_address_that_nobody_owns_is_checked_against_fresh_names(tmp_path, private):
+@pytest.mark.parametrize("target", ["tools", "saas.test"])                      # a name that is not listed, and one that is
+def test_an_internal_address_that_nobody_owns_is_checked_against_fresh_names(tmp_path, private, target):
     """The relay started before the servers, and the router gave its own address for every name it did not know (25 December 2026). Half a minute
     later that was still in the book: a wrong reason, and without the internal address rule a way past the zone."""
     net = Net(TABLE | {"tools.test": ["192.168.1.1"]})
@@ -226,15 +227,43 @@ def test_an_internal_address_that_nobody_owns_is_checked_against_fresh_names(tmp
         await net.start()
         relay, server, port = await start(tmp_path, net, "strict", private=private)
         await connect(port, "example.org:443")  # the names are looked up
-        net.table["tools.test"] = [TOOLS]
-        relay.addresses._refreshed -= relay.cfg.address_check.refresh_seconds + 1  # due, and looked up in the background
-        status = await connect(port, "tools:443")
+        await connect(port, "saas.test:443")
+        net.table["tools.test"] = net.table[target] = [TOOLS]
+        for book in (relay.addresses, relay.zone_addresses):
+            book._refreshed -= relay.cfg.address_check.refresh_seconds + 1  # due, and looked up in the background
+        status = await connect(port, f"{target}:443")
         server.close()
         return status
 
     assert asyncio.run(scenario()) == b"HTTP/1.1 403 Refused by AgentFlick" and TOOLS not in net.opened
     close = [e for e in events(tmp_path) if e["ev"] == "close"][-1]
     assert (close["reason"], close.get("alias_of")) == ("alias_block", "tools.test")
+
+
+def test_a_name_server_that_stays_silent_holds_nobody_up(tmp_path):
+    """One protected name never had an address, so it is asked for again every two seconds. Connections to an internal service do not wait for that."""
+    net = Net()
+
+    async def resolve(host: str, port: int) -> list[str]:
+        if host == "shop.test":
+            await asyncio.sleep(3600)
+        return await Net.resolve(net, host, port)
+
+    async def scenario():
+        await net.start()
+        net.resolve = resolve
+        relay, server, port = await start(tmp_path, net, "strict")
+        relay.addresses.timeout = relay.zone_addresses.timeout = 0.05
+        await connect(port, "saas.test:443")                                    # every name is asked for a first time
+        relay.addresses.timeout = 3600
+        relay.addresses._refreshed -= AddressBook.RETRY_SECONDS
+        async with asyncio.timeout(5):
+            status = await connect(port, "saas.test:443")
+        waiting = relay.addresses._background
+        server.close()
+        return status, waiting.done(), waiting.cancel()
+
+    assert asyncio.run(scenario()) == (b"HTTP/1.1 200 Connection Established", False, True)
 
 
 @pytest.mark.parametrize("mode", ["shield", "strict"])

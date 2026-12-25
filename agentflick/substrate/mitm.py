@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import datetime as dt
 import json
 import logging
@@ -406,12 +407,10 @@ class Mitm:
                 if asking is not None:
                     asking.release()
                     asking = None
-        except (ValueError, ConnectionError, ssl.SSLError) as exc:
+        except (ValueError, OSError) as exc:
             log.info("%s %s MITM stream ended: %s", conn, host, exc)
-            try:
+            with contextlib.suppress(OSError):
                 await tls.write(BAD_REQUEST)
-            except (ssl.SSLError, ConnectionError):
-                pass
         finally:
             if asking is not None:
                 asking.release()

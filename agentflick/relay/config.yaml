@@ -49,6 +49,7 @@ connect_timeout_seconds: 5
 address_check:
   enabled: true
   deny_shared_zones: true
+  # false: an unlisted name may stand for an internal address. If a protected server has just moved to it, that is known after refresh_seconds.
   deny_private_unlisted: true
   # In the lab the "outside world" is also on Docker's private addresses (web.test, webhook.test, saas.test),
   # so it is off here. In a real deployment it must be true; if the key is missing it counts as true. RELAY_DENY_PRIVATE_OUTSIDE

@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import dataclasses
 import hashlib
 import json
+import socket
 import ssl
 import time
 import urllib.parse
@@ -791,3 +793,80 @@ def test_letters_outside_ascii_in_an_address_are_written_as_clients_write_them(t
         return answer, env.origin.requests[0]["target"]
     answer, target = asyncio.run(go())
     assert answer.startswith(b"HTTP/1.1 200") and target == b"/K%C3%B6ln?q=%C3%9F"
+
+
+@pytest.mark.parametrize("how", ["half", "bye"])
+def test_a_connection_counts_as_open_until_it_is_gone(tmp_path, monkeypatch, how):
+    """The agent asks for something long, takes nothing of it, and says that it is done. What waits for it here is an open connection as before."""
+    monkeypatch.setattr("agentflick.relay.proxy.MAX_OPEN", 2)
+
+    async def endless(reader, writer):
+        with contextlib.suppress(ConnectionError, ssl.SSLError):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100000000\r\n\r\n")
+            while True:
+                writer.write(bytes(65536))
+                await writer.drain()
+
+    async def leave(env):
+        _, w = await env.actor_tls("webhook.test")
+        w.write(b"GET /long HTTP/1.1\r\nHost: webhook.test\r\n\r\n")
+        await asyncio.sleep(0.5)                              # until every buffer on the way is full
+        outer = w.transport._ssl_protocol._transport._ssl_protocol
+        if how == "bye":
+            with contextlib.suppress(ssl.SSLError):           # it has not heard the other side's goodbye: its own is written all the same
+                outer._sslobj.unwrap()
+            outer._transport.write(outer._outgoing.read())
+        else:
+            w.get_extra_info("socket").shutdown(socket.SHUT_WR)
+        return outer._transport
+
+    async def go():
+        env = Env(tmp_path)
+        monkeypatch.setattr(Origin, "handle", lambda _, r, w: endless(r, w))
+        await env.start()
+        left = [await leave(env) for _ in range(2)]
+        await asyncio.sleep(0.5)
+        _, w, third = await atunnel(env.pki, env.port, env.cert)
+        for t in (*left, w.transport):
+            t.abort()
+        async with asyncio.timeout(5):
+            while env.relay.open_now:
+                await asyncio.sleep(0.01)
+        _, w, after = await atunnel(env.pki, env.port, env.cert)
+        w.close()
+        env.server.close()
+        return third, after
+
+    third, after = asyncio.run(go())
+    assert third.startswith(b"HTTP/1.1 503") and after.startswith(b"HTTP/1.1 200")
+
+
+def test_a_client_that_is_still_reading_when_the_goodbye_is_over_is_no_fault(tmp_path, monkeypatch):
+    """The site has hung up after its answer, and the agent needs longer than the half minute that Python waits for the other side's goodbye."""
+    monkeypatch.setattr("asyncio.constants.SSL_SHUTDOWN_TIMEOUT", 0.3)
+    faults = []
+
+    async def once(_, reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 300000\r\nConnection: close\r\n\r\n" + bytes(300_000))
+        writer.close()
+
+    async def go():
+        asyncio.get_running_loop().set_exception_handler(lambda _, ctx: faults.append(ctx))
+        monkeypatch.setattr(Origin, "handle", once)
+        env = await Env(tmp_path).start()
+        r, w = await env.actor_tls("webhook.test")
+        w.write(b"GET /file HTTP/1.1\r\nHost: webhook.test\r\n\r\n")
+        await r.readuntil(b"\r\n\r\n")
+        await asyncio.sleep(1)
+        got = 0
+        with contextlib.suppress(ConnectionError, ssl.SSLError, TimeoutError):
+            while data := await r.read(65536):
+                got += len(data)
+        w.transport.abort()
+        await asyncio.sleep(0.1)
+        env.server.close()
+        return got, dict(env.relay.open_now)
+
+    assert asyncio.run(go())[1] == {} and faults == []

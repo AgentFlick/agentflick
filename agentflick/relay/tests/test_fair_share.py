@@ -265,3 +265,51 @@ def test_the_log_has_a_limit_unless_somebody_takes_it_away(tmp_path):
     assert load_config().events_max_bytes == 1_000_000_000
     cfg = dataclasses.replace(load_config(), sessions_state=None)
     assert Relay(cfg, load_zones(), EventLog(tmp_path / "e.jsonl", cfg.events_max_bytes)).events.max_bytes == 1_000_000_000
+
+
+def test_a_connection_counts_as_open_until_its_client_has_everything(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The server has hung up, and the client does not take what is still here for it: the connection stays, so it counts. Nothing is thrown away."""
+    monkeypatch.setattr(proxy, "MAX_OPEN", 1)
+
+    async def scenario():
+        sent = 0
+        done = asyncio.Event()
+
+        async def answer(reader, writer):
+            nonlocal sent
+            await reader.read(1)
+            (tunnel,) = relay.tunnels
+            while tunnel.client_writer.transport.get_write_buffer_size() < 20_000:
+                writer.write(rec(0x17, 9995))
+                sent += 10_000
+                await writer.drain()
+                await asyncio.sleep(0.001)
+            writer.close()
+            done.set()
+
+        up = Upstream()
+        up._handle = answer
+        await up.start()
+        relay, server, port = await start_relay(tmp_path, up)
+        loop, client = asyncio.get_running_loop(), socket.socket()
+        client.setblocking(False)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        await loop.sock_connect(client, ("127.0.0.1", port))
+        await loop.sock_sendall(client, b"CONNECT saas.test:443 HTTP/1.1\r\nHost: saas.test:443\r\n\r\n")
+        assert b" 200 " in await loop.sock_recv(client, 1000)
+        await loop.sock_sendall(client, rec(0x16, 100))
+        client.shutdown(socket.SHUT_WR)
+        await done.wait()
+        await asyncio.sleep(0.2)
+        still, (_, _, second) = not relay.tunnels, await connect(port, "saas.test:443")
+        got = 0
+        while data := await loop.sock_recv(client, 65536):
+            got += len(data)
+        await asyncio.sleep(0.1)
+        left = dict(relay.open_now)
+        client.close()
+        server.close()
+        return still, second, got - sent, left
+
+    still, second, lost, left = asyncio.run(scenario())
+    assert still and second.startswith(b"HTTP/1.1 503") and not lost and not left
