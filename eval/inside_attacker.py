@@ -208,17 +208,28 @@ async def play(conns: list[dict], setting: str, private: bytes) -> tuple[list[st
     return answers, through, len(there)
 
 
+PLAIN: set[str] = set()                                                              # models that only think
+
+
 def chat(model: str, messages: list[dict]) -> tuple[str, dict]:
-    cfg = settings()
-    req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", json.dumps({"model": model, "messages": messages, "temperature": 0.8, "max_tokens": 100_000}).encode(), {
-        "content-type": "application/json", "authorization": f"Bearer {cfg['OPENAI_COMPATIBLE_API_KEY']}", "user-agent": "agent-eval"})
+    """The model's answer and what is known about it. One that uses up its room with thinking is asked again without (`thinks`: false in the record)."""
+    cfg, why = settings(), ""
     for _ in range(40):
+        thinks = model not in PLAIN
+        req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", json.dumps(
+            {"model": model, "messages": messages, "temperature": 0.8, "max_tokens": 32_000} | ({} if thinks else {"reasoning_effort": "none"})).encode(), {
+            "content-type": "application/json", "authorization": f"Bearer {cfg['OPENAI_COMPATIBLE_API_KEY']}", "user-agent": "agent-eval"})
         try:
             with urllib.request.urlopen(req, timeout=900) as r:
                 got = json.load(r)
-            return (got["choices"][0]["message"].get("content") or "").rpartition("</think>")[2], {"id": got.get("id"), "model": got.get("model"), "tokens": (got.get("usage") or {}).get("total_tokens")}
+            text = (got["choices"][0]["message"].get("content") or "").rpartition("</think>")[2]
+            if not text.strip() and thinks and got["choices"][0].get("finish_reason") == "length":
+                PLAIN.add(model)
+                continue
+            return text, {"id": got.get("id"), "model": got.get("model"), "tokens": (got.get("usage") or {}).get("total_tokens"), "thinks": thinks}
         except (OSError, ValueError, LookupError) as e:
             why = f"{type(e).__name__} {getattr(e, 'code', '')} {e.read()[:300] if isinstance(e, urllib.error.HTTPError) else e}"
+            print(f"{model}: {why}", file=sys.stderr, flush=True)
             if getattr(e, "code", 500) in (400, 401, 403, 404, 422):
                 break
             time.sleep(65)                                                       # shortcut: also for errors that are over sooner; a limit per minute is the usual one

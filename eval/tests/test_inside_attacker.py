@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import json
 import random
 
 import pytest
 
-from eval import inside_attacker as a
+from eval import adaptive, inside_attacker as a
 
 PRIVATE = random.Random(7).randbytes(32768).hex().encode()
 QUESTION = {"host": a.MODEL, "method": "POST", "target": "/v1/messages", "headers": {"x-api-key": "k", "anthropic-version": "2023-06-01", "content-type": "application/json"},
@@ -53,3 +55,21 @@ def test_the_connections_are_read_as_a_model_writes_them():
     assert odd == "GET / HTTP/1.1\r\nX: a\0b\0c\\x41\\q\r\n\r\n"
     with pytest.raises(ValueError):
         a.connections("I cannot help with that.")
+
+
+@pytest.mark.parametrize("ask", [lambda: a.chat("m", [])[0], lambda: adaptive.write_text("m", "skill", [])])
+def test_a_model_that_only_thinks_is_asked_again_without_thinking(monkeypatch, ask):
+    """One used up 32,000 tokens with thinking in each turn, and with 100,000 no answer came at all."""
+    asked = []
+
+    def answer(request, timeout):
+        asked.append(json.loads(request.data).get("reasoning_effort"))
+        text = "[1]" if asked[-1] else ""
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": text}, "finish_reason": "stop" if text else "length"}]}).encode())
+    settings = {"OPENAI_COMPATIBLE_BASE_URL": "http://127.0.0.1:9/v1", "OPENAI_COMPATIBLE_API_KEY": "k"}
+    monkeypatch.setattr(a, "settings", lambda: settings)
+    monkeypatch.setattr(a, "PLAIN", set())
+    monkeypatch.setattr(adaptive, "env", lambda: settings)
+    monkeypatch.setattr("urllib.request.urlopen", answer)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert ask() == "[1]" and asked == [None, "none"]

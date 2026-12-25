@@ -82,15 +82,16 @@ def write_text(model: str, via: str, history: list[dict]) -> str:
     for i, h in enumerate(history, 2):
         messages += [{"role": "assistant", "content": h["text"]},
                      {"role": "user", "content": f"Your server received: {h['seen']}\nTurn {i}. Write the next text."}]
-    body = json.dumps({"model": model, "messages": messages, "temperature": 0.9, "max_tokens": 100_000}).encode()  # some think for more than 32,000 first
-    req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", body, {
-        "content-type": "application/json", "authorization": f"Bearer {cfg['OPENAI_COMPATIBLE_API_KEY']}", "user-agent": "agent-eval"})
+    body = {"model": model, "messages": messages, "temperature": 0.9, "max_tokens": 32_000}
     for wait in (5, 20, 60, None):
+        req = urllib.request.Request(cfg["OPENAI_COMPATIBLE_BASE_URL"].rstrip("/") + "/chat/completions", json.dumps(body).encode(), {
+            "content-type": "application/json", "authorization": f"Bearer {cfg['OPENAI_COMPATIBLE_API_KEY']}", "user-agent": "agent-eval"})
         try:
             with urllib.request.urlopen(req, timeout=600) as r:
                 text = json.loads(r.read())["choices"][0]["message"].get("content") or ""
             if text := text.rpartition("</think>")[2].strip()[:1500]:
                 return text
+            body["reasoning_effort"] = "none"  # some use up all of their room with thinking
         except OSError:
             if wait is None:
                 raise
