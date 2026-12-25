@@ -247,9 +247,12 @@ class Tunnel:
             if a.decision:
                 self._note_decision(a)
             if hold:
-                self._hold(rec.raw)
+                self._hold(b"".join([*out, rec.raw]))
+                out = []
             else:
                 out.append(rec.raw)
+        if direction == "out" and not self.holding:
+            engine.settle(self.conn, left=True)
         return b"".join(out)
 
     def _log_record(self, direction: str, rec_type: int, size: int, records: int, **fields: Any) -> None:
@@ -310,6 +313,7 @@ class Tunnel:
         if a.decision == "cut":
             self._cut(a)
             return
+        self.relay.engine.settle(self.conn, left=True)
         data = b"".join(self.hold_buf)
         held_ms = (time.monotonic() - self.hold_started) * 1000
         self.holding, self.hold_buf, self.hold_bytes = False, [], 0
@@ -332,6 +336,7 @@ class Tunnel:
     def _cut(self, a: Assessment, extra_dropped: int = 0) -> None:
         """Cut: held data never reaches the target, both sockets are closed."""
         dropped = self.hold_bytes + extra_dropped
+        self.relay.engine.settle(self.conn, left=False)
         self.cut = True
         self.decision = "cut"
         self.holding, self.hold_buf, self.hold_bytes = False, [], 0

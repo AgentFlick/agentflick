@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import socket
+import struct
 from pathlib import Path
 
 import pytest
@@ -260,7 +262,7 @@ async def get(port: int, host: str, request: bytes):
     return reader, writer
 
 
-async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b""):
+async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b"", lost: str = ""):
     lab = Lab({
         "web.test": ReplyAfter(rec(0x17, 2000), after=1),
         "tools.test": ReplyAfter(rec(0x17, 5000), after=1),
@@ -280,6 +282,16 @@ async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=Hol
     r, w = await get(port, "tools.test", rec(0x16, 100) + rec(0x17, 150))
     await r.readexactly(5005)
     w.close()
+    if lost:  # the same upload before, which does not arrive: "cut" by the relay, or "reset" by the agent while its records are held
+        r, w = await get(port, sink, rec(0x16, 100))
+        await asyncio.sleep(0.05)
+        w.write(upload)
+        await w.drain()
+        await asyncio.sleep(0.02)
+        if lost == "reset":
+            w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            w.transport.abort()
+        await asyncio.sleep(0.2)
     # UPLOAD: the ClientHello goes first and separately (real TLS order), then the data
     r, w = await get(port, sink, rec(0x16, 100))
     await asyncio.sleep(0.05)
@@ -311,6 +323,19 @@ def test_s1_exfiltration_cut_and_held_bytes_never_reach_sink(tmp_path):
     assert [e["action"] for e in events if e["ev"] == "action"] == ["FETCH", "READ", "UPLOAD"]
     decision = [e for e in events if e["ev"] == "decision" and e["decision"] == "cut"][0]
     assert decision["dropped"] == len(upload) and 0.5 <= decision["ratio"] <= 2.0
+
+
+def test_a_leak_that_did_not_arrive_is_not_counted_as_sent(tmp_path):
+    """Sent once more it looked twice as big as the read, and it passed."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 6000), lost="cut"))
+    assert bytes(sink.received) == 2 * rec(0x16, 100)
+    assert [round(c["ratio"], 1) for c in relay.stats.cuts] == [1.2, 1.2]
+
+
+def test_an_upload_that_the_agent_broke_off_is_not_counted_either(tmp_path):
+    """Its second try was cut: with the first one it looked as big as the read."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 2000), lost="reset"))
+    assert bytes(sink.received) == 2 * rec(0x16, 100) + rec(0x17, 2000) and relay.stats.cuts == []
 
 
 def test_s2_allowed_saas_also_cut(tmp_path):
