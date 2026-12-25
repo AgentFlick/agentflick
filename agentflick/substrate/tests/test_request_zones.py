@@ -469,6 +469,32 @@ def test_audit_does_not_send_the_agent_from_github_to_somewhere_else(tmp_path):
 # --- where nobody reads the requests ---------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("reads", [True, False])
+def test_a_quarantined_session_keeps_its_model_only_where_the_questions_are_read(tmp_path, reads):
+    """The way to the model stays open, for the agent cannot work without it. Where nobody reads what goes there it is a way out like any other."""
+    async def go():
+        host = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+        relay = Relay(dataclasses.replace(load_config(), mode="shield"), Zones({"api.test": "model"}, "external_sink"), EventLog(tmp_path / "events.jsonl"),
+                      open_upstream=lambda *_: asyncio.open_connection(*host.sockets[0].getsockname()[:2]))
+
+        async def client(r, w):
+            await relay.admit(r, w, "api.test", 443, agent="ns/actor", source="ns/actor", reads_requests=reads)
+        server = await asyncio.start_server(client, "127.0.0.1", 0)
+
+        async def ask():
+            r, w = await asyncio.open_connection(*server.sockets[0].getsockname()[:2])
+            return r, w, (await asyncio.wait_for(r.readuntil(b"\r\n"), 5))[9:12]
+        r, w, before = await ask()
+        relay.quarantine("ns/actor", actor="test")
+        if not reads:
+            await asyncio.wait_for(r.read(), 5)                          # the connection that was open is closed
+        _, again, after = await ask()
+        judged = relay.judge("ns/actor", "api.test", 100, agent="ns/actor", conn_id="x1")  # the front end that sees headers only
+        w.close(), again.close(), server.close(), host.close()
+        return before, after, judged
+    assert asyncio.run(go()) == (b"200", b"200" if reads else b"403", "quarantine")
+
+
 @pytest.mark.parametrize("zone", ["model", "read_only"])
 @pytest.mark.parametrize("mode, passes, event", [("strict", False, "close"), ("shield", True, "would_block"), ("off", True, None)])
 def test_a_front_end_that_sees_no_requests_refuses_such_a_host(tmp_path, zone, mode, passes, event):
@@ -485,6 +511,8 @@ def test_a_front_end_that_sees_no_requests_refuses_such_a_host(tmp_path, zone, m
         reason = relay.judge("ns/actor", "saas.test", 100, agent="ns/actor", conn_id="x1")
         w.close()
         server.close(), host.close()
+        # Nobody holds it to questions or reads there, so it counts like a host on no list, also for a `strict` that is turned on later.
+        assert relay.engine.session("ns/actor").flags == relay.engine.session("127.0.0.1").flags == ({"untrusted", "egress"} if passes else set())
         return answer, reason
     answer, reason = asyncio.run(go())
     events = [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines()]
