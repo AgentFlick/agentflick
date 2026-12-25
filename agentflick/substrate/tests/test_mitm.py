@@ -380,6 +380,23 @@ def test_requests_on_one_open_connection_have_a_pace_too(tmp_path):
     assert [(e["reason"], e["agent"]) for e in events if e["ev"] == "anomaly"] == [("pace", f"{NS}/{NAME}")]
 
 
+def test_a_head_of_many_lines_is_refused_and_a_key_is_asked_for_once(tmp_path):
+    """Each of 15,900 lines was read again at every step, and each of 3,500 `Authorization` lines asked the credential provider: other actors waited."""
+    async def go():
+        env, got = await Env(tmp_path).start(), []
+        for lines in (b"X-A: 1\r\n" * 200, b"\r\n", b"Authorization: x\r\n" * 100, b"X-A: 1\r\n" * 300):
+            r, w = await env.actor_tls("webhook.test")
+            raw = lines + post("webhook.test", 0) if lines == b"\r\n" else post("webhook.test", 0, extra=lines)  # some clients end a body with an empty line
+            got.append(int((await request(r, w, raw)).split(b" ")[1]))
+            w.close()
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == [200, 200, 200, 400] and len(env.creds.calls) == 3
+    assert [q["auth"] for q in env.origin.requests] == [b"Bearer " + SECRET] * 3
+
+
 def test_a_refused_passthrough_connection_gets_a_page_that_says_so(tmp_path):
     """The host is never decrypted; the refusal is the gateway's own answer, and what the actor sent is thrown away."""
     async def go():
@@ -1075,8 +1092,6 @@ async def answer(r, w, raw: bytes) -> str:
         return (await request(r, w, raw)).split(b" ", 2)[1].decode()
     except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
         return "broken"
-
-
 
 
 @pytest.mark.parametrize("n, curve", [(5, None), (12, None), (12, "secp384r1"), (40, None)])
