@@ -39,8 +39,10 @@ HEAD_TIMEOUT = 10.0
 HELLO_TIMEOUT = 10.0
 ESTABLISHED = b"HTTP/1.1 200 Connection Established\r\n\r\n"
 HEAD_LIMIT = 8192  # of the actor's own CONNECT
-# Python gives each TLS connection a buffer of 256 KB for reading, and a decrypted one has two: one agent's 256 open connections would take 170 MB.
+# Python gives each TLS connection a buffer of 256 KB for reading, lets 256 KB more wait to be read and 512 KB to be sent, and a decrypted connection has
+# two such ends. One agent with 250 long answers that it did not take held 520 to 630 MB in Linux; now it is 370 MB, and no download is slower.
 asyncio.sslproto.SSLProtocol.max_size = 64 * 1024
+asyncio.constants.FLOW_CONTROL_HIGH_WATER_SSL_READ = asyncio.constants.FLOW_CONTROL_HIGH_WATER_SSL_WRITE = 64  # KB, as without TLS
 # Before 3.12.9 and 3.13.2 Python calls None for ever when a TLS connection ends while data for it waits, and an agent can bring that about. The mistake
 # is this one method. Without it the one of the class above does the work, as in later versions.
 if "_write_ready" in asyncio.selector_events._SelectorSocketTransport.close.__code__.co_names:

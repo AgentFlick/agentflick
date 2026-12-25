@@ -319,8 +319,8 @@ take so much at once and then so much a second:
   without a pause, and no answer was wrong. The memory went from 92 to 122 MB. What grows is the list of pages that searches found, which has a limit
   (200 MB, reached with 1,000 agents and 1,000 pages each). A run over a whole day is not done.
 - **What is left.** An open connection holds up to 0.8 MB, so an agent that fills all 256 takes about 200 MB of the relay's 512. The gateway for
-  Agent Substrate decrypts: there it is 0.3 MB, and 1.2 MB if the agent asks for something long and does not read it, about 300 MB in all. An agent
-  you expect to attack the relay itself should get a relay of its own.
+  Agent Substrate decrypts: there it is 0.3 MB, and 1.5 MB if the agent asks for something long and does not read it, about 370 MB in all (in Linux, 250 such answers).
+  What the gateway took it keeps for later. An agent you expect to attack the relay itself should get a relay of its own.
 
 **A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` and `model` hosts can be reached
 (reason `state_unsaved`) until it works again: otherwise a restart would turn an agent that knows secrets into one that knows none.
