@@ -15,7 +15,7 @@ from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, HoldConfig
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.substrate.mitm import _read_head
-from agentflick.substrate.tests.test_mitm import RULES, SECRET, Env, guard, request
+from agentflick.substrate.tests.test_mitm import RULES, SECRET, Env, guard, request, until
 
 KEYLESS = [{"https": {"hostnames": ["webhook.test"]}}]
 QUESTION = json.dumps({"model": "claude-opus-5-6", "stream": True, "tools": [{"name": "WebFetch", "input_schema": {"properties": {"url": {"type": "string"}}}}],
@@ -441,11 +441,29 @@ def test_no_key_is_added_and_a_read_taints(tmp_path):
     assert env.relay.engine.session(session).flags == {"sensitive", "untrusted"}
 
 
-def test_shield_changes_nothing_and_says_what_strict_would_refuse(tmp_path):
-    raw = req("POST", "/x", b"data", X_Data="1"), req("GET", "/x", X_Data="1")
-    answers, seen, env, _ = ask(tmp_path, "read_only", *raw, rules=KEYLESS, mode="shield")
-    assert [a[:12] for a in answers] == [b"HTTP/1.1 200"] * 2 and [h + b for h, b in seen] == list(raw)
-    assert [e["reason"] for e in env.events() if e["ev"] == "would_block"] == ["read_only_request"]
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_what_only_watches_changes_nothing_and_says_what_strict_would_refuse(tmp_path, mode):
+    """`shield`, and `ctl audit on`. A key of the agent's own is no refusal, but `strict` leaves it out, and then a private file is not found."""
+    raw = req("POST", "/x", b"data", X_Data="1"), req("GET", "/x", X_Data="1"), req("GET", "/x", Authorization="token of-the-agent")
+    answers, seen, env, _ = ask(tmp_path, "read_only", *raw, rules=KEYLESS, mode=mode, before=lambda env, session: env.relay.set_audit(mode == "strict"))
+    assert [a[:12] for a in answers] == [b"HTTP/1.1 200"] * 3 and [h + b for h, b in seen] == list(raw)
+    assert [e["reason"] for e in env.events() if e["ev"] == "would_block"] == ["read_only_request"] * 2
+
+
+def test_audit_does_not_send_the_agent_from_github_to_somewhere_else(tmp_path):
+    async def go():
+        env = await Env(tmp_path, [{"https": {"hostnames": ["github.com"]}}]).start()
+        called = []
+        env.origin.open = lambda *where: called.append(where)
+        env.relay.zones = env.relay.zones.with_host("github.com", "read_only")
+        guard(env, "strict")
+        env.relay.set_audit(True)
+        r, w = await env.actor_tls("github.com")
+        w.write(req("GET", "/o/r/blob/main/x.py", Host="github.com"))
+        await until(lambda: called)
+        env.server.close()
+        return [e["reason"] for e in env.events() if e["ev"] == "would_block"]
+    assert asyncio.run(go()) == ["read_only_request"]
 
 
 # --- where nobody reads the requests ---------------------------------------------------------------------------------------------------------
