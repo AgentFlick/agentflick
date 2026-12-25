@@ -481,6 +481,28 @@ def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path, mode, dr
     assert allowed(address) if mode == "shield" else refused_with(address) == "agentflick_other_key"
 
 
+def web(*names: str, key: bool = False, kind: str = "https", **ports) -> dict:
+    effects = {"effects": {"replace_headers": [{"header": "x-api-key", "credential_uri": "ate-secret://x"}]}} if key else {}
+    return {kind: {"hostnames": list(names), **effects, **({"ports": ports} if ports else {})}}
+
+
+@pytest.mark.parametrize("rules, kept", [
+    ([web("*.test", key=True), web("saas.test")], True),                                       # Substrate asks the most specific rule
+    ([web("saas.test"), web("saas.test", key=True)], True),                                    # the first of two that are as specific
+    ([web("*.test"), web("saas.test", key=True)], False),
+    ([web("*.test", key=True, all=True), web("saas.test")], False),                            # the wildcard decides about all other ports
+    ([web("*.test", key=True, numbers=[443, 8443]), web("saas.test", numbers=[443])], False),
+    ([web("*.test", key=True, kind="http"), web("saas.test")], False),
+    ([web("*.test", key=True), web("saas.test", all=True)], True)])
+def test_only_the_rule_that_decides_drops_the_agents_own_key(tmp_path, rules, kept):
+    """This service is not told the port: every rule counts that decides at one. A wildcard with a key took the token for a git server from the agent."""
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], rules)
+        return await svc.ask("saas.test", extra={"authorization": "Bearer mine"}), await svc.ask("saas.test", path="/?key=mine")
+    _, (header, address) = run(tmp_path, scenario)
+    assert allowed(header) and (not header.request_headers.response.header_mutation.remove_headers) == kept == allowed(address)
+
+
 def test_an_unreadable_policy_lets_nothing_through(tmp_path):
     async def scenario(svc):
         async def broken(*_):

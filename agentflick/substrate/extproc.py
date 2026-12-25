@@ -41,7 +41,7 @@ from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
 from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, UnseenPaths, clean_source_tags
-from agentflick.substrate.policy import agents_keys, host_matches, normalize_hostname
+from agentflick.substrate.policy import agents_keys, deciding_rules, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.extproc")
 
@@ -166,9 +166,7 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
                 return refusal("unseen_path", explain("unseen_path", host))
         if text := relay.refuse_write(session, host, (headers.get(":method", ""), headers.get(":path", ""), headers), conn_id=conn):
             return refusal("write_path", text)
-        web = [rule.get("http") or rule.get("https") or {} for rule in rules]
-        here = [r for r in web if any(host_matches(p, host) for p in r.get("hostnames", ()))]  # whichever port: this service is not told
-        dropped, in_address = agents_keys(here, headers, headers.get(":path", "")) if enforcing else ([], False)
+        dropped, in_address = agents_keys(deciding_rules(rules, host), headers, headers.get(":path", "")) if enforcing else ([], False)
         if in_address:
             log.info("%s: a key in the address of a request to %s, where a rule sets the key: refused", session, host)
             relay.stats.blocked.append(host)

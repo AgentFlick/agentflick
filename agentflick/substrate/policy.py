@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import parse_qsl
 
 TLS_KINDS = ("https", "tls_passthrough")
-DEFAULT_PORT = {"https": 443}  # tls_passthrough has no default: a rule without ports is invalid
+DEFAULT_PORT = {"https": 443, "http": 80}  # tls_passthrough has no default: a rule without ports is invalid
 OTHER_KEY = re.compile(r"(?!:).*(?:auth|cookie|token|secret|credential|passw|jwt|sessionid|(?<![a-z])sid$|honeycomb-team|(?<!idempotency-)key)")  # not `:authority`
 # Whole names, with `-` as `_`: a pattern would also stop `pageToken` and `sort_key`. The last two lines: addresses that somebody signed (AWS, Google, Azure).
 KEY_PARAMETERS = {  # in lower case and without `-` and `_`: `accessToken` is `access_token`
@@ -90,6 +90,14 @@ def decide_request(rules: list[dict[str, Any]], host: str, port: int) -> dict[st
     """The deciding https rule for a decrypted request's authority (EvaluateRequest with decrypted=True)."""
     best = min(_matches(rules, ("https",), host, port), default=None, key=lambda m: (m[0], m[1]))
     return best[3] if best else None
+
+
+def deciding_rules(rules: list[dict[str, Any]], host: str) -> list[dict[str, Any]]:
+    """The http and https rules that decide about this host at one port or another: for a front end that is not told which."""
+    named = {n for rule in rules for body in rule.values() for n in ((body or {}).get("ports") or {}).get("numbers", ())}
+    best = [min(_matches(rules, (kind,), host, port), default=None, key=lambda m: (m[0], m[1]))
+            for kind in DEFAULT_PORT for port in {*named, *DEFAULT_PORT.values(), 0}]  # 0: all others
+    return [m[3] for m in best if m]
 
 
 def agents_keys(rules: Iterable[dict[str, Any]], headers: Iterable[str], target: str) -> tuple[list[str], bool]:
