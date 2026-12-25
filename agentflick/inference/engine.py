@@ -119,9 +119,11 @@ class ConnState:
     action: str | None = None
     read: ReadMark | None = None
     requested: bool = False  # sensitive source: a request went out since the last response bytes
-    fetch_only: bool = False  # clean first fetch: up to fetch_left bytes of request until the response arrives, then not a single byte
+    fetch_only: bool = False  # clean first fetch: one request of up to fetch_left bytes, see Engine._first_page()
     fetch_left: int = 0
     first_out_app_t: float | None = None  # fetch_only: when the client's first 0x17 record (Finished) arrived
+    asked: bool = False  # fetch_only: something has come after it, the request
+    frames_left: int = 48  # fetch_only: bytes of HTTP2_FRAMES that may still go out once the answer has begun
     approved: bool = False  # a human approved this connection: no budget cut applies
     known: frozenset[str] | None = None  # the session's flags as that human saw them; None: it is approved for another reason
     paid: bool = False  # charged with gate.connection_cost_bytes: at admit() if the session was guarded then, else at its opening
@@ -147,7 +149,7 @@ class Assessment:
     new_action: bool = False         # whether the label was set by this record
     action_bytes: int | None = None  # total bytes the label rests on
     risk: float | None = None        # only for records in the upload direction
-    decision: str | None = None      # watch, warn, cut; end: see GOODBYE
+    decision: str | None = None      # watch, warn, cut; end and drop: see GOODBYE and UNSENT
     components: dict[str, float] | None = None
     n_read: int | None = None
     m_upload: int | None = None
@@ -158,6 +160,7 @@ class Assessment:
 
 NOOP = Assessment()
 GOODBYE = Assessment(decision="end")  # refused like a cut, but it is only the client's close_notify: no leak
+UNSENT = Assessment(decision="drop")  # refused like a cut, but it only speaks about the connection (HTTP2_FRAMES): the rest of the answer may still come
 
 
 # Outgoing records of these sizes on a sensitive source's connection are not a new request: 1-3 HTTP/2 WINDOW_UPDATE frames
@@ -170,6 +173,16 @@ MAX_LIVE_READS = 256  # per session (the agent sets the number); past this the t
 
 # On a read-only connection, the window in which the client writes Finished + the request; outgoing bytes after it are cut.
 FETCH_BURST_SECONDS = 0.5
+# But an HTTP/2 client goes on: it acknowledges the server's settings (9 bytes) and opens the window for the answer (13, up to three together; without
+# that curl gets the first 64 KB of a page). PING and GOAWAY have 17. ConnState.frames_left bytes of these may go out, within FETCH_FRAMES_SECONDS of the
+# client's first record; what comes later is dropped.
+HTTP2_FRAMES = frozenset({9, 17, *(ack + 13 * windows for ack in (0, 9) for windows in (1, 2, 3))})  # bytes in one record, before TLS adds its own
+FETCH_FRAMES_SECONDS = 2.0
+
+
+def _http2_frames(c: ConnState, length: int) -> int:
+    """The bytes in a record that may hold HTTP2_FRAMES, else 0. TLS 1.3 adds 17 bytes, 1.2 (its first 0x17 record is data) 16 or 24."""
+    return max((length - n for n in ((16, 17, 24) if c.first_is_data else (17,)) if length - n in HTTP2_FRAMES), default=0)
 
 
 def _budgeted(zone: str, flags: frozenset[str]) -> bool:
@@ -595,6 +608,9 @@ class Engine:
             # Every client says goodbye, also where nothing may go out any more: that is dropped without an alarm.
             if rec_type == ALERT or length == CLOSE_NOTIFY_BYTES:
                 return GOODBYE
+            if c.fetch_only and c.in_app and rec_type == APPLICATION_DATA and _http2_frames(c, length):
+                c.frames_left = 0  # the server could read nothing that comes after a record it missed
+                return UNSENT
             return Assessment(action=c.action, risk=1.0, decision="cut", reason=reason)
         if rec_type != APPLICATION_DATA:
             if direction != "out":
@@ -610,6 +626,24 @@ class Engine:
         if direction == "in":
             return self._on_in(c, s, length, t)
         return self._on_out(c, s, length, t)
+
+    def _first_page(self, c: ConnState, length: int, t: float, rec_type: int) -> bool:
+        """Whether the connection of a clean first fetch may send this record: its request, in one go, and then what HTTP2_FRAMES allows.
+
+        Once the answer has come the agent may be fooled. The server may also send it early, with the handshake (0.5-RTT), and in_app never tells. The
+        client writes Finished and the request in one go; anything the model writes after reading the response comes later."""
+        if c.first_out_app_t is None:
+            c.first_out_app_t = t if rec_type == APPLICATION_DATA else None
+            c.asked = c.ours or c.first_is_data
+            return True
+        took, asked, c.asked = t - c.first_out_app_t, c.asked, True
+        if c.in_app <= (0 if asked else TICKET_BYTES):  # tickets come without a request
+            return took <= FETCH_BURST_SECONDS
+        size = 0 if c.ours or rec_type != APPLICATION_DATA else _http2_frames(c, length)
+        if not 0 < size <= c.frames_left or took > FETCH_FRAMES_SECONDS:
+            return False
+        c.frames_left -= size
+        return True
 
     def _over_budget(self, c: ConnState, cost: int, t: float, rec_type: int = APPLICATION_DATA, opening: bool = False, told: bool = False) -> str | None:
         """Whether a guarded session (all three flags) sends out more bytes than allowed: the limit it hit, or None, and they are paid for.
@@ -636,13 +670,7 @@ class Engine:
         if not gate.egress_budget_bytes or "egress" not in zone_flags or len(s.flags) < len(GATE_FLAGS):
             return None
         if c.fetch_only:
-            if c.in_app:
-                return "egress_budget"  # the response came: the agent is now tainted, not a single byte goes out on this connection
-            if rec_type == APPLICATION_DATA and c.first_out_app_t is None:
-                c.first_out_app_t = t
-            elif c.first_out_app_t is not None and t - c.first_out_app_t > FETCH_BURST_SECONDS:
-                # The server may send the response early with the handshake (0.5-RTT) and never raise in_app. The client
-                # writes Finished and the request in one go; anything the model writes after reading the response comes later.
+            if not self._first_page(c, cost - RECORD_HEADER_BYTES, t, rec_type):
                 return "egress_budget"
             c.fetch_left -= 0 if opening else cost
             if c.fetch_left < 0:

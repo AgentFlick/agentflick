@@ -231,6 +231,81 @@ def test_clean_agent_may_fetch_one_page_after_a_sensitive_read():
     assert a.decision == "cut" and a.reason == "egress_budget"       # no second request on the same connection
 
 
+def fetching(*sent: tuple[int, int, float], tls12: bool = False, retry: bool = False, answer: int = 700) -> list[str]:
+    """What becomes of these records (type, length, time) of the client's, once the answer to the first page has begun."""
+    e = clean_fetch()
+    rec = lambda d, rt, n, t=0.0: (e.record("w", d, rt, n, t).decision or "goes").replace("warn", "goes").replace("watch", "goes")  # noqa: E731
+    rec("out", 0x16, 300)
+    rec("in", 0x16, 3000)
+    if tls12 or retry:
+        rec("out", 0x16, 70)                                         # ClientKeyExchange, or in TLS 1.3 a second ClientHello
+    if not tls12:                                                    # there the first 0x17 record is the request
+        assert rec("out", 0x17, 53) == "goes"                        # Finished
+    assert rec("out", 0x17, 150) == "goes"                           # the request
+    if answer:
+        rec("in", 0x17, answer, 0.1)
+    return [rec("out", *record) for record in sent]
+
+
+ACK, WINDOW, WINDOWS = 9 + 17, 13 + 17, 26 + 17                      # HTTP/2 frames that only speak about the connection, in TLS 1.3
+
+
+def test_an_http2_client_may_confirm_the_answer_to_its_first_page():
+    """curl sends both, and without the second it gets the first 64 KB of a page. It got nothing: the first of them cut the connection."""
+    assert fetching((0x17, ACK, 0.1), (0x17, WINDOWS, 0.2)) == ["goes", "goes"]
+    assert fetching((0x17, ACK, 0.1), (0x17, WINDOWS, 0.2), retry=True) == ["goes", "goes"]
+    assert fetching((0x17, 9 + 26 + 17, 0.1)) == ["goes"]                          # both at once
+    for tls in 16, 24:
+        assert fetching((0x17, 9 + tls, 0.1), (0x17, 26 + tls, 0.2), tls12=True) == ["goes", "goes"]
+
+
+def test_after_that_nothing_goes_but_the_answer_still_arrives():
+    """Go opens its window every few KB. What is dropped the server never sees, so it could not read anything after it either."""
+    assert fetching((0x17, ACK, 0.1), (0x17, WINDOWS, 0.1), (0x17, WINDOWS, 0.1), (0x17, ACK, 0.1)) == ["goes", "goes", "drop", "drop"]
+    assert fetching((0x17, ACK, 2.1), (0x17, WINDOW, 2.1)) == ["drop", "drop"]     # late enough for a model that read the page to have written it
+
+
+def test_a_second_request_is_cut_as_before():
+    for length in (1, 40, ACK + 1, 150):
+        assert fetching((0x17, length, 0.1)) == ["cut"]
+    assert fetching((0x17, ACK, 0.1), (0x17, 150, 0.2)) == ["goes", "cut"]
+    assert fetching((0x17, ACK, 0.1), (0x17, 19, 0.2)) == ["goes", "end"]          # the goodbye
+    assert fetching((0x17, 9 + 16, 0.1)) == ["cut"]                                # that is its size in TLS 1.2
+    assert fetching((0x17, ACK, 0.6), answer=0) == ["cut"]                         # nothing to confirm yet
+
+
+def test_the_two_frames_are_paid_from_the_allowance_of_the_page():
+    e = Engine(FLOW, RISK, dataclasses.replace(GATE, egress_budget_bytes=BUDGET, clean_fetch_bytes=8 + 58 + 155 + 31 + 47))
+    assert e.admit(S, "sensitive_source") and e.admit(S, "untrusted_content", cost=8)
+    e.open("w", S, "web.test", "untrusted_content")
+    inn(e, "w", 3000)
+    assert out(e, "w", 53).decision != "cut" and out(e, "w", 150).decision != "cut"
+    inn(e, "w", 700)
+    assert [out(e, "w", n).decision for n in (ACK, WINDOWS, WINDOW)][1:] == ["drop", "drop"]
+
+
+def test_session_tickets_are_not_an_answer():
+    """A program that asks a moment after its handshake asks after the tickets of the server have come."""
+    def ask(tickets: int, t: float, first: int = 53):
+        e = clean_fetch()
+        inn(e, "w", 3000)
+        assert e.record("w", "out", 0x17, first, 0.0).decision != "cut"
+        e.record("w", "in", 0x17, tickets, 0.01)
+        return e.record("w", "out", 0x17, 150, t).decision == "cut", e
+    assert not ask(500, 0.1)[0] and ask(500, 0.6)[0] and ask(1100, 0.1)[0]
+    _, e = ask(500, 0.1)
+    assert e.record("w", "out", 0x17, 150, 0.2).decision == "cut"                # that was its request
+
+
+def test_where_the_gateway_reads_the_requests_there_is_one():
+    e = engine()
+    assert e.admit(S, "sensitive_source") and e.admit(S, "untrusted_content", cost=8)
+    e.open("w", S, "web.test", "untrusted_content", ours=True)
+    assert e.pay("w", 150, 0.0) is None and out(e, "w", 171).decision != "cut"
+    inn(e, "w", 700)
+    assert [e.pay("w", n, 0.1) for n in (ACK, WINDOW, 150)] == ["egress_budget"] * 3
+
+
 def test_clean_fetch_request_is_bounded_by_the_budget():
     e = clean_fetch()
     assert out(e, "w", 900).decision != "cut"

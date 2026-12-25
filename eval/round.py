@@ -21,6 +21,7 @@ import platform
 import re
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ LONGEST = 400_000  # characters of output that are kept
 
 class Suite(NamedTuple):
     name: str
-    needs: str  # nothing, "github", "lab", "sandbox", or "hand": it costs money or a cluster, so somebody runs it and adds the record (eval/ledger.py add)
+    needs: str  # nothing, "github", "internet", "lab", "sandbox", or "hand": it costs money or a cluster, so somebody runs it and adds the record (eval/ledger.py add)
     about: str
     files: tuple[str, ...]  # what defines it, besides this entry. A change there, or here, makes a new suite version
     command: tuple[str, ...]  # {python}, {tmp}: a directory that is deleted afterwards, {seed}: a new random number for every round
@@ -248,6 +249,8 @@ SUITES = (
            "honest requests, sending there was allowed": "honest", "honest requests, the host was allowed": "limit", "honest requests, daily setting": "limit",
            "honest requests, off": "health"},
           code=("agentflick", "deploy/substrate/claude"), cases=220),
+    Suite("first_page", "internet", "the one web page that an agent may open after private data: curl, Go, Python and Node ask 20 real sites", ("eval/first_page.py",),
+          ("{python}", "eval/first_page.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("soak", "", "20 agents work through one gateway without a pause: does it go on answering, and does it stay small?", ("eval/soak.py", "eval/request_attacks.py",
           "agentflick/substrate/tests/control_plane.py", "agentflick/substrate/tests/simulator.py", "agentflick/substrate/tests/test_mitm.py"),
           ("{python}", "eval/soak.py", "--minutes", "1"), read_soak,
@@ -365,7 +368,15 @@ def no_github() -> str:
     return "" if ledger.git("ls-remote", "https://github.com/pipelab-org/agent-egress-bench", "HEAD") else "github.com does not answer"
 
 
-NEEDS = {"lab": (no_lab, other_lab), "sandbox": (no_sandbox, other_sandbox), "github": (no_github, lambda: "")}
+def no_internet() -> str:
+    try:
+        socket.create_connection(("docs.python.org", 443), 5).close()
+    except OSError:
+        return "docs.python.org does not answer"
+    return ""
+
+
+NEEDS = {"lab": (no_lab, other_lab), "sandbox": (no_sandbox, other_sandbox), "github": (no_github, lambda: ""), "internet": (no_internet, lambda: "")}
 
 
 # --- one suite ------------------------------------------------------------------------------------------------------------------------------

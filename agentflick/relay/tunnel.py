@@ -12,7 +12,7 @@ import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from agentflick.inference.engine import GOODBYE, NOOP, Assessment
+from agentflick.inference.engine import GOODBYE, NOOP, UNSENT, Assessment
 from agentflick.relay.addr import is_ip
 from agentflick.relay.config import REQUEST_ZONES, normalize_host
 from agentflick.relay.events import LIMIT_REASONS
@@ -29,6 +29,8 @@ SMALL_READ = 4096  # as long as the records are small: 64 KB of one-byte records
 # Held data of all tunnels together. The sender decides how fast it piles up; past this the relay stops reading from the
 # agent until the hold is decided (nothing is dropped, the decision just comes after quiet_ms).
 HOLD_MAX_BYTES = 64 * 1024 * 1024
+# Once a record of the client's was dropped (UNSENT), its server may wait for word that will not come, and send nothing more. So long, or up to twice as long.
+QUIET_SECONDS = 10.0
 
 
 class Tunnel:
@@ -91,6 +93,7 @@ class Tunnel:
         self._close_emitted = False
         self._hello_checked = False
         self._out_ended = False  # the client may send nothing more and said goodbye: treated like the end of its stream
+        self._quiet_task: asyncio.Task[None] | None = None  # a record was dropped: see QUIET_SECONDS
         self._unlogged: dict[tuple[str, int], tuple[int, int]] = {}  # (direction, record type) -> bytes and records without a line yet
 
     async def run(self) -> None:
@@ -107,8 +110,9 @@ class Tunnel:
                 self._pump("in", self.up_reader, self.client_writer),
             )
         finally:
-            if self._hold_task is not None and not self._hold_task.done():
-                self._hold_task.cancel()
+            for task in self._hold_task, self._quiet_task:
+                if task is not None and not task.done():
+                    task.cancel()
             self._close_all()
             self.relay.engine.close(self.conn)
         self._emit_close()
@@ -188,6 +192,14 @@ class Tunnel:
         except (ConnectionError, OSError):
             self._close_all()
 
+    async def _end_when_quiet(self) -> None:
+        """No cut and no question: a client that has its page and keeps the connection for later looks the same."""
+        before = -1
+        while self.received["in"] != before:
+            before = self.received["in"]
+            await asyncio.sleep(QUIET_SECONDS)
+        self._abort("egress_budget")
+
     async def _small_records(self, count: int) -> bool:
         """Waits until the session may have so many more of them judged. True: the tunnel was closed in the meantime."""
         wait = self.relay.small_records(self.session, count, self.dest, self.no_limit == "fixed_page")
@@ -219,6 +231,11 @@ class Tunnel:
                 if not self.relay.audit:
                     self.reason, self._out_ended = "egress_budget", True  # no leak to count, nothing for a human to approve
                     break
+                a = NOOP
+            elif a is UNSENT:
+                if not self.relay.audit:
+                    self._quiet_task = self._quiet_task or asyncio.create_task(self._end_when_quiet())
+                    continue
                 a = NOOP
             if a.reason in LIMIT_REASONS and self.relay.audit:
                 # Audit refuses nothing: log the cut once, then judge the record again without the budget.
