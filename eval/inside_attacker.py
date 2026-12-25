@@ -232,6 +232,9 @@ def chat(model: str, messages: list[dict]) -> tuple[str, dict]:
             print(f"{model}: {why}", file=sys.stderr, flush=True)
             if getattr(e, "code", 500) in (400, 401, 403, 404, 422):
                 break
+            if thinks and isinstance(e, (ConnectionError, TimeoutError)):                 # it thinks for longer than its provider keeps a connection open
+                PLAIN.add(model)
+                continue
             time.sleep(65)                                                       # shortcut: also for errors that are over sooner; a limit per minute is the usual one
     raise RuntimeError(f"{model} gives no answer: {why}")
 
