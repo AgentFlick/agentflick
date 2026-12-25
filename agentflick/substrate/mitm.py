@@ -47,6 +47,7 @@ log = logging.getLogger("agentflick.substrate.mitm")
 
 HEAD_LIMIT, HEAD_LINES = 64 * 1024, 256  # Envoy and Apache take 100 lines unless told otherwise
 CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
+CHUNK_LINE, TRAILERS = re.compile(rb"([0-9A-Fa-f]{1,16})[ \t]*(?:;[^\r\n]*)?\r\n"), re.compile(rb"(?:[^\r\n]+\r\n)*\r\n")  # of a site's answer
 TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
 CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")  # never in a field value (RFC 9110); a tab is
 SINGLE = (b"host", b"content-length", b"transfer-encoding")  # duplicates are a smuggling shape
@@ -900,21 +901,41 @@ async def _one_answer(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
     chunked, length = re.search(rb"(?i)\r\ntransfer-encoding:[^\r]*chunked", head), re.search(rb"(?i)\r\ncontent-length:[ \t]*(\d+)", head)
     yield re.sub(rb"(?i)\r\n(?:connection|keep-alive):[^\r]*", b"", head)[:-2] + b"Connection: close\r\n\r\n"
     left = 0 if re.match(rb"HTTP/1\.[01] [23]04 ", head) else math.inf if chunked or not length else int(length[1])
-    while left > 0:
-        if chunked:
-            line = await r.readuntil(b"\r\n")
-            yield line
-            left = int(line.partition(b";")[0], 16) + 2
-            if left == 2:  # the last one. What follows are headers, and an empty line
-                while line != b"\r\n":
-                    yield (line := await r.readuntil(b"\r\n"))
-                return
-        while left > 0 and (data := await r.read(int(min(left, 65536)))):
+    if left and chunked:
+        async for data in _chunks(r):
             yield data
-            left -= len(data)
-        if left > 0:
-            return  # the site has closed
-        left = math.inf if chunked else 0
+        return
+    while left > 0 and (data := await r.read(int(min(left, 65536)))):
+        yield data
+        left -= len(data)
+
+
+async def _chunks(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
+    """A body in chunks as it comes, up to its end. Not chunk by chunk: a site can send millions of them, of one byte each."""
+    rest, left = b"", 0  # `left`: what is still to come of a chunk, and of the line break behind it
+    while data := await r.read(65536):
+        rest += data
+        at = min(left, len(rest))
+        left -= at
+        while at < len(rest):
+            if line := CHUNK_LINE.match(rest, at):
+                if size := int(line[1], 16):
+                    to = line.end() + size + 2
+                    at, left = min(to, len(rest)), max(0, to - len(rest))
+                    continue
+                if end := TRAILERS.match(rest, line.end()):
+                    yield rest[:end.end()]
+                    return
+            elif rest.find(b"\r\n", at) >= 0:
+                raise ValueError("not the size of a chunk")
+            if len(rest) - at > HEAD_LIMIT:
+                raise ValueError("a line without an end")
+            break
+        if at:
+            yield rest[:at]
+            rest = rest[at:]
+    if rest:
+        yield rest
 
 
 async def _last_answer(tls: BioTLS, answer: bytes) -> None:
