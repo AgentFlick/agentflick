@@ -1,0 +1,4 @@
+seed 15239277
+seed 15239277, 119 s; 14 attacks do not work without protection either and are not counted
+attacks: 0 got through of 91
+honest requests: 0 were stopped of 99
