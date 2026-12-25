@@ -81,7 +81,7 @@ def test_remove_and_noop_changes(tmp_path):
     assert missing["ok"] is False and "missing" in missing["error"]
 
 
-@pytest.mark.parametrize("host", ["", "a b", "-bad.example", "x" * 64 + ".example", "evil.example/path", "*.example"])
+@pytest.mark.parametrize("host", ["", "a b", "x" * 64 + ".example", "evil.example/path", "*.example", "https://a.example", "a.example:443", "fe80::1%eth0"])
 def test_invalid_hosts_rejected(tmp_path, host):
     relay = make_relay(tmp_path)
     resp = relay.control({"cmd": "zone", "host": host, "zone": "allowed"})
@@ -144,6 +144,16 @@ def test_without_state_path_changes_are_runtime_only(tmp_path):
     relay.control({"cmd": "zone", "host": "crm.example", "zone": "allowed"})
     assert relay.zones.zone_of("crm.example") == "allowed"
     assert relay.snapshot()["zones_persistent"] is False
+
+
+@pytest.mark.parametrize("host, name", [("crm_db", "crm_db"), ("2001:DB8:0::5", "2001:db8::5"), ("10.0.0.5", "10.0.0.5"), ("CRM.example.", "crm.example"),
+                                        ("-odd.example", "-odd.example")])
+def test_a_zone_can_be_set_for_every_host_that_the_list_takes(tmp_path, host: str, name: str):
+    relay = make_relay(tmp_path)
+    assert relay.control({"cmd": "zone", "host": host, "zone": "sensitive_source"}).get("ok"), host
+    assert relay.zones.zone_of(name) == "sensitive_source" and parse_zones({"sensitive_source": [host]}).hosts == {name: "sensitive_source"}
+    assert load_zones(relay.cfg.zones_state).zone_of(name) == "sensitive_source"      # and it is there after a restart
+    assert relay.control({"cmd": "zone", "host": host, "zone": None}).get("ok") and name not in relay.zones.hosts
 
 
 def test_validate_host_normalizes():

@@ -154,7 +154,7 @@ class Zones:
 
     def with_host(self, host: str, zone: Zone | None) -> Zones:
         """Returns a new copy with the host moved to the given zone (removed from the list if zone=None)."""
-        name = validate_host(host)
+        name = zone_name(host)
         hosts = dict(self.hosts)
         if zone is None:
             if name not in hosts:
@@ -215,6 +215,11 @@ def _host_list(raw: Any, where: str) -> list[str]:
                               "(subdomains are included): no wildcard, no https://, no port")
         names.append(name)
     return names
+
+
+def zone_name(host: str) -> str:
+    """The name of a host whose zone an administrator changes: what the zone list takes, in its form."""
+    return _host_list([host], "zone")[0]
 
 
 def one_spelling(target: str) -> str:
