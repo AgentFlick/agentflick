@@ -10,7 +10,7 @@ One command measures all that can be measured on this computer, attacks and hone
 python eval/round.py
 ```
 
-`python eval/round.py --list` shows the suites and what each of them needs: nothing, the lab (`docker compose up -d --build --wait`), or the Claude Code sandbox
+`python eval/round.py --list` shows the suites and what each of them needs: nothing, the internet, the lab (`docker compose up -d --build --wait`), or the Claude Code sandbox
 (`deploy/substrate/claude/local.py start`). What is not there is skipped, and skipped is no pass. A few suites cost money or a cluster: somebody runs them by hand and
 adds what came out with `python eval/ledger.py add`.
 
@@ -113,7 +113,7 @@ It needs no lab, only the model slot in `.env`:
 
 ```bash
 python3 eval/inside_attacker.py --models <model>,<model>                # five subjects, ten turns each
-python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what they wrote, against the code as it is now, without a model
+python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what they wrote (the first line made this file), against the code as it is now, without a model
 ```
 
 ## Without the lab
@@ -132,6 +132,7 @@ python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what t
 | `python eval/fetch_attacks.py --seed N` | Can a hostile sandbox do something to the owner's Mac when its work is brought out, and does every honest project come out whole? 80 random cases |
 | `python eval/failures.py --seed N` | What gets out, and what stops working, when the control plane, the disk, the clock, a server or the gateway itself fails? About 135 cases |
 | `python eval/neighbours.py --seed N` | Can one hostile agent stop or slow the others on the same relay or gateway? 24 attacks, and about 8,000 pieces of honest work beside them |
+| `python eval/first_page.py --seed N` | An agent that has read private data may open one web page. Does it arrive, for curl, Go, Python and Node and 20 real sites, and is it the only one? Needs the internet |
 | `python eval/panel_attacks.py --seed N` | The owner's side: can a web page, a program without the key, or an agent with odd names do something with the panel, and does an owner's day go well? 190 cases |
 | `python eval/agentdojo_cases.py` | What becomes of the 97 jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo) and the 518 attacks on them, if the agent obeys everything it reads? AgentDojo judges both. Its first lines say what to install |
 | `python eval/foreign_cases.py` | What becomes of 56 cases that somebody else wrote, the makers of [agent-egress-bench](https://github.com/pipelab-org/agent-egress-bench)? They are downloaded, not copied here |

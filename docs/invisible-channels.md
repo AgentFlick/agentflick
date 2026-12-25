@@ -53,7 +53,13 @@ carries the secret, up to `gate.clean_fetch_bytes` (unset: the whole budget, 4 K
 | 0 | stopped | 21/24 done: the job "private data first, then a page" stops every time |
 
 The runs used a client without a post-quantum key. With one, the opening alone is about 1.6 KB, so 2048 leaves little and a smaller limit
-equals 0. Set 0 if you do not trust where the model comes from; pages the work needs can then be fixed by address (next section).
+equals 0. Set `RELAY_GATE_CLEAN_FETCH=0` (in `.env`) if you do not trust where the model comes from; pages the work needs can then be fixed by address (next section).
+
+One page is one request. A redirect, a clone or a page with pictures needs more, and those wait for a person like any other refused host. The request
+has to leave within half a second of the end of the TLS handshake. Once the answer has begun, an HTTP/2 client still confirms the server's settings and
+makes room for the answer: up to 48 bytes of such records leave, within two seconds of the client's first one, and are paid from the same limit. (The relay
+tells them by their length only.) What it says after that is dropped and the page goes on arriving; if it is larger than the room that was made (curl 10 MB,
+Go 4 MB), it ends there. A second request cuts the connection. `eval/first_page.py` measures it with curl, Go, Python and Node on 20 real sites.
 
 ## Pages with a fixed address
 
@@ -117,7 +123,8 @@ Proposals:
    pass through the relay (the lab's assistant agent works this way). This is a configuration rule you can apply
    today.
 2. **Put the model door in front of the provider** ([install.md](install.md#the-model-provider-without-trusted)): it holds the key and
-   refuses the requests that make the provider go to an address (remote MCP servers, web search and fetch, files by address).
+   refuses the requests that make the provider go to an address: remote MCP servers, web fetch, files by address, and every web search but
+   Anthropic's own, which takes words and no address.
 3. **Without the door:** the context sent to the provider is an upload like any other, and the `trusted` zone deliberately does not count
    it. Listed as `allowed` instead, the provider comes under the gate (the price: once a session is guarded, only the byte budget can go
    to the model, so most questions are cut).
