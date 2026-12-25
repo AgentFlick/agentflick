@@ -257,6 +257,7 @@ class Relay:
             self.engine.load(data["sessions"])
             self.quarantined.update(data["quarantined"])
             self.git_hosts.update((str(session), str(host)) for session, host in data.get("git_hosts", ()))
+            self.ip_authed.update({str(ip): bool(named) for ip, named in data.get("ip_authed", {}).items()})
             self.engine.dests.update({str(k): [float(x), float(t), float(r)] for k, (x, t, r) in data.get("dests", {}).items()})
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ConfigError(f"cannot read the saved sessions in {path}: {exc!r}. Restore the file, or delete it to start with "
@@ -268,7 +269,7 @@ class Relay:
         if not self.cfg.sessions_state:
             return True
         body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
-                           "git_hosts": sorted(self.git_hosts)})
+                           "git_hosts": sorted(self.git_hosts), "ip_authed": self.ip_authed})
         if body == self._saved:
             return True
         try:

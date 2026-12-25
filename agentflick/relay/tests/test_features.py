@@ -443,6 +443,7 @@ def test_sessions_survive_a_restart(tmp_path):
         relay.engine.admit("agent-a", "allowed")
         relay.engine.admit_peer("agent-a", "agent-b")
         relay.quarantine("agent-c")
+        relay.ip_authed["10.0.0.7"] = True
         assert await send(port, "saas.test", 500)
 
     relay, *_ = asyncio.run(run(tmp_path, ["web.test", "tools.test"], after=after, sessions_state=state, **gate(egress_budget_bytes=4000)))
@@ -455,6 +456,7 @@ def test_sessions_survive_a_restart(tmp_path):
     assert not again.engine.can_admit("127.0.0.1", "external_sink") and again.quarantined == {"agent-c"}
     a, b = again.engine.session("agent-a"), again.engine.session("agent-b")
     assert a.flags is b.flags and a.guard is b.guard and a.life is b.life and a.flags is not new.flags  # still linked
+    assert again.ip_authed == {"10.0.0.7": True}                      # forgotten, an agent dropped its key and was somebody new
     again.reset()
     assert not Relay(cfg, load_zones()).engine.sessions               # a reset is saved too
 
