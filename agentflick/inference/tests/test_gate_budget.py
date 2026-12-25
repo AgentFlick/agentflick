@@ -360,14 +360,16 @@ def test_the_openings_of_one_task_have_a_limit_together():
     assert hellos(e) > 0                                           # a new task starts with a new allowance
 
 
-def test_an_opening_that_the_front_end_makes_itself_is_free_and_nothing_after_it():
+def test_where_the_front_end_speaks_tls_itself_it_says_what_the_agent_sends_and_no_record_counts():
+    """Its opening, its keys and its goodbye are in the records too. And when one passes, nobody can tell which request it belongs to: what was
+    set aside for a key was used up by the data of the request before (25 December 2026)."""
     e = guarded()
     e.flow = dataclasses.replace(FLOW, handshake_budget_bytes=0)
     for i in range(30):
         e.open(f"c{i}", S, "saas.test", "allowed", paid=True, ours=True)
         assert out(e, f"c{i}", 1600, rec_type=0x16).decision != "cut"
-    assert e.session(S).guard_out == 0
-    out(e, "c0", 295), out(e, "c0", 95)                             # too large for a TLS "Finished": a request, and more of it
+    assert out(e, "c0", 2 * BUDGET).decision != "cut" and e.session(S).guard_out == 0
+    assert e.pay("c0", 300, 0.0) is None and e.pay("c0", 100, 0.0) is None
     assert e.session(S).guard_out == 300 + 100
     e.open("other", S, "saas.test", "allowed", paid=True)
     assert out(e, "other", 1600, rec_type=0x16).decision == "cut"   # one that the agent writes is counted, as before

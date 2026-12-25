@@ -95,3 +95,31 @@ def test_reported_again_only_after_it_was_half_empty():
     send(e, "b", "saas.test", TASK, t=3600 + DAY)
     send(e, "c", "saas.test", TASK, t=3600 + DAY)
     assert len(told) == 2
+
+
+def test_that_the_day_is_full_is_said_where_whole_requests_are_refused_too():
+    """Nothing gets as far as the counter there: a request that does not fit is refused before any of it leaves."""
+    e, told = engine(True, dest=TASK)
+    e.admit("a", "untrusted_content"), e.admit("a", "sensitive_source")
+    assert e.hold("a", "allowed", 3000, "saas.test") and told == []
+    e.admit("b", "untrusted_content"), e.admit("b", "sensitive_source")
+    assert [e.why_not("b", "allowed", 2000, "saas.test") for _ in range(3)] == ["gate_block"] * 3
+    assert [(host, limit) for host, _, limit in told] == [("saas.test", TASK)] and e.dest_left("saas.test", 0) == TASK - 3000
+
+
+def test_a_day_is_not_given_back_twice():
+    """Sandboxes hold a day's worth for requests that never come. The day refills, others use it up, and then the first ones hang up."""
+    e, _ = engine(True)
+
+    def hold(who: str, t: float):
+        e.raise_flag(who, "untrusted"), e.raise_flag(who, "sensitive")
+        return e.hold(who, "allowed", 4000, "saas.test", t) if e.why_not(who, "allowed", 4000, "saas.test", t) is None else None
+    waiting = [held for i in range(65) if (held := hold(f"slow{i}", 0))]
+    assert len(waiting) == 65 and sum(hold(f"a{i}", DAY) is not None for i in range(200)) == 65
+    for held in waiting:
+        e.release(held, DAY)
+    assert hold("b", DAY) is None
+    short = hold("c", DAY + 7200)
+    e.release(short, DAY + 7201)
+    assert e.dest_left("saas.test", DAY + 7201) == pytest.approx(DEST - 65 * 4000 + 7200 * DEST / DAY, abs=10)   # a request of a second: all of it is back
+

@@ -100,6 +100,7 @@ BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in 
 EVENT_END = re.compile(rb"(?<!\r)\n")
 EVENT_MAX = 2_000_000  # bytes of one event of a model's answer; whole connections with several searches brought 150 KB at most
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+AGAIN = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
 class CredentialSource(Protocol):
@@ -345,14 +346,21 @@ class Mitm:
         admit: asyncio.Task | None = None
         injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
         asking: asyncio.Lock | None = None  # held while a question is in memory
-        had = 0  # how much the agent had got when it asked last
+        had: int | None = None  # how much the agent had got when its last request was sent
+
+        def ask(size: int, now: bool = False) -> bytes | None:
+            """The refusal, if the session may not send so much there: before anything leaves, and again when it is written."""
+            text = pep.relay.refuse_request(who.agent, host, _wire_size(size), agent=who.agent, conn_id=conn, now=now)
+            return None if text is None else page(text)
+
         try:
             while (head := await http.head()) is not None:
                 await pep.relay.request_turn(who.agent, host)
+                changed = pep.relay.changes_from_now(who.agent, host)
                 question = None
-                keys: set[bytes] = set()  # put into this request
+                keys: list[bytes] = []  # put into this request
                 forward, refusal = await self._judge(pep, who, host, port, head, keys, conn)
-                injected |= keys
+                injected.update(keys)
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith((b"GET ", b"HEAD ")) else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
@@ -381,26 +389,58 @@ class Mitm:
                 if fixed:
                     await self._fixed_page(pep, who, host, port, head, target, source, conn, tls)
                     return
-                if refusal is None and (text := pep.relay.refuse_request(
-                        who.agent, host, _wire_size(forward), agent=who.agent, conn_id=conn)):
-                    refusal = page(text)
+                if refusal is None:
+                    headers = _headers(forward)
+                    own = 0 if zone in REQUEST_ZONES else sum(map(len, keys))  # in it; the agent does not pay for them
+                    declared = int(headers.get(b"content-length", b"0"))
+                    bodies = self._body(http, forward)
+                while refusal is None:  # once, or once more when the server is there: by then an approval may be used up, or the session know a secret
+                    if question is None or upstream is None:
+                        refusal = ask(len(forward) - own + declared)
+                    if refusal is None and question is None and conn in pep.relay.engine.holds:
+                        # A budget applies: all of the request is here before any of it leaves. In pieces it could be cut in the middle, when others
+                        # have used up the rest, and each piece would have 22 bytes more around it.
+                        if headers.get(b"expect", b"").lower() == b"100-continue":  # it sends the body when it is told to
+                            forward = b"\r\n".join(line for line in forward.split(b"\r\n") if not line.lower().startswith(b"expect:"))
+                            if had is not None:
+                                await self._answered(pipe, tls, had)  # that comes first
+                            await tls.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+                        whole, question = bytearray(forward), b""
+                        for body in bodies:
+                            async for part in body:
+                                whole += part
+                                if not declared:  # in chunks: only now it is known how long it is
+                                    refusal = ask(len(whole) - own)
+                                    if conn not in pep.relay.engine.holds:  # refused, or no budget applies any more: the rest is not kept here
+                                        question = None
+                                        break
+                        forward, declared = bytes(whole), 0
+                    if refusal is None and (why := changed()):  # while the body came: the task has ended, or the host has another zone now
+                        refusal = self._refused(pep, who, host, conn, why, None if why == "quarantine" else AGAIN)
+                    if refusal is not None or upstream is not None:
+                        break
+                    upstream, admit = await self._open(pep, who, host, port, source, conn)
+                    if isinstance(upstream, bytes):  # refused, or no server there, or not opened because of such a change
+                        refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
+                    else:
+                        found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
+                        pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected, found))
+                if refusal is None:
+                    refusal = ask(len(forward) - own + len(question or b""), now=True)
                 if refusal is not None:
+                    pep.relay.request_over(conn)
+                    if had is not None:  # some clients ask again before they have the answer: that one comes first
+                        await self._answered(pipe, tls, had)
                     await _last_answer(tls, refusal)
                     return
-                if upstream is None:
-                    upstream, admit = await self._open(pep, who, host, port, source, conn)
-                    if isinstance(upstream, bytes):
-                        refusal, upstream = upstream, None
-                        await _last_answer(tls, refusal)
-                        return
-                    found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
-                    pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected, found))
                 up_w, had = upstream[1], tls.wrote
                 up_w.write(forward)
-                if question is not None:
+                if question:
                     up_w.write(question)
-                for body in self._body(http, forward) if question is None else ():
+                for body in bodies if question is None else ():
                     async for part in body:
+                        if pep.relay.leaves(conn, _wire_size(len(part))):
+                            return  # a budget applies since it began to send, and this is more
                         up_w.write(part)
                         await up_w.drain()
                 await up_w.drain()
@@ -413,15 +453,12 @@ class Mitm:
             with contextlib.suppress(OSError):
                 await tls.write(BAD_REQUEST)
         finally:
+            pep.relay.request_over(conn)
             if asking is not None:
                 asking.release()
+            if had is not None:  # the agent may have closed only its own side: what is on its way still reaches it
+                await self._answered(pipe, tls, had)
             if pipe is not None:
-                # The agent may have closed only its own side, so what is on its way still reaches it. An origin keeps the connection open after its
-                # answer: a quarter of a second of silence is the end of it. Before the answer it may think for five seconds.
-                for _ in range(20):
-                    before = tls.wrote
-                    if (await asyncio.wait([pipe], timeout=0.25))[0] or had != tls.wrote == before:
-                        break
                 pipe.cancel()
                 await asyncio.gather(pipe, return_exceptions=True)
             if upstream is not None:
@@ -437,7 +474,7 @@ class Mitm:
         site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
         and to its end, whatever the agent does: how fast and how far the agent reads, and that it wanted only the head, would be a message too."""
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
-            up, admit = (await self._judge(pep, who, host, port, head, set(), conn))[1], None  # again: while it waited, the policy may have changed
+            up, admit = (await self._judge(pep, who, host, port, head, [], conn))[1], None  # again: while it waited, the policy may have changed
             if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
                 up = self._refused(pep, who, host, conn, "egress_policy_block")
             if up is None:
@@ -479,7 +516,7 @@ class Mitm:
             finally:
                 await asyncio.gather(reading, admit, return_exceptions=True)
 
-    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: set[bytes]) -> tuple[bytes | None, bytes | None, str]:
+    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: list[bytes]) -> tuple[bytes | None, bytes | None, str]:
         """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so
         it must be the owner's account there, and a question only: with the owner's key the provider also stores files, and with some
         fields of a question it connects to an address that the agent chose."""
@@ -529,7 +566,7 @@ class Mitm:
         n = int(headers.get(b"content-length", b"0"))
         return [http.exactly(n)] if n else []
 
-    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: set[bytes], conn: str) -> tuple[bytes | None, bytes | None]:
+    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: list[bytes], conn: str) -> tuple[bytes | None, bytes | None]:
         """_authorize(), with the refusal as the answer for the agent: (head for the origin, None) or (None, answer)."""
         try:
             forward, why = await self._authorize(pep, who, host, port, head, injected)
@@ -539,13 +576,13 @@ class Mitm:
         return (forward, None) if why is None else (None, self._refused(pep, who, host, conn, why))
 
     @staticmethod
-    def _refused(pep: Any, who: Any, host: str, conn: str, why: str) -> bytes:
+    def _refused(pep: Any, who: Any, host: str, conn: str, why: str, answer: bytes | None = None) -> bytes:
         """The refusal: a line in the log, and the answer for the agent."""
         pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
-        return {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
+        return answer or {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
 
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
-                         injected: set[bytes]) -> tuple[bytes, None] | tuple[None, str]:
+                         injected: list[bytes]) -> tuple[bytes, None] | tuple[None, str]:
         """(head for the origin, None) or (None, the reason to refuse the request, as it is written to the log).
 
         The forwarded head carries the injected credential: it must never be written back to the actor.
@@ -603,7 +640,7 @@ class Mitm:
                 except (ValueError, LookupError, ConnectionError) as exc:
                     log.warning("%s/%s credential for %s refused: %s", who.atespace, who.name, host, exc)
                     return None, "credential"
-                injected.add(value)
+                injected.append(value)
                 injecting = True
                 line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value
             elif key.decode("latin-1") in dropped:
@@ -735,6 +772,15 @@ class Mitm:
             writer.close()
 
     @staticmethod
+    async def _answered(pipe: asyncio.Task, tls: BioTLS, had: int) -> None:
+        """Waits for the answer to the last request, which was written when the agent had got `had` bytes. An origin keeps the connection open after its
+        answer: a quarter of a second of silence is the end of it. Before the answer it may think for five seconds."""
+        for _ in range(20):
+            before = tls.wrote
+            if (await asyncio.wait([pipe], timeout=0.25))[0] or had != tls.wrote == before:
+                return
+
+    @staticmethod
     async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None) -> None:
         held = b""  # tail that may be the start of a secret split across reads
         line = b""  # the event of a model's answer that has not ended yet
@@ -847,11 +893,10 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     return b"\r\n".join(out) + b"\r\n\r\n"
 
 
-def _wire_size(head: bytes) -> int:
-    """What a request will take from the budget: head, declared body, and TLS records of at most 16 KiB with 22 bytes around each.
-    A chunked body has no declared size: its records count as they go, and one that does not fit is cut in the middle."""
-    n = len(head) + int(_headers(head).get(b"content-length", b"0"))
-    return n + 22 * (2 + n // 16384)
+def _wire_size(n: int) -> int:
+    """What n bytes that are written at once take from the budget: they leave in TLS records of at most 16 KiB with 22 bytes around each. (TLS 1.2 has 7
+    more: a number that the gateway's TLS chooses.)"""
+    return n + 22 * -(-n // 16384)
 
 
 def _field(line: bytes) -> tuple[bytes, bytes]:

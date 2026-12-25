@@ -33,11 +33,12 @@ import socket
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, Engine
+from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, Assessment, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
@@ -110,6 +111,9 @@ class Grant:
     until: float
     once: bool = True
     bytes_left: int | None = None
+
+    def covers(self, size: int) -> bool:
+        return (self.bytes_left is None or size <= self.bytes_left) and (self.once or time.time() <= self.until)
 
 
 @dataclass
@@ -404,7 +408,8 @@ class Relay:
                   reason="zone_set" if zone else "zone_remove")
 
     def approve(self, session: str, host: str, actor: str = "ctl", minutes: float | None = None, max_bytes: int | None = None) -> None:
-        """Approves a refused connection. By default the same session's NEXT connection to that host goes through, once.
+        """Approves a refused connection. By default the same session's NEXT connection to that host goes through, once; where the front end reads
+        requests, the next one that the budget would refuse, and the rest of its connection.
 
         With `minutes` or `max_bytes` every connection to that host goes through for that long (default: approval_ttl_seconds)
         and up to that many bytes in all; past either limit an open connection is cut (`approval_limit`).
@@ -517,9 +522,9 @@ class Relay:
         for key in [k for k, g in self.grants.items() if g.until < now or (g.bytes_left is not None and g.bytes_left <= 0)]:
             del self.grants[key]
 
-    def _has_grant(self, session: str, host: str) -> bool:
+    def _has_grant(self, session: str, host: str) -> Grant | None:
         self._expire_approvals()
-        return (session, host) in self.grants
+        return self.grants.get((session, host))
 
     def _take_grant(self, session: str, host: str) -> Grant | None:
         if not self._has_grant(session, host):
@@ -826,21 +831,67 @@ class Relay:
         finally:
             writer.close()
 
-    def refuse_request(self, session: str, host: str, cost: int, *, agent: str | None, conn_id: str) -> str | None:
+    def refuse_request(self, session: str, host: str, cost: int, *, agent: str | None, conn_id: str, now: bool = False) -> str | None:
         """For a front end that reads whole requests (Substrate's `https` rules): the text for the agent if this one does not fit in
-        what the session may still send, else None. Asked before any of the request is forwarded: a request cut in the middle
-        looks like a network fault. It raises no flag and takes nothing from the budget; admit() and the tunnel's records do."""
-        zone, open_conn = self.effective_zone(host), self.engine.conns.get(conn_id)
-        if open_conn is None:  # admit() will take this too
-            cost += len(host) + self.cfg.gate.connection_cost_bytes
-        if (self.mode != "strict" or self.audit or session in self.quarantined  # admit() names that reason
-                or self._has_grant(session, host) or (open_conn is not None and open_conn.approved)
-                or (reason := self.engine.why_not(session, zone, cost=cost, dest=host, t=time.time(), named=host in self.write_paths)) is None):
+        what the session may still send, else None. A request cut in the middle looks like a network fault. It raises no flag.
+        Asked before anything of it leaves, the name of the host too: then `cost` is held, so that other requests that are made ready at the same time
+        do not count on the same room. And asked `now`, in the step in which the front end writes it: then it is paid for."""
+        self.request_over(conn_id)  # what was held for it so far
+        zone, open_conn, whole = self.effective_zone(host), self.engine.conns.get(conn_id), cost
+        if now:
+            reason = self.leaves(conn_id, cost, told=True)
+        elif (self.mode != "strict" or self.audit or session in self.quarantined  # admit() names that reason
+                or open_conn is not None and open_conn.fetch_only and open_conn.first_out_app_t is None):
+            return None  # the last one: it was opened for its first request, so that one is not judged a second time
+        else:
+            asked: dict[str, Any] = {"dest": host, "t": time.time(), "named": host in self.write_paths}
+            name = 0 if open_conn is not None else len(host) + self.cfg.gate.connection_cost_bytes  # admit() takes it
+            whole += name
+            tunnel, approved = next((t for t in self.tunnels if t.conn == conn_id), None), open_conn is not None and open_conn.approved
+            grant = tunnel.grant if approved else self._has_grant(session, host)  # type: ignore[union-attr]
+            if (reason := "gate_block" if approved else self.engine.why_not(session, zone, cost=whole, **asked)) is None:
+                for key, size in (conn_id, cost), (f"{conn_id} name", name):
+                    if size and (held := self.engine.hold(session, zone, size, **asked)) is not None:
+                        self.engine.holds[key] = held
+            elif grant.covers(whole) if grant is not None else approved:
+                if tunnel is not None and not approved:  # it was open before the approval came; a new connection takes it when it is opened
+                    tunnel.grant, self.engine.conns[conn_id].approved = self._take_grant(session, host), True
+                return None
+        if reason is None:
             return None
         self.stats.blocked.append(host)
-        self._remember_refusal(session, host, zone, agent, cost)
+        self._remember_refusal(session, host, zone, agent, whole)
         self.emit(ev="close", conn=f"{conn_id}r", dest=host, zone=zone, mode=self.mode, decision="cut", reason=reason, agent=agent)
         return self.explain(session, host, zone, reason)
+
+    def request_over(self, conn_id: str) -> None:
+        """The request that refuse_request() let through will not leave."""
+        for key in conn_id, f"{conn_id} name":
+            self.engine.release(self.engine.holds.pop(key, None), time.time())
+
+    def leaves(self, conn_id: str, cost: int, told: bool = False) -> str | None:
+        """The front end that speaks TLS on this connection itself (`reads_requests`) writes `cost` bytes of the agent's in this step: why it may not, as
+        why_not() says it, or None, and they are paid for. Unless the agent will be `told`, it is in the middle of a request: the connection is cut."""
+        reason, c = self.engine.pay(conn_id, cost, time.time(), told), self.engine.conns.get(conn_id)
+        if c is None or reason is None and not c.approved:
+            return None
+        tunnel = next(t for t in self.tunnels if t.conn == conn_id)
+        if reason is None:
+            if tunnel.grant is None or tunnel._within_grant(tunnel.grant, cost):
+                return None
+            reason = "approval_limit"
+        if self.audit:  # refuses nothing: the log says once what would have been cut
+            self._would_block(conn_id, tunnel.dest, tunnel.zone, tunnel.agent, reason)
+            c.approved, tunnel.grant = True, None
+            return None
+        if not told:
+            tunnel._cut(Assessment(action=c.action, risk=1.0, decision="cut", reason=reason), extra_dropped=cost)
+        return reason if reason == "source_budget" else "gate_block"
+
+    def changes_from_now(self, session: str, host: str) -> Callable[[], str | None]:
+        """For a front end that waits between its decision about a request and the step in which it writes it: asked there, says what has changed in
+        the meantime, if anything. The request is then not sent with the old decision."""
+        return partial(self._changed, session, host, self.effective_zone(host), self.mode, self.epoch, self._task_ends(session, host))
 
     def refuse_write(self, session: str, host: str, request: tuple[str, str, Mapping[str, str]] | None, *, conn_id: str) -> str | None:
         """`write_paths` for a front end that reads requests: the text for the agent if (method, target, headers) writes where nobody
@@ -1258,9 +1309,11 @@ class Relay:
 
         # Gate, pre-check: for a connection that will be refused, the name is not even resolved (a DNS query is an egress channel too).
         cost = FIXED_PAGE_COST if fixed_page else len(host) + self.cfg.gate.connection_cost_bytes
+        asked: dict[str, Any] = {"cost": cost, "dest": host, "named": named}
         audited = False  # gate.audit: the gate would refuse, the connection goes through and is logged instead
-        if (mode == "strict" and (fixed_page or not self._has_grant(session, host))
-                and (why := self.engine.why_not(session, gate_zone, cost=cost, dest=host, t=time.time(), named=named)) is not None):
+        pays = mode == "strict" and (fixed_page or not self._has_grant(session, host))
+        early = f"{conn_id} name" in self.engine.holds  # refuse_request() has asked for this and paid
+        if pays and (why := self.engine.why_not(session, gate_zone, t=time.time(), **asked | ({"cost": 0} if early else {}))) is not None:
             if not self.audit:
                 await self._gate_block(writer, conn_id, session, host, zone, agent, why)
                 return
@@ -1286,7 +1339,12 @@ class Relay:
 
         # Address check: the name is resolved here; below, the connection is made only to the resolved addresses.
         addrs: tuple[str, ...] | None = None
+        # With the question for its address the name leaves, whatever the answer is. So it is paid for now and for good: any amount of data fits into
+        # names that do not exist.
+        name = self.engine.holds.pop(f"{conn_id} name", None)
         if self.resolve is not None:
+            if name is None and pays and not audited:
+                name = self.engine.hold(session, gate_zone, t=time.time(), **asked)
             try:
                 verdict = await asyncio.wait_for(
                     self._address_verdict(host, port, mode, written=fixed_page or reads_requests and zone in REQUEST_ZONES),
@@ -1308,10 +1366,11 @@ class Relay:
 
         # Two-of-Three Rule: check and flag update in one step, before connecting to the target (no await in between).
         # The other modes refuse nothing here, but they raise the flags: `strict` must know what a session did before it was turned on.
-        grant = self._take_grant(session, host) if mode == "strict" and not fixed_page else None
+        # A request that has its room in the budget (refuse_request()) leaves an approval to the one that needs it.
+        grant = self._take_grant(session, host) if mode == "strict" and not fixed_page and conn_id not in self.engine.holds else None
         granted = grant is not None or audited or mode != "strict"
-        asked = {"cost": cost, "dest": host, "t": time.time(), "named": named}
-        if not self.engine.admit(session, gate_zone, force=granted, **asked) and mode == "strict":
+        asked |= {"t": time.time()}
+        if not self.engine.admit(session, gate_zone, force=granted, paid=name is not None, **asked) and mode == "strict":
             await self._gate_block(writer, conn_id, session, host, zone, agent, self.engine.why_not(session, gate_zone, **asked) or "gate_block")
             return
         paid = mode == "strict" and self.engine.guarded(session)  # read here: during the dial below the session may become guarded

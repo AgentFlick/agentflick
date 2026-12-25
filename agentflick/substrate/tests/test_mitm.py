@@ -21,6 +21,7 @@ from agentflick.substrate.mitm import Mitm, MitmCA, redact
 from agentflick.substrate.pep import never_dialled
 from agentflick.substrate.pep import ActorStatus, StaticDirectory, SubstratePEP, server_context
 from agentflick.substrate.policy import agents_keys, decide_tls
+from agentflick.relay.addr import AddressBook
 from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import HoldConfig, load_config, load_zones, write_paths
 from agentflick.relay.events import EventLog
@@ -59,6 +60,8 @@ class Origin:
         self.ctx.load_cert_chain(_pem(pki.root / "origin.pem", cert), _pem(pki.root / "origin.key", key))
         self.ca_file = _pem(pki.root / "origin-ca.pem", self.ca.cert)
         self.requests: list[dict] = []
+        self.arrived = 0  # bytes, of requests that were cut in the middle too
+        self.thinks = 0.0  # seconds before each answer
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=self.ctx)
@@ -69,7 +72,19 @@ class Origin:
                 head = await reader.readuntil(b"\r\n\r\n")
                 hdr = {k.strip().lower(): v.strip() for k, _, v in
                        (line.partition(b":") for line in head.split(b"\r\n")[1:] if b":" in line)}
-                body = await reader.readexactly(int(hdr.get(b"content-length", b"0")))
+                self.arrived += len(head)
+                body = b""
+                while more := int(hdr.get(b"content-length", b"0")) - len(body):
+                    if not (part := await reader.read(more)):
+                        raise ConnectionError
+                    self.arrived += len(part)
+                    body += part
+                while b"transfer-encoding" in hdr and (size := int(await reader.readuntil(b"\r\n"), 16)):
+                    body += (await reader.readexactly(size + 2))[:-2]
+                    self.arrived += size
+                if b"transfer-encoding" in hdr:
+                    await reader.readexactly(2)
+                await asyncio.sleep(self.thinks)
                 self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
                 if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
@@ -793,6 +808,463 @@ def test_letters_outside_ascii_in_an_address_are_written_as_clients_write_them(t
         return answer, env.origin.requests[0]["target"]
     answer, target = asyncio.run(go())
     assert answer.startswith(b"HTTP/1.1 200") and target == b"/K%C3%B6ln?q=%C3%9F"
+
+
+def strict_env(env) -> str:
+    """RELAY_HARDENED with an approved service: every small message counts."""
+    session, engine = guard(env), env.relay.engine
+    engine.flow = dataclasses.replace(engine.flow, handshake_budget_bytes=0)
+    env.relay.zones = env.relay.zones.with_host("webhook.test", "allowed")
+    return session
+
+
+def message(n: int, extra: bytes = b"") -> bytes:
+    return b"POST /hook HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: %d\r\n%s\r\n" % (n, extra) + b"x" * n
+
+
+async def answer(r, w, raw: bytes) -> str:
+    """The status, or `broken`: what a cut in the middle looks like."""
+    try:
+        return (await request(r, w, raw)).split(b" ", 2)[1].decode()
+    except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+        return "broken"
+
+
+NO_KEY = [{"https": {"hostnames": ["webhook.test"]}}]
+
+
+@pytest.mark.parametrize("n, curve", [(5, None), (12, None), (12, "secp384r1"), (40, None)])
+def test_requests_at_the_same_time_pass_or_are_refused_in_words(tmp_path, n, curve):
+    """Each was compared with what was left, and all of them counted on the same room: of 12 at once 3 were cut in the middle, of 40 nearly all.
+    What was cut had not arrived, and yet it was taken from the budget of the sandbox's whole life."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        if curve:
+            env.origin.ctx.set_ecdh_curve(curve)              # the server asks for a second opening, and that has its own records
+        session = strict_env(env)
+        conns = [await env.actor_tls("webhook.test") for _ in range(n)]
+        answers = await asyncio.gather(*(answer(r, w, message(200)) for r, w in conns))
+        for _, w in conns:
+            w.close()
+        await asyncio.sleep(0.5)
+        env.server.close()
+        return env, answers, env.relay.engine.session(session), env.relay.engine.gate
+
+    env, answers, state, gate = asyncio.run(go())
+    assert set(answers) <= {"200", "403"} and answers.count("200") == len(env.origin.requests)
+    each = len(message(200)) + 22 + gate.connection_cost_bytes + len("webhook.test")
+    assert answers.count("200") == min(n, gate.egress_budget_bytes // each), "as many as one after the other"
+    assert state.guard_out == state.life_out <= gate.egress_budget_bytes and not env.relay.engine.holds
+    assert not [e for e in env.events() if e["ev"] == "close" and e.get("decision") == "cut" and not e["conn"].endswith("r")]
+
+
+def test_the_key_that_the_gateway_puts_in_is_not_the_agents_to_pay(tmp_path):
+    """The key of a cloud provider has some 2 KB. Counted, one message used up what a task may send."""
+    async def go(size: int):
+        root = tmp_path / str(size)
+        root.mkdir()
+        env = await Env(root).start()
+        session = strict_env(env)
+
+        async def fetch(uri, actor):
+            return b"k" * size
+        env.creds.fetch = fetch
+        answers, spent = [], []
+        while not answers or answers[-1] == "200":
+            before = env.relay.engine.session(session).guard_out
+            r, w = await env.actor_tls("webhook.test")
+            answers.append(await answer(r, w, message(50, b"Authorization: x\r\n")))
+            w.close()
+            await asyncio.sleep(0.3)
+            spent.append(env.relay.engine.session(session).guard_out - before)
+        env.server.close()
+        return answers, spent
+
+    (short, one), (long, other) = asyncio.run(go(12)), asyncio.run(go(1800))
+    assert len(short) == len(long) > 10 and one == other
+    assert short[-1] == long[-1] == "403"
+
+
+@pytest.mark.parametrize("pieces", [1, 40, 400])
+def test_a_body_that_comes_in_pieces_takes_no_more_than_one_that_comes_whole(tmp_path, pieces):
+    """Each piece was a record of its own with 22 bytes around it: a request that fitted when it was judged was cut in the middle."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        r, w = await env.actor_tls("webhook.test")
+        raw = message(3600)
+        head, body = raw[:-3600], raw[-3600:]
+        w.write(head)
+        for i in range(pieces):
+            w.write(body[i::pieces])
+            await w.drain()
+            await asyncio.sleep(0.001)
+        got = await answer(r, w, b"")
+        w.close()
+        await asyncio.sleep(0.3)
+        env.server.close()
+        return env, got, env.relay.engine.session(session).guard_out - len(raw)
+
+    env, got, around = asyncio.run(go())
+    assert got == "200" and [q["n"] for q in env.origin.requests] == [3600] and around < 150
+
+
+async def until(true) -> None:
+    async with asyncio.timeout(5):
+        while not true():
+            await asyncio.sleep(0.01)
+
+
+def test_a_client_that_waits_for_the_servers_word_before_the_body_is_not_kept_waiting(tmp_path):
+    """The gateway says it itself. The server's word was taken for its answer: what was held for the body was given back, another request took it,
+    and the upload was cut in the middle."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        strict_env(env)
+        r, w = await env.actor_tls("webhook.test")
+        raw = message(2500, b"Expect: 100-continue\r\n")
+        w.write(raw[:-2500])
+        word = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+        before = env.origin.arrived, len(env.relay.engine.conns)
+        got = [await answer(*(await env.actor_tls("webhook.test")), message(2500)), await answer(r, w, raw[-2500:])]
+        w.close()
+        env.server.close()
+        return env, word, before, got
+
+    env, word, before, got = asyncio.run(go())
+    assert word == b"HTTP/1.1 100 Continue\r\n\r\n" and before == (0, 0)
+    assert got == ["403", "200"] and [(q["n"], b"expect" in q["headers"]) for q in env.origin.requests] == [(2500, False)]
+
+
+@pytest.mark.parametrize("what", ["the task ends", "the host has another zone", "the session is quarantined"])
+def test_a_request_that_waits_for_its_body_leaves_by_the_rules_of_now(tmp_path, what):
+    """It had been paid for by a task that is over, or by the rules of another zone: seven tasks' worth left in the last one, with what only that one
+    had read, and 200 KB went to a host that may have 4."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        if what == "the host has another zone":
+            env.relay.set_zone("webhook.test", "sensitive_source")
+        r, w = await env.actor_tls("webhook.test")
+        raw = message(3000)
+        w.write(raw[:-3000])
+        await until(lambda: env.relay.engine.holds)
+        if what == "the task ends":
+            env.relay.end_task(session)
+        elif what == "the host has another zone":
+            env.relay.set_zone("webhook.test", "allowed")
+        else:
+            env.relay.quarantine(session)
+        first = await request(r, w, raw[-3000:])
+        state = env.relay.engine.session(session)
+        counted = [*state.guard, *state.life]
+        again = await answer(*(await env.actor_tls("webhook.test")), raw)
+        env.server.close()
+        return env, first, counted, again
+
+    env, first, counted, again = asyncio.run(go())
+    assert counted == [0, 0, 0, 0] and not env.relay.engine.holds
+    if what == "the session is quarantined":
+        assert first.startswith(b"HTTP/1.1 403") and again == "403" and env.origin.arrived == 0
+    else:
+        assert first.startswith(b"HTTP/1.1 503") and b"Retry-After: 0" in first and again == "200" and [q["n"] for q in env.origin.requests] == [3000]
+
+
+def test_a_task_that_ends_while_the_server_is_called_is_told_to_ask_again(tmp_path):
+    """It got `502`, as if the server were not there."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session, dial = strict_env(env), env.relay.open_upstream
+
+        async def slow(host, port):
+            env.relay.end_task(session)
+            return await dial(host, port)
+        env.relay.open_upstream = slow
+        r, w = await env.actor_tls("webhook.test")
+        first = await request(r, w, message(300))
+        env.relay.open_upstream = dial
+        again = await answer(*(await env.actor_tls("webhook.test")), message(300))
+        env.server.close()
+        return env, first, again
+
+    env, first, again = asyncio.run(go())
+    assert first.startswith(b"HTTP/1.1 503") and b"Retry-After: 0" in first and again == "200" and len(env.origin.requests) == 1
+
+
+@pytest.mark.parametrize("thinks", [0, 0.6])
+def test_who_asks_again_before_the_answer_gets_both_in_their_order_and_pays_for_both(tmp_path, thinks):
+    """The key that the gateway puts into the second request is not the agent's to pay, and that allowance paid for the data of the first: ten times
+    the budget left in one task."""
+    async def go(second: bytes):
+        root = tmp_path / str(len(second))
+        root.mkdir()
+        env = await Env(root).start()
+        session = strict_env(env)
+        env.origin.thinks = thinks
+        r, w = await env.actor_tls("webhook.test")
+        got = [await answer(r, w, message(3400) + second)]
+        spent = env.relay.engine.session(session).guard_out
+        got.append(await answer(r, w, b"") if second else "")
+        w.close()
+        env.server.close()
+        return env, got, spent
+
+    env, alone, spent = asyncio.run(go(b""))
+    assert alone[0] == "200" and spent > 3400
+    env, both, with_second = asyncio.run(go(message(600, b"Authorization: x\r\n" * 80)))
+    assert both == ["200", "403"] and with_second == spent and [q["n"] for q in env.origin.requests] == [3400]
+
+
+def test_an_approval_that_is_used_up_meanwhile_is_told_in_words(tmp_path):
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        got = [await answer(*(await env.actor_tls("webhook.test")), message(n)) for n in (3000, 1500)]
+        env.relay.approve(session, "webhook.test")
+        conns = [await env.actor_tls("webhook.test") for _ in range(3)]
+        at_once = await asyncio.gather(*(answer(r, w, message(1500)) for r, w in conns))
+        env.server.close()
+        return env, got, at_once
+
+    env, got, at_once = asyncio.run(go())
+    assert got == ["200", "403"] and sorted(at_once) == ["200", "403", "403"] and [q["n"] for q in env.origin.requests] == [3000, 1500]
+
+
+def test_an_approval_is_good_for_a_connection_that_was_open_already(tmp_path):
+    """Clients keep connections open. The request was judged as an approved one, but the connection was not: the start left, and then it broke."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        kept = await env.actor_tls("webhook.test")
+        got = [await answer(*kept, message(100)), await answer(*(await env.actor_tls("webhook.test")), message(10_000))]
+        env.relay.approve(session, "webhook.test")
+        got += [await answer(*kept, message(10_000)), await answer(*(await env.actor_tls("webhook.test")), message(10_000))]
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == ["200", "403", "200", "403"] and [q["n"] for q in env.origin.requests] == [100, 10_000]
+
+
+def test_a_request_that_fits_leaves_the_approval_to_the_one_that_needs_it(tmp_path):
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        got = [await answer(*(await env.actor_tls("webhook.test")), message(10_000))]
+        env.relay.approve(session, "webhook.test")
+        for n in 100, 10_000, 10_000:
+            got.append(await answer(*(await env.actor_tls("webhook.test")), message(n)))
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == ["403", "200", "200", "403"] and [q["n"] for q in env.origin.requests] == [100, 10_000]
+
+
+@pytest.mark.parametrize("n", [10_000, 30_000])
+def test_who_approves_as_many_bytes_as_the_queue_asks_for_gets_the_request_through(tmp_path, n):
+    """The gateway's own TLS opening was taken from the approval, so the end of the request was missing. And what an approval does not cover is refused
+    in words, before any of it leaves."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        got = [await answer(*(await env.actor_tls("webhook.test")), message(n))]
+        asked = env.relay.pending[session, "webhook.test"]["bytes"]
+        env.relay.approve(session, "webhook.test", max_bytes=asked)
+        conn = await env.actor_tls("webhook.test")
+        got += [await answer(*conn, message(n)), await answer(*conn, message(5000)), await answer(*(await env.actor_tls("webhook.test")), message(5000))]
+        arrived = env.origin.arrived
+        env.relay.approve(session, "webhook.test", max_bytes=4000)
+        got.append(await answer(*(await env.actor_tls("webhook.test")), message(5000)))
+        env.server.close()
+        return env, got, arrived
+
+    env, got, arrived = asyncio.run(go())
+    assert got == ["403", "200", "403", "403", "403"] and [q["n"] for q in env.origin.requests] == [n] and env.origin.arrived == arrived
+
+
+def test_audit_refuses_nothing_that_an_older_approval_would(tmp_path):
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        got = [await answer(*(await env.actor_tls("webhook.test")), message(9000))]
+        env.relay.approve(session, "webhook.test", max_bytes=20_000)
+        conn = await env.actor_tls("webhook.test")
+        got.append(await answer(*conn, message(9000)))
+        env.relay.set_audit(True)
+        got += [await answer(*conn, message(9000)) for _ in range(3)]
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == ["403", "200", "200", "200", "200"]
+    assert [e["reason"] for e in env.events() if e["ev"] == "would_block"] == ["approval_limit"]
+
+
+def test_what_no_budget_limits_is_not_kept_in_memory(tmp_path):
+    """A body in chunks, and a person approves the host while it comes: from then on all of it was collected here, however long it was."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        await answer(*(await env.actor_tls("webhook.test")), message(10_000))  # what the person is asked about
+        r, w = await env.actor_tls("webhook.test")
+        chunk = b"3e8\r\n" + b"x" * 1000 + b"\r\n"
+        w.write(b"POST /hook HTTP/1.1\r\nHost: webhook.test\r\nTransfer-Encoding: chunked\r\n\r\n" + chunk)
+        await until(lambda: env.relay.engine.holds)
+        env.relay.approve(session, "webhook.test")
+        w.write(chunk * 99)
+        with contextlib.suppress(TimeoutError):
+            await until(lambda: env.origin.arrived >= 100_000)
+        before = env.origin.arrived
+        got = await answer(r, w, b"0\r\n\r\n")
+        env.server.close()
+        return env, before, got
+
+    env, before, got = asyncio.run(go())
+    assert before >= 100_000 and got == "200" and [q["n"] for q in env.origin.requests] == [100_000] and not env.relay.engine.holds
+
+
+def test_the_word_to_send_the_body_does_not_come_into_an_answer(tmp_path):
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        strict_env(env)
+        env.origin.thinks = 0.4
+        r, w = await env.actor_tls("webhook.test")
+        raw = message(300, b"Expect: 100-continue\r\n")
+        first = await request(r, w, message(100) + raw[:-300])
+        word = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+        got = await answer(r, w, raw[-300:])
+        env.server.close()
+        return first, word, got
+
+    first, word, got = asyncio.run(go())
+    assert first.startswith(b"HTTP/1.1 200") and word == b"HTTP/1.1 100 Continue\r\n\r\n" and got == "200"
+
+
+def test_a_page_that_was_let_through_as_the_first_one_is_not_refused_when_its_server_is_there(tmp_path):
+    """The session reads private data while the name of the page is looked up: that is still the first page after it."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session, env.relay.mode = f"{NS}/{NAME}", "strict"
+        env.relay.zones = env.relay.zones.with_host("webhook.test", "untrusted_content")
+
+        async def lookup(host, port):
+            env.relay.engine.raise_flag(session, "sensitive")
+            return ["93.184.216.34" if host == "webhook.test" else "93.184.216.35"]
+        relay = env.relay
+        relay.resolve, relay.addresses, relay.zone_addresses = lookup, AddressBook(lookup, 60, 1), AddressBook(lookup, 60, 1)
+        got = [await answer(*(await env.actor_tls("webhook.test")), b"GET /%d HTTP/1.1\r\nHost: webhook.test\r\n\r\n" % i) for i in range(2)]
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == ["200", "403"] and [q["target"] for q in env.origin.requests] == [b"/0"]
+
+
+def test_a_body_in_chunks_is_whole_before_any_of_it_leaves(tmp_path):
+    """How long it is, is known at its end. The part that still fitted had left, and then the connection broke."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        strict_env(env)
+        head = b"POST /hook HTTP/1.1\r\nHost: webhook.test\r\nTransfer-Encoding: chunked\r\n\r\n"
+        got = []
+        for n in (8, 2):                                      # chunks of 1,000 bytes
+            r, w = await env.actor_tls("webhook.test")
+            got.append(await answer(r, w, head + (b"3e8\r\n" + b"x" * 1000 + b"\r\n") * n + b"0\r\n\r\n"))
+            w.close()
+        env.server.close()
+        return env, got
+
+    env, got = asyncio.run(go())
+    assert got == ["403", "200"] and env.origin.arrived < 2200
+
+
+def test_a_body_on_its_way_when_the_session_has_read_both_is_cut_at_the_budget(tmp_path):
+    """The start of it has left already, so there is no answer in words."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        env.relay.zones = env.relay.zones.with_host("webhook.test", "allowed")
+        session, env.relay.mode = f"{NS}/{NAME}", "strict"
+        env.relay.engine.raise_flag(session, "untrusted")
+        r, w = await env.actor_tls("webhook.test")
+        raw = message(60_000)
+        w.write(raw[:20_000])
+        await until(lambda: env.origin.arrived >= 19_000)
+        env.relay.engine.raise_flag(session, "sensitive")
+        before = env.origin.arrived
+        with contextlib.suppress(ConnectionError, ssl.SSLError):
+            for i in range(20_000, 60_000, 500):
+                w.write(raw[i:i + 500])
+                await w.drain()
+                await asyncio.sleep(0.002)
+        got = await answer(r, w, b"")
+        env.server.close()
+        return env, got, env.origin.arrived - before
+
+    env, got, after = asyncio.run(go())
+    assert got == "broken" and 0 < after <= env.relay.engine.gate.egress_budget_bytes and env.origin.requests == []
+    assert [e["reason"] for e in env.events() if e["ev"] == "decision" and e["decision"] == "cut"] == ["egress_budget"]
+
+
+def test_a_server_that_stays_silent_keeps_nothing_when_the_agent_has_gone(tmp_path, monkeypatch):
+    """The place among the open connections, and what was held for the request, stayed taken for a quarter of an hour."""
+    async def at_once(*_):
+        """Not the five seconds that a server may think."""
+
+    monkeypatch.setattr(Mitm, "_answered", at_once)
+
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        strict_env(env)
+        env.origin.thinks = 3600
+        _, w = await env.actor_tls("webhook.test")
+        w.write(message(100))
+        await until(lambda: env.origin.arrived > 100)
+        w.close()
+        await until(lambda: not env.relay.open_now)
+        env.server.close()
+        return env.relay.engine
+
+    engine = asyncio.run(go())
+    assert not engine.holds and not engine.conns
+
+
+def test_the_first_web_page_after_private_data_may_have_a_long_address(tmp_path):
+    """The gateway's own TLS opening, 1.5 KB of it, was taken from what this one request may carry: a long one was cut in the middle."""
+    async def go(size: int):
+        root = tmp_path / str(size)
+        root.mkdir()
+        env = await Env(root, NO_KEY).start()
+        env.relay.mode = "strict"
+        env.relay.engine.raise_flag(f"{NS}/{NAME}", "sensitive")
+        env.relay.zones = env.relay.zones.with_host("webhook.test", "untrusted_content")
+        r, w = await env.actor_tls("webhook.test")
+        got = await answer(r, w, b"GET /%s HTTP/1.1\r\nHost: webhook.test\r\n\r\n" % (b"a" * size))
+        w.close()
+        await asyncio.sleep(0.2)
+        env.server.close()
+        return got
+
+    assert [asyncio.run(go(size)) for size in (100, 2000, 3000, 3700, 4100)] == ["200", "200", "200", "200", "403"]
+
+
+def test_the_end_of_a_connection_that_used_up_the_budget_is_no_leak(tmp_path):
+    """The gateway's own goodbye, 24 bytes, was logged as a cut and put before the owner for approval."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        session = strict_env(env)
+        r, w = await env.actor_tls("webhook.test")
+        got = [await answer(r, w, message(100))]
+        got.append(await answer(r, w, message(env.relay.engine.gate.egress_budget_bytes - env.relay.engine.session(session).guard_out - 22 - 72 - 4)))
+        left = env.relay.engine.gate.egress_budget_bytes - env.relay.engine.session(session).guard_out
+        w.close()
+        await asyncio.sleep(1)
+        env.server.close()
+        return env, got, left
+
+    env, got, left = asyncio.run(go())
+    assert got == ["200", "200"] and 0 <= left < 24
+    assert not [e for e in env.events() if e.get("decision") == "cut"] and not env.relay.pending
 
 
 @pytest.mark.parametrize("how", ["half", "bye"])

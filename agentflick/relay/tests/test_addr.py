@@ -332,6 +332,53 @@ def test_gate_refuses_before_the_name_is_resolved(tmp_path):
     assert relay.pending and next(iter(relay.pending))[1] == leak
 
 
+@pytest.mark.parametrize("answer", ["no such name", "silence", "an internal address", "it exists"])
+@pytest.mark.parametrize("at_once", [False, True])
+@pytest.mark.parametrize("zone, before", [("allowed", ("untrusted", "sensitive")), ("untrusted_content", ("sensitive",))])
+def test_every_name_that_is_looked_up_is_paid_for(tmp_path, monkeypatch, answer, at_once, zone, before):
+    """The name is what leaves, whatever the answer. Names below a listed one that do not exist cost nothing: any amount of data could leave in them."""
+    monkeypatch.delenv("RELAY_GATE_EGRESS_BUDGET")  # conftest.py switches the budget off
+
+    class Asked(Net):
+        async def resolve(self, host, port):
+            if not host.endswith(".free.test"):
+                return await super().resolve(host, port)
+            self.lookups.append(host)
+            await asyncio.sleep(5 if answer == "silence" else 0.01)
+            if answer == "no such name":
+                raise OSError("no such name")
+            return ["10.1.2.3" if answer == "an internal address" else "93.184.216.35"]
+
+    async def scenario():
+        net = Asked()
+        await net.start()
+        relay, server, port = await start(tmp_path, net, "strict", zones=load_zones().with_host("free.test", zone), outside=True)
+        relay.cfg = dataclasses.replace(relay.cfg, connect_timeout_seconds=0.1)
+        for flag in before:
+            relay.engine.raise_flag("127.0.0.1", flag)
+        names = [f"{i:04d}{'s' * 56}.{'s' * 60}.{'s' * 60}.free.test:443" for i in range(60)]
+        if at_once:
+            await asyncio.gather(*(connect(port, name) for name in names))
+        else:
+            for name in names:
+                await connect(port, name)
+        server.close()
+        return relay, net
+
+    relay, net = asyncio.run(scenario())
+    told = [name for name in net.lookups if name.endswith(".free.test")]
+    budget, each = relay.cfg.gate.egress_budget_bytes, 192 + relay.cfg.gate.connection_cost_bytes
+    assert relay.engine.session("127.0.0.1").guard_out == len(told) * each <= budget
+    # The first page that exists has been read then, and no other opens. A name that does not exist changes nothing: the next one is as good.
+    assert len(told) == (1 if zone == "untrusted_content" and answer == "it exists" and not at_once else budget // each)
+
+
+def test_a_name_that_does_not_exist_raises_no_flag(tmp_path):
+    """A slip of the pen is not a page that the agent has read."""
+    relay, _, statuses = run(tmp_path, "strict", ["web.test:443"], net=Net({}))
+    assert statuses == [b"HTTP/1.1 502 Bad Gateway"] and relay.engine.session("127.0.0.1").flags == set()
+
+
 def test_unresolvable_name_is_a_gateway_error(tmp_path):
     _, net, statuses = run(tmp_path, "shield", ["missing.example:443"])
     assert statuses == [b"HTTP/1.1 502 Bad Gateway"] and net.opened == []
