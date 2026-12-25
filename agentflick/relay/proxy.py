@@ -45,7 +45,7 @@ from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
                         system_resolve)
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OWN_ZONES, REQUEST_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write,
-                          normalize_host, one_spelling, parse_page, readings, save_zones, target_name, validate_host, write_atomically)
+                          normalize_host, one_spelling, parse_page, readings, save_zones, target_name, write_atomically, zone_name)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.tunnel import Tunnel
@@ -403,7 +403,7 @@ class Relay:
         if zone is not None and zone not in ZONES:
             raise ConfigError(f"invalid zone: {zone}")
         updated = self.zones.with_host(host, zone)  # type: ignore[arg-type]  # validated here
-        name = validate_host(host)
+        name = zone_name(host)
         prev = self.zones.hosts.get(name)
         if prev == zone:  # host is already in that zone
             return
