@@ -419,8 +419,8 @@ class Mitm:
                 changed = pep.relay.changes_from_now(who.agent, host)
                 question = None
                 keys: list[bytes] = []  # put into this request
-                ours: set[bytes] = set()  # the headers that its rule sets
-                forward, refusal = await self._judge(pep, who, host, port, head, keys, ours, conn)
+                rule: dict[str, Any] = {}  # the one by which it passes
+                forward, refusal = await self._judge(pep, who, host, port, head, keys, rule, conn)
                 injected.update(keys)
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith((b"GET ", b"HEAD ")) else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
@@ -457,7 +457,7 @@ class Mitm:
                     headers = _headers(forward)
                     own = 0 if zone in REQUEST_ZONES else sum(map(len, keys))  # in it; the agent does not pay for them
                     declared = int(headers.get(b"content-length", b"0"))
-                    bodies = self._body(http, forward, trailers_pass=not ours)  # a key of the agent's could be in one
+                    bodies = self._body(http, forward, trailers_pass=not _sets(rule))  # a key of the agent's could be in one
                 while refusal is None:  # once, or once more when the server is there: by then an approval may be used up, or the session know a secret
                     if question is None or upstream is None:
                         refusal = ask(len(forward) - own + declared)
@@ -475,7 +475,10 @@ class Mitm:
                                         question = None
                                         break
                         forward, declared = bytes(whole), 0
-                    if refusal is None and (why := changed()):  # while the body came: the task has ended, or the host has another zone now
+                    # While the body came the task may have ended, or the host have another zone now, or another rule, or none.
+                    if refusal is None and (why := await self._policy_now(pep, who, host, port, rule)):
+                        refusal = self._refused(pep, who, host, conn, *why)
+                    if refusal is None and (why := changed()):
                         refusal = self._refused(pep, who, host, conn, why, None if why == "quarantine" else AGAIN)
                     if refusal is not None or upstream is not None:
                         break
@@ -534,7 +537,7 @@ class Mitm:
         site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
         and to its end, whatever the agent does: how fast and how far the agent reads, and that it wanted only the head, would be a message too."""
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
-            up, admit = (await self._judge(pep, who, host, port, head, [], set(), conn))[1], None  # again: while it waited, the policy may have changed
+            up, admit = (await self._judge(pep, who, host, port, head, [], {}, conn))[1], None  # again: while it waited, the policy may have changed
             if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
                 up = self._refused(pep, who, host, conn, "egress_policy_block")
             if up is None:
@@ -631,11 +634,21 @@ class Mitm:
         n = int(headers.get(b"content-length", b"0"))
         return [http.exactly(n)] if n else []
 
-    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: list[bytes], ours: set[bytes],
+    @staticmethod
+    async def _policy_now(pep: Any, who: Any, host: str, port: int, rule: dict[str, Any]) -> tuple[str, bytes | None] | None:
+        """Why a request that has passed by this rule may not leave any more, and the answer for the agent if it is another one than usual."""
+        try:
+            now = decide_request(await pep.directory.egress_policy(who.atespace, who.name, who.uid) or [], host, port)
+        except Exception as exc:  # as in _judge()
+            log.error("%s request could not be authorised again: %s", host, type(exc).__name__)
+            return "control_plane_error", None
+        return None if now == rule else ("egress_policy_block", None if now is None else AGAIN)
+
+    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: list[bytes], used: dict[str, Any],
                      conn: str) -> tuple[bytes | None, bytes | None]:
         """_authorize(), with the refusal as the answer for the agent: (head for the origin, None) or (None, answer)."""
         try:
-            forward, why = await self._authorize(pep, who, host, port, head, injected, ours)
+            forward, why = await self._authorize(pep, who, host, port, head, injected, used)
         except Exception as exc:  # ate-api did not answer: the request is not forwarded
             log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
             forward, why = None, "control_plane_error"
@@ -648,7 +661,7 @@ class Mitm:
         return answer or {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
 
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
-                         injected: list[bytes], ours: set[bytes]) -> tuple[bytes, None] | tuple[None, str]:
+                         injected: list[bytes], used: dict[str, Any]) -> tuple[bytes, None] | tuple[None, str]:
         """(head for the origin, None) or (None, the reason to refuse the request, as it is written to the log).
 
         The forwarded head carries the injected credential: it must never be written back to the actor.
@@ -685,8 +698,8 @@ class Mitm:
             page = who.agent, host, port, parts[1].decode("ascii")
             found = method in (b"GET", b"HEAD") and pep.relay.was_found(*page) and pep.relay.is_fixed_page(*page)
             return (head, None) if found else (None, forbidden)  # the head is not sent: _fixed_page() writes its own
-        replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
-        ours.update(replace)
+        used.update(rule)
+        replace = _sets(rule)
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
             # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
             status = await pep.directory.status(who.atespace, who.name)
@@ -993,6 +1006,11 @@ def _read_head(head: bytes, authority: str) -> bytes | None:
     if fetch:
         out.append(b"Content-Type: application/x-git-upload-pack-request")  # its length and its body: _git_question()
     return b"\r\n".join(out) + b"\r\n\r\n"
+
+
+def _sets(rule: dict[str, Any]) -> dict[bytes, dict[str, Any]]:
+    """The headers that a rule sets, by their names in lower case."""
+    return {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
 
 
 def _wire_size(n: int) -> int:

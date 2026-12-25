@@ -1254,6 +1254,37 @@ def test_a_request_that_waits_for_its_body_leaves_by_the_rules_of_now(tmp_path, 
         assert first.startswith(b"HTTP/1.1 503") and b"Retry-After: 0" in first and again == "200" and [q["n"] for q in env.origin.requests] == [3000]
 
 
+OTHER = json.loads(json.dumps(RULES).replace("ns1/api/token", "ns1/api/other"))
+
+
+@pytest.mark.parametrize("zone", ["model", "allowed"])
+@pytest.mark.parametrize("now, status", [(RULES, b"200"), (RULES[1:], b"403"), (OTHER, b"503"), (None, b"502")])
+def test_a_request_that_waits_for_its_body_leaves_by_the_policy_of_now(tmp_path, zone, now, status):
+    """It left with the owner's key, minutes after the owner had taken the host out of the policy. None: ate-api does not answer."""
+    async def go():
+        env = await Env(tmp_path).start()
+        strict_env(env)
+        env.relay.zones = env.relay.zones.with_host("webhook.test", zone)
+        r, w = await env.actor_tls("webhook.test")
+        body = b'{"messages":[]}'
+        raw = post("webhook.test", len(body)).replace(b"/up", b"/v1/messages")
+        w.write(raw + body[:-1])
+        await until(lambda: env.creds.calls)
+        await asyncio.sleep(0.05)
+
+        async def policy(*_):
+            if now is None:
+                raise RuntimeError("ate-api is down")
+            return now
+        env.pep_directory.egress_policy = policy
+        first = await request(r, w, body[-1:])
+        w.close()
+        env.server.close()
+        return first[9:12], len(env.origin.requests)
+
+    assert asyncio.run(go()) == (status, int(status == b"200"))
+
+
 def test_a_task_that_ends_while_the_server_is_called_is_told_to_ask_again(tmp_path):
     """It got `502`, as if the server were not there."""
     async def go():
