@@ -371,7 +371,8 @@ class Mitm:
                             asking = lock
                             written, question = await self._git_question(http, head, written)
                     if written is not None:
-                        forward = written if pep.relay.mode == "strict" else forward
+                        if pep.relay.mode == "strict" or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
+                            forward = written
                     elif pep.relay.mode == "strict" and host == "github.com" and (to := next(
                             (m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)):
                         refusal = moved(to)

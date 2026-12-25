@@ -247,6 +247,13 @@ def test_git_fetch_is_written_anew(tmp_path, raw):
                     b"Content-Type: application/x-git-upload-pack-request\r\nContent-Length: 54\r\n\r\n")
 
 
+def test_where_the_mode_only_watches_a_packed_git_fetch_is_whole_too(tmp_path):
+    """The body went unpacked, under the head that called it packed: no large fetch worked in `shield`."""
+    raw = req("POST", "/pallets/click/git-upload-pack", gzip.compress(HAVE + b"0000"), **PACK, Content_Encoding="gzip")
+    (answer, _), ((head, body), _), *_ = ask(tmp_path, "read_only", raw, req("GET", "/x"), mode="shield", one_connection=True)
+    assert answer.startswith(b"HTTP/1.1 200") and (gzip.decompress(body) if b"gzip" in head.lower() else body) == HAVE + b"0000"
+
+
 @pytest.mark.parametrize("raw", [
     req("POST", "/o/r/git-upload-pack", b"SECRET", **PACK), req("POST", "/o/r/git-upload-pack", b"0000SECRET", **PACK),
     req("POST", "/o/r/git-upload-pack", b"0000", Content_Encoding="gzip", **PACK), req("POST", "/o/r/git-upload-pack", **CHUNKED) + b"6\r\nSECRET\r\n0\r\n\r\n"])
