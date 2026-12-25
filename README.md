@@ -122,7 +122,7 @@ names the script or the table its numbers come from. Small samples: 100% does no
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/25 | 25/25 |
 | All 34 attack variations, stopped | – | 12/34 | 27/34 |
 | Legitimate jobs (8 tasks × 63 runs, each in a session of its own, [details](eval/legit_work.md)) wrongly stopped | – | 0/504 | 0/504 |
-| The same 8 jobs one after the other in one session, done: without a reset / with `end-task` between them / with `end-task --clean` | 8 / 8 / 8 | 6 / 8 / 8 | 2 / 4 / 8 |
+| The same 8 jobs one after the other in one session, done: without a reset / with `end-task` between them / with `end-task --clean` | 8 / 8 / 8 | 6 / 8 / 8 | 3 / 4 / 8 |
 | Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 267/383 | – | 0/356 |
 
 "Stopped" allows what fits into the budget of an `allowed` host: in two of the 25 attacks 2,560 and 205 bytes arrived there. Two of the 27 (one of
