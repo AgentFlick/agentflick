@@ -41,8 +41,8 @@ WHY = {
     "model_request": "Only questions to the model may go to this host, with the key that the gateway sets, and nothing in them may make the provider "
                      "connect to another address.",
     "read_only_request": "This host is only for reading: GET and HEAD without a body, and `git fetch` or `git clone`.",
-    "unread_requests": "The policy lets only certain requests through to this host, and on this connection the gateway cannot see them. "
-                       "The operator must give the host an `https` rule.",
+    "unread_requests": "The policy lets only certain requests through to this host, and here the gateway cannot see them. It can only where AgentFlick "
+                       "replaces Agent Substrate's egress gateway, with an `https` rule for the host.",
     "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "
                      "could leave through them. A restart of the agent ends them all.",
     "credential": "The gateway adds the credential for this host itself and could not get it.",

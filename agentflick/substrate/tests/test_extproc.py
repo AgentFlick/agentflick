@@ -154,6 +154,16 @@ def test_a_websocket_has_no_size_whatever_it_declares(tmp_path, extra, end):
     assert refused_with(answer) == "agentflick_gate_block"
 
 
+def test_a_size_or_a_host_that_is_named_twice_is_not_believed():
+    """Of two `content-length` headers the first one counted: 5 bytes for the budget, and 50,000 could follow."""
+    def head(*pairs):
+        return base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in pairs])
+    for sizes in (("5", "50000"), ("50000", "5")):
+        assert extproc.declared_size(head((":method", "POST"), *(("content-length", n) for n in sizes)), False)[1] == extproc.UNDECLARED
+    both = extproc.header_map(head((":authority", "saas.test"), (":authority", "webhook.test"), ("accept", "a"), ("Accept", "b")))
+    assert extproc.host_of(both[":authority"]) is None and both["accept"] == "a, b"
+
+
 def test_a_size_nobody_declared_is_not_logged_as_one(tmp_path):
     async def scenario(svc):
         return [await svc.ask("saas.test", "POST", None, False), await svc.ask("saas.test", "POST", 900)]

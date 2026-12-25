@@ -791,7 +791,7 @@ const REFUSED = {
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
   model_request: "Model provider: only questions to the model pass, with the key of an https rule, and nothing that sends the provider to another address",
   read_only_request: "Read-only host: only GET, HEAD and git fetch pass",
-  unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: only Agent Substrate's https rules can",
+  unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: it can only where it replaces Agent Substrate's own, with an https rule",
   open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
   source_budget: "A fooled session has sent hosts with private data as much as one task may: strangers may have accounts there. Approve, or raise gate.source_budget_bytes",
   plain_http: "An http:// address: only https passes the relay",

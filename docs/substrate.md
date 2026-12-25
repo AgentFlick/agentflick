@@ -152,7 +152,7 @@ earlier requests could still send fits in the 4 KB budget, and it is taken from 
 - A body sent to any other outside host counts without limit: that server may wait for the rest, which HTTP/2 can add to any body.
 
 The same holds for the first outside page after private data was read. To go on, suspend and resume the actor, which ends all its requests
-(`end-task` does not), or approve the read. If your agents post to many hosts and then need private data, choose **replace**, which cuts
+(`end-task` does not, and `--clean` says that you did), or approve the read. If your agents post to many hosts and then need private data, choose **replace**, which cuts
 the open request instead. Look for `open_requests` in the log before you enforce ([section 4](#4-watch-then-enforce)).
 
 What is left: up to 60 KB of HTTP/2 trailers per request to an *approved* service are not seen. Such services show them to nobody we know of;
@@ -308,8 +308,8 @@ create a tag with such a name can start clean actors from it. Actors made from a
 
 **Tasks.** A new activation of an actor resets its session by itself: completely if it starts from nothing, and only the task budget if
 it may be a restored snapshot. An actor that does many tasks without a restart keeps its flags. One fresh actor per task avoids this. If the actor stays and every task
-starts with an empty context, tell the gateway after each one (`--clean` is your word that nothing was carried over; the gateway cannot
-check it):
+starts with an empty context, tell the gateway after each one (`--clean` is your word that nothing was carried over, no text and no program that is
+still running: one that a fooled task left behind can send out what the next task reads. The gateway cannot check it; a restart of the actor ends them all):
 
 ```bash
 kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl end-task <atespace>/<actor> --clean
@@ -323,7 +323,8 @@ An `https` rule with `replaceHeaders` makes the gateway put the real key into th
   exactly what the size sensor cannot see. Keys are changed in one place, without touching the agents. And no other key passes to that
   host: `x-api-key`, `Authorization`, cookies and the like are dropped unless the rule names them (augment: in `strict` only), so the agent
   cannot use somebody else's account there. Headers are judged by their name, and so is
-  what stands behind the `?` of an address (`private_token`, `sig` and the like are refused); a key in the path or in the body is not seen.
+  what stands behind the `?` of an address (`private_token`, `sig` and the like are refused); a key in the path, in the body or under a name that
+  does not look like one is not seen.
 - **What it costs:** the gateway decrypts the traffic to that host, so it sees the content and handles the key. Use it only for hosts
   that need a key.
 - **What it does not do:** a hijacked agent can still *use* the key through the gateway. It does not protect data the API returns; the
