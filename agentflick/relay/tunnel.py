@@ -170,7 +170,7 @@ class Tunnel:
                         size = SMALL_READ
                     if direction == "out" and self.no_limit != "fixed_page":  # of any size: comparing with 8 reads takes as long as the rest
                         turns += len(records) * (self.relay.engine.compared(self.conn) // 8)
-                    if turns and await self._wait_for(turns):
+                    if turns and await self._wait_for(turns, direction):
                         return
                     if direction == "out" and (reason := self._check_hello(records)):
                         log.info("%s %s %s: the ClientHello hides or names another target, cutting",
@@ -202,9 +202,9 @@ class Tunnel:
             await asyncio.sleep(QUIET_SECONDS)
         self._abort("egress_budget")
 
-    async def _wait_for(self, turns: int) -> bool:
+    async def _wait_for(self, turns: int, direction: str) -> bool:
         """Waits until the session may have so many more records judged. True: the tunnel was closed in the meantime."""
-        wait = self.relay.small_records(self.session, turns, self.dest, self.no_limit == "fixed_page")
+        wait = self.relay.small_records(self.session, turns, self.dest, self.no_limit == "fixed_page", self.conn if direction == "out" else "")
         await asyncio.sleep(0)  # what has arrived already is read without a pause: the other connections would wait until all of it is judged
         while wait > 0 and not self.closed:
             await asyncio.sleep(min(wait, 1.0))

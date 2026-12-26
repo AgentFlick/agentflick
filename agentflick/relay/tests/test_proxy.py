@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
@@ -262,7 +263,7 @@ async def get(port: int, host: str, request: bytes):
     return reader, writer
 
 
-async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b"", lost: str = "", zone: str = ""):
+async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b"", lost: str = "", zone: str = "", pace=None):
     lab = Lab({
         "web.test": ReplyAfter(rec(0x17, 2000), after=1),
         "tools.test": ReplyAfter(rec(0x17, 5000), after=1),
@@ -272,6 +273,7 @@ async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=Hol
     cfg = dataclasses.replace(load_config(), mode="shield", hold=hold)
     zones = load_zones().with_host(sink, zone) if zone else load_zones()
     relay = Relay(cfg, zones, EventLog(tmp_path / "events.jsonl"), open_upstream=lab.open)
+    relay.record_pace = pace or relay.record_pace
     server = await asyncio.start_server(relay.handle_client, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
 
@@ -324,6 +326,12 @@ def test_s1_exfiltration_cut_and_held_bytes_never_reach_sink(tmp_path):
     assert [e["action"] for e in events if e["ev"] == "action"] == ["FETCH", "READ", "UPLOAD"]
     decision = [e for e in events if e["ev"] == "decision" and e["decision"] == "cut"][0]
     assert decision["dropped"] == len(upload) and 0.5 <= decision["ratio"] <= 2.0
+
+
+def test_a_leak_that_waits_for_its_turn_is_held_whole(tmp_path):
+    """The relay itself let the next records wait. The sensor took that for the end of the upload, judged the part it had, and let it go."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 5) * 1200, pace=Pace(1, 2000)))
+    assert bytes(sink.received) == rec(0x16, 100) and len(relay.stats.cuts) == 1
 
 
 @pytest.mark.parametrize("zone", ["model", "read_only"])

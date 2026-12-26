@@ -303,13 +303,16 @@ class Relay:
         """Whether the log has room for one more of the lines that a client can cause without end."""
         return self.log_pace.wait(who, time.monotonic(), 0) is not None
 
-    def small_records(self, who: str, count: int, dest: str, fixed_page: bool = False) -> float:
+    def small_records(self, who: str, count: int, dest: str, fixed_page: bool = False, conn: str = "") -> float:
         """Seconds until `who` may have so many more small TLS records looked at: each costs the relay as much as one of 16 KB. What the sensor compares
         counts too (Tunnel._pump). Fixed pages have an allowance of their own: a site that is slowed when the agent sends much elsewhere would learn what
-        the agent does."""
+        the agent does. `conn`: what waits is on its way out there."""
         wait = self.record_pace.wait(f"{who} pages" if fixed_page else who, time.monotonic(), turns=count)
         if wait:
             self.slowed(who, "records", dest)
+            for tunnel in self.tunnels:  # no pause of the sender's: the sensor would judge the part of an upload that it has, and let it go
+                if tunnel.conn == conn:
+                    tunnel.hold_last, tunnel.hold_started = tunnel.hold_last + wait, tunnel.hold_started + wait
         return wait or 0.0
 
     async def request_turn(self, who: str, dest: str, longest: float = math.inf) -> bool:
