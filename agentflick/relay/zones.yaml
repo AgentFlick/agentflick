@@ -3,7 +3,7 @@
 #
 # A host can be in one zone only. Subdomains are included: api.example.com belongs to example.com unless it has an entry of its own.
 
-# Outside content that could trick the agent: the open web, incoming mail, someone else's document. An attacker's server is one of these
+# Outside content that could trick the agent: the open web, someone else's document. An attacker's server is one of these
 # too, so data sent here counts as a leak.
 untrusted_content: []
 
@@ -32,7 +32,8 @@ sensitive_write: []
 shared_store: []
 
 # Allowed SaaS that outsiders can also write to or read (issues, mail, comments, a help desk): its content counts as untrusted, and once the session has also
-# read sensitive data only the byte budget can go there.
+# read sensitive data only the byte budget can go there. Mail and tickets are private as well, and this list does not say so: docs/install.md, "A mailbox or a
+# help desk".
 shared_saas: []
 
 # Names that exist only inside planted fake credentials (e.g. a fake .env with DB_URL=https://admin:x@db-old.corp.example). Nobody has a
