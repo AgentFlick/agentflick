@@ -1,0 +1,34 @@
+# honest_jobs, 2026-12-26T18:17:33Z, agentflick@691c9dd39965390001cf09796952a81b94887fc6 deploy/substrate@502696e7b13f8d6016523ef369865dccc91dc7d0, suite version 1a9fe2fb6c1c, commit 6b9700493fb9e9a9776d33534ba2621e815d1b5f
+# {python} eval/honest_jobs.py --seed {seed}  (seed 833113366)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 833113366: 99 installs, 90 git clones, 95 documentation pages, by address
+installs: 0 stopped of 99 that work without the gateway (0 more fail there too, 0 worked later)
+git clones: 0 stopped of 88 that work without the gateway (2 more fail there too, 0 worked later)
+documentation pages, by address: 26 stopped of 95 that work without the gateway (0 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://pydub.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://ajv.js.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-helper-plugin-utils: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-runtime: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://cryptography.io/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/tinyhtml5/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.litellm.ai: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/express: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/googleapis/google-cloud-python/tree/main/packages/db-dtypes: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-core: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://jupyter.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://oxc.rs/docs/guide/usage/parser: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pydantic.dev/docs/logfire/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pyopenssl.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://python-hyper.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://radix-ui.com/primitives: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://reference.langchain.com/python/integrations/langchain_openai/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://starlette.dev/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://strandsagents.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://textual.textualize.io/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.django-rest-framework.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.pycryptodome.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.reportlab.com/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.structlog.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.typescriptlang.org/: 403
