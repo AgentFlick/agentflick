@@ -1630,6 +1630,7 @@ def test_the_end_of_a_connection_that_used_up_the_budget_is_no_leak(tmp_path):
 def test_a_connection_counts_as_open_until_it_is_gone(tmp_path, monkeypatch, how):
     """The agent asks for something long, takes nothing of it, and says that it is done. What waits for it here is an open connection as before."""
     monkeypatch.setattr("agentflick.relay.proxy.MAX_OPEN", 2)
+    clients = []
 
     async def endless(reader, writer):
         with contextlib.suppress(ConnectionError, ssl.SSLError):
@@ -1641,6 +1642,7 @@ def test_a_connection_counts_as_open_until_it_is_gone(tmp_path, monkeypatch, how
 
     async def leave(env):
         _, w = await env.actor_tls("webhook.test")
+        clients.append(w)                                     # since Python 3.13 a connection closes with the last one who knows its writer
         w.write(b"GET /long HTTP/1.1\r\nHost: webhook.test\r\n\r\n")
         await asyncio.sleep(0.5)                              # until every buffer on the way is full
         outer = w.transport._ssl_protocol._transport._ssl_protocol
