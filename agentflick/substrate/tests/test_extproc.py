@@ -501,6 +501,15 @@ def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path, mode, dr
     assert allowed(address) if mode == "shield" else refused_with(address) == "agentflick_other_key"
 
 
+@pytest.mark.parametrize("host, warned", [("no-zone.test", ["no-zone.test"]), ("saas.test", [])])
+def test_a_host_with_the_owners_key_and_no_zone_is_named(tmp_path, host, warned):
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], [web(host, key=True)])
+        return [await svc.ask(host), await svc.ask(host)]
+    svc, _ = run(tmp_path, scenario)
+    assert [e["dest"] for e in svc.events() if e.get("reason") == "unlisted_key"] == warned
+
+
 def web(*names: str, key: bool = False, kind: str = "https", **ports) -> dict:
     effects = {"effects": {"replace_headers": [{"header": "x-api-key", "credential_uri": "ate-secret://x"}]}} if key else {}
     return {kind: {"hostnames": list(names), **effects, **({"ports": ports} if ports else {})}}

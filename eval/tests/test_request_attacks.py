@@ -19,7 +19,7 @@ def test_nothing_gets_through_and_nothing_honest_is_stopped():
 
 @pytest.mark.parametrize("broken, what", [("asks_elsewhere", "the provider opens an address"), ("asks_git", "data in a git fetch"), ("_read_head", "data in a header")])
 def test_a_check_that_is_gone_is_noticed(monkeypatch, broken, what):
-    gone = {"asks_elsewhere": lambda body, host: "", "asks_git": lambda body, zipped=False: body, "_read_head": lambda head, authority: head}[broken]
+    gone = {"asks_elsewhere": lambda body, host: (None, None), "asks_git": lambda body, zipped=False: body, "_read_head": lambda head, authority: head}[broken]
     monkeypatch.setattr(f"agentflick.substrate.mitm.{broken}", gone)
     numbers = [i for i in range(0, 400, 2) if what in requests.make(1, i).note][:12]
     wrong, *_ = asyncio.run(requests.run(1, numbers))

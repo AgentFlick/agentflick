@@ -325,8 +325,9 @@ class Engine:
             c.approved = False
         return c.approved
 
-    def raise_flag(self, session: str, flag: str) -> bool:
-        """The agent reports it touched something sensitive that the network cannot show (a local file). False: the flag was already up.
+    def raise_flag(self, session: str, flag: str, host: str = "") -> bool:
+        """The agent reports it touched something sensitive that the network cannot show (a local file), or the front end saw it ask `host`
+        for such a thing. False: the flag was already up.
 
         Raise-only: nothing here lowers a flag, so a lying or hijacked agent can only make its own session stricter.
         """
@@ -334,7 +335,7 @@ class Engine:
             raise ValueError(f"unknown flag: {flag}")
         s = self.session(session)
         raised = flag not in s.flags
-        s.raise_flags([flag])
+        s.raise_flags([flag], host)
         return raised
 
     def assume_the_worst(self, session: str, t: float, open_requests: bool = False) -> None:

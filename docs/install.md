@@ -195,7 +195,9 @@ In the agent's container set `ANTHROPIC_BASE_URL=http://model:8090` (for an Open
 unlisted provider is an external target like any other: after a private read `shield` may cut the next question to the model, and `strict`
 refuses it once the session is guarded. An agent that signs in with an account instead of a key cannot use the door. The door passes questions to the model, the list of models and an
 organization's settings for Claude Code, nothing else your key can do (batches, files). It refuses what makes the provider itself go to an address: remote MCP servers, web fetch, pictures and files by address, and every
-web search but Anthropic's own, which takes words and no address. It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
+web search but Anthropic's own, which takes words and no address. It refuses a question that names something stored at the provider by its number, such as
+`previous_response_id`, a container or a file: another agent with the same account may have left private data there. Let the agent send the whole
+conversation instead (OpenAI: `store: false`). It takes JSON only, so no file uploads. Each refusal is a line in `docker logs`. One door serves one agent; the file says how to
 start a second.
 
 ### On a Mac, without a container

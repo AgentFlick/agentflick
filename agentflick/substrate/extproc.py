@@ -166,7 +166,10 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
                 return refusal("unseen_path", explain("unseen_path", host))
         if text := relay.refuse_write(session, host, (headers.get(":method", ""), headers.get(":path", ""), headers), conn_id=conn):
             return refusal("write_path", text)
-        dropped, in_address = agents_keys(deciding_rules(rules, host), headers, headers.get(":path", "")) if enforcing else ([], False)
+        deciding = deciding_rules(rules, host)
+        if any((rule.get("effects") or {}).get("replace_headers") for rule in deciding):
+            relay.sets_key(session, host)
+        dropped, in_address = agents_keys(deciding, headers, headers.get(":path", "")) if enforcing else ([], False)
         if in_address:
             log.info("%s: a key in the address of a request to %s, where a rule sets the key: refused", session, host)
             relay.stats.blocked.append(host)

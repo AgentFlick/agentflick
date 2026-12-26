@@ -15,6 +15,8 @@ such as reading the batches and files of everybody in the same account. A reques
 servers, web fetch, pictures and files by address) is refused: it would carry data out from the provider's network. That is a list of the
 fields known today; a provider can add one, and a model that searches by itself is not seen. Of the web searches only Anthropic's passes
 (SEARCH): there the model gives words, and whoever runs the search reads them.
+So is one that names something stored at the provider by its number (an earlier answer, a file, a container): it may be private data of
+another agent with the same account, and nobody would know that this one has read it. That too is a list of the fields known today (STORED).
 Every refusal is one line on stderr. One door serves one agent: nothing here keeps two apart.
 """
 
@@ -41,6 +43,9 @@ GOES_OUT = {"mcpservers", "connectorid", "networkpolicy", "websearchoptions", "g
 # Anthropic's own search and what comes back from it. The other providers' searches also open pages that the model names.
 SEARCH = {"web_search_20250305", "web_search_20260209", "web_search_20260318", "web_search_tool_result", "web_search_tool_result_error",
           "web_search_result", "web_search_result_location"}
+# Fields that hold the number of something the provider keeps, and those that may hold it in an object: which field of that.
+STORED = {"previousresponseid", "fileid", "fileids", "containerid", "vectorstoreids", "skillid", "cachedcontent", "filesearchstorenames"}
+HOLDS = {"conversation": "id", "container": "id", "prompt": "id", "audio": "id", "thread": "previous_message_id"}
 SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
 # After the path of MODEL_URL, which may or may not end in the version.
 ASKS = {"POST": re.compile(r"(?:/v\d\w*)?(?:/openai)?/(?:messages(?:/count_tokens)?|(?:chat/)?completions|responses(?:/(?:compact|input_tokens))?|embeddings|"
@@ -121,21 +126,52 @@ def goes_out(x: Any, host: str, under: str = "") -> str | None:
     return None
 
 
-def asks_elsewhere(body: bytes, host: str) -> str | None:
-    """Why this body may not go to the provider at `host`, or None."""
+def names_stored(x: Any, host: str, under: str = "") -> str | None:
+    """The field that names something stored at the provider, if there is one. Not every number does: `diagnostics` compares with an earlier
+    question and shows nothing of it, and what the model wrote before says where a sentence or a file came from."""
+    if isinstance(x, list):
+        return next((f for v in x if (f := names_stored(v, host, under or "list"))), None)
+    if not isinstance(x, dict):
+        return None
+    kind = x.get("type")
+    if under == "content" and isinstance(kind, str) and kind.endswith("code_execution_output"):
+        return None
+    if under == "input" and x.get("id") and kind in (None, "item_reference", "image_generation_call", "reasoning") and not (
+            x.get("content") or x.get("encrypted_content") or x.get("result")):
+        return "id"  # a part of an earlier answer without what it says: OpenAI looks it up
+    for k, v in x.items():
+        name = plain(k)
+        if agents_own(name, x, under) or under == "content" and kind == "output_text" and name == "annotations":
+            continue
+        if name in STORED and any(strings(v)) and not (name == "skillid" and kind == "anthropic"):  # Anthropic's own skills
+            return k
+        if name in HOLDS and (v.get(HOLDS[name]) if isinstance(v, dict) else isinstance(v, str) and v and name in ("conversation", "container")):
+            return k
+        if name.endswith(ADDRESS) and any(a.startswith(f"https://{host}/") for a in strings(v)):
+            return k  # Gemini names a file by its address
+        if found := names_stored(v, host, name):
+            return found
+    return None
+
+
+def asks_elsewhere(body: bytes, host: str) -> tuple[str | None, str | None]:
+    """(why this body may not go to the provider at `host`, or None; the field that names something stored there, or None)."""
     if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
-        return "too many parts to look through"
+        return "too many parts to look through", None
     try:
-        field = goes_out(json.loads(body.decode("utf-8"), object_pairs_hook=once), host)
+        question = json.loads(body.decode("utf-8"), object_pairs_hook=once)
+        if field := goes_out(question, host):
+            return f"`{field}` makes the provider connect to another address, and your data could leave that way", None
+        return None, names_stored(question, host)
     except (ValueError, RecursionError):
-        return ONLY_JSON  # uploads too: a batch file is a list of requests nobody looked at
-    return f"`{field}` makes the provider connect to another address, and your data could leave that way" if field else None
+        return ONLY_JSON, None  # uploads too: a batch file is a list of requests nobody looked at
 
 
 class Door(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 60  # for a client that says nothing: each connection holds a thread
     host, port, base, key, token = "", 443, "", "", ""
+    stored = False  # whether a question may name something stored at the provider: only where the session counts as having read private data anyway
     log = None  # a file for the refusals; without one they go to stderr
 
     def forward(self) -> None:
@@ -153,8 +189,12 @@ class Door(BaseHTTPRequestHandler):
         if not asks_the_model(self.command, path, self.base):
             return self.refuse(403, f"{ONLY_QUESTIONS}, under {self.base or '/'}")
         body = self.rfile.read(int(length))
-        if self.command == "POST" and (why := asks_elsewhere(body, self.host)):
-            return self.refuse(415 if why == ONLY_JSON else 403, why)
+        if self.command == "POST":
+            why, stored = asks_elsewhere(body, self.host)
+            if stored and not self.stored:
+                why = f"`{stored}` names something stored at the provider, which may be another agent's: send the whole conversation (OpenAI: `store: false`)"
+            if why:
+                return self.refuse(415 if why == ONLY_JSON else 403, why)
         kept = known(query)
         headers = {k: self.headers[k] for k in PASSED if k in self.headers} | dict([key_header(self.host, self.key), ("Content-Type", "application/json")])
         up = self.connect()
