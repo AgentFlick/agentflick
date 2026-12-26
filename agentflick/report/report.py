@@ -23,7 +23,8 @@ from agentflick.relay.replay import INTERNAL_SUFFIXES, KNOWN_HOSTS
 from agentflick.scanner.scan import printable
 
 PAIR = re.compile(r'(?<!\S)([\w.]+)=("(?:[^"\\]|\\.)*"|\S*)')  # only after a space: a path may hold `?ate.actor.name=other`
-OTEL = {"http.host": "server.address", "http.method": "http.request.method", "src.addr": "client.address", "http.path": "url.path"}  # agentgateway's `preset: otel`
+OTEL = {"server.address": "http.host", "http.request.method": "http.method", "client.address": "src.addr", "url.path": "http.path",
+        "http.response.status_code": "http.status"}  # the names of agentgateway's `preset: otel`
 READS = {"GET", "HEAD", "OPTIONS"}
 LARGE, DAY = 4096, 256 * 1024  # what the gate lets one task send, and all of them to one place in a day (agentflick/relay/config.yaml)
 SHOWN = 20  # places for each agent
@@ -79,6 +80,7 @@ def _time(text: Any) -> datetime | None:
 def _pairs(line: str) -> dict[str, Any] | None:
     f: dict[str, Any] = {"time": line.split(None, 1)[0] if line.strip() else ""}
     for key, value in PAIR.findall(line):
+        key = OTEL.get(key, key)
         value = value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
         if f.setdefault(key, value) != value:
             return None  # two answers to one question: one of them stands in a name that the agent chose
@@ -111,10 +113,9 @@ def read(line: str, inside: Iterable[str] = ()) -> Request | None:
         host, reached = _host(f.get("authority") if opened else f.get("sni")), ""
         method, path, size, sent = f.get("method"), f.get("path"), f.get("bytes_rcvd"), f.get("upstream") not in (None, "", "-")
     else:
-        if not f.get("http.host"):
-            f |= {name: f.get(other) for name, other in OTEL.items() if f.get(other)}
-            if f.get("url.query"):
-                f["http.path"] = f"{f.get('http.path', '')}?{f['url.query']}"
+        f |= {name: f[other] for other, name in OTEL.items() if f.get(other)}
+        if f.get("url.query"):
+            f["http.path"] = f"{f.get('http.path', '')}?{f['url.query']}"
         opened = bool(f.get("http.host"))
         host, reached = _host(f.get("http.host") or f.get("tls.sni")), _host(f.get("endpoint"))
         method, path, size, sent = f.get("http.method"), f.get("http.path"), f.get("http.request.size"), "endpoint" in f
@@ -124,7 +125,8 @@ def read(line: str, inside: Iterable[str] = ()) -> Request | None:
         model = bool(f.get("gen_ai.provider.name"))
         if f.get("mcp.target") or f.get("protocol") == "mcp":  # the agent spoke to the gateway: where the server behind it stands, only the owner knows
             host, reached = f"mcp/{f.get('mcp.target') or '?'}".lower(), ""
-            sent = f.get("reason") in (None, "MCP")  # such a line has no endpoint. "MCP": the server failed, or was not there
+            # such a line has no endpoint. "MCP": the server failed, or was not there. In a text log a tool's name can bring a `reason`, but no second status
+            sent = f.get("reason") in (None, "MCP") or str(f.get("http.status")).startswith("2")
         elif internal(host) and not within(host, inside) and reached and not internal(reached):
             host = reached  # a name of the gateway's own, for a place outside
     if not agent or not host:
