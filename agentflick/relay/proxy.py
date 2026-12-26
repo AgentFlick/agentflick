@@ -493,6 +493,8 @@ class Relay:
     def found_page(self, session: str, url: str, sent_from: str = "") -> None:
         """A web search, a package's entry in its registry, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
         reads, as with every fixed page. They stay when a task ends, because what the search said stays in the conversation."""
+        if len(url) > 4000:
+            return  # no page's, and to read 10 MB of it stops everybody's requests for seconds
         try:
             url = re.sub(r"(?i)^http://([^/?:]+)(?::80)?(?=[/?]|$)", r"https://\1", urljoin(sent_from, url).partition("#")[0])  # where the gateway sends the agent
             host, port, target = parse_page(url, typed=False)

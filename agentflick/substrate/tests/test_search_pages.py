@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -189,6 +190,9 @@ def test_the_finds_belong_to_one_session_and_the_oldest_go(tmp_path, monkeypatch
     for n in range(3):
         relay.found_page(session, f"https://{SITE}/{n}")
     relay.found_page(session, f"https://{SITE}/{'x' * 3000}")
+    began = time.monotonic()
+    relay.found_page(session, f"https://{SITE}/{'<' * 5_000_000}")                     # nobody else waits for this
+    assert time.monotonic() - began < 0.2
     assert len(relay.found_pages[session]) == 5 and relay.is_fixed_page(session, SITE, 443, "/0") and not relay.is_fixed_page(session, *page)
     relay.end_task(session, clean=True)                                               # a new conversation
     assert not relay.found_pages

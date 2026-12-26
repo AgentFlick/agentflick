@@ -39,7 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay import tool_door
-from agentflick.relay.config import METHOD_OVERRIDE, REQUEST_ZONES, STRANGERS, may_write, one_spelling, readings
+from agentflick.relay.config import METHOD_OVERRIDE, REQUEST_ZONES, STRANGERS, as_variables, may_write, one_spelling, readings
 from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, MAX_PARTS, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
@@ -103,7 +103,7 @@ NO_README = ("this folder has no README that the gateway could send you to, and 
 LOOKUPS = {"pypi.org": re.compile(r"/pypi/[\w.-]+(?:/[^/?]+)?/json"),
            "registry.npmjs.org": re.compile(r"/(?:@[\w.~-]+(?:/|%2F))?[A-Za-z0-9][\w.-]*(?:/[\w.+-]+)?")}
 NO_END = b"HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, POST\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"  # MCP allows it: the server ends the session by itself
-BODY_HEADERS = re.compile(rb"(?i)(?:content-length|transfer-encoding|trailer|te):")
+BODY_HEADERS = re.compile(rb"(?i)(?:content[-_]length|transfer[-_]encoding|trailer|te):")
 NAMED_EACH = 10  # so that one package does not push out what the others named. Of 200 packages, drawn from the most used ones, none named more than 7
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
@@ -712,6 +712,7 @@ class Mitm:
         """What an agent writes to an MCP server whose tools the owner has named: (the head to forward, the body if it was read, the refusal or None). Only messages of
         this protocol pass, and only at the address that the owner named: the server may have others that do something."""
         method, target, sent = _request(head)
+        sent = as_variables(sent)
         tools, body, enforcing = doors.get(one_spelling(target.partition("?")[0]).rstrip("/")), None, relay.mode == "strict" and not relay.audit
         if tools is not None and method == "DELETE":
             return forward, None, NO_END if enforcing else None
@@ -1197,11 +1198,11 @@ def _field(line: bytes) -> tuple[bytes, bytes]:
 
 
 def _headers(head: bytes) -> dict[bytes, bytes]:
-    """Header map (lower-case names) of a request head."""
+    """Header map (lower-case names) of a request head. Of two with one name some servers take the first, some the last: they count with both values."""
     out: dict[bytes, bytes] = {}
     for line in head[:-4].split(b"\r\n")[1:]:
         key, value = _field(line)
         if key in out and (key in SINGLE or key.startswith(b"mcp-")):
             raise ValueError(f"duplicate {key.decode()}")
-        out[key] = value
+        out[key] = out[key] + b", " + value if key in out else value
     return out

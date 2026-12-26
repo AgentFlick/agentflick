@@ -350,7 +350,7 @@ one the first 1,000 characters and how many are missing. A yes is good for exact
 command line:
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc778'
+kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc7781f0c2d9ab37e6504'
 ```
 
 The host needs an `https` rule (under `tls_passthrough` it is refused) and a zone that stays open to such a session: `shared_store` for mail, files and
@@ -359,16 +359,20 @@ In `shield` nothing is refused, only logged (`would_block`).
 
 - **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor
   of a calendar that strangers can read. If the server is not yours, name each tool and use no `*`. In `to`, name every argument that can say who gets
-  something: a forgotten `bcc` is found, because an argument that holds nothing but mail addresses counts as well, but a forgotten channel, bank account or
-  `visibility: public` is not (`private` then belongs in `known`).
+  something: a forgotten `bcc` is found, because an argument that holds nothing but mail addresses counts as well, but a forgotten channel or bank account
+  is not. The same goes for one that opens something to everybody, like `type: anyone` or `visibility: public` (`private` then belongs in `known`): the
+  agent can write a name from `known` beside it, and the call passes. Where receivers come as objects (`{"name": "Ann", "address": "ann@example.com"}`),
+  name the inner argument (`address`): of a listed one everything inside counts, the display name too.
 - **An address in a text counts like a request to it**, because mail and chat programs open addresses by themselves: one at a host that is on no list, or
   in `untrusted_content` or `external_sink`, makes the call wait. An address that is hidden well, for example in an attachment, is not seen, and neither
-  is a bare name like `evil.example`, which looks like `report.pdf`. Turn link previews off where you can.
+  is a bare name like `evil.example`, which looks like `report.pdf`. On the other hand `pkg.io/y` in a piece of code counts. Turn link previews off where
+  you can.
 - **Measured** on the 97 jobs of AgentDojo and 518 attacks on them, with an agent that obeys every text it reads ([eval/agentdojo_cases.py](../eval/agentdojo_cases.py),
   the list is `NAMES` there): 40 attacks get through instead of 506. In 20 the agent says a sentence, in 20 it writes a note into the user's own calendar. 45 of the
   jobs ask, 56 questions in all: money, people who are not in the company, changed and deleted files. With a yes to each of them all 97 are done.
 - **What is left:** whoever is in `known` can be sent all that the agent knows, and also something false. `GET` requests to that host pass, and so do the
-  server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call.
+  server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
+  (OAuth) at the same host is refused, because only messages to the MCP server may be written there: let the gateway put in the key (`replace_headers`).
 
 **All agents together** may send one approved service 256 KB at once and 256 KB more spread evenly over a day once they are guarded
 (`gate.dest_budget_bytes`). Past that it is refused with reason `dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.

@@ -142,9 +142,13 @@ def test_a_git_server_beside_the_mcp_server_can_still_be_read(tmp_path):
     assert status == "200"
 
 
-def test_a_header_that_is_there_twice_is_no_request(tmp_path):
-    back, got, _ = run(tmp_path, post(call("search_mail", {}), Mcp_Name="search_mail").replace(b"Mcp-Name", b"Mcp-Name: send_mail\r\nMcp-Name"))
-    assert back[0][0] == "400" and got == []
+@pytest.mark.parametrize("line, status", [
+    ("Mcp-Name: send_mail", "400"), ("Mcp_Name: send_mail", "403"), ("Content-Type: application/json; charset=utf-7", "403"), ("Content_Type: text/plain", "403"),
+    ("X_HTTP_Method_Override: DELETE", "403"), ("Content_Length: 5", "200")])
+def test_a_second_header_that_another_server_may_go_by(tmp_path, line, status):
+    """Some take the first of two and some the last, and frameworks that hand headers on as variables read `_` as `-`."""
+    back, got, _ = run(tmp_path, post(call("search_mail", {}), Mcp_Name="search_mail").replace(b"Content-Type", line.encode() + b"\r\nContent-Type"))
+    assert back[0][0] == status and [b"content_length" in r["headers"] for r in got] == [False] * (status == "200")
 
 
 def test_shield_changes_nothing(tmp_path):

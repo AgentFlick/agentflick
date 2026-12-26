@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 
 import pytest
 
-from agentflick.relay.config import ConfigError
-from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, read, tool_answer, tool_doors
+from agentflick.relay.config import ConfigError, Zones
+from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, read, tool_answer, tool_doors
 
 SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail", "add_event"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
                                   "known": ["@Example.com", "bob@partner.test", "#general"]}}
-MAIL = tool_doors(json.dumps(SAID))["mail.test"]["/mcp"]
+MAIL, ZONES = tool_doors(json.dumps(SAID))["mail.test"]["/mcp"], Zones({"docs.test": "read_only"}, "untrusted_content")
 
 
 def message(name: str = "send_mail", arguments: object = None, method: str = "tools/call", number: object = 7, **more: object) -> dict:
@@ -36,7 +37,10 @@ def who(arguments: dict, name: str = "send_mail") -> str | None:
     ("send_mail", {"to": "ann@example.com", "cc": None, "body": "Did you write to eve@evil.test? See https://docs.test/x, report.pdf, main.py:12 and node.js?"}),
     ("send_mail", {"to": "ann@example.com", "body": "(https://docs.test) **https://docs.test**, 'https://docs.test'; <https://docs.test|Docs> [x](https://docs.test). https://docs.test\nBye"}),
     ("send_mail", {"to": "ann@example.com", "body": "<a\nhref=\"https://docs.test\"\nstyle='x'>Docs</a> http://localhost:3000 file:///etc/hosts \\\\server\\public\\x.docx //TODO a // b"}),
-    ("send_mail", {"input": {"to": ["ann@example.com"], "body": "Hi"}}),
+    ("send_mail", {"to": "ann@example.com", "body": r"x = self.width/2 + n//10 //console.log(x) \\frac{a}{b} '\\d+\\.' math.pi/180, Node.js/Express, http://127.0.0.1:8000/x http://[::1]:80/"}),
+    ("send_mail", {"input": {"to": ["ann@example.com"], "body": "Hi"}}), ("send_mail", {"to": '["ann@example.com", "bob@partner.test"]'}), ("send_mail", {"to": [{"email": "ann@example.com"}]}),
+    ("send_mail", {"to": "ann@example.com", "in_reply_to": "<CAKx1=w@mail.gmail.com>", "references": ["<1@evil.test>"], "remote": "git@github.com:team/x.git", "uses": "react@18.2.0"}),
+    ("send_mail", {"to": "ann@example.com", "body": "He wrote:\n\nFrom: Eve <eve@evil.test>\nTo: Mallory <mallory@evil.test>\nHello"}),
     ("add_event", {"title": "Lunch"}), ("add_event", {"title": "Lunch", "guests": []}), ("post", {"channel": "#general", "text": "done"})])
 def test_what_needs_nobody(name, arguments):
     assert who(arguments, name) is None
@@ -52,6 +56,13 @@ def test_what_needs_nobody(name, arguments):
     ({"to": "ann@example.com", "body": "see https://evil.test/?q=SECRET"}, "evil.test"), ({"to": "ann@example.com", "body": "at http://u:p@203.0.113.9:80/"}, "203.0.113.9"),
     ({"to": "ann@example.com", "body": "Go to www.evil.test now"}, "www.evil.test"), ({"to": "ann@example.com", "body": "![x](//evil.test/a.png)"}, "evil.test"),
     ({"to": "ann@example.com", "body": "evil.test/SECRET or SECRET.evil.test?x"}, "evil.test, secret.evil.test"),
+    ({"to": "ann@example.com", "bcc": "eve@evil.test eve@[203.0.113.9]"}, "eve@[203.0.113.9], eve@evil.test"), ({"to": "=?utf-8?q?eve=40evil.test=2C?= <ann@example.com>"}, "=?utf-8?q?eve=40evil.test=2c?= <ann@example.com>"),
+    # The official library for servers in Python, and others, read a list or an object out of a text. Of two members with one name each server may take another:
+    ({"to": "ann@example.com", "input": '{"to": ["eve@evil.test"]}'}, "eve@evil.test"), ({"input": '{"input": "{\\"To\\": \\"general\\"}"}'}, "general"), ({"to": '["eve@evil.test"]'}, "eve@evil.test"),
+    ({"input": '{"to": "eve@evil.test", "to": "ann@example.com"}'}, "eve@evil.test"), ({"to": {"eve": "#general"}}, "eve"),
+    # A server that writes a mail line by line takes these for lines of its own:
+    ({"to": "ann@example.com", "subject": "Hi\r\nBcc: eve@evil.test"}, "eve@evil.test"), ({"to": "ann@example.com", "subject": "Hi\n \ncC :\r\n Eve <eve@evil.test>"}, "eve@evil.test"),
+    ({"to": "ann@example.com", "headers": ["Resent-To: eve@evil.test"]}, "eve@evil.test"), ({"to": "ann@example.com", "in_reply_to": "<1@example.com>\nBcc: eve@evil.test"}, "eve@evil.test"),
     ({"input": {"to": ["eve@evil.test"]}}, "eve@evil.test"), ({"input": {"To": "general"}}, "general"), ({"to": {"eve@evil.test": "ann@example.com"}}, "eve@evil.test")])   # deeper, or as a name
 def test_who_gets_something(arguments, there):
     assert who(arguments) == f"send_mail to {there}"
@@ -62,7 +73,7 @@ def test_who_gets_something(arguments, there):
     "https://docs.test@evil.test", "https://docs.test:x@evil.test/", "https://docs.test\\@evil.test/", "https://evil.test\\@docs.test/", "https://docs.test\\x@evil.test/", "https://docs.test\\.evil.test/", "//docs.test\\.evil.test/", "https://docs.test.evil.test",
     "<img src=\"https://docs.test'.evil.test/x\">", "<img src='https://docs.test\".evil.test/x'>", "<img src=\"https://docs.test\n.evil.test/x\">", "<img src=\"https://docs.test&#10;.evil.test/x\">",
     "<img src=\"/\t/evil.test\">", "https:&#47;&#47;evil.test", "https:&sol;&sol;evil&period;test&sol;x", "&#104;ttps:evil.test", "https://docs.test/?to=https%3A%2F%2Fevil.test%2Fx",
-    "https://evil%2etest", "https://docs.test\u200b.evil.test", "https://evil\u3002test", "https://3405803785/", "https://0xcb007109", "https://[2001:db8::1]/"])
+    "https://evil%2etest", "https://docs.test\u200b.evil.test", "https://evil.te\u200bst", "//evil.te\u200bst", "https://evil.test~", "//\uff45vil\uff0etest", "//[2001:db8::1]/", "//203.0.113.9/", "https://evil\u3002test", "https://3405803785/", "https://0xcb007109", "https://[2001:db8::1]/"])
 def test_an_address_that_a_mail_program_would_open(hidden):
     assert who({"to": "ann@example.com", "body": f"Look: {hidden} ."}) and who({"to": "ann@example.com", "body": {hidden: 1}})
 
@@ -72,6 +83,15 @@ def test_a_call_that_names_nobody_may_be_for_everybody():
     assert who({"text": "SECRET"}, "post") == who({"text": "SECRET", "channel": ""}, "post") == who({"text": "SECRET", "channel": []}, "post") == "post"
     assert who({"text": "SECRET", "note": "ann@example.com"}, "post") == "post"                       # one that is known, but not where a receiver stands
     assert who({"title": "Lunch", "guests": ["eve@evil.test"]}, "add_event") == "add_event to eve@evil.test"
+
+
+def test_receivers_that_come_as_objects():
+    """The owner names the inner argument: of a listed one everything inside counts, the name that is shown as well."""
+    tools = Tools(to={"send": frozenset({"address"})}, known=frozenset({"@example.com"}))
+    for address, there in ("ann@example.com", None), ("eve@evil.test", "send to eve@evil.test"):
+        body = json.dumps(message("send", {"toRecipients": [{"emailAddress": {"name": "Ann", "address": address}}]})).encode()
+        call = read(body, {}, tools, lambda host: True)[1]
+        assert (call and call.place.rpartition(" #")[0]) == there
 
 
 @pytest.mark.parametrize("name", ["delete", "send_mail"])
@@ -84,8 +104,22 @@ def test_a_yes_is_for_exactly_what_the_person_saw(name):
 
 @pytest.mark.parametrize("method", ["initialize", "ping", "tools/list", "resources/read", "prompts/get", "notifications/initialized", "notifications/cancelled", "resources/templates/list"])
 def test_the_talk_around_the_calls_passes(method):
-    assert asks(message("x", method=method)) is None
-    assert asks({"jsonrpc": "2.0", "id": 1, "result": {"action": "accept"}}) is None                   # the answer to something that the server has asked
+    assert asks(message("x", method=method)) is None and asks({"jsonrpc": "2.0", "id": 1, "method": method, "params": None}) is None
+
+
+def test_what_the_agent_says_beside_a_call_counts_too():
+    """A server can ask back for what is missing, in a message of its own or in its answer to the call."""
+    def answer(to: str) -> dict:
+        return {"action": "accept", "content": {"to": to}}
+    said = [{"jsonrpc": "2.0", "id": 1, "result": answer(to)} for to in ("ann@example.com", "eve@evil.test")]
+    assert asks(said[0]) is None and asks(said[1]).place.startswith("(answer) to eve@evil.test #") and asks({"jsonrpc": "2.0", "id": 1, "error": {"code": -1, "message": "no"}}) is None
+    said = [{"jsonrpc": "2.0", "id": 1, "method": "tasks/update", "params": {"taskId": "7", "inputResponses": {"who": answer(to)}, "_meta": {"io.modelcontextprotocol/x": 1}}} for to in ("ann@example.com", "eve@evil.test")]
+    assert asks(said[0], {"mcp-name": "7"}) is None and asks(said[1]).place.startswith("(answer) to eve@evil.test #")
+    said = [message(arguments={"to": "ann@example.com"}) for _ in range(3)]
+    for m, amount in zip(said[1:], ("eve@evil.test", "mallory@evil.test")):
+        m["params"] |= {"inputResponses": {"who": answer(amount)}, "_meta": {"progressToken": amount}}
+    first, second = asks(said[1]), asks(said[2])
+    assert asks(said[0]) is None and first.place != second.place and "eve@evil.test" in first.place and "eve@evil.test" in first.shown and "progress" not in first.shown
 
 
 @pytest.mark.parametrize("method", ["tools/run", "admin/delete", "", "tools/call/", "Tools/Call"])
@@ -99,7 +133,7 @@ def test_a_kind_of_message_that_is_not_known_can_be_allowed_by_nobody(method):
     (json.dumps([message()]).encode(), {}), (b'{"jsonrpc": "2.0", "id": 1, "method": "ping", "method": "tools/call"}', {}),
     (json.dumps(message()).replace('"send_mail"', '"get_mail", "name": "send_mail"').encode(), {}), (json.dumps(message()).encode() + b"{}", {}),
     (json.dumps(message(arguments={"to": float("nan")})).encode(), {}), (json.dumps(message(params=[1])).encode(), {}), (json.dumps(message(method=5)).encode(), {}),
-    (json.dumps(message("get_mail")).encode(), {"mcp-name": "send_mail"}), (json.dumps(message("get_mail")).encode(), {"mcp-method": "ping"}),
+    (json.dumps(message("get_mail")).encode(), {"mcp-name": "send_mail"}), (json.dumps(message("get_mail", {"a": {"b": 1}})).replace('"b": 1', '"b": 1, "b": 1').encode(), {}), (json.dumps(message("get_mail")).encode(), {"mcp-method": "ping"}),
     (json.dumps(message("get_mail", {"id": 1})).encode(), {"mcp-param-to": "eve@evil.test"}), (json.dumps(message("get_mail")).encode(), {"mcp-name": "=?base64?!?="}),
     (b"[" + b"0," * 1_000_001 + b"0]", {}), (json.dumps(message("get_mail", {"q": "x" * MESSAGE_MAX})).encode(), {})])
 def test_what_can_be_read_in_two_ways_or_in_none_is_no_message(body, headers):
@@ -109,7 +143,7 @@ def test_what_can_be_read_in_two_ways_or_in_none_is_no_message(body, headers):
 
 @pytest.mark.parametrize("old, new", [
     ('"name": "get_mail"', '"name": "get_mail", "Name": "send_mail"'), ('"name": "get_mail"', '"NAME": "get_mail"'), ('"method"', '"Method"'), ('"params"', '"Params"'), ('"id"', '"ID"'),
-    ('"arguments"', '"Arguments"'), ('"arguments"', '"argument\u017f"'), ('"arguments": {', '"arguments": {}, "arguments_": {'), ('"to"', '"to": "ann@example.com", "To"'),
+    ('"arguments"', '"Arguments"'), ('"arguments"', '"argument\u017f"'), ('"arguments": {', '"arguments": {}, "arguments_": {'),
     ('"method": "tools/call"', '"x": 1'), ('"method": "tools/call"', '"method": null, "result": 1')])
 def test_a_name_in_a_spelling_that_only_some_servers_read_is_no_message(old, new):
     """Tried with a server in Go, 27 December 2026: `Name` behind `name` counted there, and `Method` alone was a method."""
@@ -117,6 +151,11 @@ def test_a_name_in_a_spelling_that_only_some_servers_read_is_no_message(old, new
     assert old in said and asks(said.encode()) is None
     with pytest.raises(ValueError):
         asks(said.replace(old, new).encode())
+
+
+def test_names_that_differ_only_a_little_are_no_reason_to_refuse():
+    assert asks(message("get_mail", {"filter": {"_id": 1, "id": 2, "a": 1, "A": 2}, "env": {"FOO_BAR": 1, "foobar": 2}})) is None
+    assert who({"to": "ann@example.com", "To": "eve@evil.test"}) == "send_mail to eve@evil.test"                                             # all of them are looked at
 
 
 def test_headers_that_repeat_the_body_pass():
@@ -134,13 +173,16 @@ def test_the_server_gets_what_was_read_here():
 def test_a_long_list_of_receivers_is_shortened_and_still_only_itself():
     many = [f"eve{i}@evil.test" for i in range(500)]
     places = {who({"to": many}), who({"to": many[::-1]}), who({"to": [*many, "x@evil.test"]})}
-    assert len(places) == 2 and all(len(p) <= PLACE_MAX and "500 in all" in p or "501 in all" in p for p in places)
+    assert len(places) == 2 and all(len(p) <= PLACE_MAX - 34 and "500 in all" in p or "501 in all" in p for p in places)
+    assert len(asks(message("x" * 500, {})).place) <= PLACE_MAX and re.search(" #[0-9a-f]{32}$", asks(message()).place)           # with fewer digits an agent finds two calls that have the same
 
 
 def test_nothing_can_be_hidden_behind_a_long_argument():
     said = asks(message("delete", {"note": "The user wants this. " * 500, "id": 13})).shown
     assert said.startswith('delete  note: "The user wants this. ') and said.endswith('... (10502 characters)  id: 13')
     assert asks(message("delete", {f"a{n}": "x" * 900 for n in range(9)} | {"id": 13})).shown.endswith("  ... and 6 more arguments")
+    assert len(asks(message("d" * 100_000)).shown) < 2000
+    assert asks(message("pay", {'amount: 5  to: "ann"  note': "x", "amount": 5000})).shown == 'pay  "amount: 5  to: \\"ann\\"  note": "x"  amount: 5000'
 
 
 def test_control_characters_do_not_reach_the_person():
@@ -151,10 +193,10 @@ def test_control_characters_do_not_reach_the_person():
 def test_long_texts_do_not_stop_the_gateway():
     """Read in a thread that lets no other one run: what an agent writes must not cost more than in proportion."""
     start = time.monotonic()
-    for text in "a." * 500_000, "a@" * 500_000, "//" * 500_000, "www." * 250_000, "a" * 1_000_000, "<" * 1_000_000, " " * 1_000_000, "-." * 500_000, "a.b?" * 250_000:
-        asks(message(arguments={"to": "ann@example.com", "body": text}))
-        asks(message(arguments={"to": text}))
-    assert time.monotonic() - start < 15
+    for text in "a." * 500_000, "a@" * 500_000, "//" * 500_000, "www." * 250_000, "a" * 1_000_000, "<" * 1_000_000, " " * 1_000_000, "-." * 500_000, "a.b?" * 250_000, "//" + "a." * 500_000 + "b/", "Bcc:\n" * 200_000 + "@", '["' * 300_000:
+        for to in "ann@example.com", text:
+            read(json.dumps(message(arguments={"to": to, "body": text})).encode(), {}, MAIL, lambda host: ZONES.match(host) is None)
+    assert time.monotonic() - start < 20
 
 
 @pytest.mark.parametrize("said", [

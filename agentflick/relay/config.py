@@ -280,9 +280,18 @@ def readings(path: str) -> list[str] | None:
     return forms
 
 
+def as_variables(headers: Mapping[str, str]) -> dict[str, str]:
+    """Headers as the frameworks see them that get each one as a variable (CGI, WSGI): `_` and `-` are the same there. Two with one name count with both values."""
+    out: dict[str, str] = {}
+    for name, value in headers.items():
+        name = name.replace("_", "-")
+        out[name] = f"{out[name]}, {value}" if name in out else value
+    return out
+
+
 def may_write(paths: tuple[str, ...], method: str, target: str, headers: Mapping[str, str]) -> bool:
     """Whether this request only reads, or writes at or below one of `paths`. Header names in lower case."""
-    path, _, query = target.partition("?")
+    (path, _, query), headers = target.partition("?"), as_variables(headers)
     if method in ("GET", "HEAD", "OPTIONS") and "git-receive-pack" not in unquote(query) and not any(h in headers for h in METHOD_OVERRIDE):
         return True
     if (forms := readings(path)) is None:
