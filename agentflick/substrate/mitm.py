@@ -52,7 +52,8 @@ CHUNK_LINE, TRAILERS = re.compile(rb"([0-9A-Fa-f]{1,16})[ \t]*(?:;[^\r\n]*)?\r\n
 TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
 CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")  # never in a field value (RFC 9110); a tab is
 SINGLE = (b"host", b"content-length", b"transfer-encoding")  # duplicates are a smuggling shape
-LEAF_LIFETIME = dt.timedelta(hours=24)
+LEAF_LIFETIME = dt.timedelta(hours=24)  # then a new one is made
+CLOCKS_APART = dt.timedelta(days=7)  # a leaf is good for that much longer, before and after: this clock or the agent's may be wrong
 LEAF_CACHE_MAX = 512  # minted leaf contexts kept; a `*` https rule must not grow memory without bound
 TARGET = re.compile(rb"[\x21-\x7e]+")  # request-target: visible ASCII only (no CR/LF/space/control)
 UPSTREAM_TIMEOUT = 10.0
@@ -152,7 +153,7 @@ class MitmCA:
                 .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host[:64])]))
                 .issuer_name(self.cert.subject).public_key(key.public_key())
                 .serial_number(x509.random_serial_number())
-                .not_valid_before(now - dt.timedelta(days=7)).not_valid_after(expires)  # good for an agent, too, whose clock is behind this one
+                .not_valid_before(now - CLOCKS_APART).not_valid_after(expires + CLOCKS_APART)
                 .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
