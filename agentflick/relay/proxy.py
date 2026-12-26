@@ -471,6 +471,7 @@ class Relay:
         self.task_pages.pop(session, None)
         if clean:
             self.found_pages.pop(session, None)
+            self.velocity.forget(session)
         for key in [k for k in self.pending if k[0] == session]:
             del self.pending[key]
         self.grants = {k: g for k, g in self.grants.items() if k[0] != session}

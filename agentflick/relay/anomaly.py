@@ -88,6 +88,7 @@ class Velocity:
     def forget(self, session: str) -> None:
         for table in (self._conns, self._first, self._seen, self._bytes, self._refusals):
             table.pop(session, None)
+        self._alerted = {key: at for key, at in self._alerted.items() if key[0] != session}
 
     def _trim(self, q: deque[float], now: float) -> None:
         while q and now - q[0] > self.cfg.window_seconds:

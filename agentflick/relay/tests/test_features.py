@@ -289,6 +289,27 @@ def test_host_monitor_can_raise_a_flag_through_ctl(tmp_path):
     assert [e["actor"] for e in read_events(tmp_path) if e.get("reason") == "signal_sensitive"] == ["ctl"]
 
 
+@pytest.mark.parametrize("clean", [False, True])
+def test_the_rate_counters_go_with_the_agents_memory(tmp_path, clean):
+    """They stayed for good, also those of agents that never came back. Without a clean context it is still the same agent, and they stay."""
+    def held(v):
+        return ["127.0.0.1" in t for t in (v._conns, v._first, v._seen, v._bytes, v._refusals)] + [any(k[0] == "127.0.0.1" for k in v._alerted)]
+
+    async def after(relay, port):
+        _, w, _ = await connect(port, "saas.test:443")
+        w.write(rec(23, 200))  # bytes of a tunnel that is still open: counted when the end of the task closes it
+        await settle()
+        before = held(relay.velocity)
+        relay.control({"cmd": "end_task", "session": "127.0.0.1", "clean": clean})
+        w.close()
+        await settle()
+        return before, held(relay.velocity)
+
+    limits = AnomalyConfig(max_connections=1, max_new_hosts=1, max_bytes=1, max_refusals=1)
+    *_, (before, left) = asyncio.run(run(tmp_path, ["web.test", "tools.test", "tools.test"], after=after, anomaly=limits))
+    assert before == [True, True, True, False, True, True] and left == [not clean] * 6
+
+
 # --- canary hosts and shared SaaS ------------------------------------------------------------------------------------
 
 def test_canary_host_is_never_connected_and_quarantines_the_session(tmp_path):
