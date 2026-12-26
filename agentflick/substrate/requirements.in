@@ -1,5 +1,5 @@
 # agentflick/substrate (Agent Substrate PEP); the core's own deps are in agentflick/relay/ and agentflick/panel/
 cryptography==51.0.1
-grpcio==1.86.0
-protobuf==7.37.0
+grpcio==1.86.1
+protobuf==7.37.1
 xds-protos==1.86.1   # Envoy ext_proc messages, only for agentflick.substrate.extproc (Apache-2.0)
