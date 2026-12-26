@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("approve", help="approve a connection that was refused or an upload that was cut: once and up to 1 MB, unless you say more")
     a.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
     a.add_argument("host", help="for a call to a tool of an MCP server (TOOLS) the whole entry as `config` shows it under `pending`, in quotes: "
-                   "'mail.example.com send_email to eve@evil.test'")
+                   "'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc778'")
     a.add_argument("--minutes", type=float, help="every connection to that host for this long, up to 1 MB in all")
     a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent, for 5 minutes. Needed for "
                    "more than 1 MB, and for an upload that the size sensor has cut")

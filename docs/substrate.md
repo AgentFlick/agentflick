@@ -336,18 +336,21 @@ and the gateway reads each message to that server:
 ```yaml
 tools:
   https://mail.example.com/mcp:
-    free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
-    to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
+    free: ["search_*", "get_email", "create_event"]    # they change nothing and tell nobody anything
+    to:                                                # every argument that says who gets something
+      send_email: [recipients, cc, bcc]
+      create_event: [attendees]
     known: ["@example.com", "invoices@supplier.test"]  # `@example.com`: everybody there
 ```
 
-Once a session has read something from outside, a call passes only if its tool is in `free`, or if everybody who gets something by it is in `known`.
-Every other call waits for a person. The agent reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows
-the tool, the receivers and the beginning of each argument. A yes is good for one call of this tool to these receivers; for a tool that you did not name, for
-exactly this call. On the command line:
+Once a session has read something from outside, a call passes only if its tool is in `free`, or if it names somebody in the arguments that `to` lists and
+everybody whom it names is in `known`. A tool in both, like `create_event` here, also passes when it names nobody. Every other call waits for a person. The agent
+reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows the tool, the receivers and every argument, of a long
+one the first 1,000 characters and how many are missing. A yes is good for exactly this call, once: if the agent changes a word, it has to ask again. On the
+command line:
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test'
+kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc778'
 ```
 
 The host needs an `https` rule (under `tls_passthrough` it is refused) and a zone that stays open to such a session: `shared_store` for mail, files and
@@ -356,7 +359,8 @@ In `shield` nothing is refused, only logged (`would_block`).
 
 - **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor
   of a calendar that strangers can read. If the server is not yours, name each tool and use no `*`. In `to`, name every argument that can say who gets
-  something: a forgotten `bcc` is found, because a mail address alone counts in any argument, but a forgotten channel or bank account is not.
+  something: a forgotten `bcc` is found, because an argument that holds nothing but mail addresses counts as well, but a forgotten channel, bank account or
+  `visibility: public` is not (`private` then belongs in `known`).
 - **An address in a text counts like a request to it**, because mail and chat programs open addresses by themselves: one at a host that is on no list, or
   in `untrusted_content` or `external_sink`, makes the call wait. An address that is hidden well, for example in an attachment, is not seen, and neither
   is a bare name like `evil.example`, which looks like `report.pdf`. Turn link previews off where you can.

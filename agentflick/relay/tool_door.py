@@ -30,7 +30,7 @@ NAMED_MAIL = re.compile(r"(?:[^<>@]*<)?\s*([^\s@,;<>\"]+@[^\s@,;<>\"]+)\s*>?")  
 ADDRESS = re.compile(r"(?:(?:https?|wss?|ftp):[/\\]*|(?<![/\\])[/\\]{2,})([^\s/?#<>|^]+)"
                      r"|(?<![@\w.-])(www\.[\w.-]+|(?:[\w-]+\.)+[^\W\d_]{2,}(?=(?::\d+)?(?:/|\?\S)))", re.I)
 QUOTED = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)')""")  # the value of an attribute in HTML
-PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX = 200, 600, 100
+PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX = 200, 4000, 1000
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
 
 
@@ -38,7 +38,7 @@ MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst
 class Tools:
     """What the owner says about the tools of one MCP server."""
 
-    free: tuple[str, ...] = ()  # names of tools that need nobody's word; `*` at the end stands for any ending
+    free: tuple[str, ...] = ()  # names of tools that need nobody's word (one that is in `to` as well: as long as it names nobody); `*` at the end stands for any ending
     to: Mapping[str, frozenset[str]] | None = None  # tool -> its arguments that say who gets something, as _plain() writes them
     known: frozenset[str] = frozenset()  # receivers that need nobody's word, in lower case; `@example.com`: everybody there
 
@@ -48,7 +48,7 @@ class Call:
     """What a person has to allow, or (`why`) what nobody can."""
 
     number: Any  # of the message: the answer has it too. None: it has none
-    place: str = ""  # the tool, and who gets something by it. A yes is good for this
+    place: str = ""  # the tool, who gets something by it, and a digest: a yes is good for exactly this call, or the agent could send another text than the person saw
     shown: str = ""  # the call as the person sees it
     why: str = ""
 
@@ -92,7 +92,7 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callabl
         return written, None  # the answer to something that the server has asked
     if not isinstance(method, str):
         raise ValueError("it is not a JSON-RPC message that a server would take")
-    name, arguments = params.get("name", params.get("uri")), params.get("arguments") or {}
+    name, arguments = params.get("uri" if method.startswith("resources/") else "name"), params.get("arguments") or {}
     # Newer clients repeat these in headers, and what stands between here and the server may go by the headers.
     for header, truth in ("mcp-method", method), ("mcp-name", name):
         if header in headers and _decoded(headers[header]) != truth:
@@ -100,24 +100,22 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callabl
     if (repeated := {_decoded(value) for key, value in headers.items() if key.startswith("mcp-param-")}) and not repeated <= {text for text, _, _ in _parts(arguments)}:
         raise ValueError("a header repeats an argument that the body does not have")
     if TALK.fullmatch(method):
-        if method.startswith("resources/") and isinstance(name, str) and name.lower().startswith("http") and any(map(strange, _addresses(name))):
+        if method.startswith("resources/") and isinstance(name, str) and (web := re.search("(?is)https?:.*", unquote(name))) and any(map(strange, _addresses(web[0]))):
             return written, Call(number, why="the server may open the address in it, and that host is on no list of the owner's")
         return written, None
     if method != "tools/call" or not isinstance(name, str) or not isinstance(arguments, dict):
         return written, Call(number, why="the gateway does not know this kind of message")
-    shown = _shown(name, arguments)
-    if (fields := (tools.to or {}).get(name)) is None:
-        if any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free):
-            return written, None
-        said = json.dumps([name, arguments], sort_keys=True).encode()
-        return written, Call(number, f"{ascii(name)[1:-1][:PLACE_MAX - 30]} #{hashlib.sha256(said).hexdigest()[:16]}", shown)  # for exactly this call
-    who = sorted({w for w in _receivers(arguments, fields) if not _known(w, tools)} | {a for a in _addresses(arguments) if strange(a)})
-    if not who:
+    free, who = any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free), []
+    if (fields := (tools.to or {}).get(name)) is not None:
+        got = set(_receivers(arguments, fields))
+        who = sorted({w for w, _ in got if not _known(w, tools)} | {a for a in _addresses(arguments) if strange(a)})
+        free = not who and (free or any(named for _, named in got))  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
+    if free:
         return written, None
-    place = f"{ascii(name)[1:-1]} to {ascii(', '.join(who))[1:-1]}"  # ascii: a letter that only looks like another one is seen
-    if len(place) > PLACE_MAX:
-        place = f"{place[:PLACE_MAX - 50]}... ({len(who)} in all) #{hashlib.sha256(place.encode()).hexdigest()[:16]}"
-    return written, Call(number, place, shown)
+    place = ascii(name)[1:-1][:PLACE_MAX // 2] + (f" to {ascii(', '.join(who))[1:-1]}" if who else "")  # ascii: a letter that only looks like another one is seen
+    if len(place) > PLACE_MAX - 18:
+        place = f"{place[:PLACE_MAX - 40]}... ({len(who)} in all)"
+    return written, Call(number, f"{place} #{hashlib.sha256(json.dumps([name, arguments], sort_keys=True).encode()).hexdigest()[:16]}", _shown(name, arguments))
 
 
 def tool_answer(call: Call, text: str) -> bytes:
@@ -176,14 +174,13 @@ def _parts(value: Any, fields: Container[str] = ()) -> Iterator[tuple[str, bool,
             yield x if isinstance(x, str) else json.dumps(x), False, inside
 
 
-def _receivers(arguments: dict[str, Any], fields: frozenset[str]) -> Iterator[str]:
-    """Who gets something by this call: what stands in `fields`, and what is nothing but a mail address anywhere else. The owner may have forgotten `bcc`."""
+def _receivers(arguments: dict[str, Any], fields: frozenset[str]) -> Iterator[tuple[str, bool]]:
+    """Who gets something by this call, and whether it stands in one of `fields`. What holds nothing but mail addresses counts anywhere: the owner may have forgotten `bcc`."""
     for text, is_name, inside in _parts(arguments, fields):
-        if inside and not is_name:
-            for one in filter(None, map(str.strip, re.split(r"[,;\n]", text))):
-                yield (m[1] if (m := NAMED_MAIL.fullmatch(one)) else one).lower()
-        elif m := NAMED_MAIL.fullmatch(text.strip()):
-            yield m[1].lower()
+        inside = inside and not is_name
+        ones = [(one, NAMED_MAIL.fullmatch(one)) for one in map(str.strip, re.split(r"[,;\n]", text)) if one] if inside or "@" in text else []
+        if inside or all(mail for _, mail in ones):
+            yield from (((mail[1] if mail else one).lower(), inside) for one, mail in ones)
 
 
 def _known(who: str, tools: Tools) -> bool:
