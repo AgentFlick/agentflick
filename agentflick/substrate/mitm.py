@@ -240,8 +240,9 @@ class BioTLS:
 
     async def write(self, data: bytes) -> None:
         self.wrote += len(data)
-        self.obj.write(data)
-        await self._flush()
+        for at in range(0, len(data), 65536):  # written at once, all of it would wait in the socket's buffer, which drain() does not see
+            self.obj.write(data[at:at + 65536])
+            await self._flush()
 
     async def goodbye(self) -> None:
         with contextlib.suppress(ssl.SSLError):  # it would wait for the client's
@@ -325,12 +326,14 @@ class HttpReader:
 
 
 def unchunked(raw: bytes | bytearray) -> bytes:
-    """The body in what HttpReader.chunked() has passed."""
+    """The body that came in these chunks. ValueError if they are none: `int` alone would take a size with a minus, and this would never end."""
     out, at = [], 0
-    while size := int(raw[at:(start := raw.index(b"\r\n", at) + 2)], 16):
-        out.append(raw[start:start + size])
-        at = start + size + 2
-    return b"".join(out)
+    while line := CHUNK_LINE.match(raw, at):
+        if not (size := int(line[1], 16)):
+            return b"".join(out)
+        out.append(raw[line.end():line.end() + size])
+        at = line.end() + size + 2
+    raise ValueError("not the size of a chunk")
 
 
 def _sanitize(secret: bytes) -> bytes:
@@ -413,7 +416,7 @@ class Mitm:
         injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
         asking: Callable[[], None] | None = None  # gives back the room of the question in memory
         had: int | None = None  # how much the agent had got when its last request was sent
-        packages: list[Callable[[bytearray], Any]] = []  # what the response pipe does with the next answer, if that is about a package
+        packages: list[Callable[[bytes], Any]] = []  # what the response pipe does with the next answer, if that is about a package
 
         def ask(size: int, now: bool = False) -> bytes | None:
             """The refusal, if the session may not send so much there: before anything leaves, and again when it is written."""
@@ -612,14 +615,17 @@ class Mitm:
             finally:
                 await asyncio.gather(reading, admit, return_exceptions=True)
 
-    async def _package(self, relay: Any, agent: str, host: str, up: asyncio.StreamReader, answer: bytearray) -> bytes:
-        """The answer about a package, of which `answer` is the beginning. The pages that it names can be read before the agent has any of it: it may ask at once."""
-        async with self._reading.setdefault(agent, asyncio.Semaphore(4)):  # in memory, as the pages that it reads
+    @contextlib.asynccontextmanager
+    async def _package(self, relay: Any, agent: str, host: str, up: asyncio.StreamReader, begin: bytes) -> AsyncIterator[bytearray]:
+        """The answer about a package, which begins with `begin`. The pages that it names can be read before the agent has any of it: it may ask at once. If a client
+        asks before it has the answer to its last question, that one may be looked through instead: it is the registry's too, and names no more pages."""
+        async with self._reading.setdefault(agent, asyncio.Semaphore(4)), asyncio.timeout(FIXED_PAGE_TIME):  # in memory until the agent has it, as its pages
+            answer = bytearray(begin)
             while not _is_whole(answer) and len(answer) < FIXED_PAGE_MAX and (data := await up.read(65536)):
                 answer += data
-            for url in await self._look_through(relay, agent, host, named_pages, bytes(answer)):
+            for url in await self._look_through(relay, agent, host, named_pages, answer):
                 relay.found_page(agent, url)
-        return bytes(answer)
+            yield answer
 
     async def _readme(self, pep: Any, who: Any, folder: str, source: str, conn: str) -> str | None:
         """The address of a folder's README at GitHub's host for single files, or None. The folder does not say its name, so the gateway asks for each one,
@@ -627,13 +633,15 @@ class Mitm:
         host, _, path = folder.removeprefix("https://").partition("/")
         heads = [_read_head(f"HEAD /{path}{name} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("latin-1"), host) for name in READMES]
         up, admit = None, None
-        if (await self._judge(pep, who, host, 443, heads[0], [], {}, conn))[1] is None:
+        # In any other zone the agent would have to pay for each address, and this writes five.
+        if pep.relay.effective_zone(host) == "read_only" and (await self._judge(pep, who, host, 443, heads[0], [], {}, conn))[1] is None:
             up, admit = await self._open(pep, who, host, 443, source, f"{conn}f")
         if admit is None:
             return folder + READMES[0]
         try:
             async with asyncio.timeout(UPSTREAM_TIMEOUT):
                 for name, head in zip(READMES, heads):
+                    await pep.relay.request_turn(who.agent, host)
                     up[1].write(head)
                     if (await up[0].readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 200 "):
                         return folder + name
@@ -938,24 +946,23 @@ class Mitm:
 
     @staticmethod
     async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None,
-                         packages: list[Callable[[bytearray], Any]] = []) -> None:  # noqa: B006   (read live)
+                         packages: list[Callable[[bytes], Any]] = []) -> None:  # noqa: B006   (read live)
         held = b""  # tail that may be the start of a secret split across reads
         line = b""  # the event of a model's answer that has not ended yet
         try:
             while data := await up[0].read(65536):
-                if packages:
-                    data = await packages.pop()(bytearray(data))
-                if found is not None:  # before the agent has them: it may ask at once
-                    line += data
-                    if EVENT_END.search(data):  # not with every piece: one event can have many
-                        pages, line = found_pages(line)
-                        for url in pages:
-                            found(url)
-                    elif len(line) > EVENT_MAX:
-                        line = b""
-                out, held = redact(held + data, injected)
-                if out:
-                    await tls.write(out)
+                async with packages.pop(0)(data) if packages else contextlib.nullcontext(data) as data:
+                    if found is not None:  # before the agent has them: it may ask at once
+                        line += data
+                        if EVENT_END.search(data):  # not with every piece: one event can have many
+                            pages, line = found_pages(line)
+                            for url in pages:
+                                found(url)
+                        elif len(line) > EVENT_MAX:
+                            line = b""
+                    out, held = redact(held + data, injected)
+                    if out:
+                        await tls.write(out)
             if held:
                 await tls.write(redact(held, injected, last=True)[0])
             if said_goodbye(up[1]):
@@ -992,15 +999,17 @@ def found_pages(data: bytes) -> tuple[list[str], bytes]:
     return pages, rest
 
 
-def named_pages(answer: bytes) -> list[str]:
+def named_pages(answer: bytearray) -> list[str]:
     """From what PyPI or npm answers about a package: the pages that it names as its own. Only these fields: anybody's text is in the others."""
     head, _, body = answer.partition(b"\r\n\r\n")
+    if not head.startswith(b"HTTP/1.1 200 "):
+        return []
     try:
         if re.search(rb"(?i)\r\ntransfer-encoding:", head):
             body = unchunked(body)
         if re.search(rb"(?i)\r\ncontent-encoding:[ \t]*gzip", head):
             body = zlib.decompressobj(31).decompress(body, FIXED_PAGE_MAX)
-        if not head.startswith(b"HTTP/1.1 200 ") or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
+        if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
             return []
         about = json.loads(body)
         info = about.get("info") or {}
