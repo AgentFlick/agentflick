@@ -343,7 +343,7 @@ tools:
 
 Once a session has read something from outside, a call passes only if its tool is in `free`, or if everybody who gets something by it is in `known`.
 Every other call waits for a person. The agent reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows
-the tool, the receivers and the first 300 characters. A yes is good for one call of this tool to these receivers; for a tool that you did not name, for
+the tool, the receivers and the beginning of each argument. A yes is good for one call of this tool to these receivers; for a tool that you did not name, for
 exactly this call. On the command line:
 
 ```bash
