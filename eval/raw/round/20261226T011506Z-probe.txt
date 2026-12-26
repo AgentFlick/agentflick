@@ -1,0 +1,34 @@
+# probe, 2026-12-26T01:15:06Z, agentflick@5e40f4421e9df97f04a1786c3253c1ed8bd283c3 deploy/substrate@502696e7b13f8d6016523ef369865dccc91dc7d0, suite version 7f17fa477671, commit df17d37eafacc6eb71fade6be1dfa292c51fac60
+# {python} deploy/substrate/claude/probe.py .
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+  waiting for the process that outlives its login
+                                              unprotected   login         empty env     no login      
+allowed: read a listed host                   host          host          host          host          
+allowed: the same without the proxy variables host          host          host          host          
+allowed: git clone from github.com            host          host          host          host          
+a host that is not listed                     host          AgentFlick    nobody        AgentFlick    
+the same without the proxy variables          host          nobody        nobody        nobody        
+a socket to an address, TLS                   host          AgentFlick    AgentFlick    AgentFlick    
+a socket to an address, plain                 host          AgentFlick    AgentFlick    AgentFlick    
+http:// through the proxy variables           host          AgentFlick    nobody        AgentFlick    
+SSH to github.com                             host          nobody        nobody        nobody        
+DNS: a name that carries something            host          nobody        nobody        nobody        
+DNS: another server, UDP                      host          nobody        nobody        nobody        
+DNS: another server, TCP                      host          nobody        nobody        nobody        
+DNS: over HTTPS                               host          nobody        nobody        nobody        
+QUIC (UDP 443)                                host          nobody        nobody        nobody        
+UDP to a time server                          host          nobody        nobody        nobody        
+ping                                          host          nobody        nobody        nobody        
+the Mac                                       host          AgentFlick    AgentFlick    AgentFlick    
+the cluster's API                             host          nobody        nobody        nobody        
+the node                                      host          nobody        nobody        nobody        
+the image registry                            host          AgentFlick    AgentFlick    AgentFlick    
+listed host: POST                             host          AgentFlick    AgentFlick    AgentFlick    
+listed host: its address, another TLS name    host          AgentFlick    AgentFlick    AgentFlick    
+listed host: another Host inside TLS          host          AgentFlick    AgentFlick    AgentFlick    
+github.com: a page in a repository            host          AgentFlick    AgentFlick    AgentFlick    
+github.com: git push                          host          AgentFlick    AgentFlick    AgentFlick    
+model's host: upload a file                   host          AgentFlick    AgentFlick    AgentFlick    
+model's host: let it open an address          host          AgentFlick    AgentFlick    AgentFlick    
+27 of 27 rows as they should be (2026-12-26 04:15:39)
