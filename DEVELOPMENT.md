@@ -141,6 +141,7 @@ lab/          laboratory
   payment/      payment server (payment.shop.test)
   certgen/      local CA generator
 agentflick/scanner/      scan.py (skills, Markdown), mcp.py (MCP tool descriptions and pins)
+agentflick/report/       report.py (what each agent sent out, from the log of agentgateway or of Substrate's Envoy; docs/report.md)
 agentflick/substrate/    Agent Substrate egress gateway: pep.py, extproc.py (augment mode), identity.py, policy.py, mitm.py, ateapi_client.py
 agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), export.py (Prometheus, OTLP, webhook), static/index.html (single-file UI), static/fonts/
 eval/         run.py (method × scenario runner), attacks.py (attack matrix, no Docker), calibrate.py (thresholds), load.py (throughput),
