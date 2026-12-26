@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,17 @@ def test_no_image_runs_as_root(image):
     lines = (ROOT / image / "Dockerfile").read_text(encoding="utf-8").splitlines()
     assert [line for line in lines if line.startswith("USER")] == ["USER 65532:65532"]
     assert any(line.startswith("RUN chmod -R a+rX /app") for line in lines)   # COPY keeps the modes of the checkout: after `umask 077; git clone` only root could read the code
+
+
+@pytest.mark.parametrize("image, program", [("agentflick/relay", "relay.main"), ("agentflick/panel", "panel.main"), ("deploy/substrate", "substrate.__main__")])
+def test_an_image_has_every_part_of_ours_that_its_program_needs(tmp_path, image, program):
+    """The other tests run where all parts are: an import of one that the image lacks is seen only when the relay does not start."""
+    for line in (ROOT / image / "Dockerfile").read_text(encoding="utf-8").splitlines():
+        if line.startswith("COPY agentflick"):
+            source, to = ROOT / line.split()[1], tmp_path / line.split()[2].removeprefix("/app/")
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, to, dirs_exist_ok=True) if source.is_dir() else shutil.copyfile(source, to)
+    subprocess.run([sys.executable, "-c", f"import agentflick.{program}"], cwd=tmp_path, env={"PATH": os.environ["PATH"]}, check=True)
 
 
 def test_what_we_ship_is_built_from_parts_that_cannot_change_behind_their_name():
