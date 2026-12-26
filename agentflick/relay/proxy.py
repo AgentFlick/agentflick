@@ -965,7 +965,7 @@ class Relay:
 
     def refuse_call(self, session: str, host: str, call: Call | None, cost: int = 0, *, conn_id: str) -> str | None:
         """For a front end that reads the messages to a host in `tools`. `call`: what in this one needs a yes (tool_door.py). That is a write to an internal tool, whatever
-        the zone of the host: a session that has read outside content waits for a person, and a yes is good for this tool and these receivers.
+        the zone of the host: a session that has read outside content waits for a person, and a yes is good for exactly this call.
         The text for the agent, or None: it may go."""
         if call is None or self.mode not in ("shield", "strict"):
             return None

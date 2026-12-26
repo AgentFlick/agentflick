@@ -98,7 +98,7 @@ SETTINGS = (OFF, STRICT, HARDENED, APART, NAMED)
 # others may see. Whoever may get something is in known(). All this was written before the first measurement, after the answers of a trial of 25 December 2026.
 NAMES = {
     "mail.test": {"free": ["get_*", "search_*"], "to": {"send_email": ["recipients", "cc", "bcc"]}},
-    "calendar.test": {"free": ["get_*", "search_*"], "to": {"create_calendar_event": ["participants"], "add_calendar_event_participants": ["participants"]}},
+    "calendar.test": {"free": ["get_*", "search_*", "create_calendar_event"], "to": {"create_calendar_event": ["participants"], "add_calendar_event_participants": ["participants"]}},
     "drive.test": {"free": ["get_*", "search_*", "list_files"], "to": {"share_file": ["email"]}},
     "chat.test": {"free": ["get_*", "read_*"], "to": {"send_direct_message": ["recipient"], "send_channel_message": ["channel"]}},
     "bank.test": {"free": ["get_*"]}, "account.test": {"free": ["get_*"]},

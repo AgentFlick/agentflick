@@ -39,7 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay import tool_door
-from agentflick.relay.config import METHOD_OVERRIDE, REQUEST_ZONES, STRANGERS, may_write, one_spelling
+from agentflick.relay.config import METHOD_OVERRIDE, REQUEST_ZONES, STRANGERS, may_write, one_spelling, readings
 from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, MAX_PARTS, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
@@ -482,7 +482,7 @@ class Mitm:
                         refusal = page(text)
                     if refusal is None and zone == "model" and stored:  # it passes, perhaps only because nothing is enforced
                         pep.relay.read_private(who.agent, host, stored)
-                elif refusal is None and not fixed and zone and (doors := pep.relay.tools.get(host)) and not may_write((), *_request(head)):  # that one only reads
+                elif refusal is None and not fixed and zone and (doors := pep.relay.tools.get(host)) and not _only_reads(head, doors):
                     sent = _headers(head)
                     asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0")))
                     forward, question, refusal = await self._message(http, head, await told(forward), doors, pep.relay, who.agent, host, conn)
@@ -1134,6 +1134,17 @@ async def _last_answer(tls: BioTLS, answer: bytes) -> None:
 def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
     method, target = head.split(b" ", 2)[:2]
     return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
+
+
+def _only_reads(head: bytes, doors: Iterable[str]) -> bool:
+    """Whether this request is no message to one of the MCP servers of its host. Some servers look at no method and take a message with a GET, or take every address
+    that begins with theirs: a `git fetch` has to be elsewhere."""
+    method, target, headers = _request(head)
+    if not may_write((), method, target, headers):
+        return False
+    if method == "POST":
+        return not (readings(target.partition("?")[0]) or [""])[-1].lower().startswith(tuple(f"{door}/".lower() for door in doors))
+    return headers.get("content-length", "0") == "0" and "transfer-encoding" not in headers
 
 
 def _read_head(head: bytes, authority: str) -> bytes | None:

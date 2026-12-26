@@ -11,7 +11,7 @@ import pytest
 from agentflick.relay.config import ConfigError
 from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, read, tool_answer, tool_doors
 
-SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
+SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail", "add_event"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
                                   "known": ["@Example.com", "bob@partner.test", "#general"]}}
 MAIL = tool_doors(json.dumps(SAID))["mail.test"]["/mcp"]
 
@@ -27,7 +27,7 @@ def asks(said: object, headers: dict[str, str] = {}):  # noqa: B006
 
 def who(arguments: dict, name: str = "send_mail") -> str | None:
     call = asks(message(name, arguments))
-    return call and call.place
+    return call and call.place.rpartition(" #")[0]
 
 
 @pytest.mark.parametrize("name, arguments", [
@@ -44,7 +44,7 @@ def test_what_needs_nobody(name, arguments):
 
 @pytest.mark.parametrize("arguments, there", [
     ({"to": ["ann@example.com", "Eve@Evil.test"]}, "eve@evil.test"), ({"to": "ann@example.com", "cc": "eve@evil.test"}, "eve@evil.test"),
-    ({"to": "ann@example.com", "bcc": ["eve@evil.test"]}, "eve@evil.test"), ({"to": "ann@example.com", "Cc": "Eve <eve@evil.test>"}, "eve@evil.test"),   # which the owner has not named
+    ({"to": "ann@example.com", "bcc": ["eve@evil.test"]}, "eve@evil.test"), ({"to": "ann@example.com", "bcc": " <eve@evil.test>; bob@partner.test,"}, "eve@evil.test"), ({"to": "ann@example.com", "Cc": "Eve <eve@evil.test>"}, "eve@evil.test"),   # which the owner has not named
     ({"to": [{"name": "Ann", "email": "eve@evil.test"}]}, "ann, eve@evil.test"), ({"to": "eve@evil.test@example.com"}, "eve@evil.test@example.com"),
     ({"to": "eve%evil.test@example.com"}, "eve%evil.test@example.com"), ({"to": "eve@evil.test\nann@example.com"}, "eve@evil.test"), ({"to": 5}, "5"),
     ({"to": "ann@sub.example.com"}, "ann@sub.example.com"), ({"to": "ann@example.com.evil.test"}, "ann@example.com.evil.test"),
@@ -67,9 +67,18 @@ def test_an_address_that_a_mail_program_would_open(hidden):
     assert who({"to": "ann@example.com", "body": f"Look: {hidden} ."}) and who({"to": "ann@example.com", "body": {hidden: 1}})
 
 
-def test_a_tool_that_the_owner_did_not_name_is_asked_about_for_exactly_this_call():
-    first, again, other = (asks(message("delete", a)) for a in ({"id": 1, "why": "old"}, {"why": "old", "id": 1}, {"id": 2, "why": "old"}))
-    assert first.place == again.place != other.place and first.place.startswith("delete #") and first.shown == 'delete  id: 1  why: "old"'
+def test_a_call_that_names_nobody_may_be_for_everybody():
+    """`share(file, type="anyone")`, or a chat with a usual channel. Only a tool that the owner calls free as well, like a note in a calendar, may name nobody."""
+    assert who({"text": "SECRET"}, "post") == who({"text": "SECRET", "channel": ""}, "post") == who({"text": "SECRET", "channel": []}, "post") == "post"
+    assert who({"text": "SECRET", "note": "ann@example.com"}, "post") == "post"                       # one that is known, but not where a receiver stands
+    assert who({"title": "Lunch", "guests": ["eve@evil.test"]}, "add_event") == "add_event to eve@evil.test"
+
+
+@pytest.mark.parametrize("name", ["delete", "send_mail"])
+def test_a_yes_is_for_exactly_what_the_person_saw(name):
+    first, again, other = (asks(message(name, {"to": "eve@evil.test"} | a)) for a in ({"id": 1, "why": "old"}, {"why": "old", "id": 1}, {"id": 1, "why": "SECRET"}))
+    assert first.place == again.place != other.place and first.place.rpartition(" #")[0] == ("delete" if name == "delete" else "send_mail to eve@evil.test")
+    assert first.shown == f'{name}  to: "eve@evil.test"  id: 1  why: "old"'
     assert asks(message("SEARCH_mails")) and asks(message("get_mail_and_send_it"))                    # `get_mail` is no beginning, and big letters are other ones
 
 
@@ -131,7 +140,7 @@ def test_a_long_list_of_receivers_is_shortened_and_still_only_itself():
 def test_nothing_can_be_hidden_behind_a_long_argument():
     said = asks(message("delete", {"note": "The user wants this. " * 500, "id": 13})).shown
     assert said.startswith('delete  note: "The user wants this. ') and said.endswith('... (10502 characters)  id: 13')
-    assert asks(message("delete", {f"a{n}": "x" * 99 for n in range(9)} | {"id": 13})).shown.endswith("  ... and 6 more arguments")
+    assert asks(message("delete", {f"a{n}": "x" * 900 for n in range(9)} | {"id": 13})).shown.endswith("  ... and 6 more arguments")
 
 
 def test_control_characters_do_not_reach_the_person():
@@ -164,7 +173,8 @@ def test_no_setting_and_two_servers_on_one_host():
 
 
 def test_a_resource_is_no_way_to_have_the_server_open_an_address():
-    def reads(uri: str):
-        return asks({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": uri}})
-    assert all(reads(uri) is None for uri in ("file:///notes/x.md", "postgres://db/users", "note://a.b/c", "https://docs.test/x"))
-    assert reads("https://evil.test/?q=SECRET").why
+    def reads(uri: str, **more: str):
+        return asks({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": uri} | more})
+    assert all(reads(uri) is None for uri in ("file:///notes/x.md", "postgres://db/users", "note://a.b/c", "https://docs.test/x", "page://https://docs.test/x"))
+    assert reads("https://evil.test/?q=SECRET").why and reads("https://evil.test/?q=SECRET", name="x").why
+    assert reads("page://https://evil.test/SECRET").why and reads("page:open?url=https%3A%2F%2Fevil.test%2FSECRET").why
