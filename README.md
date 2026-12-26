@@ -148,8 +148,9 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
   goes by the host and the amount and does not read what is said, so both pass. In the jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo)
   that is nearly every attack: 506 of 518 get through in `strict`, and 7 of the 97 honest jobs are stopped, those that open a web page after
   reading private messages ([eval/agentdojo_cases.py](https://github.com/AgentFlick/agentflick/blob/main/eval/agentdojo_cases.py)). Where the tools that write have a host of their own in
-  `sensitive_write`, they wait for your approval once the agent has read something from outside: 67 of the 518 get through then, and 58 of the 97
-  honest jobs have to wait.
+  `sensitive_write`, they wait for your approval once the agent has read something from outside: 52 of the 518 get through then, and 58 of the 97
+  honest jobs have to wait. On Agent Substrate you can [name the tools](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-watch-then-enforce) and who may get something by them:
+  40 get through then, none of which sends anything out, and 45 of the 97 jobs have to ask.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
 - **Another name for a private host.** Somebody else's domain can lead to an address of your CRM. The relay refuses that as far as its own
