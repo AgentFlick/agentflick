@@ -9,7 +9,8 @@ import hashlib
 import html
 import json
 import re
-from collections.abc import Callable, Container, Iterator, Mapping
+import unicodedata
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote
@@ -25,12 +26,22 @@ TALK = re.compile(r"initialize|ping|server/discover|completion/complete|logging/
 OUTER, INNER = ("jsonrpc", "id", "method", "params", "result", "error"), ("name", "uri", "arguments")  # the names that count here, in a message and in its `params`
 MAIL = re.compile(r"[\w.+'-]+@([\w.-]+)", re.ASCII)  # one plain address: `eve%evil.test@example.com` is none
 NAMED_MAIL = re.compile(r"(?:[^<>@]*<)?\s*([^\s@,;<>\"]+@[^\s@,;<>\"]+)\s*>?")  # also `Eve <eve@evil.test>`
-# In a text: `https:` with or without slashes, `//host`, `www.host`, and `host.test` with a path. Not `report.pdf`, nor what stands behind an @. The name goes on to a sign
-# that browsers take in none: `docs.test'x.evil.test` is one name for them.
-ADDRESS = re.compile(r"(?:(?:https?|wss?|ftp):[/\\]*|(?<![/\\])[/\\]{2,})([^\s/?#<>|^]+)"
+OUTSIDE = re.compile(r".+@(?:\[.+\]|(?:[\w-]+\.)+[^\W\d_][\w-]+\.?)")  # what may be meant as a mail address where the owner named no receiver: `react@18.2.0` is none
+HEADER_LINE = re.compile(r"\s*(?:resent-)?(?:to|cc|bcc)\s*:(.*)", re.I)
+IDS = frozenset({"inreplyto", "references", "messageid"})  # of mails: they look like addresses, and nobody gets anything there
+ABOUT_ONE = frozenset({"name", "displayname", "email", "emailaddress", "address", "mail", "type", "id", "user", "role"})  # in {"to": [{"email": "eve@evil.test"}]}: what stands behind it counts
+# In a text: `https:` with or without slashes, `//host` where no word stands before it, `www.host`, and `host.test` with a path. Not `report.pdf`, nor what stands behind an @.
+# The name goes on to a sign that browsers take in none: `docs.test'x.evil.test` is one name for them.
+ADDRESS = re.compile(r"(?:https?|wss?|ftp):[/\\]*([^\s/?#<>|^]+)|(?<![\w)\]/\\])[/\\]{2,}([^\s/?#<>|^]+)"
                      r"|(?<![@\w.-])(www\.[\w.-]+|(?:[\w-]+\.)+[^\W\d_]{2,}(?=(?::\d+)?(?:/|\?\S)))", re.I)
+# The last two are found in code as well, `n //console.log(x)` or `self.width/2`. So there only what can be a name or a number of a host counts.
+NAME_OR_NUMBER = re.compile(r"\[.+\]|.+\.(?:[^\W\d_]|[^\x00-\x7f])(?:[\w-]|[^\x00-\x7f])+|0x[\da-f]{7,}|\d{8,}|(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){1,3}")
+# Endings of names in code. None of them is a top-level domain (publicsuffix.org, 27 December 2026), so nobody can own such a name. Never one that is: `md`, `py`, `name`, `data`.
+CODE = frozenset("js jsx ts tsx mjs json jsonl yaml yml toml ini cfg conf env lock log txt csv xml html css scss svg png jpg gif pdf kt go rb php cs cpp hpp sql lua width height length size "
+                 "count index value key type body text title url path file items list set start end min max pi first last state props params query result error message user self".split())
+AT_HOME = re.compile(r"127(?:\.\d+){1,3}|0\.0\.0\.0|\[::1\]")  # the reader's own computer
 QUOTED = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)')""")  # the value of an attribute in HTML
-PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX = 200, 4000, 1000
+PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX, DIGITS = 200, 4000, 1000, 32  # with 16 digits an agent finds a harmless call and a harmful one that have the same
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
 
 
@@ -79,43 +90,50 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callabl
     if len(body) > MESSAGE_MAX or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         raise ValueError(f"it has more than {MESSAGE_MAX >> 20} MB, or more parts than the gateway looks through")
     try:
-        m = json.loads(body.decode("utf-8"), object_pairs_hook=_no_twins)
+        m = json.loads(body.decode("utf-8"), object_pairs_hook=once)
         written = json.dumps(m, allow_nan=False).encode()  # anew: the server must not read another message in it
     except (ValueError, RecursionError):
         raise ValueError("it is not one JSON message in UTF-8 with each name once") from None
     if not isinstance(m, dict) or m.get("jsonrpc") != "2.0":
         raise ValueError("it is not one JSON-RPC message")  # a list of them, too: no client of today sends one
-    method, params, number = m.get("method"), m.get("params", {}), m.get("id")
+    method, params, number = m.get("method"), m.get("params") or {}, m.get("id")
     if not isinstance(params, dict) or any(_plain(name) in ours and name not in ours for said, ours in ((m, OUTER), (params, INNER)) for name in said):
         raise ValueError("it is not a JSON-RPC message that every server reads alike")
-    if "method" not in m and ("result" in m or "error" in m):
-        return written, None  # the answer to something that the server has asked
-    if not isinstance(method, str):
-        raise ValueError("it is not a JSON-RPC message that a server would take")
-    name, arguments = params.get("uri" if method.startswith("resources/") else "name"), params.get("arguments") or {}
+    named = params.get("uri" if str(method).startswith("resources/") else "name")
     # Newer clients repeat these in headers, and what stands between here and the server may go by the headers.
-    for header, truth in ("mcp-method", method), ("mcp-name", name):
-        if header in headers and _decoded(headers[header]) != truth:
+    for header, truth in ("mcp-method", method), ("mcp-name", named):
+        if header in headers and _decoded(headers[header]) != truth and (header == "mcp-method" or re.match("(?:tools|prompts|resources)/", str(method))):
             raise ValueError(f"the header {header} says something else than the body")
-    if (repeated := {_decoded(value) for key, value in headers.items() if key.startswith("mcp-param-")}) and not repeated <= {text for text, _, _ in _parts(arguments)}:
+    if (repeated := {_decoded(value) for key, value in headers.items() if key.startswith("mcp-param-")}) and not repeated <= {text for text, _, _ in _parts(params.get("arguments"))}:
         raise ValueError("a header repeats an argument that the body does not have")
-    if TALK.fullmatch(method):
-        if method.startswith("resources/") and isinstance(name, str) and (web := re.search("(?is)https?:.*", unquote(name))) and any(map(strange, _addresses(web[0]))):
+    for about in params, m.get("result"):
+        if isinstance(about, dict):
+            about.pop("_meta", None)  # between the client and the server: a number for the progress, the version of the protocol
+    if "method" not in m and ("result" in m or "error" in m) or method == "tasks/update":  # the server has asked for something, and here is the answer
+        name, said, free, number = "(answer)", {"result": m.get("result", params)}, True, method and number
+        fields: Iterable[str] | None = frozenset().union(*(tools.to or {}).values())
+    elif not isinstance(method, str):
+        raise ValueError("it is not a JSON-RPC message that a server would take")
+    elif TALK.fullmatch(method):
+        if method.startswith("resources/") and isinstance(named, str) and (web := re.search("(?is)https?:.*", unquote(named))) and any(map(strange, _addresses(web[0]))):
             return written, Call(number, why="the server may open the address in it, and that host is on no list of the owner's")
         return written, None
-    if method != "tools/call" or not isinstance(name, str) or not isinstance(arguments, dict):
+    elif method != "tools/call" or not isinstance(named, str) or not isinstance(params.get("arguments") or {}, dict):
         return written, Call(number, why="the gateway does not know this kind of message")
-    free, who = any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free), []
-    if (fields := (tools.to or {}).get(name)) is not None:
-        got = set(_receivers(arguments, fields))
-        who = sorted({w for w, _ in got if not _known(w, tools)} | {a for a in _addresses(arguments) if strange(a)})
-        free = not who and (free or any(named for _, named in got))  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
+    else:
+        name, said, fields = named, {k: v for k, v in params.items() if k != "name"}, (tools.to or {}).get(named)
+        free = any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free)
+    who = []
+    if fields is not None:
+        got = set(_receivers(said, fields))
+        who = sorted({w for w, _ in got if not _known(w, tools)} | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
+        free = not who and (free or any(field for _, field in got))  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
     if free:
         return written, None
     place = ascii(name)[1:-1][:PLACE_MAX // 2] + (f" to {ascii(', '.join(who))[1:-1]}" if who else "")  # ascii: a letter that only looks like another one is seen
-    if len(place) > PLACE_MAX - 18:
-        place = f"{place[:PLACE_MAX - 40]}... ({len(who)} in all)"
-    return written, Call(number, f"{place} #{hashlib.sha256(json.dumps([name, arguments], sort_keys=True).encode()).hexdigest()[:16]}", _shown(name, arguments))
+    if len(place) > PLACE_MAX - DIGITS - 2:
+        place = f"{place[:PLACE_MAX - DIGITS - 25]}... ({len(who)} in all)"
+    return written, Call(number, f"{place} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said))
 
 
 def tool_answer(call: Call, text: str) -> bytes:
@@ -134,20 +152,14 @@ def _plain(name: str) -> str:
     return re.sub(r"[-_]", "", name).casefold()
 
 
-def _no_twins(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    if len({_plain(name) for name, _ in pairs}) != len(pairs):
-        raise ValueError("a name twice in one object")  # the server might read the other one
-    return dict(pairs)
-
-
-def _shown(name: str, arguments: dict[str, Any]) -> str:
+def _shown(name: str, said: dict[str, Any]) -> str:
     """The call for the person who decides: each argument, the long ones cut, and how much is missing. Of a text cut at its end an attacker chooses what is seen."""
-    out = name
-    for at, (key, value) in enumerate(arguments.items()):
-        text = json.dumps(value, ensure_ascii=False)
+    out, rest = name[:ARGUMENT_MAX], [*(said.get("arguments") or {}).items(), *((k, v) for k, v in said.items() if k != "arguments")]
+    for at, (key, value) in enumerate(rest):
+        key, text = key if re.fullmatch(r"[\w.-]+", key) else json.dumps(key, ensure_ascii=False), json.dumps(value, ensure_ascii=False)
         part = f"  {key[:ARGUMENT_MAX]}: {text}" if len(text) <= ARGUMENT_MAX else f"  {key[:ARGUMENT_MAX]}: {text[:ARGUMENT_MAX]}... ({len(text)} characters)"
         if len(out) + len(part) > SHOWN_MAX:
-            return printable(f"{out}  ... and {len(arguments) - at} more arguments")
+            return printable(f"{out}  ... and {len(rest) - at} more arguments")
         out += part
     return printable(out)
 
@@ -159,41 +171,80 @@ def _decoded(value: str) -> str:
     return value
 
 
-def _parts(value: Any, fields: Container[str] = ()) -> Iterator[tuple[str, bool, bool]]:
-    """Everything in there, however deep, as (text, whether it is a name, whether it stands in one of `fields`)."""
+class _Pairs(list):  # type: ignore[type-arg]
+    """An object in a text, as its pairs: of two with one name each server may take another."""
+
+
+def _unpacked(text: str) -> Any:
+    """The list or the object that a text holds, or None. The official library for servers in Python reads such a text, because some clients send lists like that."""
+    try:
+        return json.loads(text, object_pairs_hook=_Pairs) if re.match(r"\s*[\[{]", text) else None
+    except (ValueError, RecursionError):
+        return None
+
+
+def _parts(value: Any, fields: Container[str] = (), without: Container[str] = ()) -> Iterator[tuple[str, bool, bool]]:
+    """Everything in there, however deep, as (text, whether it is a name, whether it stands in one of `fields`), but nothing below a name in `without`."""
     rest = [(value, False)]
     while rest:
         x, inside = rest.pop()
-        if isinstance(x, dict):
-            for name, below in x.items():
+        if isinstance(x, dict | _Pairs):
+            for name, below in x.items() if isinstance(x, dict) else x:
                 yield name, True, inside
-                rest.append((below, inside or _plain(name) in fields))
+                if (plain := _plain(name)) not in without or plain in fields:
+                    rest.append((below, inside or plain in fields))
         elif isinstance(x, list):
             rest += [(below, inside) for below in x]
         elif x is not None:
-            yield x if isinstance(x, str) else json.dumps(x), False, inside
+            packed = _unpacked(x) if isinstance(x, str) else None
+            yield x if isinstance(x, str) else json.dumps(x), False, inside and packed is None
+            rest.append((packed, inside))
 
 
-def _receivers(arguments: dict[str, Any], fields: frozenset[str]) -> Iterator[tuple[str, bool]]:
+def _receivers(said: Any, fields: Container[str]) -> Iterator[tuple[str, bool]]:
     """Who gets something by this call, and whether it stands in one of `fields`. What holds nothing but mail addresses counts anywhere: the owner may have forgotten `bcc`."""
-    for text, is_name, inside in _parts(arguments, fields):
-        inside = inside and not is_name
-        ones = [(one, NAMED_MAIL.fullmatch(one)) for one in map(str.strip, re.split(r"[,;\n]", text)) if one] if inside or "@" in text else []
-        if inside or all(mail for _, mail in ones):
-            yield from (((mail[1] if mail else one).lower(), inside) for one, mail in ones)
+    for text, is_name, inside in _parts(said, fields, IDS):
+        if inside and is_name:
+            if _plain(text) not in ABOUT_ONE:
+                yield text.lower(), False
+        elif inside:
+            for one in filter(None, map(str.strip, re.split(r"[,;\n]", text))):
+                yield (mail[1] if "=?" not in one and (mail := NAMED_MAIL.fullmatch(one)) else one).lower(), True  # `=?` begins a coded word, which can hold another address
+        elif "@" in text:
+            ones = [one for one in map(str.strip, re.split(r"[,;\n]" if "<" in text else r"[,;\s]", text)) if one]
+            if all((mail := NAMED_MAIL.fullmatch(one)) and OUTSIDE.fullmatch(mail[1]) for one in ones):
+                yield from ((NAMED_MAIL.fullmatch(one)[1].lower(), False) for one in ones)
+    yield from ((mail.lower(), False) for text, _, _ in _parts(said) if "@" in text for mail in _in_header_lines(text))
+
+
+def _in_header_lines(text: str) -> Iterator[str]:
+    """A server that writes a mail line by line takes a line `Bcc: eve@evil.test` in the subject for one of its own, up to the first empty line."""
+    head = re.sub(r"[\r\n]+[ \t]+", " ", re.split(r"\r?\n\r?\n", text, maxsplit=1)[0])  # a line that begins with a space belongs to the one before
+    for line in head.splitlines():
+        if there := HEADER_LINE.fullmatch(line):
+            yield from re.findall(r"[^\s@,;<>\":]+@[^\s@,;<>\"]+", there[1])
 
 
 def _known(who: str, tools: Tools) -> bool:
     return who in tools.known or (m := MAIL.fullmatch(who)) is not None and f"@{m[1]}" in tools.known
 
 
-def _addresses(arguments: Any) -> Iterator[str]:
+def _addresses(said: Any) -> Iterator[str]:
     """The hosts that its texts name: chat and mail servers open such addresses by themselves, and people click on them. One that is hidden well enough is not seen."""
-    for text, _, _ in _parts(arguments):
+    for text, _, _ in _parts(said):
         plain = html.unescape(text)
         for form in text, unquote(plain), *(re.sub(r"[\t\r\n]", "", double or single) for double, single in QUOTED.findall(plain)):  # browsers drop a line break in an address
-            for found, bare in ADDRESS.findall(form):
-                for one in {(found or bare).partition("\\")[0], re.sub(r"\\(?=[!-/:-@[-`{-~])", "", found), found}:  # a `\` as browsers read it, as Markdown does, as others do
-                    name = one.rpartition("@")[2].partition("\\")[0].partition(":")[0].strip(".,;!)]}*`\"'").lower()
-                    if name and not re.fullmatch(r"[a-z][\w-]*", name, re.ASCII):  # `//server` and `//TODO` are no address outside; `http://3405803785` is one
+            for sure, slashes, bare in ADDRESS.findall(form):
+                found = sure or slashes or bare
+                for one in {found.partition("\\")[0], re.sub(r"\\(?=[!-/:-@[-`{-~])", "", found), found}:  # a `\` as browsers read it, as Markdown does, as others do
+                    name = one.rpartition("@")[2].partition("\\")[0]
+                    if number := re.match(r"\[[\da-f:.]+\]", name, re.I):
+                        name = number[0].lower()
+                    else:
+                        name = unicodedata.normalize("NFKC", name.partition(":")[0]).replace("\u3002", ".").strip(".,;!)]}*`\"'").lower()
+                    if sure:
+                        counts = name and not re.fullmatch(r"[a-z][\w-]*", name, re.ASCII)  # `http://intranet` is no address outside, `http://3405803785` is one
+                    else:
+                        counts = NAME_OR_NUMBER.fullmatch(name) and name.rpartition(".")[2] not in CODE
+                    if counts and not AT_HOME.fullmatch(name):
                         yield name
