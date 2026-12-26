@@ -166,10 +166,12 @@ class Tunnel:
                         log.info("%s %s non-TLS flow, cutting: %s", self.conn, direction, exc)
                         self._abort("tls_parse_error")
                         return
-                    if (small := len(records) - len(data) // 1024) > 0:
+                    if (turns := max(0, len(records) - len(data) // 1024)) > 0:
                         size = SMALL_READ
-                        if await self._small_records(small):
-                            return
+                    if direction == "out" and self.no_limit != "fixed_page":  # of any size: comparing with 8 reads takes as long as the rest
+                        turns += len(records) * (self.relay.engine.compared(self.conn) // 8)
+                    if turns and await self._wait_for(turns):
+                        return
                     if direction == "out" and (reason := self._check_hello(records)):
                         log.info("%s %s %s: the ClientHello hides or names another target, cutting",
                                  self.conn, self.dest, reason)
@@ -200,9 +202,10 @@ class Tunnel:
             await asyncio.sleep(QUIET_SECONDS)
         self._abort("egress_budget")
 
-    async def _small_records(self, count: int) -> bool:
-        """Waits until the session may have so many more of them judged. True: the tunnel was closed in the meantime."""
-        wait = self.relay.small_records(self.session, count, self.dest, self.no_limit == "fixed_page")
+    async def _wait_for(self, turns: int) -> bool:
+        """Waits until the session may have so many more records judged. True: the tunnel was closed in the meantime."""
+        wait = self.relay.small_records(self.session, turns, self.dest, self.no_limit == "fixed_page")
+        await asyncio.sleep(0)  # what has arrived already is read without a pause: the other connections would wait until all of it is judged
         while wait > 0 and not self.closed:
             await asyncio.sleep(min(wait, 1.0))
             wait -= 1.0

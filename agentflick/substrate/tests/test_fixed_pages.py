@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from agentflick.inference.engine import ReadMark
 from agentflick.relay.config import ConfigError, parse_page
 from agentflick.substrate.mitm import _one_answer
 from agentflick.substrate.tests.test_mitm import Env, guard, request
@@ -201,6 +202,19 @@ def test_the_site_cannot_see_that_the_agent_is_slowed_elsewhere(tmp_path):
     def used_up(env, session):
         env.relay.record_pace.wait(session, time.monotonic(), turns=10_000_000)
     assert serve(tmp_path, 1000, [reads], meanwhile=used_up)[0][0] > 1000
+
+
+def test_the_site_cannot_see_how_much_the_agent_has_read(tmp_path):
+    """Records that are compared with many reads count for more, and a site would notice when its page has to wait for that."""
+    turns = []
+
+    def read_much(relay, session):
+        relay.allow_page(session, URL)
+        relay.engine.session(session).reads = [ReadMark(f"r{i}", "crm.test", time.time(), 50_000) for i in range(256)]
+        wait = relay.record_pace.wait
+        relay.record_pace.wait = lambda who, now, **kw: turns.append(kw["turns"]) or wait(who, now, **kw)
+    _, heads, *_ = ask(tmp_path, get("/status?day=today"), declare=read_much)
+    assert len(heads) == 1 and turns and max(turns) < 256 // 8
 
 
 def test_a_task_page_ends_with_the_task_and_belongs_to_one_session(tmp_path):

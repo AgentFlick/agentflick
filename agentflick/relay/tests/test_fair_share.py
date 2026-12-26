@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+from agentflick.inference.engine import ReadMark
 from agentflick.relay import proxy
 from agentflick.relay.addr import system_resolve
 from agentflick.relay.anomaly import Pace
@@ -17,7 +18,7 @@ from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.relay.replay import replay
-from agentflick.relay.tests.test_proxy import ReplyAfter, Upstream, connect, read_events, rec, settle, start_relay
+from agentflick.relay.tests.test_proxy import PeerWriter, ReplyAfter, Upstream, connect, read_events, rec, settle, start_relay
 
 
 def test_pace_gives_a_burst_and_then_so_many_a_second():
@@ -105,6 +106,59 @@ def test_a_stream_of_tiny_records_has_to_wait_and_ordinary_ones_do_not(tmp_path,
         took, arrived = asyncio.run(send(records))
         assert arrived == len(records) and (0.45 < took < 2) == slow, (len(records), took)
     assert [(e["reason"], e["dest"]) for e in read_events(tmp_path) if e["ev"] == "anomaly"] == [("pace", "saas.test")]
+
+
+@pytest.mark.parametrize("size", [1, 1030])
+def test_who_has_read_much_does_not_keep_the_others_waiting(tmp_path, size):
+    """Each record that leaves is compared with every private read of the last minute. With 256 of them, a stream of tiny ones on one connection kept every
+    other agent waiting for more than 25 seconds, and records too long to count as small, on 20 connections, for 13."""
+    async def scenario():
+        up = Upstream()
+        await up.start()
+        relay, server, port = await start_relay(tmp_path, up)
+        relay.engine.session("127.0.0.1").reads = [ReadMark(f"r{i}", "tools.test", time.time(), 50_000 + i) for i in range(256)]
+        others = await asyncio.start_server(lambda r, w: relay.handle_client(r, PeerWriter(w, "10.0.0.9")), "127.0.0.1", 0)
+        busy = [(await connect(port, "saas.test:443"))[1] for _ in range(8)]
+
+        async def flood(w):
+            while True:
+                w.write(rec(0x17, size) * 1000)
+                await w.drain()
+        flooding, waited, end = [asyncio.create_task(flood(w)) for w in busy], [], time.monotonic() + 1.5
+        while time.monotonic() < end:
+            t = time.monotonic()
+            await asyncio.sleep(0.05)
+            _, w, status = await connect(others.sockets[0].getsockname()[1], "saas.test:443")
+            waited.append(time.monotonic() - t - 0.05)
+            assert b" 200 " in status
+            w.close()
+        judged = sum(c.out_app for c in relay.engine.conns.values()) / size
+        for x in *flooding, *busy, server, others:
+            x.cancel() if isinstance(x, asyncio.Task) else x.close()
+        return waited, judged
+
+    waited, judged = asyncio.run(scenario())
+    assert max(waited) < 1 and judged > 500, (max(waited), judged)
+
+
+def test_what_has_arrived_already_is_not_judged_in_one_go(tmp_path):
+    """Reading what is in the buffer gives nobody else a turn: 16 agents that sent tiny records at the same time held the relay for seven seconds."""
+    async def scenario():
+        up = Upstream()
+        await up.start()
+        relay, server, port = await start_relay(tmp_path, up)
+        _, writer, _ = await connect(port, "saas.test:443")
+        await settle()
+        conn, judged, most = next(iter(relay.engine.conns.values())), 0, 0
+        writer.write(rec(0x17, 1) * 15_000)
+        while judged < 15_000:
+            await asyncio.sleep(0)
+            most, judged = max(most, conn.out_app - judged), conn.out_app
+        writer.close()
+        server.close()
+        return most
+
+    assert asyncio.run(asyncio.wait_for(scenario(), 20)) < 1000
 
 
 def test_a_cut_does_not_wait_for_the_turn_of_the_records(tmp_path):
