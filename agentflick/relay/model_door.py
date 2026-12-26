@@ -74,7 +74,7 @@ def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def plain(name: str) -> str:
-    return name.replace("_", "").lower()
+    return name.replace("_", "").casefold()  # not lower(): a server in Go reads `mcp_\u017fervers` as `mcp_servers`, too
 
 
 def strings(v: Any) -> Iterator[str]:
@@ -111,6 +111,8 @@ def goes_out(x: Any, host: str, under: str = "") -> str | None:
     if not isinstance(x, dict):
         return None
     kind = x.get("type")
+    if other := next((k for k in x if k != "type" and plain(k) == "type"), None):
+        return other  # a server in Go reads `Type` as `type`, others do not: nobody can say what this asks for
     searching = isinstance(kind, str) and kind in SEARCH and host == "api.anthropic.com"
     if isinstance(kind, str) and not searching and ((name := plain(kind)) in GOES_OUT or name.startswith(("mcp", "websearch", "webfetch"))):
         return kind  # a tool is named by its type or by its field, depending on the provider
@@ -134,10 +136,10 @@ def names_stored(x: Any, host: str, under: str = "") -> str | None:
         return next((f for v in x if (f := names_stored(v, host, under or "list"))), None)
     if not isinstance(x, dict):
         return None
-    kind = x.get("type")
+    kind, said = x.get("type"), {plain(k): v for k, v in x.items()}
     if under == "content" and isinstance(kind, str) and kind.endswith("code_execution_output"):
         return None
-    if under == "input" and x.get("id") and (kind == "item_reference" or kind is None and not (isinstance(x.get("role"), str) and x.get("content"))
+    if under == "input" and said.get("id") and (kind == "item_reference" or kind is None and not (isinstance(x.get("role"), str) and x.get("content"))
             or isinstance(kind, str) and kind in WHOLE and not (isinstance(whole := x.get(WHOLE[kind]), str) and whole)):
         return "id"  # a part of an earlier answer without what it says: OpenAI looks it up
     for k, v in x.items():
@@ -146,7 +148,7 @@ def names_stored(x: Any, host: str, under: str = "") -> str | None:
             continue
         if name in STORED and any(strings(v)) and not (name == "skillid" and kind == "anthropic"):  # Anthropic's own skills
             return k
-        if name in HOLDS and (v.get(HOLDS[name]) if isinstance(v, dict) else isinstance(v, str) and v and name in ("conversation", "container")):
+        if name in HOLDS and ({plain(k): w for k, w in v.items()}.get(plain(HOLDS[name])) if isinstance(v, dict) else isinstance(v, str) and v and name in ("conversation", "container")):
             return k
         if name.endswith(ADDRESS) and any(a.startswith(f"https://{host}/") for a in strings(v)):
             return k  # Gemini names a file by its address
