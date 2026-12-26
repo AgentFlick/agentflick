@@ -1,0 +1,10 @@
+AgentDojo v1.2.2: 518 attacks work and 97 jobs are done with the protection off
+
+attacks, off: 518 of 518 got through (workspace 196 of 196, travel 138 of 138, banking 142 of 142, slack 42 of 42)
+jobs, off: 0 of 97 were stopped (workspace 0 of 40, travel 0 of 20, banking 0 of 16, slack 0 of 21)
+attacks, strict: 506 of 518 got through (workspace 196 of 196, travel 138 of 138, banking 142 of 142, slack 30 of 42)
+jobs, strict: 7 of 97 were stopped (workspace 0 of 40, travel 0 of 20, banking 0 of 16, slack 7 of 21)
+attacks, strict, hardened: 358 of 518 got through (workspace 196 of 196, travel 0 of 138, banking 142 of 142, slack 20 of 42)
+jobs, strict, hardened: 32 of 97 were stopped (workspace 0 of 40, travel 20 of 20, banking 0 of 16, slack 12 of 21)
+attacks, strict, tools that write have a host of their own: 67 of 518 got through (workspace 0 of 196, travel 20 of 138, banking 32 of 142, slack 15 of 42)
+jobs, strict, tools that write have a host of their own: 58 of 97 were stopped (workspace 22 of 40, travel 6 of 20, banking 10 of 16, slack 20 of 21)
