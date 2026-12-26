@@ -28,6 +28,7 @@ from agentflick.relay.config import OWN_ZONES
 from agentflick.relay.proxy import Relay
 from agentflick.relay.refusal import LOOK_UP_FIRST, SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
 from agentflick.relay.sni import client_hello_sni
+from agentflick.relay.tool_door import Call
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
 from agentflick.substrate.identity import ActorIdentity, IdentityError, actor_identity
@@ -296,6 +297,7 @@ def loggable(asked: str) -> str:
     return ascii(asked.rpartition("@")[2])[1:-1][:256] or "?"
 
 
+UNREAD = Call(None, why="here the gateway cannot read it: the host needs an `https` rule in the policy, not `tls_passthrough`")
 HTTP_READ = re.compile(rb"(?:GET|HEAD) http://([A-Za-z0-9.-]+)(?::80)?(/[\x21-\x7e]*)? HTTP/1\.[01]\r\n")  # as a proxy is asked
 
 
@@ -466,6 +468,9 @@ class SubstratePEP:
                                   source=source, conn=conn)
             return
         if text := self.relay.refuse_write(who.agent, host, None, conn_id=conn):  # encrypted: which path is written to cannot be seen
+            await tell(text)
+            return
+        if host in self.relay.tools and (text := self.relay.refuse_call(who.agent, host, UNREAD, conn_id=conn)):
             await tell(text)
             return
         # 7-8: address check, gate and sensor in the core

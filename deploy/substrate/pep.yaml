@@ -48,6 +48,9 @@ spec:
         - {name: PACKAGE_PAGES, value: "false"}
         # Hosts where only these addresses may be written to: whole https addresses, separated by spaces (docs/substrate.md).
         - {name: WRITE_PATHS, value: ""}
+        # MCP servers: which tools only read, which arguments say who gets something, and who may. In strict every other call of a session that has read
+        # outside content waits for a person. JSON (docs/substrate.md).
+        - {name: TOOLS, value: ""}
         # A name in a zone for outside hosts may not lead to a private address. "false" only if yours do on purpose (docs/substrate.md).
         - {name: RELAY_DENY_PRIVATE_OUTSIDE, value: "true"}
         # "true": strict trusts no actor's past (docs/substrate.md).

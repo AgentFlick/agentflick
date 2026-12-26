@@ -41,6 +41,9 @@ WHY = {
     "model_request": "Only questions to the model may go to this host, with the key that the gateway sets, and nothing in them may make the provider "
                      "connect to another address.",
     "read_only_request": "This host is only for reading: GET and HEAD without a body, and `git fetch` or `git clone`.",
+    "tool_call": "This session has read something from outside, which may have been written to mislead you. So a person has to allow each call that changes "
+                 "something, or that gives something to somebody whom the policy does not name. After that the same call goes through once.",
+    "tool_message": "This host is an MCP server whose tools the policy names. The gateway reads each message to it, and it cannot let this one through.",
     "unread_requests": "The policy lets only certain requests through to this host, and here the gateway cannot see them. It can only where AgentFlick "
                        "replaces Agent Substrate's egress gateway, with an `https` rule for the host.",
     "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "

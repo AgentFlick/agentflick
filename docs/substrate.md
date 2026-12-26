@@ -329,6 +329,40 @@ not write to one in `sensitive_source` or `shared_store` (reason `write_paths_un
 private host: there it only sends that event, and **the write goes through**. The same holds for a server that has only been written to in ways other
 services share (GraphQL, a web form). So name your git server in `WRITE_PATHS`; the rest is a safety net.
 
+**Tools of an MCP server** (replace only, `strict`, since 0.0.5, off until you name them; plain manifests: `TOOLS`, as JSON). A mail to an attacker goes
+to the same address as a mail to a customer, so the address list alone cannot stop a harmful act with a tool that the job needs. Say what the tools do,
+and the gateway reads each message to that server:
+
+```yaml
+tools:
+  https://mail.example.com/mcp:
+    free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
+    to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
+    known: ["@example.com", "invoices@supplier.test"]  # `@example.com`: everybody there
+```
+
+Once a session has read something from outside, a call passes only if its tool is in `free`, or if everybody who gets something by it is in `known`.
+Every other call waits for a person. The agent reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows
+the tool, the receivers and the first 300 characters. A yes is good for one call of this tool to these receivers; for a tool that you did not name, for
+exactly this call. On the command line:
+
+```bash
+kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test'
+```
+
+The host needs an `https` rule (under `tls_passthrough` it is refused) and a zone that stays open to such a session: `shared_store` for mail, files and
+chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
+In `shield` nothing is refused, only logged (`would_block`).
+
+- **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor
+  of a calendar that strangers can read. If the server is not yours, name each tool and use no `*`. In `to`, name every argument that can say who gets
+  something: a forgotten `bcc` is found, because a mail address alone counts in any argument, but a forgotten channel or bank account is not.
+- **An address in a text counts like a request to it**, because mail and chat programs open addresses by themselves: one at a host that is on no list, or
+  in `untrusted_content` or `external_sink`, makes the call wait. An address that is hidden well, for example in an attachment, is not seen, and neither
+  is a bare name like `evil.example`, which looks like `report.pdf`. Turn link previews off where you can.
+- **What is left:** whoever is in `known` can be sent all that the agent knows, and also something false. `GET` requests to that host pass, and so do the
+  server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call.
+
 **All agents together** may send one approved service 256 KB at once and 256 KB more spread evenly over a day once they are guarded
 (`gate.dest_budget_bytes`). Past that it is refused with reason `dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.
 

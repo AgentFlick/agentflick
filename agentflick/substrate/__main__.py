@@ -13,6 +13,7 @@ from agentflick.relay.ctl import serve_ctl
 from agentflick.relay.main import raise_file_limit
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.relay.proxy import Relay
+from agentflick.relay.tool_door import tool_doors
 
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
 from agentflick.substrate.mitm import Mitm, MitmCA, upstream_context
@@ -29,7 +30,7 @@ async def main() -> None:
     relay = Relay(cfg, load_zones(), open_event_log(cfg), resolve=pep_resolver(system_resolve))
     relay.fixed_pages = {parse_page(url) for url in env.get("FIXED_PAGES", "").split()}
     relay.search_pages, relay.package_pages = env.get("SEARCH_PAGES") == "true", env.get("PACKAGE_PAGES") == "true"
-    relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
+    relay.write_paths, relay.tools = write_paths(env.get("WRITE_PATHS", "")), tool_doors(env.get("TOOLS", ""))
     directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"),
                                 env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"])
     bundle, actor_ca = env["SERVING_BUNDLE"], env["ACTOR_CA_FILE"]
