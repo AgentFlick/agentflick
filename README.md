@@ -51,6 +51,9 @@ only; the default) and `strict` (gate + sensor, the full system). Every decision
 `shield` is the cautious default, but only `strict` stops small, compressed or slow leaks. To see what `strict` would have stopped
 on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](docs/install.md#5-moving-to-strict)).
 
+Already have a gateway, agentgateway or Agent Substrate's Envoy? `python -m agentflick.report` reads its log and shows what each agent sent out and
+where, with nothing installed ([docs/report.md](docs/report.md)).
+
 The lab agents add two more layers on the agent's own side: a tool policy and a skill scanner
 (`python -m agentflick.scanner`) that looks for known signs of hidden instructions in skills and scripts. It is a first filter: a clean
 result does not mean that a skill is safe.
@@ -253,12 +256,13 @@ agentflick/relay/      relay: proxy, TLS record parser, SNI reader, gate wiring,
 agentflick/inference/  action inference, gate and risk score (pure Python)
 agentflick/panel/      web panel: monitoring, scanner, admin, simulator
 agentflick/scanner/    skill and Markdown scanner, MCP tool pinning
+agentflick/report/     what each agent sent out, from the log of another gateway
 agentflick/substrate/  Agent Substrate egress gateway (PEP), optional: pip install "agentflick[substrate]"
 lab/                   simulated world: agents, tools, shop, payment, hostile agent, certificates
 eval/                  measurement scripts and results
 deploy/                installer (lab and production profiles), compose files, firewall check
 examples/              runnable examples: library, proxy demo, zone files, scanner samples, alert rules
-docs/                  architecture, event schema, install, blind spots, privacy note
+docs/                  architecture, event schema, install, blind spots, report, privacy note
 site/                  website
 ```
 
