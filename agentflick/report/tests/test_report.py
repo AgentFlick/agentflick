@@ -121,6 +121,13 @@ def test_where_it_went(more, group):
     assert [h for places in r.out.values() for h in places] == ([] if group in ("model", "inside") else [group])
 
 
+@pytest.mark.parametrize("more", [{"http.request.size": "9" * 5000}, {"http.request.size": "9" * 16}, {"time": "0001-01-01T00:00:00+14:00"}])
+def test_one_line_cannot_stop_the_report(more):
+    r = make([as_json(*DAY[2], **more), as_json(*DAY[8])])
+    assert set(r.out) == {"support/a", "support/c"} and show(r)
+    assert r.out["support/a"]["api.github.com"] == ([17, 1, 1] if "time" not in more else [9017, 1, 0])
+
+
 def test_much_in_one_day_and_many_places():
     t, agent, method, _, path, *_ = DAY[2]
     lines = [as_json(t, agent, method, f"h{i}.example", path, 9000, False) for i in range(30)]

@@ -441,7 +441,7 @@ class Mitm:
                     size = MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0"))
                     if zone == "model":
                         asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
-                        written, question, detail = await self._question(http, head, forward, host, keys, pep.relay, who.agent)
+                        written, question, detail, stored = await self._question(http, head, forward, host, keys, pep.relay, who.agent)
                     else:
                         written = _read_head(head, host if port == 443 else f"{host}:{port}")
                         detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
@@ -458,6 +458,8 @@ class Mitm:
                         refusal = moved(to)
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
+                    if refusal is None and zone == "model" and stored:  # it passes, perhaps only because nothing is enforced
+                        pep.relay.read_private(who.agent, host, stored)
                 if fixed:
                     await self._fixed_page(pep, who, host, port, head, target, source, conn, tls)
                     return
@@ -606,33 +608,31 @@ class Mitm:
                     relay.look_pace.wait(agent, time.monotonic(), turns=round(1000 * (time.monotonic() - began)))
 
     async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: list[bytes], relay: Any,
-                        agent: str) -> tuple[bytes | None, bytes | None, str]:
-        """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so
+                        agent: str) -> tuple[bytes | None, bytes | None, str, str | None]:
+        """For a `model` host: (the head to forward or None, the body if it was read, why not, what in it names
+        something stored there). The host takes any amount from the agent, so
         it must be the owner's account there, and a question only: with the owner's key the provider also stores files, and with some
         fields of a question it connects to an address that the agent chose."""
         method, target, headers = _request(head)
         path, _, query = target.partition("?")
         length = int(headers.get("content-length", "0"))
         if not keys:
-            return None, None, "the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header"
+            return None, None, "the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header", None
         if not asks_the_model(method, path, ""):
-            return None, None, ONLY_QUESTIONS
+            return None, None, ONLY_QUESTIONS, "address"  # a file, a batch
         if "transfer-encoding" in headers or length > MAX_BODY or (length and method != "POST"):
-            return None, None, f"a question needs a Content-Length of at most {MAX_BODY}"
+            return None, None, f"a question needs a Content-Length of at most {MAX_BODY}", "body"
         body = b"".join([part async for part in http.exactly(length)])
-        if method == "POST":
-            why, stored = await self._look_through(relay, agent, host, asks_elsewhere, body, host)
-            if why:
-                return None, body, why
-            if stored:
-                relay.read_private(agent, host, stored)
+        why, stored = await self._look_through(relay, agent, host, asks_elsewhere, body, host) if method == "POST" else (None, None)
+        if why:
+            return None, body, why, stored
         kept = known(query)
         # The provider must read the body as it was read here: no other type, character set or encoding of it.
         out = [f"{method} {path}{kept and '?' + kept} HTTP/1.1".encode("latin-1"), b"Host: " + headers["host"].encode("latin-1"), b"Accept-Encoding: identity"]
         out += [line for line in forward[:-4].split(b"\r\n")[1:] if ASKERS.match(line) or any(key in line for key in keys)]
         if method == "POST":
             out += [b"Content-Type: application/json", b"Content-Length: %d" % len(body)]
-        return b"\r\n".join(out) + b"\r\n\r\n", body, ""
+        return b"\r\n".join(out) + b"\r\n\r\n", body, "", stored
 
     async def _git_question(self, http: HttpReader, head: bytes, written: bytes, relay: Any, agent: str, host: str) -> tuple[bytes | None, bytes]:
         """For a `git fetch` from a `read_only` host: the head and the body that the gateway writes, or None and the body as it came."""

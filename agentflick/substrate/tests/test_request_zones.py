@@ -612,6 +612,19 @@ def test_what_the_provider_has_stored_counts_as_private_data(tmp_path, mode):
     assert not ask(tmp_path, "model", asked(), before=clean, mode=mode)[2].relay.engine.session(session).flags
 
 
+@pytest.mark.parametrize("raw, private", [
+    (asked(b'{"previous_response_id": "resp_1", "tools": [{"type": "web_search"}]}', "/v1/responses"), True), (asked(b"no JSON"), True),
+    (req("GET", "/v1/files/file_1/content", Authorization="Bearer placeholder"), True), (asked(b'{"tools": [{"type": "web_search"}]}', "/v1/responses"), False)])
+@pytest.mark.parametrize("mode", ["shield", "audit", "strict"])
+def test_what_passes_only_because_nothing_is_enforced_counts_too(tmp_path, mode, raw, private):
+    def before(env, session):
+        env.relay.end_task(session, clean=True)
+        env.relay.set_audit(mode == "audit")
+    (answer,), seen, env, session = ask(tmp_path, "model", raw, before=before, mode="shield" if mode == "shield" else "strict")
+    assert len(seen) == (mode != "strict") and answer.startswith(b"HTTP/1.1 403" if mode == "strict" else b"HTTP/1.1 200")
+    assert ("sensitive" in env.relay.engine.session(session).flags) == (private and mode != "strict")
+
+
 @pytest.mark.parametrize("named, initial, warned", [(False, [], 1), (True, [], 0), (False, ["sensitive"], 0)])
 def test_a_host_with_the_owners_key_and_no_zone_is_named(tmp_path, caplog, named, initial, warned):
     def before(env, session):
