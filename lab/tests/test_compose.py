@@ -22,7 +22,7 @@ COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8
 SERVICES: dict[str, dict] = COMPOSE["services"]
 TLS_SERVERS = ("tools", "tools-write", "tools-ticket", "ext-web", "ext-webhook", "ext-saas", "shop", "payment", "rival",
                "agent-b")
-LONG_RUNNING = sorted(set(SERVICES) - {"certgen"})   # certgen finishes its job and exits
+LONG_RUNNING = sorted(set(SERVICES) - {"certgen", "volume-owner"})   # these finish their job and exit
 
 
 def networks(service: str) -> set[str]:
@@ -92,6 +92,12 @@ def test_chat_queue_is_shared_only_by_the_shop_and_the_advisor_agent():
     env = SERVICES["assistant"]["environment"]
     assert env["GEMINI_API_KEY"] == "${GEMINI_API_KEY:-}" and "PANEL_ADMIN_TOKEN" not in env
     assert "GEMINI_API_KEY" not in SERVICES["agent"]["environment"]  # the key only in the assistant agent
+
+
+def test_the_panel_and_the_agent_are_the_same_user_for_their_job_queue():
+    # Each deletes files of the other, and the panel is no longer root.
+    users = {name for name in SERVICES if any(src == "sim" for src, _ in mounts(name).values())}
+    assert users == {"panel", "agent", "volume-owner"} and SERVICES["agent"]["user"] == "65532:65532"
 
 
 def test_payment_endpoint_is_its_own_server():

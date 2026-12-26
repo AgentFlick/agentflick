@@ -5,6 +5,8 @@ WORKDIR /app
 COPY agentflick /app/agentflick
 COPY deploy/substrate/relay-config.yaml /etc/agentflick/config.yaml
 COPY deploy/substrate/zones.yaml /etc/agentflick/zones.yaml
+# COPY keeps the modes of the checkout; after `umask 077; git clone` only root could read them.
+RUN chmod -R a+rX /app /etc/agentflick
 ENV RELAY_CONFIG=/etc/agentflick/config.yaml RELAY_ZONES=/etc/agentflick/zones.yaml PYTHONUNBUFFERED=1
 USER 65532:65532
 ENTRYPOINT ["python", "-m", "agentflick.substrate"]

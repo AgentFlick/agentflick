@@ -76,9 +76,11 @@ if [ "$profile" = production ]; then
     cp deploy/zones.example.yaml deploy/production/zones.yaml
     ok "zone file created: deploy/production/zones.yaml (fill in your own addresses)"
   fi
+  chmod a+r deploy/production/zones.yaml   # the relay reads it as another user, and the umask above made it private
   other=agentflick
 else
   env_unset COMPOSE_FILE
+  chmod a+r lab/zones.yaml
   other=agentflick-prod
 fi
 

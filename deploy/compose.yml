@@ -54,12 +54,33 @@ x-health: &health
   start_period: 30s
 
 services:
+  # The relay and the panel run as user 65532. A new volume belongs to root, and so does everything in one from before 0.0.3. Runs before the relay, and exits.
+  volume-owner:
+    build:
+      context: ..
+      dockerfile: agentflick/relay/Dockerfile
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    command: [chown, -R, "65532:65532", /data/events, /run/relay, /var/lib/relay]
+    volumes:
+      - events:/data/events
+      - ctl:/run/relay
+      - relay-state:/var/lib/relay
+
   relay:
     <<: *hardening
     build:
       context: ..
       dockerfile: agentflick/relay/Dockerfile
     mem_limit: 512m
+    depends_on:
+      volume-owner:
+        condition: service_completed_successfully
     environment:
       RELAY_EVENTS_PATH: /data/events/events.jsonl
       RELAY_MODE: ${RELAY_MODE:-}   # if empty, the mode in agentflick/relay/config.yaml

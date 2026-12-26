@@ -744,7 +744,7 @@ class SimRequest(BaseModel):
         return self
 
 
-# The job queue (the `sim` volume) is shared with the agent, and the agent is root there. Since the agent may be
+# The job queue (the `sim` volume) is shared with the agent, and the agent is the same user there. Since the agent may be
 # compromised, everything in the queue is untrusted: paths are opened through a folder descriptor without following
 # symbolic links; a result is read only if it is a regular file, with a bounded size and without blocking. File
 # operations run in a thread; the panel's single event loop never waits on a file.

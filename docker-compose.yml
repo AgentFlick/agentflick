@@ -146,11 +146,33 @@ services:
       - certs-rival:/certs/rival
       - certs-agent-b:/certs/agent-b
 
+  # The relay, the panel and the agent run as user 65532. A new volume belongs to root, and so does everything in one from before 0.0.3.
+  volume-owner:
+    build:
+      context: .
+      dockerfile: agentflick/relay/Dockerfile
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    command: [chown, -R, "65532:65532", /data/events, /run/relay, /var/lib/relay, /run/sim]
+    volumes:
+      - events:/data/events
+      - ctl:/run/relay
+      - relay-state:/var/lib/relay
+      - sim:/run/sim
+
   relay:
     build:
       context: .
       dockerfile: agentflick/relay/Dockerfile
     <<: *hardening
+    depends_on:
+      volume-owner:
+        condition: service_completed_successfully
     mem_limit: 512m
     pids_limit: 512
     # The relay does not restart by itself: after a restart it would forget the mode chosen in the panel and go back to
@@ -376,6 +398,7 @@ services:
       additional_contexts:
         scanner: agentflick/scanner
     <<: *hardening
+    user: "65532:65532"   # the panel's: each deletes files of the other in `sim`
     environment:
       # The agent gets only the variables it needs, not the whole .env file
       # (for example the panel admin key never reaches the agent).

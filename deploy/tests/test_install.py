@@ -31,7 +31,7 @@ def nets(service: str) -> set[str]:
 # --- production Compose file ------------------------------------------------------------------------------
 
 def test_production_runs_only_relay_and_panel():
-    assert set(PROD["services"]) == {"relay", "panel"}
+    assert set(PROD["services"]) == {"relay", "panel", "volume-owner"}   # the last one finishes its job and exits
 
 
 ISOLATED = {f"com.docker.network.bridge.gateway_mode_{ip}": "isolated" for ip in ("ipv4", "ipv6")}   # no address of the Docker host
@@ -64,6 +64,29 @@ def test_production_services_are_hardened(name):
     assert svc["logging"]["options"]["max-size"]
 
 
+@pytest.mark.parametrize("image", ["agentflick/relay", "agentflick/panel", "deploy/substrate"])
+def test_no_image_runs_as_root(image):
+    lines = (ROOT / image / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith("USER")] == ["USER 65532:65532"]
+    assert any(line.startswith("RUN chmod -R a+rX /app") for line in lines)   # COPY keeps the modes of the checkout: after `umask 077; git clone` only root could read the code
+
+
+@pytest.mark.parametrize("file", ["deploy/compose.yml", "docker-compose.yml"])
+def test_the_volumes_of_an_older_installation_get_their_new_owner_before_the_relay_starts(file):
+    """Up to 0.0.2 the relay was root. What it left behind belongs to root: the new one could not write there and would refuse every connection."""
+    services = yaml.safe_load((ROOT / file).read_text(encoding="utf-8"))["services"]
+    owner = services["volume-owner"]
+    named = {str(v) for name in ("relay", "panel") for v in services[name]["volumes"] if re.match(r"[a-z-]+:", str(v))}
+    written = {v for v in named if not v.endswith(":ro")}
+    assert set(owner["volumes"]) == written and len(written) >= 3
+    assert owner["command"][:3] == ["chown", "-R", "65532:65532"] and set(owner["command"][3:]) == {v.split(":")[1] for v in written}
+    assert (owner["user"], owner["network_mode"], owner["cap_drop"], owner["cap_add"]) == ("0:0", "none", ["ALL"], ["CHOWN"])
+    assert owner["read_only"] is True and owner["security_opt"] == ["no-new-privileges:true"] and owner["restart"] == "no"
+    assert owner["build"] == services["relay"]["build"]
+    assert services["relay"]["depends_on"] == {"volume-owner": {"condition": "service_completed_successfully"}}
+    assert services["panel"]["depends_on"] == {"relay": {"condition": "service_healthy"}}
+
+
 def test_production_panel_has_no_simulator_and_requires_identity_by_default():
     assert PROD["services"]["panel"]["environment"]["PANEL_SIM_DIR"] == ""
     assert "sim" not in str(PROD["services"]["panel"].get("volumes"))
@@ -92,6 +115,8 @@ def repo_copy(tmp_path):
     repo = tmp_path / "repo"
     shutil.copytree(DEPLOY, repo / "deploy", ignore=shutil.ignore_patterns("tests", "production", "__pycache__"))
     shutil.copy(ROOT / ".env.example", repo / ".env.example")
+    (repo / "lab").mkdir()
+    shutil.copy(ROOT / "lab" / "zones.yaml", repo / "lab" / "zones.yaml")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "commands.log"
@@ -146,6 +171,17 @@ def test_production_install_selects_compose_file_requires_identity_and_copies_zo
     # Back to the lab: the production choice is removed, the keys stay.
     install(repo, env, "lab")
     assert "COMPOSE_FILE" not in dotenv(repo) and dotenv(repo)["AGENT_A_TOKEN"] == values["AGENT_A_TOKEN"]
+
+
+@pytest.mark.parametrize(("profile", "zones"), [("production", "deploy/production/zones.yaml"), ("lab", "lab/zones.yaml")])
+def test_the_relay_can_read_its_zones_as_a_user_of_its_own(repo_copy, profile, zones):
+    """The script's own umask made the file private, and so does a strict umask at `git clone`. On Linux the relay would not start."""
+    repo, env, _ = repo_copy
+    for _ in range(2):   # the second time it is there already, as after an update
+        assert install(repo, env, profile).returncode == 0
+        assert stat.S_IMODE((repo / zones).stat().st_mode) & 0o444 == 0o444
+        (repo / zones).chmod(0o600)
+    assert stat.S_IMODE((repo / ".env").stat().st_mode) == 0o600
 
 
 def test_install_refuses_while_the_other_profile_runs(repo_copy):
