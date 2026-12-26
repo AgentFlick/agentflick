@@ -12,6 +12,9 @@ COPY agentflick/__init__.py /app/agentflick/__init__.py
 COPY agentflick/panel /app/agentflick/panel
 COPY agentflick/scanner /app/agentflick/scanner
 COPY lab/external/skills /app/agentflick/panel/examples/
+# COPY keeps the modes of the checkout; after `umask 077; git clone` only root could read them.
+RUN chmod -R a+rX /app
 
+USER 65532:65532
 EXPOSE 8000
 CMD ["uvicorn", "agentflick.panel.main:app", "--host", "0.0.0.0", "--port", "8000"]

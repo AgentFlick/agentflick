@@ -310,10 +310,10 @@ docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.repl
   `PANEL_ALLOWED_HOSTS` (comma-separated).
 - The CONNECT request between the agent and the relay is unencrypted. The agent and the relay must be on the same
   machine, on that agent's own network.
-- The relay and the panel run with capabilities dropped, a read-only root file system and a memory limit.
+- The relay and the panel run as an ordinary user (65532), with capabilities dropped, a read-only root file system and a memory limit.
+  `volume-owner` gives them their volumes before every start: as root, without a network, for less than a second.
 - Outside a container the control socket belongs to your user, and so do your programs: an agent without a sandbox can turn the relay off
   (`relay.ctl mode off`). In the containers and with `deploy/run_agent.py` it cannot reach the socket.
-- Known gap: the images have not yet moved to a non-root user.
 - The event log keeps the newest 1 to 2 GB: at 1 GB (`events_max_bytes` in `agentflick/relay/config.yaml`) a file becomes `events.jsonl.1`,
   replacing the one before. An agent that does nothing but fill it needs about nine hours for one file. Lines that are gone
   include the audit trail of admin changes: ship them first if you need them (`PANEL_OTLP_ENDPOINT`). With `0` there is no limit, and
