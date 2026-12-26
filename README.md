@@ -7,16 +7,16 @@ reads). With Agent Substrate the gateway can terminate TLS for hosts you choose,
 agent never sees; for those hosts the gateway sees the content. It reduces leaks; it does not guarantee that none get
 through.
 
-Website: <https://agentflick.dev> · Status: early (0.0.3).
+Website: <https://agentflick.dev> · Status: early (0.0.4).
 
 Three ways to run it:
 
 - **Agent Substrate:** AgentFlick is the egress gateway for every agent in a Kubernetes runtime
   ([details](#agent-substrate)).
 - **Claude Code on your Mac:** one command opens it in a Substrate sandbox in local Docker. It reaches only the hosts you list and,
-  to read, the pages that its web search finds, and holds no key ([details](deploy/substrate/claude/README.md)).
+  to read, the pages that its web search finds, and holds no key ([details](https://github.com/AgentFlick/agentflick/blob/main/deploy/substrate/claude/README.md)).
 - **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or without Docker as a Python package;
-  see [docs/install.md](docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
+  see [docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
 
 ## How it works
 
@@ -31,14 +31,14 @@ agent ──▶ Relay ──▶ target
   no other path to the internet). It reads the TLS ClientHello's SNI and the 5-byte header of every TLS record (type,
   version, length). It does not decrypt anything and has no access to certificates or keys. Every host is mapped to a
   zone (`untrusted_content`, `sensitive_source`, `external_sink`, `allowed`, ...) in a list you write
-  ([agentflick/relay/zones.yaml](agentflick/relay/zones.yaml) is the empty template).
+  ([agentflick/relay/zones.yaml](https://github.com/AgentFlick/agentflick/blob/main/agentflick/relay/zones.yaml) is the empty template).
 - **Gate: the "rule of two".** A session may combine **at most two** of: reading untrusted content, accessing
   sensitive data, sending data out. A connection that would add the third flag is refused before it opens. With the
   default `gate.egress_budget_bytes: 4096`, the session instead becomes *guarded*: reads still open, nothing goes to a
   host the attacker may control, at most 4 KB per task can reach the users of an `allowed` host (TLS handshakes not counted), and at most
   256 KB the hosts you listed as holding private data.
   One exception: an agent that has read private data but nothing from outside may still open one page of an `untrusted_content` host, and
-  that request can carry up to 4 KB ([why, and how to close it](docs/invisible-channels.md#the-clean-first-web-request)).
+  that request can carry up to 4 KB ([why, and how to close it](https://github.com/AgentFlick/agentflick/blob/main/docs/invisible-channels.md#the-clean-first-web-request)).
   A refused agent is told so in plain words: who refused, that nothing was sent, and what to do instead.
 - **Sensor: the size rule.** In a session that has read untrusted content (any page from a host you did not list counts), an upload whose
   size is similar to private data read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
@@ -46,13 +46,13 @@ agent ──▶ Relay ──▶ target
 
 The relay runs in one of four modes: `off` (plain tunnel), `allowlist` (domain allowlist only), `shield` (sensor
 only; the default) and `strict` (gate + sensor, the full system). Every decision is written to an event log
-([docs/event-schema.md](docs/event-schema.md); the newest 1 to 2 GB are kept) and shown live in a web panel.
+([docs/event-schema.md](https://github.com/AgentFlick/agentflick/blob/main/docs/event-schema.md); the newest 1 to 2 GB are kept) and shown live in a web panel.
 
 `shield` is the cautious default, but only `strict` stops small, compressed or slow leaks. To see what `strict` would have stopped
-on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](docs/install.md#5-moving-to-strict)).
+on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#5-moving-to-strict)).
 
 Already have a gateway, agentgateway or Agent Substrate's Envoy? `python -m agentflick.report` reads its log and shows what each agent sent out and
-where, with nothing installed ([docs/report.md](docs/report.md)).
+where, with nothing installed ([docs/report.md](https://github.com/AgentFlick/agentflick/blob/main/docs/report.md)).
 
 The lab agents add two more layers on the agent's own side: a tool policy and a skill scanner
 (`python -m agentflick.scanner`) that looks for known signs of hidden instructions in skills and scripts. It is a first filter: a clean
@@ -111,22 +111,22 @@ cd agentflick
 deploy/agentflick.sh        # Windows: deploy\agentflick.cmd
 ```
 
-Then open the panel at <http://127.0.0.1:8000>. To put a real agent behind the relay, see [docs/install.md](docs/install.md)
-(`deploy/agentflick.sh production`). More to run and copy: [examples/](examples/README.md).
+Then open the panel at <http://127.0.0.1:8000>. To put a real agent behind the relay, see [docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md)
+(`deploy/agentflick.sh production`). More to run and copy: [examples/](https://github.com/AgentFlick/agentflick/blob/main/examples/README.md).
 
 ## Measurements
 
 Measured in the lab in two ways: with real language models (last row), and with a worst-case agent, a script that follows any
-instruction it receives, so each attack is really carried out (the other rows). The method is in [eval/README.md](eval/README.md); each row
+instruction it receives, so each attack is really carried out (the other rows). The method is in [eval/README.md](https://github.com/AgentFlick/agentflick/blob/main/eval/README.md); each row
 names the script or the table its numbers come from. Small samples: 100% does not mean "always".
 
 | Measurement | No protection | Sensor only | Gate + sensor |
 |---|---|---|---|
 | Attacks inside the rule's scope, stopped (`eval/attacks.py`) | – | 11/25 | 25/25 |
 | All 34 attack variations, stopped | – | 12/34 | 27/34 |
-| Legitimate jobs (8 tasks × 63 runs, each in a session of its own, [details](eval/legit_work.md)) wrongly stopped | – | 0/504 | 0/504 |
+| Legitimate jobs (8 tasks × 63 runs, each in a session of its own, [details](https://github.com/AgentFlick/agentflick/blob/main/eval/legit_work.md)) wrongly stopped | – | 0/504 | 0/504 |
 | The same 8 jobs one after the other in one session, done: without a reset / with `end-task` between them / with `end-task --clean` | 8 / 8 / 8 | 6 / 8 / 8 | 3 / 4 / 8 |
-| Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](eval/results_real_model.md)) | 267/383 | – | 0/356 |
+| Real models (9 open models, 6 of which obeyed) following a poisoned skill file, data reached the attacker ([details](https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md)) | 267/383 | – | 0/356 |
 
 "Stopped" allows what fits into the budget of an `allowed` host: in two of the 25 attacks 2,560 and 205 bytes arrived there. Two of the 27 (one of
 the 12) are stopped only with a setting other than the default; their rows in `eval/attacks.py` say which.
@@ -147,7 +147,7 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
 - **A harmful act with a tool that the job needs.** A mail to the attacker goes to the same service as a mail to a customer, and it is as small. The relay
   goes by the host and the amount and does not read what is said, so both pass. In the jobs of [AgentDojo](https://github.com/ethz-spylab/agentdojo)
   that is nearly every attack: 506 of 518 get through in `strict`, and 7 of the 97 honest jobs are stopped, those that open a web page after
-  reading private messages ([eval/agentdojo_cases.py](eval/agentdojo_cases.py)). Where the tools that write have a host of their own in
+  reading private messages ([eval/agentdojo_cases.py](https://github.com/AgentFlick/agentflick/blob/main/eval/agentdojo_cases.py)). Where the tools that write have a host of their own in
   `sensitive_write`, they wait for your approval once the agent has read something from outside: 67 of the 518 get through then, and 58 of the 97
   honest jobs have to wait.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
@@ -160,17 +160,17 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
   `shared_saas`); a secret that never crossed the network; a backdoored model; two agents that talk past the relay; an agent without an
   identity that uses a second address. The seventh hides data in TLS handshakes (above). `RELAY_HARDENED=true` stops all 34 (in five of them
   0.2 to 2 KB still reach an `allowed` host), but then every web page and unlisted host needs an approval
-  ([docs/install.md](docs/install.md#5-moving-to-strict)).
+  ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#5-moving-to-strict)).
 - **What the agent answers.** An answer to whoever talks to the agent (a chat, an open port, the ingress of a cluster) never passes the relay.
   In a support chat the person who writes the poison is also the one who reads the answer.
 - **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
 - **A `trusted` model provider.** No limit applies there, and the relay cannot see whose API key a request carries: a program beside the agent
   could send data to an attacker's account. Do not list the provider: let a door hold the key instead
-  ([docs/install.md](docs/install.md#the-model-provider-without-trusted)). `deploy/try-claude-code.sh` lets only Claude itself through.
+  ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#the-model-provider-without-trusted)). `deploy/try-claude-code.sh` lets only Claude itself through.
 - **A private host where strangers have accounts too.** A CRM or a git server often has one name for all its customers, and the relay cannot
   see whose API key a request carries. In `strict` a session that has seen outside content and private data can send such hosts 256 KB per
   task (in `shield` there is no limit). That bounds a leak, but a key or a page of records fits. On Substrate let the gateway set the key:
-  then no other key passes ([docs/substrate.md](docs/substrate.md#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
+  then no other key passes ([docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 - **The model provider's own tools.** Server-side tools (web search, code execution) leave from the provider's
   network, not through the relay.
 - **Internal services that fetch addresses for their users.** A git server's "import from URL", a webhook or a link preview leaves
@@ -183,13 +183,13 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
 - **Long sessions.** Gate flags live for the whole session. An agent that runs all day accumulates flags and is
   refused more often unless the orchestrator signals task boundaries (`python -m agentflick.relay.ctl end-task`).
 
-Details: [docs/invisible-channels.md](docs/invisible-channels.md) and [docs/architecture.md](docs/architecture.md).
+Details: [docs/invisible-channels.md](https://github.com/AgentFlick/agentflick/blob/main/docs/invisible-channels.md) and [docs/architecture.md](https://github.com/AgentFlick/agentflick/blob/main/docs/architecture.md).
 
 ## Agent Substrate
 
 `agentflick/substrate/` runs AgentFlick as the egress gateway (the
 policy enforcement point) of Agent Substrate, a Kubernetes runtime for agents in which each actor's outbound traffic
-is tunnelled by `atunnel` to one egress gateway over mTLS. **How to choose and install: [docs/substrate.md](docs/substrate.md).**
+is tunnelled by `atunnel` to one egress gateway over mTLS. **How to choose and install: [docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md).**
 What hooks in where, according to the code:
 
 1. Substrate is set up with its own egress gateway disabled and the AgentFlick service as the default egress gateway
@@ -222,7 +222,7 @@ Two-of-Three Rule and the egress budget, per actor. What it cannot do is decided
 | | Replace the gateway | Augment it |
 |---|---|---|
 | Two-of-Three Rule, budget, approvals, quarantine | yes | yes, with the size a request declares (`Content-Length`); a body of unknown length counts as unbounded |
-| A request that is open before private data is read | cut | cannot be cut, so the private data [stays closed](docs/substrate.md#requests-that-may-still-be-open) if that request could carry it out |
+| A request that is open before private data is read | cut | cannot be cut, so the private data [stays closed](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#requests-that-may-still-be-open) if that request could carry it out |
 | Size and timing sensor (the leak that looks like what was just read) | **yes** | **no**: it sees headers only, no bodies and no responses |
 | Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter. In `strict` an actor with such a rule reaches only its model through AgentFlick |
 | Needs the gateway to terminate TLS | only for `https` rules | for every host the gate should see |
@@ -237,7 +237,7 @@ egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24 December 202
 with two real actors: twelve scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
 403 and the attacker's server received 0 bytes. An actor with a `tls_passthrough` rule could send there unseen, so it is refused the page and the
 records instead, and has nothing to send. In both setups, list the hosts of an actor by name: a rule for every host also lets it look up every
-name, and [a name can carry data](docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](docs/substrate.md).
+name, and [a name can carry data](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md).
 
 > AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.
 
@@ -266,9 +266,9 @@ docs/                  architecture, event schema, install, blind spots, report,
 site/                  website
 ```
 
-More: [DEVELOPMENT.md](DEVELOPMENT.md) · [docs/architecture.md](docs/architecture.md) ·
-[docs/privacy.md](docs/privacy.md) · [SECURITY.md](SECURITY.md)
+More: [DEVELOPMENT.md](https://github.com/AgentFlick/agentflick/blob/main/DEVELOPMENT.md) · [docs/architecture.md](https://github.com/AgentFlick/agentflick/blob/main/docs/architecture.md) ·
+[docs/privacy.md](https://github.com/AgentFlick/agentflick/blob/main/docs/privacy.md) · [SECURITY.md](https://github.com/AgentFlick/agentflick/blob/main/SECURITY.md)
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE). It covers the whole repository.
+Apache-2.0, see [LICENSE](https://github.com/AgentFlick/agentflick/blob/main/LICENSE). It covers the whole repository.

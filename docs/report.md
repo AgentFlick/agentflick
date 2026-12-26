@@ -7,7 +7,7 @@ It reads the logs of [agentgateway](https://agentgateway.dev) and of the Envoy t
 
 ```bash
 pip install agentflick
-kubectl logs -n GATEWAY-NAMESPACE deploy/GATEWAY --since=24h > gate.log
+kubectl logs -n GATEWAY-NAMESPACE -l gateway.networking.k8s.io/gateway-name=GATEWAY --since=24h --tail=-1 > gate.log
 python -m agentflick.report gate.log --inside internal.example
 ```
 
@@ -25,7 +25,8 @@ about each, and about small ones too once they add up.
 ```
 
 (A made-up day.) Look at the first line: `kubectl logs` gives only the newest log file of the container (10 MB unless your cluster says otherwise), so a
-busy day may be cut short.
+busy day may be cut short. The command asks every pod of an agentgateway by its label: `kubectl logs deploy/NAME` reads one pod only, and in a trial
+with two it showed 53 of 96 requests. For another gateway take the label of its pods (`kubectl get pods --show-labels`).
 
 ## What is counted
 
@@ -38,7 +39,8 @@ busy day may be cut short.
 - For MCP servers behind agentgateway the place is `mcp/NAME`, the name of the target. If the server is yours: `--inside NAME`. `mcp/?` is a message
   that names no server: the start of a connection, or the question which tools there are, which goes to all of them. If all are yours: `--inside '?'`.
 
-A key can stand in the path of an address, so paths are never printed. At the end the report lists what the log does not show. An empty or unreadable file is an error, not a clean report.
+A key can stand in the path of an address, so paths are never printed. At the end the report lists what the log does not show. An empty or unreadable
+file is an error, not a clean report.
 
 ## agentgateway: two fields to add
 
@@ -59,15 +61,17 @@ spec:
         - {name: agent, expression: 'source.unverifiedWorkload.namespace + "/" + source.unverifiedWorkload.serviceAccount'}
 ```
 
-The second expression is taken from agentgateway's documentation and has not been tried as a log field yet. The gateway finds that name by the network
-address: enough for a report, not for a decision.
+An agent is then called by its namespace and service account, so agents that share an account (often `default`) stand in one row. What does not run in a
+pod is listed by its address. The gateway finds the name by the network address: enough for a report, not for a decision.
 
-Tried with agentgateway 1.8.1 as one program with a configuration file, not in a cluster: for ordinary requests the report gave exactly the bytes that
-arrived at each place outside. A body sent in pieces has no `content-length` and gets a `+`. A message to an MCP server or a model is counted as the
-agent sent it, and the gateway writes it anew, so a few bytes more or less arrive. Both sets of names in its log are read, its own and OpenTelemetry's
-(`preset: otel`).
+Tried with agentgateway 1.8.1 on 26 December 2026, as one program with a configuration file and in a small cluster with this policy: for ordinary
+requests the report gave exactly the bytes that arrived at each place outside. A body sent in pieces has no `content-length` and gets a `+`. A message
+to an MCP server or a model is counted as the agent sent it, and the gateway writes it anew, so a few bytes more or less arrive. Both sets of names in
+its log are read, its own and OpenTelemetry's (`preset: otel`).
 
-Let it write JSON (`logging.format: json`). Its text log puts names as they come, up to version 1.8, so an agent could write a line about another one.
+Let it write JSON: an `AgentgatewayParameters` in the same namespace with `spec: {logging: {format: json}}`, named in the Gateway under
+`spec.infrastructure.parametersRef` (as one program: `config.logging.format: json`). Its text log puts names as they come, up to version 1.8, so an
+agent could write a line about another one.
 
 ## Envoy under Agent Substrate: all requests, not a sample
 
