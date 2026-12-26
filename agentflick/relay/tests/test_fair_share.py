@@ -6,13 +6,14 @@ import asyncio
 import dataclasses
 import json
 import socket
+import threading
 import time
 
 import pytest
 
 from agentflick.inference.engine import ReadMark
 from agentflick.relay import proxy
-from agentflick.relay.addr import system_resolve
+from agentflick.relay.addr import AddressBook, system_resolve
 from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
@@ -411,3 +412,26 @@ def test_a_connection_counts_as_open_until_its_client_has_everything(tmp_path, m
 
     still, second, lost, left = asyncio.run(scenario())
     assert still and second.startswith(b"HTTP/1.1 503") and not lost and not left
+
+
+def test_the_names_of_the_list_do_not_take_the_places_of_the_agents(monkeypatch):
+    """At its start the relay asks for every name in the zone list. With a long list or a slow name server the first requests got a 502 for that."""
+    done = threading.Event()
+
+    def look_up(host, port, **_):
+        if host.endswith(".listed.test"):
+            done.wait(10)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.9.0.1", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+
+    async def scenario():
+        book = asyncio.create_task(AddressBook(system_resolve, refresh_seconds=60, timeout=2).refresh(f"n{i}.listed.test" for i in range(200)))
+        await asyncio.sleep(0.05)
+        try:
+            return await asyncio.wait_for(system_resolve("web.test", 443), 1)
+        finally:
+            done.set()
+            await book
+
+    assert asyncio.run(scenario()) == ["10.9.0.1"]

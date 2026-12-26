@@ -899,10 +899,10 @@ def _agent_trusts(ca: CA, gate) -> bool:
     return _handshake(ssl.create_default_context(cadata=ca.cert.public_bytes(serialization.Encoding.PEM).decode()), gate)
 
 
-@pytest.mark.parametrize("fast", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6)])
-def test_while_the_clock_is_fast_a_host_is_reached(tmp_path, monkeypatch, fast):
-    """A certificate from a clock ten minutes fast was "not yet valid" for the agent."""
-    pool, now = CA("mitm-ca"), dt.datetime.now(dt.UTC) + fast
+@pytest.mark.parametrize("ahead", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6), dt.timedelta(days=-1), dt.timedelta(days=-6)])
+def test_while_the_clock_is_wrong_a_host_is_reached(tmp_path, monkeypatch, ahead):
+    """A certificate from a clock ten minutes fast was "not yet valid" for the agent, and one from a clock a day slow had already run out."""
+    pool, now = CA("mitm-ca"), dt.datetime.now(dt.UTC) + ahead
     monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now)))
     assert _agent_trusts(pool, MitmCA(pool_json(Pki(tmp_path), pool)).context("a", "a.test"))
 
