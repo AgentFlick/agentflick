@@ -54,7 +54,7 @@ The chart puts it into the ConfigMap `agentflick-zones`.
 only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 AgentFlick then takes every other key out of the requests to it, and refuses one with trailers (`400`), where a key could stand too.
 
-**Hosts that take only certain requests** (replace, `https` rules, after version 0.0.3). In `strict` the gateway reads every request to a host in one
+**Hosts that take only certain requests** (replace, `https` rules, since 0.0.3). In `strict` the gateway reads every request to a host in one
 of these two zones and refuses what does not belong there. What passes has no limit, so a coding agent that has your code in its head can
 still ask the model, install packages and read documentation.
 
@@ -261,8 +261,8 @@ instead. For a `tls_passthrough` host the gateway answers with its own certifica
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
 rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
 
-**Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, after
-version 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
+**Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
+0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
 variables then ask the gateway by name. It decides as before, but it explains the refusal, and the log has the name. An address that begins with
 `http://` is answered with the one that begins with `https://`; nothing leaves in plain HTTP.
 
@@ -282,7 +282,7 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 Whoever *writes* the address decides whether this is safe: a person, or the orchestrator from the text of the task. Never pass on one
 that the agent wrote; it would carry what the agent knows.
 
-**Pages that a web search found** (replace only, `strict`, after version 0.0.3, off until you set `--set searchPages=true`; plain manifests: `SEARCH_PAGES`).
+**Pages that a web search found** (replace only, `strict`, since 0.0.3, off until you set `--set searchPages=true`; plain manifests: `SEARCH_PAGES`).
 An agent that researches ends up at hosts nobody listed. With this switch every page that Anthropic's own web search returned to an actor is such a
 page with a fixed address for it, on any host, and so are the folders above it, up to the site's main page, and the address to which such a page sends
 its reader on. The gateway takes the addresses from the search results in the provider's answer, never from what the model or the agent writes. It keeps

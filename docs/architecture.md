@@ -207,7 +207,7 @@ budget together (18 KB per task in `eval/attacks.py`, row "data hidden in TLS op
 allowance is per task: `end-task` starts a new one. `opening_budget_bytes: 0` leaves only the budget, and about two connections per task.
 Such a host does not belong in `allowed`. With a Substrate `https` rule
 the gateway makes the opening itself and nothing of the agent's is in it. So only the charge per connection counts there, also with
-`RELAY_HARDENED` (after version 0.0.3; before, two small messages on two connections used up the 4 KB of a hardened session). The key that a
+`RELAY_HARDENED`. The key that a
 rule puts into the request is not the agent's to pay for either: a request takes what the agent wrote, and 22 bytes for its TLS record.
 
 **Paid before it leaves.** Agents do many things at once, and what is only compared with the budget would let all of them count on the same
