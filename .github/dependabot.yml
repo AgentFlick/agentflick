@@ -15,7 +15,10 @@ updates:
     ignore:   # another Python is a decision, not an update
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
-  - package-ecosystem: pip   # reads the .in files and writes the .txt files anew, hashes included
+      - dependency-name: localhost   # localhost:5001/... in the manifests is the image that you build yourself
+  # shortcut: it renews the .in files and requirements-dev.txt, not agentflick/*/requirements.txt. A pull request with one of their packages stays red
+  # (deploy/tests/test_install.py) until somebody makes that list anew, with the command in its first lines
+  - package-ecosystem: pip
     directories: [/, /agentflick/relay, /agentflick/panel, /agentflick/substrate]
     schedule: {interval: monthly}
     groups: {python-packages: {patterns: ["*"]}}
