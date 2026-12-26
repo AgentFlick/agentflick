@@ -395,7 +395,7 @@ class Mitm:
             log.info("%s %s actor TLS handshake failed (does it trust the MITM CA?): %s", conn, host, exc)
             writer.close()
             return
-        http = HttpReader(tls, lambda count: pep.relay.small_records(who.agent, count, host))
+        http = HttpReader(tls, lambda count: pep.relay.small_records(who.agent, count, host, conn=conn))
         upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
         pipe: asyncio.Task | None = None
         admit: asyncio.Task | None = None
