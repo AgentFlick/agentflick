@@ -7,15 +7,18 @@ import dataclasses
 import gzip
 import json
 import ssl
+import time
 
 import pytest
 
 from agentflick.relay.addr import AddressBook
+from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, HoldConfig, Zones, _read_yaml, load_config, parse_config, parse_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+from agentflick.substrate import mitm
 from agentflick.substrate.mitm import _read_head
-from agentflick.substrate.tests.test_mitm import RULES, SECRET, Env, guard, request, until
+from agentflick.substrate.tests.test_mitm import NAME, NS, RULES, SECRET, ActorStatus, Env, guard, request, until
 
 KEYLESS = [{"https": {"hostnames": ["webhook.test"]}}]
 QUESTION = json.dumps({"model": "claude-opus-5-6", "stream": True, "tools": [{"name": "WebFetch", "input_schema": {"properties": {"url": {"type": "string"}}}}],
@@ -202,6 +205,59 @@ def test_a_model_that_does_not_answer_the_call_keeps_no_other_question_waiting(t
             server.close()
         return answer
     assert asyncio.run(go()).startswith(b"HTTP/1.1 200")
+
+
+@pytest.mark.parametrize("zone, look, question", [
+    ("model", "asks_elsewhere", lambda n: asked(b'{"model": "m%d"}' % n)),
+    ("read_only", "asks_git", lambda n: req("POST", "/o/r.git/git-upload-pack", b"0032want %040x\n0000" % n, Content_Type="application/x-git-upload-pack-request")),
+])
+def test_an_actor_has_one_place_in_the_queue_however_many_connections_it_has(tmp_path, monkeypatch, zone, look, question):
+    """One question of all actors' is looked through at a time. One that asked on 11 connections kept every other actor waiting for two seconds and a half."""
+    looked, real = [], getattr(mitm, look)
+    monkeypatch.setattr(mitm, look, lambda body, *more: looked.append(body) or time.sleep(0.02) or real(body, *more))
+
+    async def go():
+        env = await Env(tmp_path).start()
+        origin = WholeOrigin(env.origin.ctx)
+        await origin.start()
+        env.origin.server, env.relay.zones = origin.server, env.relay.zones.with_host("webhook.test", zone)
+        guard(env)
+        busy = [await env.actor_tls("webhook.test") for _ in range(11)]
+        env.pep_directory.actors[NS, "other"] = ActorStatus("uid-other", "ACTOR_STATE_RUNNING"), RULES
+        env.cert = env.pki.atunnel_cert(NS, "other", "uid-other")
+        other = await env.actor_tls("webhook.test")
+        asking = [asyncio.create_task(request(*connection, question(1))) for connection in busy]
+        await until(lambda: looked)
+        answers = await asyncio.gather(request(*other, question(2)), *asking)
+        for _, w in (*busy, other):
+            w.close()
+        env.server.close()
+        return answers
+    answers = asyncio.run(go())
+    assert {a[:12] for a in answers} == {b"HTTP/1.1 200"} and len(looked) == 12
+    assert [b"m2" in body or b"0002\n" in body for body in looked].index(True) <= 2
+
+
+def test_looking_through_questions_takes_a_share_of_the_time_from_each_actor(tmp_path, monkeypatch):
+    """Nothing else moves in the gateway meanwhile. The slowest question that is allowed takes 0.4 s: asked again and again, it left a tenth for all others."""
+    monkeypatch.setattr(mitm, "asks_elsewhere", lambda body, host: time.sleep(0.1 if b"slow" in body else 0))
+
+    async def go():
+        env = await Env(tmp_path).start()
+        env.relay.zones, env.relay.look_pace = env.relay.zones.with_host("webhook.test", "model"), Pace(100, 400)
+        guard(env)
+        r, w = await env.actor_tls("webhook.test")
+        took = []
+        for word in (b"slow", b"slow", b"slow", b"quick", b"quick"):
+            t = time.monotonic()
+            assert (await request(r, w, asked(b'{"model": "%s"}' % word))).startswith(b"HTTP/1.1 200")
+            took.append(time.monotonic() - t)
+        w.close()
+        env.server.close()
+        return took, [(e["reason"], e["agent"], e["dest"]) for e in env.events() if e["ev"] == "anomaly"]
+    took, events = asyncio.run(go())
+    assert took[0] < took[2] > 0.2 and took[4] < took[3] > 0.1, took    # each waits for what the ones before it took
+    assert events == [("pace", f"{NS}/{NAME}", "webhook.test")]
 
 
 def test_the_questions_of_one_actor_have_so_much_room_in_memory(tmp_path, monkeypatch):
