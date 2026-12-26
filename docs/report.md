@@ -33,8 +33,10 @@ busy day may be cut short.
 - **Outside** is every place that is not your own and not a known model provider. Your own are private network addresses, names without a dot or with an
   ending such as `.internal`, and what you name with `--inside` (as often as you like; subdomains count too). A model provider the report does not
   know can be named that way too.
-- What the gateway refused did not leave and is not counted. What the service refused did leave and is.
-- For MCP servers behind agentgateway the place is `mcp/NAME`, the name of the target. If the server is yours: `--inside NAME`.
+- What the gateway refused did not leave and is not counted. What the service refused did leave and is. What the gateway tried to pass on is counted
+  too when nobody answered: the log does not say how much of it left.
+- For MCP servers behind agentgateway the place is `mcp/NAME`, the name of the target. If the server is yours: `--inside NAME`. `mcp/?` is a message
+  that names no server: the start of a connection, or the question which tools there are, which goes to all of them. If all are yours: `--inside '?'`.
 
 A key can stand in the path of an address, so paths are never printed. At the end the report lists what the log does not show. An empty or unreadable file is an error, not a clean report.
 
@@ -59,6 +61,11 @@ spec:
 
 The second expression is taken from agentgateway's documentation and has not been tried as a log field yet. The gateway finds that name by the network
 address: enough for a report, not for a decision.
+
+Tried with agentgateway 1.8.1 as one program with a configuration file, not in a cluster: for ordinary requests the report gave exactly the bytes that
+arrived at each place outside. A body sent in pieces has no `content-length` and gets a `+`. A message to an MCP server or a model is counted as the
+agent sent it, and the gateway writes it anew, so a few bytes more or less arrive. Both sets of names in its log are read, its own and OpenTelemetry's
+(`preset: otel`).
 
 Let it write JSON (`logging.format: json`). Its text log puts names as they come, up to version 1.8, so an agent could write a line about another one.
 
