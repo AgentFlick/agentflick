@@ -572,7 +572,7 @@ class Relay:
     def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int, sensor_cut: bool = False, shown: str = "") -> None:
         """Queues a refused connection for a human. The agent decides how many refusals it causes, so the queue is bounded:
         the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries.
-        `shown`: the beginning of a refused call to a tool; `host` then has the tool behind it (refuse_call)."""
+        `shown`: a refused call to a tool, for the person; `host` then has the tool behind it (refuse_call)."""
         self._expire_approvals()
         now, key = time.time(), (session, host)
         for kind, count, limit in self.velocity.refused(session, now):

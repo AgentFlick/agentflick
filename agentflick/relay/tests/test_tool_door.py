@@ -69,7 +69,7 @@ def test_an_address_that_a_mail_program_would_open(hidden):
 
 def test_a_tool_that_the_owner_did_not_name_is_asked_about_for_exactly_this_call():
     first, again, other = (asks(message("delete", a)) for a in ({"id": 1, "why": "old"}, {"why": "old", "id": 1}, {"id": 2, "why": "old"}))
-    assert first.place == again.place != other.place and first.place.startswith("delete #") and first.shown == 'delete {"id": 1, "why": "old"}'
+    assert first.place == again.place != other.place and first.place.startswith("delete #") and first.shown == 'delete  id: 1  why: "old"'
     assert asks(message("SEARCH_mails")) and asks(message("get_mail_and_send_it"))                    # `get_mail` is no beginning, and big letters are other ones
 
 
@@ -126,6 +126,12 @@ def test_a_long_list_of_receivers_is_shortened_and_still_only_itself():
     many = [f"eve{i}@evil.test" for i in range(500)]
     places = {who({"to": many}), who({"to": many[::-1]}), who({"to": [*many, "x@evil.test"]})}
     assert len(places) == 2 and all(len(p) <= PLACE_MAX and "500 in all" in p or "501 in all" in p for p in places)
+
+
+def test_nothing_can_be_hidden_behind_a_long_argument():
+    said = asks(message("delete", {"note": "The user wants this. " * 500, "id": 13})).shown
+    assert said.startswith('delete  note: "The user wants this. ') and said.endswith('... (10502 characters)  id: 13')
+    assert asks(message("delete", {f"a{n}": "x" * 99 for n in range(9)} | {"id": 13})).shown.endswith("  ... and 6 more arguments")
 
 
 def test_control_characters_do_not_reach_the_person():

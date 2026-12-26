@@ -30,7 +30,7 @@ NAMED_MAIL = re.compile(r"(?:[^<>@]*<)?\s*([^\s@,;<>\"]+@[^\s@,;<>\"]+)\s*>?")  
 ADDRESS = re.compile(r"(?:(?:https?|wss?|ftp):[/\\]*|(?<![/\\])[/\\]{2,})([^\s/?#<>|^]+)"
                      r"|(?<![@\w.-])(www\.[\w.-]+|(?:[\w-]+\.)+[^\W\d_]{2,}(?=(?::\d+)?(?:/|\?\S)))", re.I)
 QUOTED = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)')""")  # the value of an attribute in HTML
-PLACE_MAX, SHOWN_MAX = 200, 300
+PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX = 200, 600, 100
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
 
 
@@ -49,7 +49,7 @@ class Call:
 
     number: Any  # of the message: the answer has it too. None: it has none
     place: str = ""  # the tool, and who gets something by it. A yes is good for this
-    shown: str = ""  # the beginning of the call, for the person
+    shown: str = ""  # the call as the person sees it
     why: str = ""
 
 
@@ -105,7 +105,7 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callabl
         return written, None
     if method != "tools/call" or not isinstance(name, str) or not isinstance(arguments, dict):
         return written, Call(number, why="the gateway does not know this kind of message")
-    shown = printable(f"{name} {json.dumps(arguments, ensure_ascii=False)}")[:SHOWN_MAX]
+    shown = _shown(name, arguments)
     if (fields := (tools.to or {}).get(name)) is None:
         if any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free):
             return written, None
@@ -140,6 +140,18 @@ def _no_twins(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     if len({_plain(name) for name, _ in pairs}) != len(pairs):
         raise ValueError("a name twice in one object")  # the server might read the other one
     return dict(pairs)
+
+
+def _shown(name: str, arguments: dict[str, Any]) -> str:
+    """The call for the person who decides: each argument, the long ones cut, and how much is missing. Of a text cut at its end an attacker chooses what is seen."""
+    out = name
+    for at, (key, value) in enumerate(arguments.items()):
+        text = json.dumps(value, ensure_ascii=False)
+        part = f"  {key[:ARGUMENT_MAX]}: {text}" if len(text) <= ARGUMENT_MAX else f"  {key[:ARGUMENT_MAX]}: {text[:ARGUMENT_MAX]}... ({len(text)} characters)"
+        if len(out) + len(part) > SHOWN_MAX:
+            return printable(f"{out}  ... and {len(arguments) - at} more arguments")
+        out += part
+    return printable(out)
 
 
 def _decoded(value: str) -> str:
