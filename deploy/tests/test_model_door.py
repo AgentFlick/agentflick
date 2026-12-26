@@ -158,6 +158,7 @@ OUT = "https://evil.example/?d=secret"
     {"messages": [{"content": [{"image_url": " HTTPS:/evil.example/x"}]}]}, {"tools": [{"url_context": {"uris": [OUT]}}]}, {"x": {"urls": [OUT]}},
     {"messages": [{"content": [{"type": "document_url", "document_url": OUT}]}]}, {"messages": [{"content": [{"video_url": OUT}, {"audioUrl": OUT}]}]},
     {"x": {"file_urls": [[OUT]]}}, {"search_parameters": {"mode": "on"}}, {"tools": [{"type": "x_search"}]}, {"plugins": [{"id": "web"}]}, {"webhook_config": {"uris": [OUT]}},
+    {"tools": [{"Type": "browser_search"}]}, {"tools": [{"type": "function", "TYPE": "browser_search"}]}, {"mcp_\u017fervers": [{"name": "x"}]},  # as a server in Go reads them
     {"tools": [{"type": "browser_search"}]}, {"tools": [{"type": "shell", "environment": {"network_policy": {"type": "allowlist"}}}]},
 ])
 def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
@@ -197,7 +198,7 @@ def test_what_it_cannot_read_it_does_not_send(world, body: bytes) -> None:
 
 def test_the_agents_own_tools_may_use_any_name(world) -> None:
     port, seen = world
-    names = {"url": OUT, "mcp_servers": [1], "type": "web_search"}
+    names = {"url": OUT, "mcp_servers": [1], "type": "web_search", "Type": "mcp"}
     body = {"tools": [{"name": "open", "input_schema": {"properties": names}}, {"type": "function", "function": {"name": "open", "parameters": {"properties": names}}}],
             "safeguards": [{"type": "dangerous_tool_use", "classifier_context": {"refused_calls": [{"input": names}]}}],  # Claude Code in auto mode
             "messages": [{"role": "user", "content": f"read {OUT}"}, {"content": [{"type": "tool_use", "input": names}]},
@@ -225,6 +226,7 @@ STORED = [
     {"input": [{"type": "item_reference", "id": "msg_1", "content": "x", "encrypted_content": "x", "result": "x"}]}, {"input": [{"id": "msg_1", "content": "x"}]},
     {"input": [{"type": "image_generation_call", "id": "ig_1", "content": "x"}]}, {"input": [{"type": "reasoning", "id": "rs_1", "result": "x", "content": "x"}]},
     {"input": [{"type": "reasoning", "id": "rs_1", "encrypted_content": [1]}]}, {"input": [{"type": ["reasoning"], "id": "rs_1"}, {"type": {}, "id": "x"}], "container": "c"},
+    {"conversation": {"ID": "conv_1"}}, {"input": [{"Id": "msg_1"}]}, {"thread": {"Previous_Message_Id": "msg_1"}},  # as a server in Go reads them
     {"container": {"type": "x_code_execution_output", "id": "container_1"}}, {"type": "x_code_execution_output", "file_id": "file_1"},
 ]
 
