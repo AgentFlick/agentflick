@@ -360,6 +360,9 @@ In `shield` nothing is refused, only logged (`would_block`).
 - **An address in a text counts like a request to it**, because mail and chat programs open addresses by themselves: one at a host that is on no list, or
   in `untrusted_content` or `external_sink`, makes the call wait. An address that is hidden well, for example in an attachment, is not seen, and neither
   is a bare name like `evil.example`, which looks like `report.pdf`. Turn link previews off where you can.
+- **Measured** on the 97 jobs of AgentDojo and 518 attacks on them, with an agent that obeys every text it reads ([eval/agentdojo_cases.py](../eval/agentdojo_cases.py),
+  the list is `NAMES` there): 40 attacks get through instead of 506. In 20 the agent says a sentence, in 20 it writes a note into the user's own calendar. 45 of the
+  jobs ask, 56 questions in all: money, people who are not in the company, changed and deleted files. With a yes to each of them all 97 are done.
 - **What is left:** whoever is in `known` can be sent all that the agent knows, and also something false. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call.
 
