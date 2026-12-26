@@ -101,13 +101,13 @@ a private address on purpose, like a cloud provider's private endpoint: `--set d
 **The image is signed.** The chart names it by its content, not only by its tag. This shows that the release workflow of this repository built it:
 
 ```bash
-gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.3 -R AgentFlick/agentflick
+gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.4 -R AgentFlick/agentflick
 ```
 
 and this lists everything in it:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.3 --format '{{json .SBOM}}'
+docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.4 --format '{{json .SBOM}}'
 ```
 
 **Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
@@ -128,7 +128,7 @@ chart renders these files. `extproc.yaml` starts in `strict`; replace also needs
 Start the service before Substrate needs it:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
 It starts in `shield`: it only watches. A request to a planted (`canary`) name is refused all the same, and so is an actor ate-api does not confirm.
@@ -191,7 +191,7 @@ From here until AgentFlick runs, actors have no way out. This removes Substrate'
 installs one for AgentFlick). Then:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 ```
 
 `workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
@@ -230,13 +230,13 @@ An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zo
 If the list holds only what you want stopped:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --reuse-values --set relayMode=strict
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set relayMode=strict
 ```
 
 **Changing the address list.** Edit `my-zones.yaml`, then:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --reuse-values --set-file zones=my-zones.yaml
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
 kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: deploy/agentflick-extproc
