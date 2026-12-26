@@ -50,8 +50,9 @@ def _sent(tmp_path, records: bytes, pace: Pace):
         relay.log_pace = pace
         _, writer, _ = await connect(port, "saas.test:443")
         writer.write(records)
-        await writer.drain()
-        await settle()
+        async with asyncio.timeout(10):  # the flood takes 0.05 s, and 0.1 on a busy machine
+            while len(up.received) < len(records):
+                await asyncio.sleep(0.01)
         writer.close()
         await settle()
         server.close()
