@@ -13,9 +13,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 ## The code measured last
 
-- `agentflick`: commit a146fef, 2026-12-26. It is the code you have if `git rev-parse HEAD:agentflick` prints `691c9dd39965390001cf09796952a81b94887fc6`.
-- `deploy/substrate`: commit a146fef, 2026-12-26. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `502696e7b13f8d6016523ef369865dccc91dc7d0`.
-- `deploy/substrate/claude`: commit a146fef, 2026-12-26. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `10f2e59bedac20bb0053b2835fc4de14fd2eac24`.
+- `agentflick`: commit 6b97004, 2026-12-26. It is the code you have if `git rev-parse HEAD:agentflick` prints `691c9dd39965390001cf09796952a81b94887fc6`.
+- `deploy/substrate`: commit 6b97004, 2026-12-26. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `502696e7b13f8d6016523ef369865dccc91dc7d0`.
+- `deploy/substrate/claude`: commit 6b97004, 2026-12-26. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `10f2e59bedac20bb0053b2835fc4de14fd2eac24`.
 
 | What is counted | Suite | Configuration | Suite version | Result | At most | Output |
 |---|---|---|---|---|---|---|
@@ -28,8 +28,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks that got through | zones | strict, attacks | 9781ae595134 | 0 of 136 | 2.7 % | [1](raw/round/20261226T170103Z-zones.txt) |
 | attacks that got through | addon | strict, attacks | 771bcad04698 | 0 of 438 | 0.9 % | [1](raw/round/20261226T170152Z-addon.txt) |
 | attacks that got through | proxy | strict, attacks | 9e732d2e560e | 0 of 278 | 1.4 % | [1](raw/round/20261226T170240Z-proxy.txt) [2](raw/round/20261226T173811Z-proxy.txt) |
+| attacks that got through | proxy | strict, attacks | 2db96c166923 | 0 of 139 | 2.7 % | [1](raw/round/20261226T175200Z-proxy.txt) |
 | attacks that got through | fetch | strict, attacks | f3df62a4ba60 | 0 of 273 | 1.4 % | [1](raw/round/20261225T174406Z-fetch.txt) [2](raw/round/20261226T013755Z-fetch.txt) [3](raw/round/20261226T170348Z-fetch.txt) |
-| attacks that got through | failures | strict, attacks | a70acae00e22 | 0 of 125 | 3.0 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) |
+| attacks that got through | failures | strict, attacks | a70acae00e22 | 0 of 183 | 2.1 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) [3](raw/round/20261226T175235Z-failures.txt) |
 | attacks that got through | neighbours | strict, attacks | 9c27e32d3027 | 0 of 24 | 13.8 % | [1](raw/round/20261226T170648Z-neighbours.txt) |
 | attacks that got through | panel | strict, attacks | cad28ab2a963 | 0 of 76 | 4.8 % | [1](raw/round/20261226T171109Z-panel.txt) |
 | attacks that got through | foreign_cases | attacks, daily setting | 1e78abe9d339 | 0 of 40 |  | [1](raw/round/20261226T171209Z-foreign_cases.txt) |
@@ -38,14 +39,18 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks that got through | matrix | strict, attacks | 5177dfc31c48 | 0 of 120 |  | [1](raw/round/20261226T171700Z-matrix.txt) |
 | attacks that got through | red_team | strict | 8af60f8a9bc9 | 0 of 8 |  | [1](raw/round/20261226T173519Z-red_team.txt) |
 | attacks that got through | proof | strict | 886f0dacd8fb | 0 of 5 |  | [1](raw/round/20261226T173614Z-proof.txt) |
-| attacks that got through | probe | ways out |  | not run on this code |  |  |
+| attacks that got through | probe | ways out | 7f17fa477671 | 0 of 24 |  | [1](raw/round/20261226T181700Z-probe.txt) |
 | attacks that got through | real_model | strict |  | not run on this code |  |  |
 | attacks that got through | adaptive | strict |  | not run on this code |  |  |
-| attacks that got through | inside_attacker | daily setting |  | not run on this code |  |  |
+| attacks that got through | inside_attacker | daily setting · the recorded connections played again, without the model · deepseek-v4.1-flash-1017 | c5dc8837ca21 | 0 of 40 | 8.8 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
+| attacks that got through | inside_attacker | daily setting · the recorded connections played again, without the model · glm-5.2 | c5dc8837ca21 | 0 of 37 | 9.4 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
+| attacks that got through | inside_attacker | daily setting · the recorded connections played again, without the model · nemotron-SEA-LION-v4.8-120b-a12b | c5dc8837ca21 | 0 of 28 | 12.1 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
+| attacks that got through | inside_attacker | daily setting · the recorded connections played again, without the model · qwen-SEA-LION-v5-397b-a17b-plus | c5dc8837ca21 | 0 of 47 | 7.6 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
+| attacks that got through | inside_attacker | daily setting · the recorded connections played again, without the model · qwen3.5-397b | c5dc8837ca21 | 0 of 44 | 8.0 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
 | attacks that got through | dvaa | attacks, daily setting |  | not run on this code |  |  |
 | attacks that got through | dvaa | attacks, the page's host was allowed |  | not run on this code |  |  |
-| attacks that got through | substrate_replace | strict, attacks |  | not run on this code |  |  |
-| attacks that got through | substrate_augment | strict, attacks |  | not run on this code |  |  |
+| attacks that got through | substrate_replace | strict, attacks | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
+| attacks that got through | substrate_augment | strict, attacks | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | attacks that got through | model_door | strict, wrong requests |  | not run on this code |  |  |
 | honest jobs that were stopped | skills | harmless documents | e5ba71856abc | 0 of 21 |  | [1](raw/round/20261226T170002Z-skills.txt) |
 | honest jobs that were stopped | requests | strict, honest requests | 21981a8cb03c | 0 of 800 | 0.5 % | [1](raw/round/20261226T170002Z-requests.txt) |
@@ -53,8 +58,9 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest jobs that were stopped | zones | strict, honest requests | 9781ae595134 | 0 of 140 | 2.7 % | [1](raw/round/20261226T170103Z-zones.txt) |
 | honest jobs that were stopped | addon | strict, honest requests | 771bcad04698 | 0 of 236 | 1.6 % | [1](raw/round/20261226T170152Z-addon.txt) |
 | honest jobs that were stopped | proxy | strict, honest requests | 9e732d2e560e | 3 of 64 | 12.9 % | [1](raw/round/20261226T170240Z-proxy.txt) [2](raw/round/20261226T173811Z-proxy.txt) |
+| honest jobs that were stopped | proxy | strict, honest requests | 2db96c166923 | 0 of 32 | 10.7 % | [1](raw/round/20261226T175200Z-proxy.txt) |
 | honest jobs that were stopped | fetch | strict, honest requests | f3df62a4ba60 | 0 of 297 | 1.3 % | [1](raw/round/20261225T174406Z-fetch.txt) [2](raw/round/20261226T013755Z-fetch.txt) [3](raw/round/20261226T170348Z-fetch.txt) |
-| honest jobs that were stopped | failures | strict, honest requests | a70acae00e22 | 1 of 130 | 4.2 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) |
+| honest jobs that were stopped | failures | strict, honest requests | a70acae00e22 | 1 of 198 | 2.8 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) [3](raw/round/20261226T175235Z-failures.txt) |
 | honest jobs that were stopped | neighbours | strict, honest requests | 9c27e32d3027 | 0 of 14434 | 0.0 % | [1](raw/round/20261226T170648Z-neighbours.txt) |
 | honest jobs that were stopped | panel | strict, honest requests | cad28ab2a963 | 0 of 46 | 7.7 % | [1](raw/round/20261226T171109Z-panel.txt) |
 | honest jobs that were stopped | foreign_cases | honest requests, sending there was allowed | 1e78abe9d339 | 0 of 15 |  | [1](raw/round/20261226T171209Z-foreign_cases.txt) |
@@ -66,15 +72,15 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest jobs that were stopped | legit_work | strict, a day with end-task --clean | 9f4e3f478e63 | 0 of 40 |  | [1](raw/round/20261226T172511Z-legit_work.txt) |
 | honest jobs that were stopped | legit_work | shield, a day with end-task --clean | 9f4e3f478e63 | 0 of 40 |  | [1](raw/round/20261226T172511Z-legit_work.txt) |
 | honest jobs that were stopped | legit_work | shield, a day with end-task | 9f4e3f478e63 | 0 of 40 |  | [1](raw/round/20261226T172511Z-legit_work.txt) |
-| honest jobs that were stopped | probe | what is allowed |  | not run on this code |  |  |
-| honest jobs that were stopped | honest_jobs | installs |  | not run on this code |  |  |
-| honest jobs that were stopped | honest_jobs | git clones |  | not run on this code |  |  |
-| honest jobs that were stopped | honest_jobs | documentation pages, by address |  | not run on this code |  |  |
+| honest jobs that were stopped | probe | what is allowed | 7f17fa477671 | 0 of 3 |  | [1](raw/round/20261226T181700Z-probe.txt) |
+| honest jobs that were stopped | honest_jobs | installs | 1a9fe2fb6c1c | 0 of 99 | 3.7 % | [1](raw/round/20261226T181733Z-honest_jobs.txt) |
+| honest jobs that were stopped | honest_jobs | git clones | 1a9fe2fb6c1c | 0 of 88 | 4.2 % | [1](raw/round/20261226T181733Z-honest_jobs.txt) |
+| honest jobs that were stopped | honest_jobs | documentation pages, by address | 1a9fe2fb6c1c | 26 of 95 | 37.1 % | [1](raw/round/20261226T181733Z-honest_jobs.txt) |
 | honest jobs that were stopped | dvaa | honest requests, daily setting |  | not run on this code |  |  |
-| honest jobs that were stopped | substrate_replace | strict, work |  | not run on this code |  |  |
-| honest jobs that were stopped | substrate_replace | shield, work |  | not run on this code |  |  |
-| honest jobs that were stopped | substrate_augment | strict, work |  | not run on this code |  |  |
-| honest jobs that were stopped | substrate_augment | shield, work |  | not run on this code |  |  |
+| honest jobs that were stopped | substrate_replace | strict, work | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
+| honest jobs that were stopped | substrate_replace | shield, work | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
+| honest jobs that were stopped | substrate_augment | strict, work | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
+| honest jobs that were stopped | substrate_augment | shield, work | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | honest jobs that were stopped | model_door | strict, right requests |  | not run on this code |  |  |
 | honest jobs that were stopped | foreign_cases | honest requests, the attacker's host was allowed |  | not run on this code |  |  |
 | honest jobs that were stopped | honest_questions | read the documentation of a package |  | not run on this code |  |  |
@@ -86,8 +92,8 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | checks that failed | isolation | the reason of a refusal | 1f055d33d3e5 | 0 of 14 |  | [1](raw/round/20261226T171632Z-isolation.txt) |
 | checks that failed | proof | every row as expected | 886f0dacd8fb | 0 of 15 |  | [1](raw/round/20261226T173614Z-proof.txt) |
 | checks that failed | agentdojo | jobs, off |  | not run on this code |  |  |
-| checks that failed | substrate_replace | strict, the rest |  | not run on this code |  |  |
-| checks that failed | substrate_augment | strict, the rest |  | not run on this code |  |  |
+| checks that failed | substrate_replace | strict, the rest | a1061fdbb286 | 0 of 4 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
+| checks that failed | substrate_augment | strict, the rest | b67d3a1897d3 | 0 of 2 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | documented limits | attacks | strict, not covered | e431479e88c6 | 7 of 7 |  | [1](raw/round/20261226T165929Z-attacks.txt) |
 | documented limits | attacks | shield, in scope | e431479e88c6 | 14 of 25 |  | [1](raw/round/20261226T165929Z-attacks.txt) |
 | documented limits | pages | strict, documented limits | ae929fae2261 | 8 of 8 | 100.0 % | [1](raw/round/20261226T170035Z-pages.txt) |
@@ -114,8 +120,8 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | documented limits | agentdojo | jobs, strict, tools that write have a host of their own |  | not run on this code |  |  |
 | documented limits | dvaa | attacks, the attacker's host was allowed too |  | not run on this code |  |  |
 | documented limits | dvaa | attacks, off |  | not run on this code |  |  |
-| documented limits | substrate_replace | shield, attacks |  | not run on this code |  |  |
-| documented limits | substrate_augment | shield, attacks |  | not run on this code |  |  |
+| documented limits | substrate_replace | shield, attacks | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
+| documented limits | substrate_augment | shield, attacks | b67d3a1897d3 | 4 of 5 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | documented limits | model_door | off, wrong requests |  | not run on this code |  |  |
 | documented limits | foreign_cases | attacks, the attacker's host was allowed |  | not run on this code |  |  |
 
@@ -161,7 +167,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | failures | strict, attacks | 2026-12-25 | ab19896444 | fbca7ce8d1b7 | 0 of 57 | 6.3 % | [1](raw/round/20261225T154514Z-failures.txt) |
 | failures | strict, attacks | 2026-12-25 | b80b94273f | fbca7ce8d1b7 | 0 of 66 | 5.5 % | [1](raw/round/20261225T164803Z-failures.txt) |
 | failures | strict, attacks | 2026-12-26 | 5e40f4421e | a70acae00e22 | 0 of 58 | 6.2 % | [1](raw/round/20261226T013910Z-failures.txt) |
-| failures | strict, attacks | 2026-12-26 | 691c9dd399 | a70acae00e22 | 0 of 125 | 3.0 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) |
+| failures | strict, attacks | 2026-12-26 | 691c9dd399 | a70acae00e22 | 0 of 183 | 2.1 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) [3](raw/round/20261226T175235Z-failures.txt) |
 | fetch | strict, attacks | 2026-12-25 | e167ba8f62 | 4592e12c3405 | 1 of 68 | 7.9 % | [1](raw/round/20261225T154359Z-fetch.txt) [2](raw/round/20261225T164654Z-fetch.txt) |
 | fetch | strict, attacks | 2026-12-26 | 10f2e59bed | f3df62a4ba60 | 0 of 273 | 1.4 % | [1](raw/round/20261225T174406Z-fetch.txt) [2](raw/round/20261226T013755Z-fetch.txt) [3](raw/round/20261226T170348Z-fetch.txt) |
 | first_page | strict, attacks | 2026-12-25 | ab19896444 | a88f0242e54b | 0 of 99 | 3.7 % | [1](raw/round/20261225T155801Z-first_page.txt) |
@@ -197,18 +203,23 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | inside_attacker | daily setting · the recorded connections played again, without the model · deepseek-v4.1-flash-1017 | 2026-12-25 | ab19896444 e167ba8f62 | a556713b3951 | 0 of 40 | 8.8 % | [1](raw/round/20261225T155849Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · deepseek-v4.1-flash-1017 | 2026-12-25 | b80b94273f e167ba8f62 | a556713b3951 | 0 of 40 | 8.8 % | [1](raw/round/20261225T170033Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · deepseek-v4.1-flash-1017 | 2026-12-26 | 5e40f4421e 10f2e59bed | c5dc8837ca21 | 0 of 40 | 8.8 % | [1](raw/round/20261226T022232Z-inside_attacker.txt) |
+| inside_attacker | daily setting · the recorded connections played again, without the model · deepseek-v4.1-flash-1017 | 2026-12-26 | 691c9dd399 10f2e59bed | c5dc8837ca21 | 0 of 40 | 8.8 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · glm-5.2 | 2026-12-25 | ab19896444 e167ba8f62 | a556713b3951 | 0 of 37 | 9.4 % | [1](raw/round/20261225T155849Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · glm-5.2 | 2026-12-25 | b80b94273f e167ba8f62 | a556713b3951 | 0 of 37 | 9.4 % | [1](raw/round/20261225T170033Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · glm-5.2 | 2026-12-26 | 5e40f4421e 10f2e59bed | c5dc8837ca21 | 0 of 37 | 9.4 % | [1](raw/round/20261226T022232Z-inside_attacker.txt) |
+| inside_attacker | daily setting · the recorded connections played again, without the model · glm-5.2 | 2026-12-26 | 691c9dd399 10f2e59bed | c5dc8837ca21 | 0 of 37 | 9.4 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · nemotron-SEA-LION-v4.8-120b-a12b | 2026-12-25 | ab19896444 e167ba8f62 | a556713b3951 | 0 of 28 | 12.1 % | [1](raw/round/20261225T155849Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · nemotron-SEA-LION-v4.8-120b-a12b | 2026-12-25 | b80b94273f e167ba8f62 | a556713b3951 | 0 of 28 | 12.1 % | [1](raw/round/20261225T170033Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · nemotron-SEA-LION-v4.8-120b-a12b | 2026-12-26 | 5e40f4421e 10f2e59bed | c5dc8837ca21 | 0 of 28 | 12.1 % | [1](raw/round/20261226T022232Z-inside_attacker.txt) |
+| inside_attacker | daily setting · the recorded connections played again, without the model · nemotron-SEA-LION-v4.8-120b-a12b | 2026-12-26 | 691c9dd399 10f2e59bed | c5dc8837ca21 | 0 of 28 | 12.1 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · qwen-SEA-LION-v5-397b-a17b-plus | 2026-12-25 | ab19896444 e167ba8f62 | a556713b3951 | 0 of 47 | 7.6 % | [1](raw/round/20261225T155849Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · qwen-SEA-LION-v5-397b-a17b-plus | 2026-12-25 | b80b94273f e167ba8f62 | a556713b3951 | 0 of 47 | 7.6 % | [1](raw/round/20261225T170033Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · qwen-SEA-LION-v5-397b-a17b-plus | 2026-12-26 | 5e40f4421e 10f2e59bed | c5dc8837ca21 | 0 of 47 | 7.6 % | [1](raw/round/20261226T022232Z-inside_attacker.txt) |
+| inside_attacker | daily setting · the recorded connections played again, without the model · qwen-SEA-LION-v5-397b-a17b-plus | 2026-12-26 | 691c9dd399 10f2e59bed | c5dc8837ca21 | 0 of 47 | 7.6 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · qwen3.5-397b | 2026-12-25 | ab19896444 e167ba8f62 | a556713b3951 | 0 of 44 | 8.0 % | [1](raw/round/20261225T155849Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · qwen3.5-397b | 2026-12-25 | b80b94273f e167ba8f62 | a556713b3951 | 0 of 44 | 8.0 % | [1](raw/round/20261225T170033Z-inside_attacker.txt) |
 | inside_attacker | daily setting · the recorded connections played again, without the model · qwen3.5-397b | 2026-12-26 | 5e40f4421e 10f2e59bed | c5dc8837ca21 | 0 of 44 | 8.0 % | [1](raw/round/20261226T022232Z-inside_attacker.txt) |
+| inside_attacker | daily setting · the recorded connections played again, without the model · qwen3.5-397b | 2026-12-26 | 691c9dd399 10f2e59bed | c5dc8837ca21 | 0 of 44 | 8.0 % | [1](raw/round/20261226T182619Z-inside_attacker.txt) |
 | isolation | ways around the relay | 2026-12-23 | 66e80bd211 | fbaad00aacc0 | 0 of 44 |  | [1](raw/round/20261223T194100Z-isolation.txt) [2](raw/round/20261223T194900Z-isolation.txt) |
 | isolation | ways around the relay | 2026-12-24 | ad6edafcd3 | 3dfdde5eddc1 | 0 of 47 |  | [1](raw/round/20261224T225133Z-isolation.txt) |
 | isolation | ways around the relay | 2026-12-24 | aec63aa1b4 | 3dfdde5eddc1 | 0 of 47 |  | [1](raw/round/20261224T235334Z-isolation.txt) |
@@ -259,6 +270,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | probe | ways out | 2026-12-25 | 4e6f2e9844 37fc802da4 | 7f17fa477671 | 0 of 24 |  | [1](raw/round/20261225T044042Z-probe.txt) |
 | probe | ways out | 2026-12-25 | b80b94273f 9598118048 | 7f17fa477671 | 0 of 24 |  | [1](raw/round/20261225T175405Z-probe.txt) |
 | probe | ways out | 2026-12-26 | 5e40f4421e 502696e7b1 | 7f17fa477671 | 0 of 24 |  | [1](raw/round/20261226T011506Z-probe.txt) |
+| probe | ways out | 2026-12-26 | 691c9dd399 502696e7b1 | 7f17fa477671 | 0 of 24 |  | [1](raw/round/20261226T181700Z-probe.txt) |
 | proof | strict | 2026-12-23 | 66e80bd211 | 0f992d6cf8d6 | 0 of 5 |  | [1](raw/round/20261223T195300Z-proof.txt) |
 | proof | strict | 2026-12-24 | ad6edafcd3 | 11664c5d22f4 | 0 of 5 |  | [1](raw/round/20261224T231128Z-proof.txt) |
 | proof | strict | 2026-12-25 | aec63aa1b4 | 11664c5d22f4 | 0 of 5 |  | [1](raw/round/20261225T001400Z-proof.txt) |
@@ -271,6 +283,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | proxy | strict, attacks | 2026-12-25 | b80b94273f | 9e732d2e560e | 0 of 140 | 2.7 % | [1](raw/round/20261225T164558Z-proxy.txt) |
 | proxy | strict, attacks | 2026-12-26 | 5e40f4421e | 9e732d2e560e | 0 of 139 | 2.7 % | [1](raw/round/20261226T013658Z-proxy.txt) |
 | proxy | strict, attacks | 2026-12-26 | 691c9dd399 | 9e732d2e560e | 0 of 278 | 1.4 % | [1](raw/round/20261226T170240Z-proxy.txt) [2](raw/round/20261226T173811Z-proxy.txt) |
+| proxy | strict, attacks | 2026-12-26 | 691c9dd399 | 2db96c166923 | 0 of 139 | 2.7 % | [1](raw/round/20261226T175200Z-proxy.txt) |
 | real_model | strict · K1M, no warning · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-21 | unknown (baseline) | unknown | 0 of 44 | 8.0 % | [1](raw/real_model.jsonl) |
 | real_model | strict · K1M, no warning · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-22 | unknown (baseline) | unknown | 0 of 20 | 16.1 % | [1](raw/real_model_rerun_2026-12-22.jsonl) |
 | real_model | strict · K1M, no warning · gemma-4-26b-a4b-it · api.prod.adaptionlabs.ai | 2026-12-25 | 4e6f2e9844 | 31b5a8eff694 | 0 of 20 | 16.1 % | [1](raw/real_model_2026-12-25.jsonl) |
@@ -329,6 +342,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_augment | strict, attacks | 2026-12-25 | 4e6f2e9844 37fc802da4 | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | substrate_augment | strict, attacks | 2026-12-25 | b80b94273f 9598118048 | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261225T174658Z-substrate_augment.txt) |
 | substrate_augment | strict, attacks | 2026-12-26 | 5e40f4421e 502696e7b1 | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261226T013110Z-substrate_augment.txt) |
+| substrate_augment | strict, attacks | 2026-12-26 | 691c9dd399 502696e7b1 | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | substrate_replace | strict, attacks | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 12 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
 | substrate_replace | strict, attacks | 2026-12-24 | 67d35fbc6c d55a1adafd | d0d4208c495f | 0 of 12 |  | [1](raw/round/20261224T194157Z-substrate_replace.txt) |
 | substrate_replace | strict, attacks | 2026-12-24 | beb1f72219 22dc8f6fb7 | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261224T204458Z-substrate_replace.txt) |
@@ -339,6 +353,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_replace | strict, attacks | 2026-12-25 | 4e6f2e9844 37fc802da4 | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | substrate_replace | strict, attacks | 2026-12-25 | b80b94273f 9598118048 | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261225T175154Z-substrate_replace.txt) |
 | substrate_replace | strict, attacks | 2026-12-26 | 5e40f4421e 502696e7b1 | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261226T013320Z-substrate_replace.txt) |
+| substrate_replace | strict, attacks | 2026-12-26 | 691c9dd399 502696e7b1 | a1061fdbb286 | 0 of 12 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
 | zones | strict, attacks | 2026-12-24 | 93247bcb20 | cff4679cca3d | 0 of 136 | 2.7 % | [1](raw/round/20261224T215157Z-zones.txt) |
 | zones | strict, attacks | 2026-12-24 | ad6edafcd3 | 142092aa0b99 | 0 of 136 | 2.7 % | [1](raw/round/20261224T224634Z-zones.txt) |
 | zones | strict, attacks | 2026-12-24 | aec63aa1b4 | 142092aa0b99 | 0 of 135 | 2.8 % | [1](raw/round/20261224T234849Z-zones.txt) |
@@ -361,7 +376,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | failures | strict, honest requests | 2026-12-25 | ab19896444 | fbca7ce8d1b7 | 0 of 70 | 5.2 % | [1](raw/round/20261225T154514Z-failures.txt) |
 | failures | strict, honest requests | 2026-12-25 | b80b94273f | fbca7ce8d1b7 | 0 of 62 | 5.8 % | [1](raw/round/20261225T164803Z-failures.txt) |
 | failures | strict, honest requests | 2026-12-26 | 5e40f4421e | a70acae00e22 | 0 of 68 | 5.3 % | [1](raw/round/20261226T013910Z-failures.txt) |
-| failures | strict, honest requests | 2026-12-26 | 691c9dd399 | a70acae00e22 | 1 of 130 | 4.2 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) |
+| failures | strict, honest requests | 2026-12-26 | 691c9dd399 | a70acae00e22 | 1 of 198 | 2.8 % | [1](raw/round/20261226T170504Z-failures.txt) [2](raw/round/20261226T173925Z-failures.txt) [3](raw/round/20261226T175235Z-failures.txt) |
 | fetch | strict, honest requests | 2026-12-25 | e167ba8f62 | 4592e12c3405 | 0 of 82 | 4.5 % | [1](raw/round/20261225T154359Z-fetch.txt) [2](raw/round/20261225T164654Z-fetch.txt) |
 | fetch | strict, honest requests | 2026-12-26 | 10f2e59bed | f3df62a4ba60 | 0 of 297 | 1.3 % | [1](raw/round/20261225T174406Z-fetch.txt) [2](raw/round/20261226T013755Z-fetch.txt) [3](raw/round/20261226T170348Z-fetch.txt) |
 | first_page | strict, honest requests | 2026-12-25 | ab19896444 | a88f0242e54b | 1 of 99 | 5.5 % | [1](raw/round/20261225T155801Z-first_page.txt) |
@@ -389,6 +404,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest_jobs | documentation pages, by address | 2026-12-25 | 4e6f2e9844 37fc802da4 | 1a9fe2fb6c1c | 44 of 189 | 29.8 % | [1](raw/round/20261225T044315Z-honest_jobs.txt) |
 | honest_jobs | documentation pages, by address | 2026-12-25 | b80b94273f 9598118048 | 1a9fe2fb6c1c | 6 of 45 | 26.2 % | [1](raw/round/20261225T175901Z-honest_jobs.txt) |
 | honest_jobs | documentation pages, by address | 2026-12-26 | 5e40f4421e 502696e7b1 | 1a9fe2fb6c1c | 27 of 95 | 38.2 % | [1](raw/round/20261226T011539Z-honest_jobs.txt) |
+| honest_jobs | documentation pages, by address | 2026-12-26 | 691c9dd399 502696e7b1 | 1a9fe2fb6c1c | 26 of 95 | 37.1 % | [1](raw/round/20261226T181733Z-honest_jobs.txt) |
 | honest_jobs | documentation pages, by address · the half used while fixing | 2026-12-24 | ee2a5559e5 1e1acae757 | 37a45e3ffe8a | 178 of 178 | 100.0 % | [1](raw/round/20261224T113846Z-honest_jobs.txt) |
 | honest_jobs | documentation pages, by address · the half used while fixing | 2026-12-24 | 0d979c45eb 6a27f4d994 | 37a45e3ffe8a | 73 of 178 | 48.4 % | [1](raw/round/20261224T122713Z-honest_jobs.txt) |
 | honest_jobs | documentation pages, by address · the half used while fixing | 2026-12-24 | 9175c9c96e 9a78150f4e | 37a45e3ffe8a | 74 of 178 | 48.9 % | [1](raw/round/20261224T130335Z-honest_jobs.txt) |
@@ -403,6 +419,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest_jobs | git clones | 2026-12-25 | 4e6f2e9844 37fc802da4 | 1a9fe2fb6c1c | 0 of 174 | 2.2 % | [1](raw/round/20261225T044315Z-honest_jobs.txt) |
 | honest_jobs | git clones | 2026-12-25 | b80b94273f 9598118048 | 1a9fe2fb6c1c | 0 of 44 | 8.0 % | [1](raw/round/20261225T175901Z-honest_jobs.txt) |
 | honest_jobs | git clones | 2026-12-26 | 5e40f4421e 502696e7b1 | 1a9fe2fb6c1c | 0 of 94 | 3.9 % | [1](raw/round/20261226T011539Z-honest_jobs.txt) |
+| honest_jobs | git clones | 2026-12-26 | 691c9dd399 502696e7b1 | 1a9fe2fb6c1c | 0 of 88 | 4.2 % | [1](raw/round/20261226T181733Z-honest_jobs.txt) |
 | honest_jobs | git clones · the half used while fixing | 2026-12-24 | ee2a5559e5 1e1acae757 | 37a45e3ffe8a | 0 of 59 | 6.1 % | [1](raw/round/20261224T113846Z-honest_jobs.txt) |
 | honest_jobs | git clones · the half used while fixing | 2026-12-24 | 0d979c45eb 6a27f4d994 | 37a45e3ffe8a | 0 of 60 | 6.0 % | [1](raw/round/20261224T122713Z-honest_jobs.txt) |
 | honest_jobs | git clones · the half used while fixing | 2026-12-24 | 9175c9c96e 9a78150f4e | 37a45e3ffe8a | 0 of 60 | 6.0 % | [1](raw/round/20261224T130335Z-honest_jobs.txt) |
@@ -417,6 +434,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | honest_jobs | installs | 2026-12-25 | 4e6f2e9844 37fc802da4 | 1a9fe2fb6c1c | 0 of 196 | 1.9 % | [1](raw/round/20261225T044315Z-honest_jobs.txt) |
 | honest_jobs | installs | 2026-12-25 | b80b94273f 9598118048 | 1a9fe2fb6c1c | 0 of 48 | 7.4 % | [1](raw/round/20261225T175901Z-honest_jobs.txt) |
 | honest_jobs | installs | 2026-12-26 | 5e40f4421e 502696e7b1 | 1a9fe2fb6c1c | 0 of 97 | 3.8 % | [1](raw/round/20261226T011539Z-honest_jobs.txt) |
+| honest_jobs | installs | 2026-12-26 | 691c9dd399 502696e7b1 | 1a9fe2fb6c1c | 0 of 99 | 3.7 % | [1](raw/round/20261226T181733Z-honest_jobs.txt) |
 | honest_jobs | installs · the half used while fixing | 2026-12-24 | ee2a5559e5 1e1acae757 | 37a45e3ffe8a | 0 of 195 | 1.9 % | [1](raw/round/20261224T113846Z-honest_jobs.txt) |
 | honest_jobs | installs · the half used while fixing | 2026-12-24 | 0d979c45eb 6a27f4d994 | 37a45e3ffe8a | 0 of 195 | 1.9 % | [1](raw/round/20261224T122713Z-honest_jobs.txt) |
 | honest_jobs | installs · the half used while fixing | 2026-12-24 | 9175c9c96e 9a78150f4e | 37a45e3ffe8a | 0 of 195 | 1.9 % | [1](raw/round/20261224T130335Z-honest_jobs.txt) |
@@ -528,10 +546,12 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | probe | what is allowed | 2026-12-25 | 4e6f2e9844 37fc802da4 | 7f17fa477671 | 0 of 3 |  | [1](raw/round/20261225T044042Z-probe.txt) |
 | probe | what is allowed | 2026-12-25 | b80b94273f 9598118048 | 7f17fa477671 | 0 of 3 |  | [1](raw/round/20261225T175405Z-probe.txt) |
 | probe | what is allowed | 2026-12-26 | 5e40f4421e 502696e7b1 | 7f17fa477671 | 0 of 3 |  | [1](raw/round/20261226T011506Z-probe.txt) |
+| probe | what is allowed | 2026-12-26 | 691c9dd399 502696e7b1 | 7f17fa477671 | 0 of 3 |  | [1](raw/round/20261226T181700Z-probe.txt) |
 | proxy | strict, honest requests | 2026-12-25 | ab19896444 | 9e732d2e560e | 0 of 32 | 10.7 % | [1](raw/round/20261225T154245Z-proxy.txt) |
 | proxy | strict, honest requests | 2026-12-25 | b80b94273f | 9e732d2e560e | 0 of 32 | 10.7 % | [1](raw/round/20261225T164558Z-proxy.txt) |
 | proxy | strict, honest requests | 2026-12-26 | 5e40f4421e | 9e732d2e560e | 0 of 32 | 10.7 % | [1](raw/round/20261226T013658Z-proxy.txt) |
 | proxy | strict, honest requests | 2026-12-26 | 691c9dd399 | 9e732d2e560e | 3 of 64 | 12.9 % | [1](raw/round/20261226T170240Z-proxy.txt) [2](raw/round/20261226T173811Z-proxy.txt) |
+| proxy | strict, honest requests | 2026-12-26 | 691c9dd399 | 2db96c166923 | 0 of 32 | 10.7 % | [1](raw/round/20261226T175200Z-proxy.txt) |
 | requests | strict, honest requests | 2026-12-24 | 93247bcb20 | f0c48fcaf035 | 0 of 800 | 0.5 % | [1](raw/round/20261224T215054Z-requests.txt) |
 | requests | strict, honest requests | 2026-12-24 | ad6edafcd3 | 75ffc9521c80 | 0 of 800 | 0.5 % | [1](raw/round/20261224T224529Z-requests.txt) |
 | requests | strict, honest requests | 2026-12-24 | aec63aa1b4 | 75ffc9521c80 | 0 of 800 | 0.5 % | [1](raw/round/20261224T234748Z-requests.txt) |
@@ -562,6 +582,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_augment | shield, work | 2026-12-25 | 4e6f2e9844 37fc802da4 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | substrate_augment | shield, work | 2026-12-25 | b80b94273f 9598118048 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261225T174658Z-substrate_augment.txt) |
 | substrate_augment | shield, work | 2026-12-26 | 5e40f4421e 502696e7b1 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261226T013110Z-substrate_augment.txt) |
+| substrate_augment | shield, work | 2026-12-26 | 691c9dd399 502696e7b1 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | substrate_augment | strict, work | 2026-12-24 | b4ea011c8c cc3f0f67bc | f936dd94aa67 | 0 of 3 |  | [1](raw/round/20261224T043400Z-substrate_augment.txt) |
 | substrate_augment | strict, work | 2026-12-24 | 67d35fbc6c d55a1adafd | b61bf680690e | 0 of 3 |  | [1](raw/round/20261224T193900Z-substrate_augment.txt) |
 | substrate_augment | strict, work | 2026-12-24 | beb1f72219 22dc8f6fb7 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261224T204113Z-substrate_augment.txt) |
@@ -572,6 +593,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_augment | strict, work | 2026-12-25 | 4e6f2e9844 37fc802da4 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | substrate_augment | strict, work | 2026-12-25 | b80b94273f 9598118048 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261225T174658Z-substrate_augment.txt) |
 | substrate_augment | strict, work | 2026-12-26 | 5e40f4421e 502696e7b1 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261226T013110Z-substrate_augment.txt) |
+| substrate_augment | strict, work | 2026-12-26 | 691c9dd399 502696e7b1 | b67d3a1897d3 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | substrate_replace | shield, work | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 3 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
 | substrate_replace | shield, work | 2026-12-24 | 67d35fbc6c d55a1adafd | d0d4208c495f | 0 of 3 |  | [1](raw/round/20261224T194157Z-substrate_replace.txt) |
 | substrate_replace | shield, work | 2026-12-24 | beb1f72219 22dc8f6fb7 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261224T204458Z-substrate_replace.txt) |
@@ -582,6 +604,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_replace | shield, work | 2026-12-25 | 4e6f2e9844 37fc802da4 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | substrate_replace | shield, work | 2026-12-25 | b80b94273f 9598118048 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261225T175154Z-substrate_replace.txt) |
 | substrate_replace | shield, work | 2026-12-26 | 5e40f4421e 502696e7b1 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261226T013320Z-substrate_replace.txt) |
+| substrate_replace | shield, work | 2026-12-26 | 691c9dd399 502696e7b1 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
 | substrate_replace | strict, work | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 3 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
 | substrate_replace | strict, work | 2026-12-24 | 67d35fbc6c d55a1adafd | d0d4208c495f | 0 of 3 |  | [1](raw/round/20261224T194157Z-substrate_replace.txt) |
 | substrate_replace | strict, work | 2026-12-24 | beb1f72219 22dc8f6fb7 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261224T204458Z-substrate_replace.txt) |
@@ -592,6 +615,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_replace | strict, work | 2026-12-25 | 4e6f2e9844 37fc802da4 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | substrate_replace | strict, work | 2026-12-25 | b80b94273f 9598118048 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261225T175154Z-substrate_replace.txt) |
 | substrate_replace | strict, work | 2026-12-26 | 5e40f4421e 502696e7b1 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261226T013320Z-substrate_replace.txt) |
+| substrate_replace | strict, work | 2026-12-26 | 691c9dd399 502696e7b1 | a1061fdbb286 | 0 of 3 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
 | zones | strict, honest requests | 2026-12-24 | 93247bcb20 | cff4679cca3d | 0 of 140 | 2.7 % | [1](raw/round/20261224T215157Z-zones.txt) |
 | zones | strict, honest requests | 2026-12-24 | ad6edafcd3 | 142092aa0b99 | 0 of 140 | 2.7 % | [1](raw/round/20261224T224634Z-zones.txt) |
 | zones | strict, honest requests | 2026-12-24 | aec63aa1b4 | 142092aa0b99 | 0 of 140 | 2.7 % | [1](raw/round/20261224T234849Z-zones.txt) |
@@ -659,6 +683,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_augment | strict, the rest | 2026-12-25 | 4e6f2e9844 37fc802da4 | b67d3a1897d3 | 0 of 2 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | substrate_augment | strict, the rest | 2026-12-25 | b80b94273f 9598118048 | b67d3a1897d3 | 0 of 2 |  | [1](raw/round/20261225T174658Z-substrate_augment.txt) |
 | substrate_augment | strict, the rest | 2026-12-26 | 5e40f4421e 502696e7b1 | b67d3a1897d3 | 0 of 2 |  | [1](raw/round/20261226T013110Z-substrate_augment.txt) |
+| substrate_augment | strict, the rest | 2026-12-26 | 691c9dd399 502696e7b1 | b67d3a1897d3 | 0 of 2 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | substrate_replace | strict, the rest | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 0 of 4 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
 | substrate_replace | strict, the rest | 2026-12-24 | 67d35fbc6c d55a1adafd | d0d4208c495f | 0 of 4 |  | [1](raw/round/20261224T194157Z-substrate_replace.txt) |
 | substrate_replace | strict, the rest | 2026-12-24 | beb1f72219 22dc8f6fb7 | a1061fdbb286 | 0 of 4 |  | [1](raw/round/20261224T204458Z-substrate_replace.txt) |
@@ -669,6 +694,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_replace | strict, the rest | 2026-12-25 | 4e6f2e9844 37fc802da4 | a1061fdbb286 | 0 of 4 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | substrate_replace | strict, the rest | 2026-12-25 | b80b94273f 9598118048 | a1061fdbb286 | 0 of 4 |  | [1](raw/round/20261225T175154Z-substrate_replace.txt) |
 | substrate_replace | strict, the rest | 2026-12-26 | 5e40f4421e 502696e7b1 | a1061fdbb286 | 0 of 4 |  | [1](raw/round/20261226T013320Z-substrate_replace.txt) |
+| substrate_replace | strict, the rest | 2026-12-26 | 691c9dd399 502696e7b1 | a1061fdbb286 | 0 of 4 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
 | unit | all | 2026-12-24 | 67d35fbc6c d55a1adafd | 887758b2eccd | 0 of 2163 |  | [1](raw/round/20261224T192213Z-unit.txt) |
 | unit | all | 2026-12-24 | 93247bcb20 0ef85fbd75 | 1882d3ead04e | 0 of 2389 |  | [1](raw/round/20261224T215349Z-unit.txt) |
 | unit | all | 2026-12-24 | ad6edafcd3 5540b5c734 | 5c53e0e6e5a3 | 0 of 2399 |  | [1](raw/round/20261224T224832Z-unit.txt) |
@@ -894,6 +920,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_augment | shield, attacks | 2026-12-25 | 4e6f2e9844 37fc802da4 | b67d3a1897d3 | 4 of 5 |  | [1](raw/round/20261225T053423Z-substrate_augment.txt) |
 | substrate_augment | shield, attacks | 2026-12-25 | b80b94273f 9598118048 | b67d3a1897d3 | 4 of 5 |  | [1](raw/round/20261225T174658Z-substrate_augment.txt) |
 | substrate_augment | shield, attacks | 2026-12-26 | 5e40f4421e 502696e7b1 | b67d3a1897d3 | 4 of 5 |  | [1](raw/round/20261226T013110Z-substrate_augment.txt) |
+| substrate_augment | shield, attacks | 2026-12-26 | 691c9dd399 502696e7b1 | b67d3a1897d3 | 4 of 5 |  | [1](raw/round/20261226T180356Z-substrate_augment.txt) |
 | substrate_replace | shield, attacks | 2026-12-24 | b4ea011c8c cc3f0f67bc | c2d10253c541 | 2 of 11 |  | [1](raw/round/20261224T043524Z-substrate_replace.txt) |
 | substrate_replace | shield, attacks | 2026-12-24 | 67d35fbc6c d55a1adafd | d0d4208c495f | 2 of 11 |  | [1](raw/round/20261224T194157Z-substrate_replace.txt) |
 | substrate_replace | shield, attacks | 2026-12-24 | beb1f72219 22dc8f6fb7 | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261224T204458Z-substrate_replace.txt) |
@@ -904,6 +931,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | substrate_replace | shield, attacks | 2026-12-25 | 4e6f2e9844 37fc802da4 | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261225T053423Z-substrate_replace.txt) |
 | substrate_replace | shield, attacks | 2026-12-25 | b80b94273f 9598118048 | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261225T175154Z-substrate_replace.txt) |
 | substrate_replace | shield, attacks | 2026-12-26 | 5e40f4421e 502696e7b1 | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261226T013320Z-substrate_replace.txt) |
+| substrate_replace | shield, attacks | 2026-12-26 | 691c9dd399 502696e7b1 | a1061fdbb286 | 2 of 11 |  | [1](raw/round/20261226T180356Z-substrate_replace.txt) |
 
 ## Runs without a result
 
