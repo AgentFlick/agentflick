@@ -25,6 +25,7 @@ import os
 import re
 import socket
 import ssl
+import time
 import weakref
 from functools import partial
 from pathlib import Path
@@ -381,9 +382,10 @@ class Mitm:
     def __init__(self, ca: MitmCA, upstream_ctx: ssl.SSLContext, credentials: CredentialSource | None,
                  never_dial: Callable[[str], bool] = never_dialled) -> None:
         self.ca, self.upstream_ctx, self.credentials, self.never_dial = ca, upstream_ctx, credentials, never_dial
-        # Questions to a model are read whole. One of all actors' is looked through at a time.
+        # Questions to a model are read whole. One of all actors' is looked through at a time, and an actor has one place in that queue.
         self._asking: weakref.WeakValueDictionary[str, Room] = weakref.WeakValueDictionary()  # gone with its last user
         self._looking = asyncio.Lock()
+        self._place: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._reading: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
 
     async def serve(self, pep: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, who: Any,
@@ -437,13 +439,13 @@ class Mitm:
                     size = MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0"))
                     if zone == "model":
                         asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
-                        written, question, detail = await self._question(http, head, forward, host, keys)
+                        written, question, detail = await self._question(http, head, forward, host, keys, pep.relay, who.agent)
                     else:
                         written = _read_head(head, host if port == 443 else f"{host}:{port}")
                         detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
                         if written is not None and head.startswith(b"POST "):
                             asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
-                            written, question = await self._git_question(http, head, written)
+                            written, question = await self._git_question(http, head, written, pep.relay, who.agent, host)
                     if written is not None:
                         if enforcing or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
                             forward = written
@@ -588,7 +590,21 @@ class Mitm:
             finally:
                 await asyncio.gather(reading, admit, return_exceptions=True)
 
-    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: list[bytes]) -> tuple[bytes | None, bytes | None, str]:
+    async def _look_through(self, relay: Any, agent: str, host: str, look: Callable[..., Any], *args: Any) -> Any:
+        """In a thread, but most of it lets no other one run: so each actor has a share of the time, and pays for a question before its next one."""
+        async with self._place.setdefault(agent, asyncio.Lock()):
+            if wait := relay.look_pace.wait(agent, time.monotonic(), turns=0):
+                relay.slowed(agent, "questions", host)
+                await asyncio.sleep(wait)
+            async with self._looking:
+                began = time.monotonic()
+                try:
+                    return await asyncio.to_thread(look, *args)
+                finally:
+                    relay.look_pace.wait(agent, time.monotonic(), turns=round(1000 * (time.monotonic() - began)))
+
+    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: list[bytes], relay: Any,
+                        agent: str) -> tuple[bytes | None, bytes | None, str]:
         """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so
         it must be the owner's account there, and a question only: with the owner's key the provider also stores files, and with some
         fields of a question it connects to an address that the agent chose."""
@@ -602,10 +618,8 @@ class Mitm:
         if "transfer-encoding" in headers or length > MAX_BODY or (length and method != "POST"):
             return None, None, f"a question needs a Content-Length of at most {MAX_BODY}"
         body = b"".join([part async for part in http.exactly(length)])
-        if method == "POST":
-            async with self._looking:
-                if why := await asyncio.to_thread(asks_elsewhere, body, host):
-                    return None, body, why
+        if method == "POST" and (why := await self._look_through(relay, agent, host, asks_elsewhere, body, host)):
+            return None, body, why
         kept = known(query)
         # The provider must read the body as it was read here: no other type, character set or encoding of it.
         out = [f"{method} {path}{kept and '?' + kept} HTTP/1.1".encode("latin-1"), b"Host: " + headers["host"].encode("latin-1"), b"Accept-Encoding: identity"]
@@ -614,7 +628,7 @@ class Mitm:
             out += [b"Content-Type: application/json", b"Content-Length: %d" % len(body)]
         return b"\r\n".join(out) + b"\r\n\r\n", body, ""
 
-    async def _git_question(self, http: HttpReader, head: bytes, written: bytes) -> tuple[bytes | None, bytes]:
+    async def _git_question(self, http: HttpReader, head: bytes, written: bytes, relay: Any, agent: str, host: str) -> tuple[bytes | None, bytes]:
         """For a `git fetch` from a `read_only` host: the head and the body that the gateway writes, or None and the body as it came."""
         raw = bytearray()
         for body in self._body(http, head, trailers_pass=False):
@@ -623,8 +637,8 @@ class Mitm:
                 if len(raw) > MAX_BODY:
                     raise ValueError("a git fetch with a question of this size")
         sent = _headers(head)
-        async with self._looking:
-            asked = await asyncio.to_thread(asks_git, unchunked(raw) if b"transfer-encoding" in sent else bytes(raw), sent.get(b"content-encoding") == b"gzip")
+        asked = await self._look_through(relay, agent, host, asks_git, unchunked(raw) if b"transfer-encoding" in sent else bytes(raw),
+                                         sent.get(b"content-encoding") == b"gzip")
         if asked is None:
             return None, bytes(raw)
         return written[:-2] + b"Content-Length: %d\r\n\r\n" % len(asked), asked

@@ -71,6 +71,7 @@ MAX_OPEN = 256                     # connections open at the same time, the wait
 CONNECTIONS_PACE = 1000, 20.0
 LINES_PACE = 1000, 20.0
 SMALL_RECORDS_PACE = 20_000, 5000.0   # 7 us of the relay's only process each: one agent's stream of tiny ones took all of it
+LOOK_PACE = 500, 100.0             # milliseconds of looking through questions: half a second at once, then a tenth of the time. An ordinary one of 4 MB takes 13
 LOOKUPS_EACH = 8                   # names being looked up at the same time, of 64 for all: one that no name server answers for keeps its place for seconds
 NEXT_ADDRESS_SECONDS = 0.25        # a host with several addresses: how long one may say nothing before the next one is tried too (RFC 8305, section 5)
 DIALS_EACH = 3                     # and how many are dialled at the same time: whoever runs the name server decides how many there are
@@ -238,6 +239,7 @@ class Relay:
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
         self.lookups: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()  # gone with its last question
         self.connection_pace, self.log_pace, self.record_pace = Pace(*CONNECTIONS_PACE), Pace(*LINES_PACE), Pace(*SMALL_RECORDS_PACE)
+        self.look_pace = Pace(*LOOK_PACE)
         self.request_pace = Pace(*REQUESTS_PACE)
         self._once_a_minute = Pace(1, 1 / 60)
         self._saved, self._unsaved = "", False
