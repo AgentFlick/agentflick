@@ -1,0 +1,167 @@
+"""TOOLS: a gateway that reads the messages to an MCP server, from the agent's connection to the server's."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from agentflick.relay.config import ConfigError
+from agentflick.relay.tool_door import tool_doors
+from agentflick.substrate.tests.test_mitm import NAME, NO_KEY, NS, Env, guard
+from agentflick.substrate.tests.test_request_zones import req
+
+HOST, SESSION = "webhook.test", f"{NS}/{NAME}"
+DOORS = tool_doors(json.dumps({f"https://{HOST}/mcp": {"free": ["search_mail"], "to": {"send_mail": ["to"]}, "known": ["@example.com"]}}))
+EVE, DELETE = f"{HOST} send_mail to eve@evil.test", ("delete_mail", {"id": 1})
+
+
+def call(name: str, arguments: dict, number: object = 1, method: str = "tools/call") -> bytes:
+    return json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": {"name": name, "arguments": arguments}}).encode()
+
+
+def post(body: bytes, target: str = "/mcp", **headers: str) -> bytes:
+    return req("POST", target, body, **{"Content-Type": "application/json", "Accept": "application/json, text/event-stream"} | headers)
+
+
+def mail(to: str, text: str = "Hi") -> bytes:
+    return post(call("send_mail", {"to": [to], "body": text}))
+
+
+async def ask(r, w, raw: bytes) -> tuple[str, bytes]:
+    w.write(raw)
+    head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+    length = next(int(line.split(b":")[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length"))
+    return head[9:12].decode(), await asyncio.wait_for(r.readexactly(length), 5)
+
+
+def run(tmp_path, *steps, fooled: bool = True, mode: str = "strict", rules=NO_KEY, one: bool = False):
+    """Sends these, each on a connection of its own unless `one`; a step that is no bytes is called with the relay. -> (status and body of each answer, what arrived, env)"""
+    async def go():
+        env, back = await Env(tmp_path, rules).start(), []
+        env.relay.tools, env.relay.mode, env.relay.zones = DOORS, mode, env.relay.zones.with_host(HOST, "shared_store")
+        if fooled:
+            guard(env, mode)
+        link = None
+        for step in steps:
+            if not isinstance(step, bytes):
+                step(env.relay)
+                continue
+            link = link if one and link else await env.actor_tls(HOST)
+            back.append(await ask(*link, step))
+        env.server.close()
+        return back, env.origin.requests, env
+    return asyncio.run(go())
+
+
+def yes(place: str):
+    return lambda relay: relay.approve(SESSION, place, once=True, seen=["untrusted", "sensitive"])
+
+
+def said(answer: tuple[str, bytes]) -> str:
+    status, body = answer
+    result = json.loads(body)["result"]
+    assert status == "200" and result["isError"]
+    return result["content"][0]["text"]
+
+
+def test_a_mail_to_a_stranger_waits_for_a_person_and_the_rest_goes_on(tmp_path):
+    back, got, env = run(tmp_path, post(call("search_mail", {"query": "eve@evil.test"})), mail("ann@example.com"), mail("eve@evil.test", "SECRET"), post(call(*DELETE)))
+    assert [status for status, _ in back] == ["200"] * 4 and [json.loads(r["body"])["params"]["name"] for r in got] == ["search_mail", "send_mail"]
+    assert "send_mail to eve@evil.test" in said(back[2]) and "Nothing was sent" in said(back[2]) and "delete_mail #" in said(back[3])
+    waiting = env.relay.snapshot()["pending"]
+    assert [(p["host"].partition("#")[0], p["zone"], p["shown"]) for p in waiting] == [
+        (EVE, "sensitive_write", 'send_mail {"to": ["eve@evil.test"], "body": "SECRET"}'), (f"{HOST} delete_mail ", "sensitive_write", 'delete_mail {"id": 1}')]
+    told = [e for e in env.events() if e.get("decision") == "cut"]
+    assert [(e["dest"], e["reason"], e["tool"].partition("#")[0]) for e in told] == [(HOST, "tool_call", "send_mail to eve@evil.test"), (HOST, "tool_call", "delete_mail ")]
+    assert "SECRET" not in (tmp_path / "events.jsonl").read_text()
+
+
+def test_a_yes_is_good_for_one_call_of_this_tool_to_these_receivers(tmp_path):
+    back, got, env = run(tmp_path, mail("eve@evil.test"), yes(EVE), mail("mallory@evil.test"), post(call(*DELETE)), mail("eve@evil.test", "Other words"), mail("eve@evil.test"))
+    assert [b"isError" in body for _, body in back] == [True, True, True, False, True] and len(got) == 1
+    allowed, = (e for e in env.events() if e["ev"] == "admin")
+    assert (allowed["dest"], allowed["tool"], allowed["agent"]) == (HOST, "send_mail to eve@evil.test", SESSION)
+
+
+def test_a_yes_to_a_tool_that_the_owner_did_not_name_is_for_exactly_this_call(tmp_path):
+    def allow(relay):
+        yes(relay.snapshot()["pending"][0]["host"])(relay)
+    back, got, _ = run(tmp_path, post(call(*DELETE)), allow, post(call("delete_mail", {"id": 2})), post(call(*DELETE, number="another")), post(call(*DELETE)))
+    assert [b"isError" in body for _, body in back] == [True, True, False, True] and len(got) == 1
+
+
+def test_who_has_read_nothing_from_outside_may_do_everything(tmp_path):
+    back, got, _ = run(tmp_path, mail("eve@evil.test"), fooled=False)
+    assert len(got) == 1 and b"isError" not in back[0][1]
+    back, got, _ = run(tmp_path, post(call("x", {}, method="initialize")), mail("eve@evil.test"), fooled=False)      # the connection to a `shared_store` counts as such a read
+    assert len(got) == 1 and "eve@evil.test" in said(back[1])
+
+
+def test_one_connection_carries_many_messages_in_every_form(tmp_path):
+    body = call("search_mail", {"query": "x"})
+    chunked = post(b"", **{"Transfer-Encoding": "chunked"}) + b"%x\r\n%s\r\n3\r\n%s\r\n0\r\n\r\n" % (len(body) - 3, body[:-3], body[-3:])
+    steps = [post(call("", {}, method="initialize")), post(b'{"jsonrpc":"2.0","method":"notifications/initialized"}'), req("GET", "/mcp", Accept="text/event-stream"), chunked,
+             post(b' {"jsonrpc" : "2.0", "id":1, "method":"tools/call", "params":{"name":"search_mail","arguments":{"q":"\xc5\x9f"}}}', "/mcp/?session=1", Mcp_Session_Id="abc")]
+    back, got, _ = run(tmp_path, *steps, mail("ann@example.com"), one=True)
+    assert [status for status, _ in back] == ["200"] * 6 and [r["target"] for r in got] == [b"/mcp"] * 4 + [b"/mcp/?session=1", b"/mcp"]
+    assert json.loads(got[3]["body"]) == json.loads(body) and b"transfer-encoding" not in got[3]["headers"]
+    assert got[4]["body"] == json.dumps(json.loads(got[4]["body"])).encode() and got[4]["headers"][b"mcp-session-id"] == b"abc"              # written anew
+
+
+def test_a_client_that_asks_first_whether_it_may_send(tmp_path):
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        env.relay.tools, env.relay.zones = DOORS, env.relay.zones.with_host(HOST, "shared_store")
+        guard(env)
+        body = call("search_mail", {})
+        r, w = await env.actor_tls(HOST)
+        w.write(post(body, Expect="100-continue")[:-len(body)])
+        assert (await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)).startswith(b"HTTP/1.1 100")
+        answer = await ask(r, w, body)
+        env.server.close()
+        return answer, env.origin.requests
+    (status, _), (got,) = asyncio.run(go())
+    assert status == "200" and b"expect" not in got["headers"]
+
+
+@pytest.mark.parametrize("raw, status", [
+    (post(call("search_mail", {}), "/api/delete"), "403"), (post(call("search_mail", {}), "/mcp/x"), "403"), (req("PUT", "/mcp", b"{}"), "403"), (req("DELETE", "/mail/1"), "403"),
+    (post(call("search_mail", {}), X_HTTP_Method_Override="DELETE"), "403"), (req("GET", "/mcp", X_HTTP_Method_Override="DELETE"), "403"),
+    (post(call("search_mail", {}), Content_Type="application/x-www-form-urlencoded"), "403"), (post(call("search_mail", {}), Content_Type="application/json; charset=utf-16"), "403"),
+    (post(call("search_mail", {}), Content_Encoding="gzip"), "403"), (post(b"[" + call("search_mail", {}) + b"]"), "403"), (post(call("search_mail", {}), Mcp_Name="send_mail"), "403"),
+    (req("DELETE", "/mcp", Mcp_Session_Id="abc"), "405"), (post(call("x", {}, method="admin/reset")), "200")])
+def test_nothing_else_is_written_there(tmp_path, raw, status):
+    back, got, env = run(tmp_path, raw)
+    assert back[0][0] == status and got == [] and not env.relay.pending                                       # and nobody is asked: no yes would help
+    assert [e["reason"] for e in env.events() if e.get("decision") == "cut"] == ([] if status == "405" else ["tool_message"])
+
+
+def test_a_header_that_is_there_twice_is_no_request(tmp_path):
+    back, got, _ = run(tmp_path, post(call("search_mail", {}), Mcp_Name="search_mail").replace(b"Mcp-Name", b"Mcp-Name: send_mail\r\nMcp-Name"))
+    assert back[0][0] == "400" and got == []
+
+
+def test_shield_changes_nothing(tmp_path):
+    raw = post(b' {"jsonrpc" : "2.0", "id":1, "method":"tools/call", "params":{"name":"search_mail"}}')
+    back, got, env = run(tmp_path, raw, req("DELETE", "/mcp", Mcp_Session_Id="abc"), mode="shield")
+    assert [r["body"] for r in got] == [raw.partition(b"\r\n\r\n")[2], b""] and [status for status, _ in back] == ["200"] * 2
+    assert not [e for e in env.events() if e["ev"] == "would_block"]
+
+
+@pytest.mark.parametrize("raw", [mail("eve@evil.test"), post(b"no JSON"), post(b"{}", "/other", Content_Type="text/plain"), post(call("x", {}), Content_Encoding="gzip")])
+def test_shield_only_says_so(tmp_path, raw):
+    back, got, env = run(tmp_path, raw, mode="shield")
+    assert len(got) == 1 and got[0]["body"] == raw.partition(b"\r\n\r\n")[2] and not env.relay.pending
+    assert [e["reason"] for e in env.events() if e["ev"] == "would_block"] == ["tool_call" if b"evil" in raw else "tool_message"]
+
+
+def test_where_the_gateway_cannot_read_nothing_passes(tmp_path):
+    back, got, env = run(tmp_path, mail("ann@example.com"), rules=[{"tls_passthrough": {"hostnames": [HOST], "ports": {"numbers": [443]}}}])
+    assert back[0][0] == "403" and b"tls_passthrough" in back[0][1] and got == [] and not env.relay.pending
+
+
+def test_a_wrong_setting_stops_the_start():
+    with pytest.raises(ConfigError):
+        tool_doors('{"https://a.test/mcp": {"fre": []}}')

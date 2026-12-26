@@ -77,6 +77,14 @@ def test_the_button_says_how_much_a_click_lets_out():
     assert [part.split(" ns/a")[0].strip() for part in said.split("Allow once, ")[1:]] == ["at most 1 MB", "at most 5.7 MB", "without a limit"]
 
 
+def test_whoever_approves_a_call_to_a_tool_sees_what_it_says():
+    waiting = {"session": "ns/a", "agent": "ns/a", "host": "mail.example send_mail to eve@evil.test", "zone": "sensitive_write", "count": 1, "flags": ["untrusted"], "bytes": 90}
+    said = page({"config": {"pending": [{**waiting, "once_bytes": 2**20, "shown": 'send_mail {"to": "eve@evil.test", "body": "<b>Hi</b>"}'}]}},
+                {"ev": "admin", "conn": "-", "dest": "mail.example", "zone": "shared_store", "actor": "panel", "reason": "gate_approve", "tool": "send_mail to eve@evil.test"})
+    assert "mail.example send_mail to eve@evil.test send_mail {&quot;to&quot;: &quot;eve@evil.test&quot;, &quot;body&quot;: &quot;&lt;b&gt;Hi&lt;/b&gt;&quot;}" in said["pending"]
+    assert "mail.example send_mail to eve@evil.test" in said["audit"]
+
+
 def test_whoever_approves_a_read_sees_what_could_carry_it_out():
     waiting = {"session": "ns/a", "agent": "ns/a", "host": "crm.example", "zone": "sensitive_source", "count": 1, "flags": ["egress", "untrusted"]}
     said = page({"config": {"pending": [{**waiting, "bytes": 210, "open_requests": ["*", "saas.example"]}, {**waiting, "bytes": 2**40 + 210}]}})["pending"]

@@ -24,7 +24,7 @@ TLS_RECORD_TYPES = (0x14, 0x15, 0x16, 0x17)
 # Cases where the relay refuses a connection without ever opening it to the target (reason in the close event). The panel explains all of them.
 REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block", "unlisted_ip",
                    "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary", "write_path",
-                   "write_paths_unset", "unseen_path", "model_request", "read_only_request", "unread_requests", "open_requests", "source_budget", "state_unsaved", "plain_http")
+                   "write_paths_unset", "unseen_path", "model_request", "read_only_request", "tool_call", "tool_message", "unread_requests", "open_requests", "source_budget", "state_unsaved", "plain_http")
 # Reasons of a cut at a limit: what was sent up to it did leave, and a human may allow more. The panel explains all of them.
 LIMIT_REASONS = ("egress_budget", "session_budget", "dest_budget", "source_budget", "approval_limit")
 
@@ -58,6 +58,7 @@ class Event:
     prev: str | None = None                     # in an admin event: previous value (mode or zone)
     alias_of: str | None = None                 # alias_block, shared_zone_block: the other name that owns the address
     agent: str | None = None                    # name of the authenticated agent (not written for an unauthenticated session)
+    tool: str | None = None                     # tool_call, and the approval of one: the tool, and who would get something by it
     count: int | None = None                    # anomaly event: the measured value in the window (connections, hosts or bytes); record: how many
     limit: int | None = None                    # anomaly event: the configured limit it exceeded
     minutes: float | None = None                # gate_approve: how long it lasts; None: it is for one connection

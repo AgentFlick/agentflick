@@ -29,6 +29,15 @@ packagePages: false
 # the rest of the host stays readable. The host needs an `https` rule: ["https://git.example.com/team/shop.git"]
 writePaths: []
 
+# replace only, strict: MCP servers whose messages the gateway reads. Once a session has read outside content, a call waits for a person unless its tool is in
+# `free` or everybody who gets something by it is in `known` (docs/substrate.md, section 4). The host needs an `https` rule:
+# tools:
+#   https://mail.example.com/mcp:
+#     free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
+#     to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
+#     known: ["@example.com", "invoices@supplier.test"]
+tools: {}
+
 # replace only: a host in a zone for outside hosts (untrusted_content, external_sink, allowed, shared_saas) may not lead to a private address.
 # Set it to false only if such hosts have private addresses on purpose, like a cloud provider's private endpoint for a SaaS.
 denyPrivateOutside: true

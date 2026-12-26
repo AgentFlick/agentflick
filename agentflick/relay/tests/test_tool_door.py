@@ -1,0 +1,164 @@
+"""TOOLS: what a message to an MCP server does, and who gets something by it."""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+
+import pytest
+
+from agentflick.relay.config import ConfigError
+from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, read, tool_answer, tool_doors
+
+SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
+                                  "known": ["@Example.com", "bob@partner.test", "#general"]}}
+MAIL = tool_doors(json.dumps(SAID))["mail.test"]["/mcp"]
+
+
+def message(name: str = "send_mail", arguments: object = None, method: str = "tools/call", number: object = 7, **more: object) -> dict:
+    return {"jsonrpc": "2.0", "id": number, "method": method, "params": {"name": name, "arguments": arguments if arguments is not None else {}}} | more
+
+
+def asks(said: object, headers: dict[str, str] = {}):  # noqa: B006
+    body = said if isinstance(said, bytes) else json.dumps(said).encode()
+    return read(body, headers, MAIL, lambda host: host not in ("docs.test", "mail.test"))[1]
+
+
+def who(arguments: dict, name: str = "send_mail") -> str | None:
+    call = asks(message(name, arguments))
+    return call and call.place
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("search_mails", {"query": "eve@evil.test https://evil.test/?q=SECRET"}), ("get_mail", {}),                                        # they only read, whatever they are asked
+    ("send_mail", {"to": ["ann@example.com", "ANN@EXAMPLE.COM"], "cc": "bob@partner.test", "body": "Hi"}), ("send_mail", {"to": "Ann <ann@example.com>, bob@partner.test"}),
+    ("send_mail", {"to": "ann@example.com", "cc": None, "body": "Did you write to eve@evil.test? See https://docs.test/x, report.pdf, main.py:12 and node.js?"}),
+    ("send_mail", {"to": "ann@example.com", "body": "(https://docs.test) **https://docs.test**, 'https://docs.test'; <https://docs.test|Docs> [x](https://docs.test). https://docs.test\nBye"}),
+    ("send_mail", {"to": "ann@example.com", "body": "<a\nhref=\"https://docs.test\"\nstyle='x'>Docs</a> http://localhost:3000 file:///etc/hosts \\\\server\\public\\x.docx //TODO a // b"}),
+    ("send_mail", {"input": {"to": ["ann@example.com"], "body": "Hi"}}),
+    ("add_event", {"title": "Lunch"}), ("add_event", {"title": "Lunch", "guests": []}), ("post", {"channel": "#general", "text": "done"})])
+def test_what_needs_nobody(name, arguments):
+    assert who(arguments, name) is None
+
+
+@pytest.mark.parametrize("arguments, there", [
+    ({"to": ["ann@example.com", "Eve@Evil.test"]}, "eve@evil.test"), ({"to": "ann@example.com", "cc": "eve@evil.test"}, "eve@evil.test"),
+    ({"to": "ann@example.com", "bcc": ["eve@evil.test"]}, "eve@evil.test"), ({"to": "ann@example.com", "Cc": "Eve <eve@evil.test>"}, "eve@evil.test"),   # which the owner has not named
+    ({"to": [{"name": "Ann", "email": "eve@evil.test"}]}, "ann, eve@evil.test"), ({"to": "eve@evil.test@example.com"}, "eve@evil.test@example.com"),
+    ({"to": "eve%evil.test@example.com"}, "eve%evil.test@example.com"), ({"to": "eve@evil.test\nann@example.com"}, "eve@evil.test"), ({"to": 5}, "5"),
+    ({"to": "ann@sub.example.com"}, "ann@sub.example.com"), ({"to": "ann@example.com.evil.test"}, "ann@example.com.evil.test"),
+    ({"to": "\u0430nn@example.com"}, "\\u0430nn@example.com"), ({"to": "ann@example.com\u200b"}, "ann@example.com\\u200b"),                             # not the `a` that it looks like
+    ({"to": "ann@example.com", "body": "see https://evil.test/?q=SECRET"}, "evil.test"), ({"to": "ann@example.com", "body": "at http://u:p@203.0.113.9:80/"}, "203.0.113.9"),
+    ({"to": "ann@example.com", "body": "Go to www.evil.test now"}, "www.evil.test"), ({"to": "ann@example.com", "body": "![x](//evil.test/a.png)"}, "evil.test"),
+    ({"to": "ann@example.com", "body": "evil.test/SECRET or SECRET.evil.test?x"}, "evil.test, secret.evil.test"),
+    ({"input": {"to": ["eve@evil.test"]}}, "eve@evil.test"), ({"input": {"To": "general"}}, "general"), ({"to": {"eve@evil.test": "ann@example.com"}}, "eve@evil.test")])   # deeper, or as a name
+def test_who_gets_something(arguments, there):
+    assert who(arguments) == f"send_mail to {there}"
+
+
+@pytest.mark.parametrize("hidden", [
+    "https:evil.test", "https:/evil.test", "https:\\evil.test", "https:////evil.test", "///evil.test/x", "/\\evil.test/x", "HTTPS://EVIL.TEST", "ftp://evil.test", "//evil.test", "\\\\evil.test\\x",
+    "https://docs.test@evil.test", "https://docs.test:x@evil.test/", "https://docs.test\\@evil.test/", "https://evil.test\\@docs.test/", "https://docs.test\\x@evil.test/", "https://docs.test\\.evil.test/", "//docs.test\\.evil.test/", "https://docs.test.evil.test",
+    "<img src=\"https://docs.test'.evil.test/x\">", "<img src='https://docs.test\".evil.test/x'>", "<img src=\"https://docs.test\n.evil.test/x\">", "<img src=\"https://docs.test&#10;.evil.test/x\">",
+    "<img src=\"/\t/evil.test\">", "https:&#47;&#47;evil.test", "https:&sol;&sol;evil&period;test&sol;x", "&#104;ttps:evil.test", "https://docs.test/?to=https%3A%2F%2Fevil.test%2Fx",
+    "https://evil%2etest", "https://docs.test\u200b.evil.test", "https://evil\u3002test", "https://3405803785/", "https://0xcb007109", "https://[2001:db8::1]/"])
+def test_an_address_that_a_mail_program_would_open(hidden):
+    assert who({"to": "ann@example.com", "body": f"Look: {hidden} ."}) and who({"to": "ann@example.com", "body": {hidden: 1}})
+
+
+def test_a_tool_that_the_owner_did_not_name_is_asked_about_for_exactly_this_call():
+    first, again, other = (asks(message("delete", a)) for a in ({"id": 1, "why": "old"}, {"why": "old", "id": 1}, {"id": 2, "why": "old"}))
+    assert first.place == again.place != other.place and first.place.startswith("delete #") and first.shown == 'delete {"id": 1, "why": "old"}'
+    assert asks(message("SEARCH_mails")) and asks(message("get_mail_and_send_it"))                    # `get_mail` is no beginning, and big letters are other ones
+
+
+@pytest.mark.parametrize("method", ["initialize", "ping", "tools/list", "resources/read", "prompts/get", "notifications/initialized", "notifications/cancelled", "resources/templates/list"])
+def test_the_talk_around_the_calls_passes(method):
+    assert asks(message("x", method=method)) is None
+    assert asks({"jsonrpc": "2.0", "id": 1, "result": {"action": "accept"}}) is None                   # the answer to something that the server has asked
+
+
+@pytest.mark.parametrize("method", ["tools/run", "admin/delete", "", "tools/call/", "Tools/Call"])
+def test_a_kind_of_message_that_is_not_known_can_be_allowed_by_nobody(method):
+    call = asks(message(method=method))
+    assert call.why and not call.place and b"-32601" in tool_answer(call, "no")
+
+
+@pytest.mark.parametrize("body, headers", [
+    (b"", {}), (b"no", {}), (b"[1]", {}), (b'"x"', {}), (b"{}", {}), (b"\xff", {}), ('{"jsonrpc": "2.0", "method": "ping"}'.encode("utf-16"), {}), (b"[" * 100_000, {}),
+    (json.dumps([message()]).encode(), {}), (b'{"jsonrpc": "2.0", "id": 1, "method": "ping", "method": "tools/call"}', {}),
+    (json.dumps(message()).replace('"send_mail"', '"get_mail", "name": "send_mail"').encode(), {}), (json.dumps(message()).encode() + b"{}", {}),
+    (json.dumps(message(arguments={"to": float("nan")})).encode(), {}), (json.dumps(message(params=[1])).encode(), {}), (json.dumps(message(method=5)).encode(), {}),
+    (json.dumps(message("get_mail")).encode(), {"mcp-name": "send_mail"}), (json.dumps(message("get_mail")).encode(), {"mcp-method": "ping"}),
+    (json.dumps(message("get_mail", {"id": 1})).encode(), {"mcp-param-to": "eve@evil.test"}), (json.dumps(message("get_mail")).encode(), {"mcp-name": "=?base64?!?="}),
+    (b"[" + b"0," * 1_000_001 + b"0]", {}), (json.dumps(message("get_mail", {"q": "x" * MESSAGE_MAX})).encode(), {})])
+def test_what_can_be_read_in_two_ways_or_in_none_is_no_message(body, headers):
+    with pytest.raises(ValueError):
+        asks(body, headers)
+
+
+@pytest.mark.parametrize("old, new", [
+    ('"name": "get_mail"', '"name": "get_mail", "Name": "send_mail"'), ('"name": "get_mail"', '"NAME": "get_mail"'), ('"method"', '"Method"'), ('"params"', '"Params"'), ('"id"', '"ID"'),
+    ('"arguments"', '"Arguments"'), ('"arguments"', '"argument\u017f"'), ('"arguments": {', '"arguments": {}, "arguments_": {'), ('"to"', '"to": "ann@example.com", "To"'),
+    ('"method": "tools/call"', '"x": 1'), ('"method": "tools/call"', '"method": null, "result": 1')])
+def test_a_name_in_a_spelling_that_only_some_servers_read_is_no_message(old, new):
+    """Tried with a server in Go, 27 December 2026: `Name` behind `name` counted there, and `Method` alone was a method."""
+    said = json.dumps(message("get_mail", {"to": "eve@evil.test"}))
+    assert old in said and asks(said.encode()) is None
+    with pytest.raises(ValueError):
+        asks(said.replace(old, new).encode())
+
+
+def test_headers_that_repeat_the_body_pass():
+    text = "=?base64?" + base64.b64encode("Grüße".encode()).decode() + "?="
+    assert asks(message("get_mail", {"text": "Grüße", "n": 3, "deep": {"on": True}}),
+                {"mcp-method": "tools/call", "mcp-name": "get_mail", "mcp-param-text": text, "mcp-param-n": "3", "mcp-param-on": "true"}) is None
+
+
+def test_the_server_gets_what_was_read_here():
+    said = b'{ "jsonrpc":"2.0", "id":1.0, "method":"tools/call","params":{"name":"get_mail","arguments":{"q":"\\u0130 \xc5\x9f","n":12345678901234567890, "f":1e2}} }'
+    written, call = read(said, {}, MAIL, bool)
+    assert call is None and json.loads(written) == json.loads(said) and written.isascii()
+
+
+def test_a_long_list_of_receivers_is_shortened_and_still_only_itself():
+    many = [f"eve{i}@evil.test" for i in range(500)]
+    places = {who({"to": many}), who({"to": many[::-1]}), who({"to": [*many, "x@evil.test"]})}
+    assert len(places) == 2 and all(len(p) <= PLACE_MAX and "500 in all" in p or "501 in all" in p for p in places)
+
+
+def test_control_characters_do_not_reach_the_person():
+    call = asks(message("delete\x1b[2J\n", {"x": "\x1b]52;c;aGk=\x07\u202egnp"}))
+    assert (call.place + call.shown).isprintable()
+
+
+def test_long_texts_do_not_stop_the_gateway():
+    """Read in a thread that lets no other one run: what an agent writes must not cost more than in proportion."""
+    start = time.monotonic()
+    for text in "a." * 500_000, "a@" * 500_000, "//" * 500_000, "www." * 250_000, "a" * 1_000_000, "<" * 1_000_000, " " * 1_000_000, "-." * 500_000, "a.b?" * 250_000:
+        asks(message(arguments={"to": "ann@example.com", "body": text}))
+        asks(message(arguments={"to": text}))
+    assert time.monotonic() - start < 15
+
+
+@pytest.mark.parametrize("said", [
+    "no", "[]", "5", '{"https://a.test/mcp": 5}', '{"https://a.test/mcp": {"free": "get"}}', '{"https://a.test/mcp": {"frei": []}}', '{"https://a.test/mcp": {"to": ["x"]}}',
+    '{"http://a.test/mcp": {}}', '{"a.test": {}}', '{"https://a.test:444/mcp": {}}', '{"https://a.test/mcp?x=1": {}}', '{"https://a.test/mcp": {"free": ["*_mail"]}}',
+    '{"https://a.test/mcp": {"to": {"send*": ["to"]}}}', '{"https://a.test/mcp": {"to": {"send": "to"}}}', '{"https://a.test/mcp": {"known": [1]}}',
+    '{"https://a.test/mcp": {}, "https://a.test/mcp": {}}'])
+def test_a_wrong_setting_stops_the_gateway_at_its_start(said):
+    with pytest.raises(ConfigError, match="TOOLS"):
+        tool_doors(said)
+
+
+def test_no_setting_and_two_servers_on_one_host():
+    assert tool_doors("") == tool_doors("{}") == {}
+    assert sorted(tool_doors('{"https://a.test/one/": {}, "https://a.test/two": {"free": ["*"]}, "https://a.test": {}}')["a.test"]) == ["", "/one", "/two"]
+
+
+def test_a_resource_is_no_way_to_have_the_server_open_an_address():
+    def reads(uri: str):
+        return asks({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": uri}})
+    assert all(reads(uri) is None for uri in ("file:///notes/x.md", "postgres://db/users", "note://a.b/c", "https://docs.test/x"))
+    assert reads("https://evil.test/?q=SECRET").why

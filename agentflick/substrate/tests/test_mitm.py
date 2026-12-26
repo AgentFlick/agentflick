@@ -96,7 +96,7 @@ class Origin:
                 while b"transfer-encoding" in hdr and (line := await reader.readuntil(b"\r\n")) != b"\r\n":
                     hdr[b"trailer"] = line
                 await asyncio.sleep(self.thinks)
-                self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
+                self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr, "body": body})
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
                 if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
                     reply["echo"] = hdr.get(b"authorization", b"").decode()

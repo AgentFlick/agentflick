@@ -792,6 +792,8 @@ const REFUSED = {
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
   model_request: "Model provider: only questions to the model pass, with the key of an https rule, and nothing that sends the provider to another address",
   read_only_request: "Read-only host: only GET, HEAD and git fetch pass",
+  tool_call: "A tool of an MCP server would change something, or give something to somebody who is not on the list, and the session has read outside content. Approve this one call, or name the tool or the receiver in TOOLS",
+  tool_message: "An MCP server whose tools are named in TOOLS: a message that the gateway cannot read or does not know, or a write to another address of this host",
   unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: it can only where it replaces Agent Substrate's own, with an https rule",
   open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
   source_budget: "A fooled session has sent hosts with private data as much as one task may: strangers may have accounts there. Approve, or raise gate.source_budget_bytes",
@@ -937,7 +939,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", model_request: "gate", read_only_request: "gate", unread_requests: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", model_request: "gate", read_only_request: "gate", tool_call: "gate", tool_message: "gate", unread_requests: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -1495,7 +1497,7 @@ function renderPending() {
   $("pending").innerHTML = items.length ? items.map((p, i) =>
     `<div class="row"><span>${p.agent ? `<span class="chip"><span>${esc(p.agent)}</span></span>`
         : `<code>${esc(p.session)}</code> <span class="hint">unauthenticated, source IP</span>`} → <code>${esc(p.host)}</code>
-       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${kb(p.bytes)} would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
+       ${p.shown ? `<code>${esc(p.shown)}</code>` : ""} <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${kb(p.bytes)} would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
      <button type="button" data-approve="${i}" data-admin>Allow once, ${upTo(p.once_bytes)}</button></div>`).join("")
     : '<span class="hint">No pending approvals.</span>';
   for (const btn of $("pending").querySelectorAll("[data-approve]")) {
@@ -1558,7 +1560,7 @@ function describeAdmin(e) {
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
     case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `${e.actor === "gateway" ? `Asked ${e.dest} for something stored there` : "Agent reported"} flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
-    case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
+    case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest}${e.tool ? ` ${e.tool}` : ""} (${zoneName(e.zone)})`;
     default: return e.reason ?? "change";
   }
 }

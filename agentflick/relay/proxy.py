@@ -48,6 +48,7 @@ from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OW
                           normalize_host, one_spelling, parse_page, readings, save_zones, target_name, write_atomically, zone_name)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.tool_door import Call, Tools
 from agentflick.relay.tunnel import Tunnel
 
 log = logging.getLogger("relay.proxy")
@@ -235,6 +236,7 @@ class Relay:
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
+        self.tools: dict[str, dict[str, Tools]] = {}  # MCP servers whose messages the front end reads (tool_door.py): host -> path -> what the owner says of its tools
         self._warned_writes: set[str] = set()
         self._warned_keys: set[str] = set()
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
@@ -455,8 +457,9 @@ class Relay:
         self.grants[key] = Grant(time.time() + lasts * 60, once=once, bytes_left=limit, known=frozenset(self.engine.session(session).flags),
                                  past_sensor=not once or info["sensor_cut"] and (seen is None or "sensor_cut" in seen))
         log.info("Two-of-Three Rule approval: %s -> %s (%s, %s, bytes=%s)", session, key[1], actor, "once" if once else f"minutes={lasts:g}", limit)
-        self.emit(ev="admin", conn="-", dest=key[1], zone=info["zone"], actor=actor, reason="gate_approve",
-                  agent=info.get("agent"), limit=limit, minutes=None if once else lasts)
+        name, _, tool = key[1].partition(" ")
+        self.emit(ev="admin", conn="-", dest=name, zone=info["zone"], actor=actor, reason="gate_approve",
+                  agent=info.get("agent"), limit=limit, minutes=None if once else lasts, tool=tool or None)
 
     def end_task(self, session: str, clean: bool = False, actor: str = "ctl") -> None:
         """Ends a session's task: only that session's tunnels close, and its flags and budget are reset.
@@ -566,9 +569,10 @@ class Relay:
             del self.grants[(session, host)]
         return grant
 
-    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int, sensor_cut: bool = False) -> None:
+    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int, sensor_cut: bool = False, shown: str = "") -> None:
         """Queues a refused connection for a human. The agent decides how many refusals it causes, so the queue is bounded:
-        the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries."""
+        the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries.
+        `shown`: the beginning of a refused call to a tool; `host` then has the tool behind it (refuse_call)."""
         self._expire_approvals()
         now, key = time.time(), (session, host)
         for kind, count, limit in self.velocity.refused(session, now):
@@ -576,12 +580,13 @@ class Relay:
         if (info := self.pending.get(key)) is not None:
             info["count"] += 1
             info["last"], info["sensor_cut"] = now, info["sensor_cut"] or sensor_cut
+            info["shown"] = shown
             info["bytes"] = max(info["bytes"], cost) if info["sensor_cut"] else cost  # most programs try again after a cut, and the gate refuses that for its few bytes
             return
         if sum(1 for k in self.pending if k[0] == session) >= self.cfg.gate.max_pending_per_session:
             return  # still refused, just not queued
         self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now, "count": 1, "bytes": cost,
-                             "sensor_cut": sensor_cut}
+                             "sensor_cut": sensor_cut, "shown": shown}
 
     def _label(self, session: str) -> str | None:
         """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
@@ -957,6 +962,31 @@ class Relay:
         self.stats.blocked.append(host)
         self.emit(ev="close", decision="cut", **seen)
         return explain(f"{zone}_request", host, detail=detail)
+
+    def refuse_call(self, session: str, host: str, call: Call | None, cost: int = 0, *, conn_id: str) -> str | None:
+        """For a front end that reads the messages to a host in `tools`. `call`: what in this one needs a yes (tool_door.py). That is a write to an internal tool, whatever
+        the zone of the host: a session that has read outside content waits for a person, and a yes is good for this tool and these receivers.
+        The text for the agent, or None: it may go."""
+        if call is None or self.mode not in ("shield", "strict"):
+            return None
+        place, cost = normalize_host(f"{host} {call.place}"), max(cost, 1)
+        if not call.why:
+            if self.engine.why_not(session, "sensitive_write") is None:
+                return None
+            if self.mode == "strict" and (grant := self._has_grant(session, place)) is not None and grant.covers(cost):
+                self._take_grant(session, place)
+                grant.bytes_left -= cost
+                return None
+        reason, zone = "tool_message" if call.why else "tool_call", self.effective_zone(host)
+        seen = {"conn": f"{conn_id}t", "dest": host, "zone": zone, "mode": self.mode, "reason": reason, "agent": session, "tool": call.place or None}
+        if self.mode == "shield" or self.audit:
+            self.emit(ev="would_block", **seen)
+            return None
+        if not call.why:
+            self._remember_refusal(session, place, "sensitive_write", session, cost, shown=call.shown)
+        self.stats.blocked.append(host)
+        self.emit(ev="close", decision="cut", **seen)
+        return explain(reason, host, detail=call.why or call.place)
 
     def _unlisted_write(self, session: str, host: str, zone: str, request: tuple[str, str, Mapping[str, str]] | None) -> bool:
         """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's

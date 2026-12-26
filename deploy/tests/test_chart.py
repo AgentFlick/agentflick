@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+
+from agentflick.relay.tool_door import tool_doors
 
 DEPLOY = Path(__file__).resolve().parents[1]
 CHART = DEPLOY / "helm" / "agentflick-substrate"
@@ -72,6 +75,15 @@ def test_write_paths_reach_the_container(way):
     assert env["WRITE_PATHS"] == "https://a.test/x.git https://b.test/y"
 
 
+def test_the_tools_reach_the_container(tmp_path):
+    said = {"https://a.test/mcp": {"free": ["get_*"], "to": {"send": ["to", "cc"]}, "known": ["@example.com", "Zoë \"Z\" <z@b.test>"]}}
+    (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": said}), encoding="utf-8")
+    done = helm("--set", "way=replace", "-f", str(tmp_path / "v.yaml"), "--set-file", f"zones={ZONES}")
+    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+    env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert json.loads(env["TOOLS"]) == said and tool_doors(env["TOOLS"])["a.test"]["/mcp"].free == ("get_*",)
+
+
 def test_worker_namespaces_get_the_policy():
     done = helm("--set", "way=replace,workerNamespaces={a,b}", "--set-file", f"zones={ZONES}")
     got = objects(done.stdout)
@@ -90,6 +102,7 @@ def test_worker_namespaces_get_the_policy():
     ["--set", "way=replace,searchPages=yes", "--set-file", f"zones={ZONES}"],
     ["--set", "way=augment,packagePages=true", "--set-file", f"zones={ZONES}"],        # nor a registry's
     ["--set", "way=replace,packagePages=yes", "--set-file", f"zones={ZONES}"],
+    ["--set", "way=augment", "--set-json", 'tools={"https://a.test/mcp": {}}', "--set-file", f"zones={ZONES}"],   # it never sees a body
     ["--set", "way=replace,denyPrivateOutside=no-thanks", "--set-file", f"zones={ZONES}"],
 ])
 def test_incomplete_values_are_refused(args):

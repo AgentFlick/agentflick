@@ -38,7 +38,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from agentflick.relay.config import REQUEST_ZONES, may_write, one_spelling
+from agentflick.relay import tool_door
+from agentflick.relay.config import METHOD_OVERRIDE, REQUEST_ZONES, STRANGERS, may_write, one_spelling
 from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, MAX_PARTS, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
@@ -101,6 +102,8 @@ NO_README = ("this folder has no README that the gateway could send you to, and 
 # What a registry is asked about one package, and answers with the pages that the package names as its own.
 LOOKUPS = {"pypi.org": re.compile(r"/pypi/[\w.-]+(?:/[^/?]+)?/json"),
            "registry.npmjs.org": re.compile(r"/(?:@[\w.~-]+(?:/|%2F))?[A-Za-z0-9][\w.-]*(?:/[\w.+-]+)?")}
+NO_END = b"HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, POST\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"  # MCP allows it: the server ends the session by itself
+BODY_HEADERS = re.compile(rb"(?i)(?:content-length|transfer-encoding|trailer|te):")
 NAMED_EACH = 10  # so that one package does not push out what the others named. Of 200 packages, drawn from the most used ones, none named more than 7
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
@@ -479,6 +482,10 @@ class Mitm:
                         refusal = page(text)
                     if refusal is None and zone == "model" and stored:  # it passes, perhaps only because nothing is enforced
                         pep.relay.read_private(who.agent, host, stored)
+                elif refusal is None and not fixed and zone and (doors := pep.relay.tools.get(host)) and not may_write((), *_request(head)):  # that one only reads
+                    sent = _headers(head)
+                    asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0")))
+                    forward, question, refusal = await self._message(http, head, await told(forward), doors, pep.relay, who.agent, host, conn)
                 if fixed:
                     await self._fixed_page(pep, who, host, port, head, target, source, conn, tls)
                     return
@@ -694,18 +701,49 @@ class Mitm:
 
     async def _git_question(self, http: HttpReader, head: bytes, written: bytes, relay: Any, agent: str, host: str) -> tuple[bytes | None, bytes]:
         """For a `git fetch` from a `read_only` host: the head and the body that the gateway writes, or None and the body as it came."""
+        raw, sent = await self._whole(http, head), _headers(head)
+        asked = await self._look_through(relay, agent, host, asks_git, unchunked(raw) if b"transfer-encoding" in sent else raw, sent.get(b"content-encoding") == b"gzip")
+        if asked is None:
+            return None, raw
+        return written[:-2] + b"Content-Length: %d\r\n\r\n" % len(asked), asked
+
+    async def _message(self, http: HttpReader, head: bytes, forward: bytes, doors: dict[str, tool_door.Tools], relay: Any, agent: str, host: str,
+                       conn: str) -> tuple[bytes, bytes | None, bytes | None]:
+        """What an agent writes to an MCP server whose tools the owner has named: (the head to forward, the body if it was read, the refusal or None). Only messages of
+        this protocol pass, and only at the address that the owner named: the server may have others that do something."""
+        method, target, sent = _request(head)
+        tools, body, enforcing = doors.get(one_spelling(target.partition("?")[0]).rstrip("/")), None, relay.mode == "strict" and not relay.audit
+        if tools is not None and method == "DELETE":
+            return forward, None, NO_END if enforcing else None
+        kind = re.sub(r"\s", "", sent.get("content-type", "")).lower()
+        if tools is None or method != "POST" or any(h in sent for h in METHOD_OVERRIDE):
+            call = tool_door.Call(None, why="only the address of the MCP server may be written to, with POST")
+        elif kind not in ("application/json", "application/json;charset=utf-8") or sent.get("content-encoding", "identity") != "identity":
+            call = tool_door.Call(None, why="its body is not plain JSON (Content-Type: application/json, no Content-Encoding)")
+        else:
+            body = await self._whole(http, head)
+            body = unchunked(body) if "transfer-encoding" in sent else body
+            try:
+                written, call = await self._look_through(relay, agent, host, tool_door.read, body, sent, tools, lambda name: relay.effective_zone(name) in STRANGERS)
+                body = written if enforcing else body
+            except ValueError as exc:
+                call = tool_door.Call(None, why=str(exc))
+        if text := relay.refuse_call(agent, host, call, len(body or b""), conn_id=conn):
+            return forward, body, tool_door.tool_answer(call, text)
+        if body is not None:
+            lines = [line for line in forward[:-4].split(b"\r\n") if not BODY_HEADERS.match(line)]
+            forward = b"\r\n".join([*lines, b"Content-Length: %d" % len(body)]) + b"\r\n\r\n"
+        return forward, body, None
+
+    async def _whole(self, http: HttpReader, head: bytes) -> bytes:
+        """The body of a request as it came, chunks and all."""
         raw = bytearray()
         for body in self._body(http, head, trailers_pass=False):
             async for part in body:
                 raw += part
                 if len(raw) > MAX_BODY:
-                    raise ValueError("a git fetch with a question of this size")
-        sent = _headers(head)
-        asked = await self._look_through(relay, agent, host, asks_git, unchunked(raw) if b"transfer-encoding" in sent else bytes(raw),
-                                         sent.get(b"content-encoding") == b"gzip")
-        if asked is None:
-            return None, bytes(raw)
-        return written[:-2] + b"Content-Length: %d\r\n\r\n" % len(asked), asked
+                    raise ValueError("a request of this size that has to be read whole")
+        return bytes(raw)
 
     @staticmethod
     def _body(http: HttpReader, head: bytes, trailers_pass: bool = True):
@@ -1152,7 +1190,7 @@ def _headers(head: bytes) -> dict[bytes, bytes]:
     out: dict[bytes, bytes] = {}
     for line in head[:-4].split(b"\r\n")[1:]:
         key, value = _field(line)
-        if key in SINGLE and key in out:
+        if key in out and (key in SINGLE or key.startswith(b"mcp-")):
             raise ValueError(f"duplicate {key.decode()}")
         out[key] = value
     return out

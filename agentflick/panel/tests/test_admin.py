@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 import agentflick.panel.main as panel
+from agentflick.relay.tool_door import PLACE_MAX
 
 TOKEN = "t" * 24
 CONFIG = {"mode": "shield", "zones": {"allowed": ["saas.test"]}}
@@ -312,6 +313,7 @@ def test_agent_identity_fields_pass_through_and_approval_by_agent_name(client, c
 def test_session_names_of_substrate_actors_fit():
     name = f"{'a' * 63}/{'b' * 63}"
     assert panel.ApproveRequest(session=name, host="x.test").session == name
+    assert panel.ApproveRequest(session=name, host=f"{'x' * 253} {'y' * PLACE_MAX}").host
     assert panel.QuarantineRequest(session=name).session == name
 
 

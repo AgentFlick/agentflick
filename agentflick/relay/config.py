@@ -30,6 +30,8 @@ OWN_ZONES = frozenset({"trusted", "model"})  # what the agent cannot work withou
 # These hold only if somebody looks at every request (Substrate's `https` rules): `model` takes questions to the model and no key but the
 # gateway's, `read_only` takes reads that the gateway writes itself. Any other front end refuses such a host.
 REQUEST_ZONES = frozenset({"model", "read_only"})
+# Where strangers may own the host: closed to a session with outside content and private data, whatever its budget. An address in a text counts the same.
+STRANGERS = frozenset({"untrusted_content", "external_sink", "canary"})
 MODES = ("off", "allowlist", "shield", "strict")
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "*"})  # all interfaces
 # Zones used for servers in the outside world. A name in these zones resolving to an internal network address
@@ -252,7 +254,7 @@ def parse_page(url: str, typed: bool = True) -> tuple[str, int, str]:
 
 
 _SMART_HTTP_READ = re.compile(r"(?:/[^/]+){2,}/git-upload-pack")  # fetch and clone are a POST that only reads
-_METHOD_OVERRIDE = ("x-http-method-override", "x-http-method", "x-method-override")
+METHOD_OVERRIDE = ("x-http-method-override", "x-http-method", "x-method-override")
 
 
 def write_paths(urls: str) -> dict[str, tuple[str, ...]]:
@@ -281,7 +283,7 @@ def readings(path: str) -> list[str] | None:
 def may_write(paths: tuple[str, ...], method: str, target: str, headers: Mapping[str, str]) -> bool:
     """Whether this request only reads, or writes at or below one of `paths`. Header names in lower case."""
     path, _, query = target.partition("?")
-    if method in ("GET", "HEAD", "OPTIONS") and "git-receive-pack" not in unquote(query) and not any(h in headers for h in _METHOD_OVERRIDE):
+    if method in ("GET", "HEAD", "OPTIONS") and "git-receive-pack" not in unquote(query) and not any(h in headers for h in METHOD_OVERRIDE):
         return True
     if (forms := readings(path)) is None:
         return False
