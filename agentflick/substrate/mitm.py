@@ -27,6 +27,7 @@ import socket
 import ssl
 import time
 import weakref
+import zlib
 from functools import partial
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterable, Protocol
@@ -39,7 +40,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agentflick.relay.config import REQUEST_ZONES, may_write, one_spelling
 from agentflick.relay.git_door import asks_git
-from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
+from agentflick.relay.model_door import MAX_BODY, MAX_PARTS, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.refusal import moved, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import OTHER_KEY, agents_keys, decide_request, normalize_hostname
@@ -92,8 +93,15 @@ GITHUB_ELSEWHERE = (
     (re.compile(r"((?:/[\w.-]+){2})/archive/([^?]+)\.(zip|tar\.gz)"), r"https://codeload.github.com\1/\3/\2"),
     (re.compile(r"((?:/[\w.-]+){2})/?\?tab=[\w-]+"), r"https://github.com\1"),
     (re.compile(r"((?:/[\w.-]+){2})/tree/(?:main|master)/?(?:\?.*)?"), r"https://github.com\1"),
-    (re.compile(r"((?:/[\w.-]+){2})/tree(/[^?/]+/[^?]+?)/?(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2/README.md"),  # a folder; most have one
+    (re.compile(r"((?:/[\w.-]+){2})/tree(/[^?/]+(?:/[^?]+?)?)/?(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2/"),  # a folder: to its README, _readme()
 )
+READMES = ("README.md", "README.rst", "readme.md", "README.txt", "README")
+NO_README = ("this folder has no README that the gateway could send you to, and GitHub shows the owner of a repository which of its pages were read. "
+             "`git clone --depth 1` brings the whole folder")
+# What a registry is asked about one package, and answers with the pages that the package names as its own.
+LOOKUPS = {"pypi.org": re.compile(r"/pypi/[\w.-]+(?:/[^/?]+)?/json"),
+           "registry.npmjs.org": re.compile(r"/(?:@[\w.~-]+(?:/|%2F))?[A-Za-z0-9][\w.-]*(?:/[\w.+-]+)?")}
+NAMED_EACH = 10  # so that one package does not push out what the others named. Of 200 packages, drawn from the most used ones, none named more than 7
 # Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
 ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
 # Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
@@ -405,6 +413,7 @@ class Mitm:
         injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
         asking: Callable[[], None] | None = None  # gives back the room of the question in memory
         had: int | None = None  # how much the agent had got when its last request was sent
+        packages: list[Callable[[bytearray], Any]] = []  # what the response pipe does with the next answer, if that is about a package
 
         def ask(size: int, now: bool = False) -> bytes | None:
             """The refusal, if the session may not send so much there: before anything leaves, and again when it is written."""
@@ -427,6 +436,7 @@ class Mitm:
                 question = None
                 keys: list[bytes] = []  # put into this request
                 rule: dict[str, Any] = {}  # the one by which it passes
+                package = False  # whether it asks about one
                 forward, refusal = await self._judge(pep, who, host, port, head, keys, rule, conn)
                 injected.update(keys)
                 if keys:
@@ -449,14 +459,19 @@ class Mitm:
                         if written is not None and head.startswith(b"POST "):
                             asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
                             written, question = await self._git_question(http, head, written, pep.relay, who.agent, host)
-                    if written is not None:
+                    if written is None and enforcing and host == "github.com":
+                        to = next((m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)
+                        if to is not None and to.endswith("/"):
+                            to, detail = await self._readme(pep, who, to, source, conn), NO_README
+                        refusal = None if to is None else moved(to)
+                    if refusal is not None:
+                        pass
+                    elif written is not None:
                         if enforcing or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
                             forward = written
+                        package = enforcing and pep.relay.package_pages and _about_a_package(written, host)
                         if not enforcing and zone == "read_only" and any(OTHER_KEY.match(name.decode("latin-1")) for name in sent):
                             pep.relay.refuse_kind(who.agent, host, "it has a key, which `strict` leaves out", conn_id=conn)
-                    elif enforcing and host == "github.com" and (to := next(
-                            (m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)):
-                        refusal = moved(to)
                     elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
                         refusal = page(text)
                     if refusal is None and zone == "model" and stored:  # it passes, perhaps only because nothing is enforced
@@ -498,7 +513,7 @@ class Mitm:
                         refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
                     else:
                         found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
-                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found))
+                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found, packages))
                 if refusal is None:
                     refusal = ask(len(forward) - own + len(question or b""), now=True)
                 if refusal is not None:
@@ -508,6 +523,8 @@ class Mitm:
                     await _last_answer(tls, refusal)
                     return
                 up_w, had = upstream[1], tls.wrote
+                if package:
+                    packages.append(partial(self._package, pep.relay, who.agent, host, upstream[0]))
                 up_w.write(forward)
                 if question:
                     up_w.write(question)
@@ -544,8 +561,8 @@ class Mitm:
     async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, head: bytes, target: str, source: str, conn: str, tls: BioTLS) -> None:
         """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
         agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
-        to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES it is one, for the
-        site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
+        to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES or PACKAGE_PAGES it is one, for
+        the site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
         and to its end, whatever the agent does: how fast and how far the agent reads, and that it wanted only the head, would be a message too."""
         async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
             up, admit = (await self._judge(pep, who, host, port, head, [], {}, conn))[1], None  # again: while it waited, the policy may have changed
@@ -568,7 +585,7 @@ class Mitm:
                         await up[1].drain()
                         pieces = _one_answer(up[0])
                         data = await asyncio.wait_for(anext(pieces), FIXED_PAGE_IDLE)
-                        if pep.relay.search_pages and (moved := MOVED.match(data)):
+                        if (pep.relay.search_pages or pep.relay.package_pages) and (moved := MOVED.match(data)):
                             pep.relay.found_page(who.agent, moved[1].decode(errors="replace"), f"https://{host}:{port}{target}")
                         while data and left > 0:
                             came.put_nowait(data)
@@ -594,6 +611,38 @@ class Mitm:
                 log.info("%s %s the agent did not take the whole page: %s", conn, host, type(exc).__name__)
             finally:
                 await asyncio.gather(reading, admit, return_exceptions=True)
+
+    async def _package(self, relay: Any, agent: str, host: str, up: asyncio.StreamReader, answer: bytearray) -> bytes:
+        """The answer about a package, of which `answer` is the beginning. The pages that it names can be read before the agent has any of it: it may ask at once."""
+        async with self._reading.setdefault(agent, asyncio.Semaphore(4)):  # in memory, as the pages that it reads
+            while not _is_whole(answer) and len(answer) < FIXED_PAGE_MAX and (data := await up.read(65536)):
+                answer += data
+            for url in await self._look_through(relay, agent, host, named_pages, bytes(answer)):
+                relay.found_page(agent, url)
+        return bytes(answer)
+
+    async def _readme(self, pep: Any, who: Any, folder: str, source: str, conn: str) -> str | None:
+        """The address of a folder's README at GitHub's host for single files, or None. The folder does not say its name, so the gateway asks for each one,
+        as the agent could itself; where it cannot ask, the usual one."""
+        host, _, path = folder.removeprefix("https://").partition("/")
+        heads = [_read_head(f"HEAD /{path}{name} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("latin-1"), host) for name in READMES]
+        up, admit = None, None
+        if (await self._judge(pep, who, host, 443, heads[0], [], {}, conn))[1] is None:
+            up, admit = await self._open(pep, who, host, 443, source, f"{conn}f")
+        if admit is None:
+            return folder + READMES[0]
+        try:
+            async with asyncio.timeout(UPSTREAM_TIMEOUT):
+                for name, head in zip(READMES, heads):
+                    up[1].write(head)
+                    if (await up[0].readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 200 "):
+                        return folder + name
+            return None
+        except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            return folder + READMES[0]
+        finally:
+            up[1].transport.abort()
+            await asyncio.gather(admit, return_exceptions=True)
 
     async def _look_through(self, relay: Any, agent: str, host: str, look: Callable[..., Any], *args: Any) -> Any:
         """In a thread, but most of it lets no other one run: so each actor has a share of the time, and pays for a question before its next one."""
@@ -888,11 +937,14 @@ class Mitm:
                 return
 
     @staticmethod
-    async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None) -> None:
+    async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None,
+                         packages: list[Callable[[bytearray], Any]] = []) -> None:  # noqa: B006   (read live)
         held = b""  # tail that may be the start of a secret split across reads
         line = b""  # the event of a model's answer that has not ended yet
         try:
             while data := await up[0].read(65536):
+                if packages:
+                    data = await packages.pop()(bytearray(data))
                 if found is not None:  # before the agent has them: it may ask at once
                     line += data
                     if EVENT_END.search(data):  # not with every piece: one event can have many
@@ -938,6 +990,39 @@ def found_pages(data: bytes) -> tuple[list[str], bytes]:
             except (ValueError, KeyError, TypeError):
                 continue  # another event, or the search's error
     return pages, rest
+
+
+def named_pages(answer: bytes) -> list[str]:
+    """From what PyPI or npm answers about a package: the pages that it names as its own. Only these fields: anybody's text is in the others."""
+    head, _, body = answer.partition(b"\r\n\r\n")
+    try:
+        if re.search(rb"(?i)\r\ntransfer-encoding:", head):
+            body = unchunked(body)
+        if re.search(rb"(?i)\r\ncontent-encoding:[ \t]*gzip", head):
+            body = zlib.decompressobj(31).decompress(body, FIXED_PAGE_MAX)
+        if not head.startswith(b"HTTP/1.1 200 ") or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
+            return []
+        about = json.loads(body)
+        info = about.get("info") or {}
+        named = [about.get("homepage"), info.get("home_page"), info.get("docs_url"), *(info.get("project_urls") or {}).values()]
+    except (ValueError, AttributeError, RecursionError, zlib.error):
+        return []
+    return [page for page in named if isinstance(page, str)][:NAMED_EACH]
+
+
+def _about_a_package(head: bytes, host: str) -> bool:
+    """Whether the answer to this request, as the gateway writes it, names a package's pages. npm's short form for installing has none."""
+    method, target, headers = _request(head)
+    return method == "GET" and host in LOOKUPS and LOOKUPS[host].fullmatch(target) is not None and "install" not in headers["accept"]
+
+
+def _is_whole(answer: bytearray) -> bool:
+    """Whether all of this answer is here, if it says where it ends. What does not look like an answer is as whole as it will be."""
+    if not answer.startswith(b"HTTP/1.") or (end := answer.find(b"\r\n\r\n") + 4) < 4:
+        return not answer.startswith(b"HTTP/1.")
+    if length := re.search(rb"(?i)\r\ncontent-length:[ \t]*(\d{1,15})\r", answer[:end]):
+        return len(answer) >= end + int(length[1])
+    return re.search(rb"(?i)\r\ntransfer-encoding:", answer[:end]) is not None and answer.endswith(b"\r\n0\r\n\r\n")
 
 
 async def _one_answer(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
