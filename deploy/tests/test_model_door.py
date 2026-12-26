@@ -222,6 +222,9 @@ STORED = [
     {"input": [{"type": "reasoning", "id": "rs_1", "summary": []}]}, {"input": [{"type": "code_interpreter_call", "container_id": "cntr_1"}]},
     {"cachedContent": "cachedContents/1"}, {"cached_content": "cachedContents/1"}, {"tools": [{"fileSearch": {"fileSearchStoreNames": ["fileSearchStores/1"]}}]},
     {"contents": [{"parts": [{"fileData": {"fileUri": "https://api.anthropic.com/v1beta/files/1"}}]}]},
+    {"input": [{"type": "item_reference", "id": "msg_1", "content": "x", "encrypted_content": "x", "result": "x"}]}, {"input": [{"id": "msg_1", "content": "x"}]},
+    {"input": [{"type": "image_generation_call", "id": "ig_1", "content": "x"}]}, {"input": [{"type": "reasoning", "id": "rs_1", "result": "x", "content": "x"}]},
+    {"input": [{"type": "reasoning", "id": "rs_1", "encrypted_content": [1]}]}, {"input": [{"type": ["reasoning"], "id": "rs_1"}, {"type": {}, "id": "x"}], "container": "c"},
     {"container": {"type": "x_code_execution_output", "id": "container_1"}}, {"type": "x_code_execution_output", "file_id": "file_1"},
 ]
 
@@ -247,7 +250,7 @@ def test_a_conversation_that_is_sent_whole_names_nothing_stored(world) -> None:
                                    {"type": "bash_code_execution_tool_result", "content": {"content": [{"type": "bash_code_execution_output", "file_id": "file_1"}]}}]}]},
         {"store": False, "previous_response_id": None, "conversation": None, "prompt": "x", "audio": {"voice": "alloy", "format": "wav"},
          "tools": [{"type": "code_interpreter", "container": {"type": "auto"}}],
-         "input": [{"role": "user", "content": "x"}, {"id": "msg_1", "type": "message", "role": "assistant", "content": [
+         "input": [{"role": "user", "content": "x"}, {"id": "msg_0", "role": "user", "content": "x"}, {"id": "msg_1", "type": "message", "role": "assistant", "content": [
                        {"type": "output_text", "text": "x", "annotations": [{"type": "file_citation", "file_id": "file_1"}]}]},
                    {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"}, {"type": "image_generation_call", "id": "ig_1", "result": "aa"},
                    {"type": "function_call", "id": "fc_1", "call_id": "c", "name": "open", "arguments": json.dumps(ids)}]},

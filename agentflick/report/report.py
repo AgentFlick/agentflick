@@ -70,9 +70,9 @@ def _host(authority: Any) -> str:
 def _time(text: Any) -> datetime | None:
     try:
         when = datetime.fromisoformat(str(text))
-    except ValueError:
+        return when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):  # a time in the year 1, seen from another time zone
         return None
-    return when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def _pairs(line: str) -> dict[str, Any] | None:
@@ -123,7 +123,7 @@ def read(line: str, inside: Iterable[str] = ()) -> Request | None:
             host = reached  # a name of the gateway's own, for a place outside
     if not agent or not host:
         return None
-    sized = str(size).isascii() and str(size).isdigit()
+    sized = str(size).isascii() and str(size).isdigit() and len(str(size)) <= 15  # as in substrate/extproc.py; Python reads no number of 5,000 digits
     return Request(kind, _time(f.get("time")), agent, by_address, host, sent, opened, len(str(path or "")) + (int(size) if sized else 0),
                    sized or str(method) in READS, model)
 

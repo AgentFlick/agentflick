@@ -46,6 +46,7 @@ SEARCH = {"web_search_20250305", "web_search_20260209", "web_search_20260318", "
 # Fields that hold the number of something the provider keeps, and those that may hold it in an object: which field of that.
 STORED = {"previousresponseid", "fileid", "fileids", "containerid", "vectorstoreids", "skillid", "cachedcontent", "filesearchstorenames"}
 HOLDS = {"conversation": "id", "container": "id", "prompt": "id", "audio": "id", "thread": "previous_message_id"}
+WHOLE = {"image_generation_call": "result", "reasoning": "encrypted_content"}  # what such a part of an earlier answer says itself
 SCHEMAS = {"inputschema", "parameters", "parametersjsonschema", "schema"}
 # After the path of MODEL_URL, which may or may not end in the version.
 ASKS = {"POST": re.compile(r"(?:/v\d\w*)?(?:/openai)?/(?:messages(?:/count_tokens)?|(?:chat/)?completions|responses(?:/(?:compact|input_tokens))?|embeddings|"
@@ -136,8 +137,8 @@ def names_stored(x: Any, host: str, under: str = "") -> str | None:
     kind = x.get("type")
     if under == "content" and isinstance(kind, str) and kind.endswith("code_execution_output"):
         return None
-    if under == "input" and x.get("id") and kind in (None, "item_reference", "image_generation_call", "reasoning") and not (
-            x.get("content") or x.get("encrypted_content") or x.get("result")):
+    if under == "input" and x.get("id") and (kind == "item_reference" or kind is None and not (isinstance(x.get("role"), str) and x.get("content"))
+            or isinstance(kind, str) and kind in WHOLE and not (isinstance(whole := x.get(WHOLE[kind]), str) and whole)):
         return "id"  # a part of an earlier answer without what it says: OpenAI looks it up
     for k, v in x.items():
         name = plain(k)
@@ -155,16 +156,16 @@ def names_stored(x: Any, host: str, under: str = "") -> str | None:
 
 
 def asks_elsewhere(body: bytes, host: str) -> tuple[str | None, str | None]:
-    """(why this body may not go to the provider at `host`, or None; the field that names something stored there, or None)."""
+    """(why this body may not go to the provider at `host`, or None; the field that names something stored there, or None). Each is said whatever
+    the other is: where nothing is enforced the body goes all the same. One that cannot be read may name anything."""
     if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
-        return "too many parts to look through", None
+        return "too many parts to look through", "body"
     try:
         question = json.loads(body.decode("utf-8"), object_pairs_hook=once)
-        if field := goes_out(question, host):
-            return f"`{field}` makes the provider connect to another address, and your data could leave that way", None
-        return None, names_stored(question, host)
+        field = goes_out(question, host)
+        return field and f"`{field}` makes the provider connect to another address, and your data could leave that way", names_stored(question, host)
     except (ValueError, RecursionError):
-        return ONLY_JSON, None  # uploads too: a batch file is a list of requests nobody looked at
+        return ONLY_JSON, "body"  # uploads too: a batch file is a list of requests nobody looked at
 
 
 class Door(BaseHTTPRequestHandler):
@@ -191,7 +192,7 @@ class Door(BaseHTTPRequestHandler):
         body = self.rfile.read(int(length))
         if self.command == "POST":
             why, stored = asks_elsewhere(body, self.host)
-            if stored and not self.stored:
+            if stored and not why and not self.stored:
                 why = f"`{stored}` names something stored at the provider, which may be another agent's: send the whole conversation (OpenAI: `store: false`)"
             if why:
                 return self.refuse(415 if why == ONLY_JSON else 403, why)
