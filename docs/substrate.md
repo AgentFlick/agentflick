@@ -238,6 +238,9 @@ helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --v
 kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: deploy/agentflick-extproc
 ```
 
+**Updating from 0.0.2.** Use `--reset-then-reuse-values` in place of `--reuse-values`. The values of 0.0.2 lack the new settings, and without them the chart
+stops with an error.
+
 If the list has a mistake the new pod does not start and the old one keeps working; `rollout status` shows it, `logs` says where.
 
 **Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
