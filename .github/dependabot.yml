@@ -1,0 +1,21 @@
+# The images, the actions and the Python packages are pinned to their content, so they get no fix by themselves either. One pull request a month for each
+# kind; a security fix comes at once (Settings, Advanced Security, "Dependabot security updates").
+# A change under agentflick/ makes the results in eval/ledger.md old: measure again before the next release (eval/README.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+    groups: {actions: {patterns: ["*"]}}
+  - package-ecosystem: docker
+    directories: [/agentflick/relay, /agentflick/panel, /deploy/substrate]
+    # shortcut: deploy/model-door.yml has the same digest and is changed by hand with it; deploy/tests/test_install.py fails until it is
+    schedule: {interval: monthly}
+    groups: {base-image: {group-by: dependency-name}}
+    ignore:   # another Python is a decision, not an update
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: pip   # reads the .in files and writes the .txt files anew, hashes included
+    directories: [/, /agentflick/relay, /agentflick/panel, /agentflick/substrate]
+    schedule: {interval: monthly}
+    groups: {python-packages: {patterns: ["*"]}}

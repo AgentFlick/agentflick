@@ -1,0 +1,5 @@
+-r agentflick/relay/requirements.in
+-r agentflick/panel/requirements.in
+-r agentflick/substrate/requirements.in
+pytest==9.2.0
+httpx==0.28.1

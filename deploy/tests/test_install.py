@@ -71,6 +71,26 @@ def test_no_image_runs_as_root(image):
     assert any(line.startswith("RUN chmod -R a+rX /app") for line in lines)   # COPY keeps the modes of the checkout: after `umask 077; git clone` only root could read the code
 
 
+def test_what_we_ship_is_built_from_parts_that_cannot_change_behind_their_name():
+    """A tag is moved by whoever owns it, or has stolen it: then our next image holds something else, and nobody is told."""
+    def hashed(file):
+        return set(re.findall(r"^([\w.-]+==\S+) \\$", (ROOT / file).read_text(encoding="utf-8"), re.M))
+
+    images = {path: (ROOT / path).read_text(encoding="utf-8") for path in ("agentflick/relay/Dockerfile", "agentflick/panel/Dockerfile", "deploy/substrate/Dockerfile")}
+    base = {line.split()[1] for text in images.values() for line in text.splitlines() if line.startswith("FROM ")}
+    base.add(yaml.safe_load((DEPLOY / "model-door.yml").read_text(encoding="utf-8"))["services"]["model"]["image"])
+    assert len(base) == 1 and re.fullmatch(r"python:3\.\d+-slim@sha256:[0-9a-f]{64}", base.pop())   # one for all of them
+    for path, text in images.items():
+        [install] = re.findall(r"^RUN pip install .*$", text, re.M)
+        files = re.findall(r"-r (?:/app/)?(\S+)", install)
+        assert files and "--require-hashes" in install and "==" not in install, path
+        for file in files:
+            wanted = {pin.lower() for pin in re.findall(r"^[\w.-]+==[\w.]+", (ROOT / file).with_suffix(".in").read_text(encoding="utf-8"), re.M)}
+            assert wanted and wanted <= hashed(file) <= hashed("requirements-dev.txt"), file   # and the tests run with what the images have
+    used = [line.split("uses:")[1] for path in (ROOT / ".github" / "workflows").glob("*.yml") for line in path.read_text(encoding="utf-8").splitlines() if "uses:" in line]
+    assert len(used) > 8 and [u for u in used if not re.match(r" [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", u)] == []
+
+
 @pytest.mark.parametrize("file", ["deploy/compose.yml", "docker-compose.yml"])
 def test_the_volumes_of_an_older_installation_get_their_new_owner_before_the_relay_starts(file):
     """Up to 0.0.2 the relay was root. What it left behind belongs to root: the new one could not write there and would refuse every connection."""
@@ -295,7 +315,7 @@ def test_everything_the_substrate_image_copies_is_sent_to_the_build():
     copied = [line.split()[1] for line in (DEPLOY / "substrate/Dockerfile").read_text().splitlines() if line.startswith("COPY ")]
     sent = {line[1:] for line in (DEPLOY / "substrate/Dockerfile.dockerignore").read_text().splitlines() if line.startswith("!")}
     assert copied and all((ROOT / path).exists() for path in copied)
-    assert set(copied) == sent
+    assert {path for path in copied if not path.startswith("agentflick/")} == sent   # what lies below `agentflick` is sent with it
 
 
 def test_every_augment_scenario_is_in_the_table():

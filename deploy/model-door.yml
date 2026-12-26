@@ -19,7 +19,7 @@ networks:
 
 services:
   model:
-    image: python:3.12-slim
+    image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76   # it holds the key: a moved tag must not get it
     command: ["python", "-u", "/door.py", "0.0.0.0", "8090"]
     volumes: ["../agentflick/relay/model_door.py:/door.py:ro"]
     environment:
