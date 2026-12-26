@@ -1,0 +1,1 @@
+PyYAML==6.0.5   # not 6.0.4: what a part changes in what it took with `<<` was lost for whoever took it from there

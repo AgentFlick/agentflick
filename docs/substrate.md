@@ -94,6 +94,18 @@ no zone, or in one for outside hosts (`untrusted_content`, `external_sink`, `all
 address (`private_block`): whoever controls the DNS of such a name could otherwise point it at a service in your cluster. If an outside host has
 a private address on purpose, like a cloud provider's private endpoint: `--set denyPrivateOutside=false`, which is for all of them.
 
+**The image is signed.** The chart names it by its content, not only by its tag. This shows that the release workflow of this repository built it:
+
+```bash
+gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.3 -R AgentFlick/agentflick
+```
+
+and this lists everything in it:
+
+```bash
+docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.3 --format '{{json .SBOM}}'
+```
+
 **Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
 
 ```bash

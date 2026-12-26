@@ -71,6 +71,13 @@ Unit tests (no Docker needed, Python 3.12):
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
 ```
 
+The images and CI install from the `requirements*.txt` files, which name every package with its hash. To change one, edit the `.in` file next to it
+and write its `.txt` anew, then that of `requirements-dev.in`, which includes the others (`pip install pip-tools`):
+
+```bash
+pip-compile --generate-hashes --strip-extras agentflick/relay/requirements.in && pip-compile --generate-hashes --strip-extras requirements-dev.in
+```
+
 To reproduce the evaluation (about 8 minutes, the stack must be up):
 
 ```bash

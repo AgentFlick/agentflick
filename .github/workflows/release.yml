@@ -1,16 +1,14 @@
-# Publishes the Substrate gateway image and the Helm chart to ghcr.io/agentflick. Runs on a version tag, or by hand:
-#   gh workflow run release.yml -f ref=v0.0.3
+# Publishes the Substrate gateway image and the Helm chart to ghcr.io/agentflick. Runs on a version tag, or by hand on one:
+#   gh workflow run release.yml --ref v0.0.3
+# On nothing else: the signature names the commit that the workflow runs on, and that has to be the code in the image.
 # The version is the one in Chart.yaml; it must equal the package version in pyproject.toml.
 name: release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      ref: {description: "Tag whose code goes into the image", required: true}
 permissions:
   contents: read
-  packages: write
 defaults:
   run:
     shell: bash
@@ -18,17 +16,18 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    env:
-      REF: ${{ inputs.ref || github.ref_name }}
+    permissions:
+      contents: read
+      packages: write       # ghcr.io
+      id-token: write       # the signature names this workflow and this commit,
+      attestations: write   # and is kept with the repository too
     steps:
-      - uses: actions/checkout@v5   # the chart and this workflow
-      - uses: actions/checkout@v5   # the code for the image
-        with: {ref: "${{ inputs.ref || github.ref_name }}", path: src}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: The tag, the package and the chart have the same version
         run: |
           v=$(sed -n 's/^version: //p' deploy/helm/agentflick-substrate/Chart.yaml)
-          test "v$v" = "$REF"
-          grep -q "^version = \"$v\"$" src/pyproject.toml
+          test "refs/tags/v$v" = "$GITHUB_REF"   # a branch may have the name of a tag
+          grep -q "^version = \"$v\"$" pyproject.toml
           grep -q "^appVersion: \"$v\"$" deploy/helm/agentflick-substrate/Chart.yaml
           echo "V=$v" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
@@ -38,13 +37,27 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Image (amd64 and arm64)
+      - name: Image (amd64 and arm64), with the list of its parts and the record of its build
+        id: image
         run: |
-          docker buildx build --platform linux/amd64,linux/arm64 -f src/deploy/substrate/Dockerfile --push \
+          docker buildx build --platform linux/amd64,linux/arm64 -f deploy/substrate/Dockerfile --push \
+            --sbom=true --provenance=mode=max --metadata-file image.json \
             --label org.opencontainers.image.source=https://github.com/AgentFlick/agentflick \
             --annotation "index:org.opencontainers.image.source=https://github.com/AgentFlick/agentflick" \
-            -t "ghcr.io/agentflick/agentflick-egress:$V" src
-      - name: Chart
+            -t "ghcr.io/agentflick/agentflick-egress:$V" .
+          echo "digest=$(jq -er '."containerimage.digest"' image.json)" >> "$GITHUB_OUTPUT"
+      - name: Signature of the image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/agentflick/agentflick-egress
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Chart, which installs this very image whatever happens to the tag
+        env: {DIGEST: "${{ steps.image.outputs.digest }}"}
         run: |
+          # Not in values.yaml: there `helm upgrade --reuse-values` keeps what the chart before it had, so the old image.
+          sed -i "s|^appVersion: .*|appVersion: \"$V@$DIGEST\"|" deploy/helm/agentflick-substrate/Chart.yaml
+          helm template deploy/helm/agentflick-substrate --set way=replace,zones=none > chart.yaml
+          grep -q "agentflick-egress:$V@$DIGEST" chart.yaml
           helm package deploy/helm/agentflick-substrate
           helm push "agentflick-substrate-$V.tgz" oci://ghcr.io/agentflick/charts
