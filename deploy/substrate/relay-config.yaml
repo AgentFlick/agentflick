@@ -120,11 +120,12 @@ gate:
     sensitive_source: [sensitive]
     agent: []                 # another agent: no flags of its own, the two sessions' flags are combined
     sensitive_write: [sensitive, egress]   # write to an internal tool: both a sensitive system and a state change
-    shared_store: [untrusted, sensitive]   # internal data others also write (ticket, email, note)
+    shared_store: [untrusted, sensitive]   # internal data others also write; what outsiders can read is shared_saas
     shared_saas: [untrusted, egress]       # allowed SaaS others also write to: taints like a web page, but keeps the budget below
     read_only: [untrusted]    # nothing of the agent's leaves but the address of what it reads
   # Flags every session carries from birth. If the secret does not come over the network (environment variable, local file)
   # the relay cannot see the read; with [sensitive] the agents can never go to untrusted content or unknown targets.
+  # An agent that reads mail or tickets needs it too: they are private, and `shared_saas` does not say so.
   initial: []
   # What happens on the third flag (RELAY_GATE_EGRESS_BUDGET overrides this):
   #   0  : the connection is not opened (classic Rule of Two; some legitimate work stops too).

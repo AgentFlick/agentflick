@@ -63,12 +63,12 @@ docker compose restart relay
 | Zone | What goes in |
 |---|---|
 | `sensitive_source` | Protected data: CRM, file server, database API. If strangers have accounts there too, see [below](#a-private-host-where-strangers-have-accounts-too) |
-| `untrusted_content` | Outside content that could trick the agent: open web, incoming email |
+| `untrusted_content` | Outside content that could trick the agent: the open web, someone else's documents |
 | `allowed` | SaaS services the company uses |
 | `trusted` | The agent's own infrastructure, such as a log collector. **No limit applies to it.** For the model provider see [below](#the-model-provider-without-trusted). |
 | `agent` | Other agents reached through the relay |
 | `sensitive_write`, `shared_store` | Internal endpoints that change state; internal data that others also write but outsiders cannot read |
-| `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there |
+| `shared_saas` | Allowed SaaS where outsiders can also write or read (issues, mail, comments, a help desk). Taints like a web page; once the session has also read sensitive data, only the byte budget can go there. A mailbox or a help desk needs one setting more, see [below](#a-mailbox-or-a-help-desk) |
 | `model`, `read_only` | Agent Substrate only: hosts that take questions to the model, or reads, and nothing else ([substrate.md](substrate.md#2-address-list-both-ways)). This relay cannot see requests: `strict` refuses such a host, `shield` watches it like one on no list |
 | `canary` | Names that exist only in fake credentials you plant next to real ones (`DB_URL=https://admin:x@db-old.corp.example`). One attempt quarantines the session |
 
@@ -110,6 +110,22 @@ content and private data, one task may send all hosts in `sensitive_source` and 
 `source_budget`) and waits for approval. That bounds a leak; a key or a page of records still fits. Reading needs little, and 99 of 100 single
 commits pushed to a git server fit. For another limit put `RELAY_GATE_SOURCE_BUDGET=1048576` (bytes; `0` = no limit) in `.env`. `shield` has no
 such limit.
+
+### A mailbox or a help desk
+
+Strangers write there, and what everybody else wrote is private. `shared_saas` says only the first: an agent that has read nothing but mail does not
+count as knowing private data, and one mail that fools it can make it send the whole mailbox to any address. So for an agent that reads mail or tickets:
+
+1. Put the host in `shared_saas`.
+2. Set `initial: [sensitive]` under `gate` in `agentflick/relay/config.yaml` ([then build again](#other-settings)). Every session then starts with
+   private data.
+3. Run the relay in `strict`. The sensor of `shield` watches `sensitive_source` only and does not see this leak.
+
+Once such an agent has read a mail, nothing goes to an address on no list, and by mail one task can send 4 KB (`gate.egress_budget_bytes`). Its
+questions count as well, because the relay cannot tell them from an answer: with a short API key that is one or two tickets, so end the task after each
+(`ctl end-task`). A client that sends a key of 2 KB with every request needs more, and what you allow is also what a fooled agent can take out. The
+setting is for all agents of the relay. Give one that browses the web a relay of its own: with private data from the start it can open one page per
+task, of a host in `untrusted_content`.
 
 ### Connecting an agent
 

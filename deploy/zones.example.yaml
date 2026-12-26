@@ -2,7 +2,7 @@
 # that copy is yours and is not tracked by git. Meaning of the zones: agentflick/relay/zones.yaml and docs/install.md.
 # A host can be in one zone only; subdomains map to their parent domain.
 
-untrusted_content: []    # outside content that could trick the agent (open web, incoming email, someone else's document)
+untrusted_content: []    # outside content that could trick the agent (open web, someone else's document)
 sensitive_source: []     # protected data: CRM, file server, database API
 external_sink: []        # known external targets
 allowed: []              # SaaS services the company uses
@@ -10,7 +10,7 @@ trusted: []              # the agent's own infrastructure (log collector); NO li
 agent: []                # other agents reached through the relay
 sensitive_write: []      # internal endpoints that change state
 shared_store: []         # internal data that others also write and outsiders cannot read (notes, internal tickets)
-shared_saas: []          # allowed SaaS that outsiders can also write to or read (issues, mail, comments, a help desk)
+shared_saas: []          # allowed SaaS that outsiders can also write to or read (issues, comments). Mail, a help desk: read docs/install.md too
 canary: []               # names that exist only in planted fake credentials; one attempt quarantines the session
 
 # Agent Substrate, replace, after version 0.0.3 only (docs/substrate.md, section 2):

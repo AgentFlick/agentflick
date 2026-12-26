@@ -15,7 +15,7 @@ import yaml
 
 from agentflick.inference.engine import Engine
 from agentflick.panel.export import Counters
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import DEFAULT_CONFIG_PATH, load_zones, parse_config
 from agentflick.relay.tests.test_ctl_cli import relay  # noqa: F401  (fixture)
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, connect, rec, start_relay
 from agentflick.scanner import scan_paths
@@ -78,8 +78,17 @@ def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
     assert run(script, "agent-a").returncode == run(script, "--clean", "agent-a").returncode == 1
 
 
+def settings(name: str):
+    """The relay's settings as they come, with the line for `gate` that the example asks for, if it does."""
+    raw = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    for line in re.findall(r"^#   (\w+: .*)$", (EXAMPLES / "zones" / f"{name}.yaml").read_text(encoding="utf-8"), re.M):
+        raw["gate"] |= yaml.safe_load(line)
+    return parse_config(raw)
+
+
 @pytest.mark.parametrize(("name", "steps"), [
-    ("support-agent", [("helpdesk.example.com", True), ("crm.example.com", True), ("status.example.com", True),
+    # Tickets are private too: before the CRM was opened, the whole help desk could go to any address.
+    ("support-agent", [("helpdesk.example.com", True), ("paste.example", False), ("crm.example.com", True), ("status.example.com", True),
                        ("refunds.example.com", False), ("paste.example", False)]),
     ("coding-agent", [("docs.python.org", True), ("git.example.com", True), ("packages.example.com", True), ("ci.example.com", True),
                       ("stackoverflow.com", False), ("pypi.org", False), ("paste.example", False)]),
@@ -87,7 +96,7 @@ def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
                         ("intranet.example.com", True), ("a-blog.example", False)]),
 ])
 def test_zone_files_open_the_ordinary_work_and_refuse_the_leak(name, steps):
-    cfg, zones = load_config(), load_zones(EXAMPLES / "zones" / f"{name}.yaml")
+    cfg, zones = settings(name), load_zones(EXAMPLES / "zones" / f"{name}.yaml")
     engine = Engine(cfg.flow, cfg.risk, cfg.gate)
     assert [(host, engine.admit("agent", zones.zone_of(host))) for host, _ in steps] == steps
     assert zones.zone_of("api.anthropic.com") == "external_sink"   # as `trusted` it would take everything, under anybody's key
