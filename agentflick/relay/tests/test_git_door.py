@@ -59,7 +59,8 @@ def test_what_cannot_be_unpacked_does_not_pass(zipped):
 def test_the_real_git_gets_everything_it_asks_for(tmp_path, protocol):
     """Clones and fetches of every kind from a server that only sees what passed the gateway's look at the question."""
     def git(*args, at=tmp_path, **kw):
-        return subprocess.run([shutil.which("git"), "-c", "user.name=a", "-c", "user.email=a@b.c", "-c", f"protocol.version={protocol}", *args], cwd=at, check=True, capture_output=True, **kw).stdout
+        own = "user.name=a", "user.email=a@b.c", f"protocol.version={protocol}", "gc.auto=0", "maintenance.auto=false"  # git tidies up behind a commit, and the next one may not find HEAD then
+        return subprocess.run([shutil.which("git"), *(x for setting in own for x in ("-c", setting)), *args], cwd=at, check=True, stdout=subprocess.PIPE, **kw).stdout
     far, refused = tmp_path / "far", []
     git("init", "-qb", "main", str(far))
     for i in range(60):
