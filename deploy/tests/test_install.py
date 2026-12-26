@@ -355,7 +355,7 @@ def test_every_cluster_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 19
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 20
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
