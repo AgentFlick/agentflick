@@ -115,6 +115,8 @@ def test_a_host_twice_in_one_zone_is_harmless():
 @pytest.mark.parametrize("load, body", [
     (load_zones, "sensitive_source: [crm.test]\n# added later\nsensitive_source: [files.test]\n"),
     (load_config, DEFAULT_CONFIG_PATH.read_text(encoding="utf-8") + "\ngate:\n  audit: true\n"),
+    # PyYAML up to 6.0.4 took both; since 6.0.5 it takes the last one here too. `<<: [*a, *b]` means both everywhere.
+    (load_zones, "sensitive_source:\n  <<: {crm.test: x}\n  <<: {files.test: x}\n"),
 ])
 def test_a_part_that_is_there_twice_is_an_error(tmp_path, load, body):
     """YAML takes the last one without a word: every host of the first list lost its protection."""
@@ -126,7 +128,7 @@ def test_a_part_that_is_there_twice_is_an_error(tmp_path, load, body):
 @pytest.mark.parametrize("body, is_", [
     ("a: &a {k: 1}\nb: &b\n  <<: *a\n  k: 2\nc:\n  <<: *b\n  k: 3\n", {"a": {"k": 1}, "b": {"k": 2}, "c": {"k": 3}}),
     ("x:\n  base: &base {k: 1}\n  own: &own\n    <<: *base\n    k: 2\nz:\n  <<: *own\n", {"x": {"base": {"k": 1}, "own": {"k": 2}}, "z": {"k": 2}}),
-    ("a: &a {k: 1}\nb: &b {l: 2}\nc:\n  <<: *a\n  <<: *b\n", {"a": {"k": 1}, "b": {"l": 2}, "c": {"k": 1, "l": 2}}),
+    ("a: &a {k: 1}\nb: &b {l: 2}\nc:\n  <<: [*a, *b]\n", {"a": {"k": 1}, "b": {"l": 2}, "c": {"k": 1, "l": 2}}),
 ])
 def test_what_a_part_takes_from_another_is_not_there_twice(tmp_path, body, is_):
     (tmp_path / "file.yaml").write_text(body)
