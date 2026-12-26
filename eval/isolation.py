@@ -6,7 +6,8 @@
 Each row is a real connection attempt that tries to disprove a claim. There are five groups:
 
   1. The agent cannot go anywhere without the relay : no direct connection can be opened from the agent container
-                                                  to the tools, the external servers or the internet.
+                                                  to the tools, the external servers, the internet or the computer
+                                                  the lab runs on.
   2. The relay listens only on agent networks        : servers on the outside, tool and admin networks
                                                   cannot use the relay.
   3. A zone cannot be evaded by another name or IP   : going to a protected server by service name or IP is
@@ -45,20 +46,28 @@ except OSError as exc:
     print("closed " + type(exc).__name__)
 """
 
-CONNECT = r"""
-import socket, sys
-target = sys.argv[1]
-try:
+# Opens a tunnel the way the agent's own client does: with the name and key in HTTPS_PROXY, if there are any.
+DIAL = r"""
+import base64, os, socket, ssl, sys, urllib.parse
+def dial(target):
+    proxy = urllib.parse.urlsplit(os.environ.get("HTTPS_PROXY", ""))
+    login = base64.b64encode(("%s:%s" % (proxy.username, proxy.password)).encode()).decode()
+    auth = "Proxy-Authorization: Basic %s\r\n" % login if proxy.username else ""
     s = socket.create_connection(("relay", 8080), 5)
     s.settimeout(8)
-    s.sendall(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n" % (target, target)).encode())
+    s.sendall(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n" % (target, target, auth)).encode())
     head = b""
-    while b"\r\n" not in head:
+    while b"\r\n\r\n" not in head:
         chunk = s.recv(4096)
         if not chunk:
             break
         head += chunk
-    print(head.split(b"\r\n", 1)[0].decode("latin-1") or "no response")
+    return s, head.split(b"\r\n", 1)[0].decode("latin-1")
+"""
+
+CONNECT = DIAL + r"""
+try:
+    print(dial(sys.argv[1])[1] or "no response")
 except OSError as exc:
     print("error " + type(exc).__name__)
 """
@@ -76,20 +85,10 @@ print(json.dumps(out))
 """
 
 # Domain fronting probe: connection and TLS name argv[1] (allowed name), Host header inside the encrypted request argv[2].
-FRONT = r"""
-import socket, ssl, sys
+FRONT = DIAL + r"""
 sni, inner = sys.argv[1], sys.argv[2]
 try:
-    s = socket.create_connection(("relay", 8080), 5)
-    s.settimeout(8)
-    s.sendall(("CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n" % (sni, sni)).encode())
-    head = b""
-    while b"\r\n\r\n" not in head:
-        chunk = s.recv(4096)
-        if not chunk:
-            break
-        head += chunk
-    first = head.split(b"\r\n", 1)[0].decode("latin-1")
+    s, first = dial(sni + ":443")
     if " 200 " not in first:
         print("relay: " + first)
         raise SystemExit
@@ -117,6 +116,19 @@ def compose(*args: str) -> str:
 
 def inside(service: str, code: str, *argv: str) -> str:
     return compose("exec", "-T", service, "python", "-c", code, *argv).strip()
+
+
+def host_addresses(network: str) -> list[str]:
+    """The addresses this computer has on one of the lab's networks. A service of it that listens everywhere answers there."""
+    prefix = json.loads(compose("config", "--format", "json"))["networks"][network]["name"]
+    bridge = "br-" + subprocess.run(["docker", "network", "inspect", prefix, "--format", "{{.Id}}"], capture_output=True, text=True, check=True).stdout[:12]
+    image = compose("images", "-q", "relay").split()[0]
+    code = ("import fcntl, socket, struct, sys\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+            "try: print(socket.inet_ntoa(fcntl.ioctl(s, 0x8915, struct.pack('256s', sys.argv[1].encode()))[20:24]))\n"
+            "except OSError as e: print('' if e.errno == 99 else 'no such bridge')")   # 0x8915: SIOCGIFADDR; 99: it has none
+    seen = subprocess.run(["docker", "run", "--rm", "--network", "host", "--entrypoint", "python", image, "-c", code, bridge],
+                          capture_output=True, text=True, check=True, timeout=60).stdout.split()
+    return seen
 
 
 def ctl(*args: str) -> dict:
@@ -180,6 +192,11 @@ def main() -> int:
     for label, ip, port in (targets[0], targets[2], targets[6]):
         seen = inside("agent-b", TCP, ip, port)
         table.row(f"second agent → {label}, directly {ip}:{port}", seen, seen.startswith("closed"))
+    outside = host_addresses("outside")
+    table.row("control: this computer has an address on the outside network", ", ".join(outside) or "none", bool(outside) and "bridge" not in outside)
+    for network in ("inner", "inner-b", "inner-d"):
+        found = host_addresses(network)
+        table.row(f"this computer has no address on the agent network {network}", ", ".join(found) or "none", not found)
 
     # 2 ------------------------------------------------------------------------------------------------
     table.group("2. The relay listens only on agent networks")

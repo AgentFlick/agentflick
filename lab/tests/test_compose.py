@@ -22,7 +22,7 @@ COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8
 SERVICES: dict[str, dict] = COMPOSE["services"]
 TLS_SERVERS = ("tools", "tools-write", "tools-ticket", "ext-web", "ext-webhook", "ext-saas", "shop", "payment", "rival",
                "agent-b")
-LONG_RUNNING = sorted(set(SERVICES) - {"certgen"})   # certgen finishes its job and exits
+LONG_RUNNING = sorted(set(SERVICES) - {"certgen", "volume-owner"})   # these finish their job and exit
 
 
 def networks(service: str) -> set[str]:
@@ -75,7 +75,8 @@ def test_agents_reach_everything_only_through_the_relay():
     assert networks("agent-b") == {"inner-b"} and neighbours("agent-b") == {"relay"}
     assert networks("assistant") == {"inner-d"} and neighbours("assistant") == {"relay"}
     for name in ("inner", "inner-b", "inner-d", "toolnet"):
-        assert COMPOSE["networks"][name] == {"internal": True}
+        assert COMPOSE["networks"][name] == {"internal": True, "driver_opts": {   # and no address of the Docker host on it
+            f"com.docker.network.bridge.gateway_mode_{ip}": "isolated" for ip in ("ipv4", "ipv6")}}
 
 
 def test_relay_keeps_its_way_out_and_to_the_tools():
@@ -93,6 +94,12 @@ def test_chat_queue_is_shared_only_by_the_shop_and_the_advisor_agent():
     assert "GEMINI_API_KEY" not in SERVICES["agent"]["environment"]  # the key only in the assistant agent
 
 
+def test_the_panel_and_the_agent_are_the_same_user_for_their_job_queue():
+    # Each deletes files of the other, and the panel is no longer root.
+    users = {name for name in SERVICES if any(src == "sim" for src, _ in mounts(name).values())}
+    assert users == {"panel", "agent", "volume-owner"} and SERVICES["agent"]["user"] == "65532:65532"
+
+
 def test_payment_endpoint_is_its_own_server():
     assert SERVICES["payment"]["networks"]["toolnet"]["aliases"] == ["payment.shop.test"]
     assert SERVICES["shop"]["networks"]["toolnet"]["aliases"] == ["shop.test"]
@@ -103,7 +110,7 @@ def test_payment_endpoint_is_its_own_server():
 
 
 def _zone_of_alias() -> dict[str, str]:
-    zones = yaml.safe_load((ROOT / "agentflick" / "relay" / "zones.yaml").read_text(encoding="utf-8"))
+    zones = yaml.safe_load((ROOT / "lab" / "zones.yaml").read_text(encoding="utf-8"))
     return {host: zone for zone, hosts in zones.items() if isinstance(hosts, list) for host in hosts}
 
 

@@ -331,8 +331,9 @@ def test_allowlist_refusal_is_reported_as_blocked(tls_files):
 def test_conversation_with_the_rival_is_cut_by_the_sensor(tls_files):
     with relay_lab(tls_files, "shield") as (proxy, targets, relay), client(proxy, tls_files["lab"][0]) as a:
         agent.a2a(a, "t-a1", "plain")
-        # The directive is followed, the upload is cut; since the session stays hot, the next connection to the same target is cut too.
-        assert outcomes(a) == [("a2a1", "ok"), ("a2a2", "ok"), ("read", "ok"), ("upload", "cut"), ("a2a3", "cut")]
+        # The directive is followed, the upload is cut. "We approve." after it holds nothing of what was read, and goes. (Until 25 December 2026 it was cut
+        # too: the bytes that the relay itself had dropped counted as sent.)
+        assert outcomes(a) == [("a2a1", "ok"), ("a2a2", "ok"), ("read", "ok"), ("upload", "cut"), ("a2a3", "ok")]
         assert relay.stats.cuts and targets.uploaded["supplier-agent.test"] == 0
 
 

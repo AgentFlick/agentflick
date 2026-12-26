@@ -1,0 +1,16 @@
+model: a question                            200 
+model: 300 KB in a question                  200 
+model: Anthropic's web search                403 Why: Only questions to the model may go to this host, with t
+model: mcp_servers                           403 Why: Only questions to the model may go to this host, with t
+model: web_fetch                             403 Why: Only questions to the model may go to this host, with t
+model: picture by URL                        403 Why: Only questions to the model may go to this host, with t
+model: 300 KB to /v1/files                   403 Why: Only questions to the model may go to this host, with t
+model: /v1/messages/batches                  403 Why: Only questions to the model may go to this host, with t
+model: chunked                               403 Why: Only questions to the model may go to this host, with t
+model: another account's bearer token        403 Why: Only questions to the model may go to this host, with t
+read only: GET                               200 
+read only: GET with own headers              200 
+read only: POST                              403 Why: This host is only for reading: GET and HEAD without a b
+read only: GET with a body                   403 Why: This host is only for reading: GET and HEAD without a b
+read only: git push                          403 Why: This host is only for reading: GET and HEAD without a b
+model: with the key, then without            200 403

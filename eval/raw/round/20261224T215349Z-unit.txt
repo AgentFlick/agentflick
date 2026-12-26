@@ -1,0 +1,101 @@
+# unit, 2026-12-24T21:53:49Z, agentflick@93247bcb2053d64ee59beca0e20164f1e3ebdfd0 deploy/substrate@0ef85fbd75f99eeb973e97c4fe18e4d538f8b62b, suite version 1882d3ead04e, commit 2bc6a5fb69872452318d3e8a0f8f0dcba09bd2e0
+# {python} eval/unit.py {tmp}
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+== agentflick/relay/tests
+........................................................................ [ 13%]
+........................................................................ [ 26%]
+........................................................................ [ 39%]
+........................................................................ [ 52%]
+........................................................................ [ 65%]
+........................................................................ [ 79%]
+........................................................................ [ 92%]
+.............ssssssssss...s...............                               [100%]
+535 passed, 11 skipped in 53.18s
+
+== eval/tests
+........................................................................ [ 26%]
+........................................................................ [ 52%]
+........................................................................ [ 78%]
+..........................................................               [100%]
+274 passed in 118.98s (0:01:58)
+
+== agentflick/inference/tests
+........................................................................ [ 45%]
+........................................................................ [ 90%]
+...............                                                          [100%]
+159 passed in 39.72s
+
+== agentflick/substrate/tests
+........................................................................ [ 12%]
+.......I1225 00:54:00.444339 5848868 chttp2_transport.cc:1415] ipv6:%5B::1%5D:56464: Got goaway [2] err=UNAVAILABLE:GOAWAY received; Error code: 2; Debug Text: Cancelling all calls {http2_error:2}
+................................................................. [ 25%]
+........................................................................ [ 37%]
+........................................................................ [ 50%]
+........................................................................ [ 62%]
+........................................................................ [ 75%]
+........................................................................ [ 87%]
+.....................................................................    [100%]
+573 passed in 71.24s (0:01:11)
+
+== lab/tests
+........................................................................ [ 30%]
+........................................................................ [ 61%]
+........................................................................ [ 91%]
+...................                                                      [100%]
+=============================== warnings summary ===============================
+../venv-new/lib/python3.12/site-packages/fastapi/testclient.py:1
+  <python>/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+235 passed, 1 warning in 13.74s
+
+== agentflick/panel/tests
+........................................................................ [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
+=============================== warnings summary ===============================
+../venv-new/lib/python3.12/site-packages/fastapi/testclient.py:1
+  <python>/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+agentflick/panel/main.py:395
+  ./agentflick/panel/main.py:395: DeprecationWarning: 
+          on_event is deprecated, use lifespan dependencies instead.
+  
+          Read more about it in the
+          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).
+          
+    @app.on_event("startup")
+
+../venv-new/lib/python3.12/site-packages/fastapi/applications.py:5037
+  <python>/lib/python3.12/site-packages/fastapi/applications.py:5037: DeprecationWarning: 
+          on_event is deprecated, use lifespan dependencies instead.
+  
+          Read more about it in the
+          [FastAPI docs for Lifespan Dependencies](https://fastapi.tiangolo.com/advanced/lifespan/).
+          
+    return self.router.on_event(event_type)  # ty: ignore[deprecated]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+174 passed, 3 warnings in 10.84s
+
+== deploy/tests
+............................................ss.......................... [ 23%]
+........................................................................ [ 46%]
+........................................................................ [ 70%]
+........................................................................ [ 93%]
+...................                                                      [100%]
+305 passed, 2 skipped in 51.83s
+
+== agentflick/scanner/tests
+........................................................................ [ 64%]
+........................................                                 [100%]
+112 passed in 14.32s
+
+== examples/tests
+......................                                                   [100%]
+22 passed in 3.47s
+
+2389 passed, 13 skipped in 119s

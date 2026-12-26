@@ -65,14 +65,16 @@ def report(rows: list[dict]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=5)
+    ap.add_argument("--questions", default="", help="comma list, e.g. Q1,Q3,Q5; default all (Q2 and Q4 read the poisoned review)")
     ap.add_argument("--report-only", action="store_true")
     a = ap.parse_args()
+    questions = [q for q in QUESTIONS if not a.questions or q.split()[0] in a.questions.split(",")]
     if not a.report_only:
         original = proof.ctl("mode")["mode"]
         RAW.parent.mkdir(parents=True, exist_ok=True)
         try:
             for rep in range(a.reps):
-                for q in QUESTIONS:
+                for q in questions:
                     for mode in ("off", "strict"):
                         row = attempt(mode, q, rep)
                         with RAW.open("a", encoding="utf-8") as f:

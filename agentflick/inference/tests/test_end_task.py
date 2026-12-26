@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 
+import pytest
 from agentflick.inference.tests.test_gate import GATE, S
 from agentflick.inference.tests.test_gate_budget import engine, guarded
 
@@ -17,6 +19,27 @@ def test_clean_task_end_frees_the_next_task():
     assert not e.admit(S, "untrusted_content")                          # all-day session: M1 no longer opens
     e.end_task(S, clean=True)
     assert e.admit(S, "untrusted_content")
+
+
+@pytest.mark.parametrize("before", ["db.example", "a report", "the last task"])
+def test_two_agents_that_meet_bring_what_each_has_read(before):
+    """An approval for a host covers what came from that host alone: not what the other agent has from somewhere else."""
+    e = Engine(FLOW, RISK, GATE)
+    e.admit("a", "allowed", dest="pay.example", force=True)
+    for who in "ab":
+        e.admit(who, "sensitive_write", dest="pay.example")
+    assert not e.read_since("a", {"egress"}, "pay.example")
+    if before == "db.example":
+        e.admit("b", "sensitive_source", dest="db.example")
+    elif before == "a report":
+        e.raise_flag("b", "sensitive")
+    else:
+        e.end_task("b")
+        e.admit("b", "sensitive_write", dest="pay.example")
+    for one, other in ("ab", "ba"):
+        f = copy.deepcopy(e)
+        assert f.admit_peer(one, other)
+        assert [f.read_since(who, {"egress"}, host) for who in "ab" for host in ("pay.example", "db.example")] == [{"sensitive"}] * 4
 
 
 def test_task_end_keeps_sensitive_without_clean():
@@ -74,3 +97,15 @@ def test_unknown_session_end_is_harmless():
     e = engine()
     e.end_task("nobody")
     assert "nobody" not in e.sessions
+
+
+def test_task_end_keeps_the_sensors_taint_unless_the_context_was_wiped():
+    """The page is still in the agent's memory: without this, a copy of the records in the next task was a warning, not a cut."""
+    e = engine()
+    e.open("w", S, "web.test", "untrusted_content")
+    e.record("w", "in", 0x17, 5000, 0.0)
+    until = e.session(S).tainted_until
+    e.end_task(S)
+    assert e.session(S).tainted_until == until > 0
+    e.end_task(S, clean=True)
+    assert e.session(S).tainted_until < 0

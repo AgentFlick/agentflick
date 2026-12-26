@@ -16,21 +16,26 @@ from agentflick.relay import tunnel
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.proxy import Recent, Relay, _split_target
-from agentflick.relay.sni import ECH
+from agentflick.relay.sni import ECH, SERVER_NAME
 from agentflick.relay.tests.test_admit import client_hello, with_extension
 from agentflick.relay.tests.test_proxy import Upstream, connect, read_events, rec, start_relay
 
 
 @pytest.mark.parametrize("target", ["h:\xb2", "h:" + "9" * 5000, "a..b:443", "a" * 64 + ".x:443", "t\xe9st:443", "\x1b[31mx:443",
-                                    "x" * 300 + ":443", ".:443", ":443", "h", "h:0", "h:65536", "h:-1", "[::1:443x", "[]:443"])
+                                    "x" * 300 + ":443", ".:443", ":443", "h", "h:0", "h:65536", "h:-1", "[::1:443x", "[]:443",
+                                    "[fe80::1%eth0]:443", "[2001:db8::1%" + "a." * 30000 + "a]:443", "[2001:db8::1%\x1b[2J]:443"])
 def test_malformed_targets_are_rejected(target):
+    """The last three: the scope of an IPv6 address had no limit. Forty such lines, without a key, stopped the relay for half a minute, and each was a
+    line of 61 KB in the log."""
     assert _split_target(target) is None
 
 
 @pytest.mark.parametrize(("target", "want"), [
     ("Web.Test.:443", ("web.test", 443)), ("[::1]:443", ("::1", 443)), ("10.0.0.1:8443", ("10.0.0.1", 8443)),
-    ("my_service:80", ("my_service", 80)), ("xn--mnchen-3ya.example:443", ("xn--mnchen-3ya.example", 443))])
+    ("my_service:80", ("my_service", 80)), ("xn--mnchen-3ya.example:443", ("xn--mnchen-3ya.example", 443)),
+    ("1572864003:443", ("93.192.0.3", 443)), ("0x5dc00003:443", ("93.192.0.3", 443)), ("93.192.3:443", ("93.192.0.3", 443))])
 def test_valid_targets_still_parse(target, want):
+    """The last three are names for us and addresses for the C library, which looks them up: they came past the rule for addresses that nobody listed."""
     assert _split_target(target) == want
 
 
@@ -62,6 +67,7 @@ def test_random_bytes_never_raise_and_always_get_an_answer(tmp_path):
             junk = bytes(rng.choice(b"\x00\x1b\xb2\xff:.[]%@/-_aZ09 ") for _ in range(rng.randrange(1, 40)))
             lines.append(rng.choice([b"CONNECT %s HTTP/1.1", b"CONNECT a.test:%s HTTP/1.1", b"POST /agentflick/signal%s HTTP/1.1",
                                      b"%s"]) % junk)
+        lines.append(b"POST http://[::1 HTTP/1.1")           # urlsplit raises on it
         for i in range(0, len(lines), 50):
             for line, answer in zip(lines[i:i + 50], await asyncio.gather(*(one(x) for x in lines[i:i + 50])), strict=True):
                 assert answer.startswith(b"HTTP/1.1 4") or answer.startswith(b"HTTP/1.1 502"), (line, answer)
@@ -106,6 +112,23 @@ def test_matching_missing_or_ip_target_names_pass(tmp_path, target, name):
     assert received == hello and close.get("reason") is None
 
 
+def names(*hosts: bytes) -> bytes:
+    entries = b"".join(b"\0" + len(host).to_bytes(2) + host for host in hosts)
+    return len(entries).to_bytes(2) + entries
+
+
+@pytest.mark.parametrize(("hello", "reason"), [
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test")), None),
+    (with_extension(client_hello("saas.test"), SERVER_NAME, names(b"attacker.test")), "ech_block"),
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test", b"attacker.test")), "sni_mismatch"),
+    (with_extension(client_hello(None), SERVER_NAME, names(b"saas.test") + names(b"attacker.test")[2:]), "sni_mismatch")],
+                         ids=["once", "two extensions", "two names", "a second name after the end of the list"])
+def test_a_name_given_twice_is_cut(tmp_path, hello, reason):
+    """TLS forbids both forms. A server that reads the last name would answer for a host the gate knows nothing of."""
+    received, close = run_hello(tmp_path, "saas.test:443", hello)
+    assert received == (b"" if reason else hello) and close.get("reason") == reason
+
+
 def test_second_client_hello_is_checked_too(tmp_path):
     """After a HelloRetryRequest the client sends a second ClientHello; it must not name another host or hide one."""
     good = client_hello("saas.test")
@@ -114,6 +137,22 @@ def test_second_client_hello_is_checked_too(tmp_path):
         (path := tmp_path / str(n)).mkdir()
         received, close = run_hello(path, "saas.test:443", good, rec(0x14, 1) + second)
         assert second not in received and close["reason"] == reason
+
+
+def one_record(*messages: bytes) -> bytes:
+    body = b"".join(messages)
+    return bytes([0x16, 3, 1]) + len(body).to_bytes(2) + body
+
+
+@pytest.mark.parametrize("record", [
+    one_record(b"\x00\x00\x00\x00", client_hello("attacker.test")[5:]),
+    one_record(client_hello("saas.test")[5:], client_hello("attacker.test")[5:]),
+    one_record(client_hello("saas.test")[5:], b"\x00"),
+], ids=["a HelloRequest in front", "two in one record", "a byte behind it"])
+def test_a_first_message_that_is_not_one_client_hello_is_cut(tmp_path, record):
+    """No client sends these, and OpenSSL refuses them. A server that does not would answer for a host the gate knows nothing of."""
+    received, close = run_hello(tmp_path, "saas.test:443", record)
+    assert received == b"" and close["reason"] == "ech_block"
 
 
 def fragments(hello: bytes, first: int) -> bytes:

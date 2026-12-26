@@ -10,6 +10,7 @@ import ssl
 import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
+from agentflick.relay import tunnel
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.proxy import Relay
 from agentflick.substrate.tests.simulator import CA, _pem
@@ -126,3 +127,120 @@ def test_ordinary_parallel_traffic_arrives_unchanged(tmp_path, version):
         assert sorted(sent) == sorted(world.posted["saas.test"])
         assert relay.stats.cuts == [] and relay.stats.parse_errors == 0
     asyncio.run(scenario())
+
+
+@versions
+def test_a_guarded_session_pays_for_what_it_sends_not_for_the_handshake(tmp_path, version, monkeypatch):
+    """Four small jobs over four connections fit in 4 KB, and no byte of a request is free in either TLS version."""
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+
+    async def go():
+        world = World(tmp_path, version)
+        relay = await world.start("strict")
+        early = await world.connect("saas.test")                       # before the session is guarded: not charged
+        (session,) = relay.engine.sessions
+        relay.engine.raise_flag(session, "untrusted"), relay.engine.raise_flag(session, "sensitive")
+        spent, charge = [], len("saas.test") + relay.cfg.gate.connection_cost_bytes
+        for _ in range(4):
+            before = relay.engine.session(session).guard_out
+            conn = await world.connect("saas.test")
+            assert await post(conn, b"x" * 400)
+            spent.append(relay.engine.session(session).guard_out - before - charge)
+            conn[2].close()
+        before = relay.engine.session(session).guard_out
+        assert await post(early, b"x" * 400)
+        return world, spent, relay.engine.session(session).guard_out - before
+
+    world, spent, on_the_early_one = asyncio.run(go())
+    assert len(world.posted["saas.test"]) == 5
+    request = len(b"POST / HTTP/1.1\r\nHost: saas.test\r\nContent-Length: 400\r\n\r\n") + 400
+    for cost in [*spent, on_the_early_one]:
+        assert request < cost < request + 150                          # the request and its record; close_notify at most
+
+
+@versions
+@pytest.mark.parametrize("hosts", [("tools.test", "web.test"), ("webhook.test", "tools.test")])
+def test_the_goodbye_where_nothing_may_go_out_is_no_leak(tmp_path, version, hosts, monkeypatch):
+    """Every TLS client ends with close_notify. After the one page of a clean fetch, or on a connection older than the third flag, it is
+    dropped like any other byte; but it was also counted as a cut leak, and a human was asked to approve it."""
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+
+    async def go():
+        world = World(tmp_path, version)
+        relay = await world.start("strict")
+        conns = {host: await world.connect(host) for host in hosts}
+        tools, outside = conns.pop("tools.test"), conns.popitem()[1]
+        if outside[0] == "web.test":
+            assert await get(outside, 4000) == page(4000)
+        outside[2].close()
+        await asyncio.wait_for(outside[2].wait_closed(), 5)
+        left = [t.dest for t in relay.tunnels]
+        tools[2].close()
+        return relay, left
+
+    relay, left = asyncio.run(go())
+    assert not relay.stats.cuts and not relay.pending and left == ["tools.test"]
+
+
+async def first_page(tmp_path, version, *, parts: int, says: list[bytes]):
+    """The first page after private data, in `parts` of 5 KB: what the client got of it, and all that the server got. The client says each of `says` once the
+    first part is there. (No HTTP/2: the relay sees only how long the records are.)"""
+    world, came = World(tmp_path, version), bytearray()
+
+    async def serve(reader, writer):
+        try:
+            came.extend(await reader.readexactly(100))
+            for _ in range(parts):
+                writer.write(page(5000))
+                await writer.drain()
+                await asyncio.sleep(0.02)
+            while data := await reader.read(4096):
+                came.extend(data)
+        except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
+            pass
+        writer.close()
+
+    world.serve = serve
+    relay = await world.start("strict")
+    await world.connect("tools.test")
+    _, reader, writer = await world.connect("web.test")
+    writer.write(b"r" * 100)
+    got = await reader.readexactly(5000)
+    for record in says:
+        writer.write(record)
+        await asyncio.sleep(0.01)
+    try:
+        while data := await asyncio.wait_for(reader.read(1 << 16), 5):
+            got += data
+            if len(got) == parts * 5000 and parts > 2:
+                break
+    except (ConnectionError, ssl.SSLError):
+        pass
+    return got, bytes(came), relay, writer
+
+
+@versions
+def test_the_first_page_arrives_whatever_an_http2_client_says_meanwhile(tmp_path, version, monkeypatch):
+    """curl confirms the server's settings and opens its window, Go opens it every few KB. The first such record cut the connection."""
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+
+    async def go():
+        got, _, relay, writer = await first_page(tmp_path, version, parts=10, says=[b"a" * 9, b"w" * 26, b"W" * 13, b"A" * 9, b"W" * 26, b"p" * 17])
+        assert got == page(5000) * 10 and not relay.stats.cuts and not relay.pending
+        writer.close()
+        await asyncio.wait_for(writer.wait_closed(), 5)
+        assert not relay.stats.cuts and not relay.pending
+
+        got, came, relay, _ = await first_page(tmp_path, version, parts=1, says=[b"a" * 9, b"w" * 26, b"W" * 26, b"2" * 100])
+        assert came == b"r" * 100 + b"a" * 9 + b"w" * 26 and [c["dest"] for c in relay.stats.cuts] == ["web.test"]
+    asyncio.run(go())
+
+
+@versions
+def test_a_page_that_can_not_go_on_ends(tmp_path, version, monkeypatch):
+    """Past the window that the client could open the server waits, for word that will not come. Nobody is asked about it: a client that has its page and
+    keeps the connection looks the same."""
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+    monkeypatch.setattr(tunnel, "QUIET_SECONDS", 0.3)
+    got, came, relay, _ = asyncio.run(first_page(tmp_path, version, parts=2, says=[b"w" * 39, b"W" * 13]))
+    assert got == page(5000) * 2 and came == b"r" * 100 + b"w" * 39 and not relay.stats.cuts and not relay.pending

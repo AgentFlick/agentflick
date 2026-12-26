@@ -47,3 +47,19 @@ def test_page_does_not_blame_the_rule_for_other_refusals():
     """A canary or quarantine refusal was reported as "third flag in the session"; only the gate_block entry may say it."""
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     assert page.count("third flag in the session") == 1
+
+
+def test_page_explains_every_limit_a_connection_can_be_cut_at():
+    """Up to the limit the data did leave: for these cuts the page must not say "0 B" or "did not leave the network"."""
+    from agentflick.relay.events import LIMIT_REASONS
+
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    block = re.search(r"const LIMIT = \{(.*?)\};", page, flags=re.S).group(1)
+    assert set(re.findall(r"^\s*([a-z_]+):", block, flags=re.M)) == set(LIMIT_REASONS)
+
+
+def test_page_measures_what_left_before_a_cut():
+    """A cut can come after a part was released: "0 B" must be a result there, not a constant."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "0 B of application data" not in page
+    assert page.count("sentBeforeCut(") == 2  # the headline and the report

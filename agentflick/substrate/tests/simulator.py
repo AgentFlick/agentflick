@@ -44,6 +44,7 @@ def _pem(path: Path, obj) -> str:
 class CA:
     """Like a CA made by Go (Substrate's are): its key identifier is not the SHA-1 of the key, and OpenSSL checks that the
     certificates it issued name exactly this identifier."""
+    LIFE = dt.timedelta(minutes=30)  # of what it issues; it lives twice as long itself
 
     def __init__(self, cn: str) -> None:
         self.key = ec.generate_private_key(ec.SECP256R1())
@@ -51,7 +52,7 @@ class CA:
         now = dt.datetime.now(dt.UTC)
         self.cert = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(_name(cn))
                      .public_key(self.key.public_key()).serial_number(x509.random_serial_number())
-                     .not_valid_before(now - dt.timedelta(minutes=1)).not_valid_after(now + dt.timedelta(hours=1))
+                     .not_valid_before(now - dt.timedelta(minutes=1)).not_valid_after(now + 2 * self.LIFE)
                      .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
                      .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False),
                                     critical=True)
@@ -67,7 +68,7 @@ class CA:
             sans.append(x509.DNSName(server_name))
         b = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(self.cert.subject)
              .public_key(key.public_key()).serial_number(x509.random_serial_number())
-             .not_valid_before(now - dt.timedelta(minutes=1)).not_valid_after(now + dt.timedelta(minutes=30))
+             .not_valid_before(now - dt.timedelta(minutes=1)).not_valid_after(now + self.LIFE)
              .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
              .add_extension(x509.ExtendedKeyUsage(eku if isinstance(eku, list) else [eku]), critical=False)
              .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(self.ski), critical=False))

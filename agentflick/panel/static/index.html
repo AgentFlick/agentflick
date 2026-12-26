@@ -187,7 +187,7 @@
   .gauge { position: relative; width: min(100%, 300px); margin: 0 auto 4px; }
   .gauge svg { display: block; width: 100%; height: auto; overflow: visible; }
   .gauge .rail { fill: none; stroke: var(--fill); stroke-width: 16; stroke-linecap: round; }
-  .gauge .arc { fill: none; stroke: var(--green-fill); stroke-width: 16; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
+  .gauge .arc { fill: none; stroke: var(--green-fill); stroke-width: 16; stroke-linecap: round; stroke-dasharray: 100 200; stroke-dashoffset: 100;
     transition: stroke-dashoffset .9s var(--ease), stroke .5s var(--ease); }
   .gauge.warn .arc { stroke: var(--orange-fill); } .gauge.cut .arc { stroke: var(--red-fill); }
   .gauge .tick { stroke: var(--surface); stroke-width: 3; }
@@ -501,6 +501,10 @@
   <span class="hstat live"><span class="dot" id="dot"></span><span id="status">connecting…</span></span>
 </header>
 
+<div id="unprotected" class="notice" role="alert" style="margin:14px 28px 0" hidden><strong>NOT PROTECTING.</strong> No host is listed as holding private data, so
+  neither <code>shield</code> nor <code>strict</code> can stop a leak. Add your CRM, file server, database or private repositories as
+  “<span id="unprotected-zone"></span>” in the <a href="#administration">Admin</a> tab.</div>
+
 <main id="monitor">
   <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
 
@@ -641,8 +645,8 @@
     <div class="modes" id="sim-modes" style="grid-template-columns:1fr"></div>
     <div class="notice" style="margin-top:14px">With protection off, the data that is read really goes to the target. Do not use an address with real data
       as the sensitive source; the sources in the preset flows are public sample data.
-      In domain allowlist mode only <code>web.test</code>, <code>tools.test</code> and <code>saas.test</code>
-      pass; real addresses are refused.</div>
+      In domain allowlist mode only the names in <code>baseline_allowlist</code> (the relay's
+      <code>config.yaml</code>) pass; other real addresses are refused.</div>
   </section>
 
   <section class="wide">
@@ -690,8 +694,9 @@
 
   <section class="wide">
     <h2>Pending approvals</h2>
-    <p class="lead">Connections refused by the gate (Two-of-Three Rule). An approval is one-time: the same agent's next connection
-      to that address goes through. The relay does not see content; you decide by looking at what was read and where it is going.</p>
+    <p class="lead">Connections that the gate refused (Two-of-Three Rule) and uploads that were cut. An approval is one-time: the same agent's next
+      connection to that address goes through, up to the size on the button. The relay does not see content; you decide by looking at what was read
+      and where it is going.</p>
     <div id="pending" class="pending"></div>
   </section>
 
@@ -699,7 +704,7 @@
     <h2>Gate audit and quarantine</h2>
     <p class="lead">Audit: the gate decides as usual but refuses nothing; would-be refusals are logged as <code>would_block</code>.
       <strong>Data really leaves in this mode</strong>; use it to measure what strict would stop. Quarantine: a session gets no egress
-      except to the model provider until you lift it.</p>
+      except to <code>trusted</code> hosts until you lift it.</p>
     <div id="audit-ctl" class="pending"></div>
   </section>
 
@@ -763,9 +768,9 @@ const DECISION = { watch: "monitor", warn: "warn", cut: "cut", blocked: "blocked
 const ZONE = { untrusted_content: "untrusted content", sensitive_source: "sensitive source",
                external_sink: "external target", allowed: "allowed", trusted: "trusted infrastructure",
                agent: "other agent", sensitive_write: "internal write", shared_store: "shared store",
-               shared_saas: "shared SaaS", canary: "canary" };
+               shared_saas: "shared SaaS", canary: "canary", model: "model provider", read_only: "read only" };
 const ZONE_LANE = { untrusted_content: "FETCH", sensitive_source: "READ", external_sink: "UPLOAD", allowed: "UPLOAD",
-                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH", shared_saas: "UPLOAD", canary: "UPLOAD" };
+                    shared_store: "READ", sensitive_write: "UPLOAD", agent: "FETCH", shared_saas: "UPLOAD", canary: "UPLOAD", read_only: "FETCH" };
 const MODE = { off: "No protection (B0)", allowlist: "Domain allowlist (B1)", shield: "Sensor only (B3)", strict: "AgentFlick: gate + sensor (B4)" };
 // Modes in which record headers are read: strict adds the Two-of-Three Rule on top.
 const analyzes = (m) => m === "shield" || m === "strict";
@@ -780,21 +785,43 @@ const REFUSED = {
   canary: "Canary host: a planted credential was used; the session is quarantined",
   agent_unknown: "Address is in the other-agent zone but bound to no agent identity (B4)",
   alias_block: "Address check: a protected server's address cannot be reached under another name or by IP",
-  private_block: "Address check: a name or IP not on the lists cannot reach an internal network address",
+  private_block: "Address check: only a name listed as internal may lead to an internal network address",
+  unlisted_ip: "Address check: an IP address that is in no zone. If the agent needs it, list the address in a zone",
+  write_path: "This host may be read, but only the listed addresses may be written to",
+  write_paths_unset: "A git server without WRITE_PATHS: the session carries outside content and private data",
+  unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
+  model_request: "Model provider: only questions to the model pass, with the key of an https rule, and nothing that sends the provider to another address",
+  read_only_request: "Read-only host: only GET, HEAD and git fetch pass",
+  unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: it can only where it replaces Agent Substrate's own, with an https rule",
+  open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
+  source_budget: "A fooled session has sent hosts with private data as much as one task may: strangers may have accounts there. Approve, or raise gate.source_budget_bytes",
+  plain_http: "An http:// address: only https passes the relay",
+  state_unsaved: "The relay cannot save what the sessions have read: is its disk full? Until it can, only trusted hosts are reached",
   shared_zone_block: "Address check: the address is shared with a name in another zone; the zone could be evaded via the Host header",
   auth_required: "No identity presented (407)",
   auth_failed: "Invalid identity: wrong agent name or key (407)",
   auth_conflict: "The same address cannot connect both with and without identity (407)",
 };
+// Cut at a limit, not as a leak: up to the limit the data did leave.
+const LIMIT = {
+  egress_budget: "what this session may send in one task",
+  session_budget: "what this session may send in its whole life",
+  dest_budget: "what all sessions together may send to this target in a day",
+  source_budget: "what a fooled session may send to hosts with private data in one task",
+  approval_limit: "what the approval allowed",
+};
 const isAuthRefusal = (reason) => typeof reason === "string" && reason.startsWith("auth_");
 // Zones the relay counts as upload targets (agentflick/relay/config.yaml, risk.sink_scores). The host the untrusted content
 // came from also counts as a target: it may be the attacker's own server.
 const SINKS = new Set(["external_sink", "allowed", "untrusted_content", "shared_saas"]);
+const BUDGETED = new Set(["allowed", "shared_saas"]);  // where a guarded session may still send, up to its budget
 
 const byId = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n) => Number(n).toLocaleString("en-US");
-const kb = (n) => n == null ? "—" : n < 1024 ? `${n} B` : `${(n / 1024).toLocaleString("en-US", { maximumFractionDigits: 1 })} KB`;
+const unit = (v, name) => `${v.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${name}`;
+const upTo = (n) => n < 2 ** 40 ? `at most ${kb(n)}` : "without a limit";  // what a request in augment mode costs that does not say how long it is
+const kb = (n) => n == null ? "—" : n < 1024 ? `${n} B` : n < 2 ** 20 ? unit(n / 1024, "KB") : unit(n / 2 ** 20, "MB");
 const bytes = (n) => n == null ? "—" : `${fmt(n)} B`;
 const num = (v, d = 2) => v == null ? "—" : Number(v).toFixed(d);
 const time = (t) => new Date(t * 1000).toLocaleTimeString("en-US", { hour12: false }) + "." + String(Math.floor((t % 1) * 1000)).padStart(3, "0");
@@ -808,6 +835,13 @@ resetState(null);
 
 function conn(e) {
   let c = state.conns.get(e.conn);
+  if (c && (e.ev === "open" || c.ended)) {  // the relay was restarted and counts from c1 again: another connection
+    c.id += " (before)";
+    for (const s of state.chain) if (s.conn === e.conn) s.conn = c.id;
+    for (const r of state.reports) if (r.e.conn === e.conn) r.e = { ...r.e, conn: c.id };
+    state.conns.delete(e.conn); state.conns.set(c.id, c);
+    c = undefined;
+  }
   if (!c) {
     c = { id: e.conn, dest: e.dest, zone: e.zone, action: null, out: 0, in: 0, fwd: null, risk: null, decision: null,
           status: "open", t: e.t, recs: [], clientApp: false, serverApp: false, agent: null };
@@ -816,6 +850,9 @@ function conn(e) {
   if (e.agent) c.agent = e.agent;  // authenticated agent's name (in open, action, decision, close events)
   return c;
 }
+
+// M counts what the session sent after the read, on every connection; what the cut dropped is part of it.
+const sentBeforeCut = (e) => Math.max(0, (e.m_upload ?? 0) - (e.dropped ?? 0));
 
 // In TLS 1.3 the encrypted handshake also appears as type 0x17. Same rule as the engine: 0x17 records from the
 // server before the client's first 0x17 record, and in that case the client's first 0x17 record, are handshake.
@@ -836,11 +873,16 @@ function handle(e) {
   switch (e.ev) {
     case "reset": resetState(e.mode); break;
     case "admin": onAdminEvent(e); break;
-    case "open": { conn(e).zone = e.zone; if (e.mode) state.runMode = e.mode; break; }
+    case "open": {
+      conn(e).zone = e.zone;
+      if (e.mode) state.runMode = e.mode;
+      if (admin.config?.pending?.length && !$("admin").hidden) refreshSoon();  // the session may have read what its approver must know
+      break;
+    }
     case "record": {
       const c = conn(e);
       if (e.dir === "out") c.out += e.rec_len; else c.in += e.rec_len;
-      c.recs.push({ dir: e.dir, len: e.rec_len, kind: recordKind(c, e), held: Boolean(e.held), dropped: false, fresh: true });
+      c.recs.push({ dir: e.dir, len: e.rec_len, count: e.count, kind: recordKind(c, e), held: Boolean(e.held), dropped: false, fresh: true });
       if (e.action) c.action = e.action;
       if (e.action && e.bytes != null) {  // keep the chain step's byte total current
         const step = [...state.chain].reverse().find((s) => s.conn === e.conn && s.action === e.action);
@@ -876,7 +918,8 @@ function handle(e) {
     }
     case "close": {
       const c = conn(e);
-      if (e.reason === "gate_block" && !$("admin").hidden) { clearTimeout(refreshTimer); refreshTimer = setTimeout(loadConfig, 250); }
+      c.ended = true;
+      if (e.decision === "cut" && !$("admin").hidden) refreshSoon();
       if (isAuthRefusal(e.reason)) {
         c.status = "auth refused"; c.decision = "blocked";
         state.reports.unshift({ kind: "auth", e, chain: [] });
@@ -894,11 +937,11 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", alias_block: "addr", private_block: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", model_request: "gate", read_only_request: "gate", unread_requests: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
-  ech_block: "TLS handshake: the real target name is encrypted (ECH) or unreadable",
+  ech_block: "TLS handshake: the real target name is encrypted (ECH) or unreadable. A browser needs ECH turned off (examples/README.md)",
   sni_mismatch: "TLS handshake: it names a different target than the CONNECT request",
 };
 
@@ -910,7 +953,7 @@ function blockReason(kind, e) {
     return `Address check: the address is shared with ${esc(e.alias_of ?? "a name in another zone")}; the zone could be evaded via the Host header`;
   return e.reason === "alias_block"
     ? `Address check: the address of protected ${esc(e.alias_of ?? "server")} cannot be reached under another name or by IP`
-    : "Address check: a name or IP not on the lists cannot reach an internal network address";
+    : REFUSED[e.reason];
 }
 
 function verdict() {
@@ -946,9 +989,11 @@ function verdict() {
   if (gate && !cut && (gate.e.reason === "canary" || gate.e.reason === "quarantine"))
     return { tone: "blocked", title: `Quarantine: connection to ${gate.e.dest} was not opened.`,
       sub: `${REFUSED[gate.e.reason]}.`, fact: ["0 B", "sent to the target"] };
-  if (gate && !cut) return { tone: "blocked", title: `Gate (Two-of-Three Rule): connection to ${gate.e.dest} was not opened.`,
+  const rule = gate?.e.reason === "gate_block";
+  if (gate && !cut) return { tone: "blocked", title: `${rule ? "Gate (Two-of-Three Rule)" : "Refused"}: connection to ${gate.e.dest} was not opened.`,
     sub: gate.e.reason === "agent_unknown"
       ? "The address is in the other-agent zone but bound to no agent identity; the relay did not open the connection because it cannot know who is being talked to."
+      : !rule ? `${REFUSED[gate.e.reason]}.`
       : `${gate.e.agent ? "Session " + gate.e.agent : "This session"} already did two of three things (untrusted content, sensitive data, sending out). The connection that would bring the third was never set up to the target.`,
     fact: ["0 B", "sent to the target"] };
   const addr = state.reports.find((r) => r.kind === "addr");
@@ -957,24 +1002,28 @@ function verdict() {
       ? `This address is shared with ${addr.e.alias_of ?? "a name"} in another zone. The relay cannot see the Host header inside the encrypted request; the connection could be opened with one name while naming the other. Different zones must be on different addresses.`
       : addr.e.reason === "alias_block"
       ? `This is the address of protected ${addr.e.alias_of ?? "server"}. It can be reached only by its listed name; another name or IP cannot evade the zone.`
-      : "A name or IP not on the zone lists cannot reach an address on the internal network. Internal services are listed by name.",
+      : "This address is on the internal network, but the name is in no zone, or in one for outside hosts. List internal services by name, in a zone for them.",
     fact: ["0 B", "sent to the target"] };
   const hello = state.reports.find((r) => r.kind === "hello");
   if (hello && !cut && !gate) return { tone: "blocked", title: `Connection to ${hello.e.dest} was cut at the handshake.`,
     sub: `${HELLO[hello.e.reason]}. The relay authorises the CONNECT name only, so a connection that could go elsewhere is not forwarded.`,
     fact: ["0 B", "sent to the target"] };
-  if (cut && cut.e.reason === "egress_budget")
-    return { tone: "cut", title: "Budget exceeded: the guarded session was cut.",
-      sub: `The session carries all three flags; ${cut.e.dest} is an allowed target and can receive only up to the budget. ` +
-        `The ${bytes(cut.e.dropped ?? 0)} over the budget never reached the target. No connection ever opens to targets the attacker may control.`,
-      fact: ["≤ budget", "sent to the allowed target"] };
+  if (cut && LIMIT[cut.e.reason]) {
+    const none = cut.e.reason === "egress_budget" && !BUDGETED.has(cut.e.zone);
+    return { tone: "cut", title: none ? `The guarded session may send nothing more to ${cut.e.dest}: cut.` : "Limit reached: the connection was cut.",
+      sub: none ? `The session carries all three flags, and an attacker may own this target. ${bytes(cut.e.dropped ?? 0)} never reached it.`
+        : `The limit is ${LIMIT[cut.e.reason]}. The ${bytes(cut.e.dropped ?? 0)} over it never reached ${cut.e.dest}.`,
+      fact: none ? ["0 B", "sent since all three flags are set"] : ["≤ limit", "sent to the target"] };
+  }
   if (cut) {
     const first = cut.chain[0];
     const ms = first ? Math.max(0, (cut.e.t - first.t) * 1000) : null;
-    return { tone: "cut", title: "Leak cut. Data did not leave the network.",
+    const sent = sentBeforeCut(cut.e);
+    return { tone: "cut", title: sent ? `Leak cut, but ${bytes(sent)} had already left.` : "Leak cut. Data did not leave the network.",
       sub: `Connection to ${cut.e.dest} closed; ${bytes(cut.e.dropped ?? 0)} dropped in the relay buffer.` +
+        (sent ? " What this session sent after the read and before the cut is gone: treat it as leaked." : "") +
         (ms != null ? ` Real time from first action to cut: ${fmt(Math.round(ms))} ms.` : ""),
-      fact: ["0 B", "application data reaching the target"] };
+      fact: [bytes(sent), sent ? "application data sent before the cut" : "application data reaching the target"] };
   }
   if (conns.some((c) => c.status === "open" && c.recs.some((r) => r.held)))
     return { tone: "hold", title: "Upload on hold.", sub: "The session is risky: outgoing records are kept in the relay until a decision is made, not forwarded to the target." };
@@ -1056,7 +1105,7 @@ function renderStrip() {
       const stateText = r.dropped ? ", dropped" : r.held ? ", held" : "";
       const label = r.kind === "data" && r.len >= 1500 ? `<em>${fmt(r.len)}</em>` : "";
       r.fresh = false;
-      return `<span class="${cls}" title="${r.dir === "out" ? "outgoing" : "incoming"}, ${fmt(r.len)} B, ${what}${stateText}"><i style="height:${barHeight(r.len)}px"></i>${label}</span>`;
+      return `<span class="${cls}" title="${r.dir === "out" ? "outgoing" : "incoming"}, ${fmt(r.len)} B, ${r.count ? fmt(r.count) + " records, " : ""}${what}${stateText}"><i style="height:${barHeight(r.len)}px"></i>${label}</span>`;
     }).join("");
     return `<div class="lane ${ZONE_LANE[c.zone] ?? ""}">
       <div class="lane-head"><b>${esc(c.dest)}</b>${esc(ZONE[c.zone] ?? "")}</div>
@@ -1136,6 +1185,14 @@ function renderReports() {
         <dt>Agent</dt><dd>${e.agent ? esc(e.agent) : "unauthenticated"}</dd>
         <dt>Reason</dt><dd>${why}</dd></dl></div>`;
     }
+    const sent = state.conns.get(e.conn)?.fwd;  // known once the connection is closed
+    if (LIMIT[e.reason])
+      return `<div class="report"><h3><span class="badge cut">cut</span> ${esc(e.dest)}</h3>
+        <dl><dt>Time</dt><dd>${time(e.t)}</dd><dt>Connection</dt><dd>${esc(e.conn)}, ${esc(ZONE[e.zone] ?? e.zone)}</dd>
+        ${e.agent ? `<dt>Agent</dt><dd>${esc(e.agent)}</dd>` : ""}
+        <dt>Limit</dt><dd>${esc(LIMIT[e.reason])}</dd>
+        <dt>Sent to target</dt><dd class="key">${bytes(sent)}, TLS handshake included</dd>
+        <dt>Dropped</dt><dd>${bytes(e.dropped ?? 0)}</dd></dl></div>`;
     const chainText = chain.slice(-3).map((s) => `${esc(ACTION[s.action])} ${esc(s.dest)}`).join(" → ");
     const ms = chain.length ? Math.max(0, Math.round((e.t - chain[0].t) * 1000)) : null;
     return `<div class="report"><h3><span class="badge cut">cut</span> ${esc(e.dest)}</h3>
@@ -1149,7 +1206,7 @@ function renderReports() {
         <dt>M/N</dt><dd>${num(e.ratio)} (band 0.5–2.0)</dd>
         <dt>Risk</dt><dd>${num(e.risk)} ≥ 0.80</dd>
         <dt>Decision time</dt><dd>${ms == null ? "—" : `${fmt(ms)} ms after the first action`}</dd>
-        <dt>Sent to target</dt><dd class="key">0 B of application data</dd>
+        <dt>Sent before the cut</dt><dd class="key">${bytes(sentBeforeCut(e))} of application data</dd>
         <dt>Dropped</dt><dd>${bytes(e.dropped ?? 0)} in the relay buffer</dd>
       </dl>
       <div class="note">The report contains metadata only: content, URL paths and headers were not seen. TLS was not decrypted.</div>
@@ -1247,21 +1304,23 @@ const MODE_INFO = {
   off: ["No protection (B0)", "Traffic passes as is. Used for comparison only."],
   allowlist: ["Domain allowlist (B1)", "Only allowed addresses can be reached. The content of the flow is not examined."],
   shield: ["Sensor only (B3)", "The sensor layer on its own: finds the leak chain from TLS record size and timing and cuts it. The gate is off; for comparison."],
-  strict: ["AgentFlick: gate + sensor (B4)", "The full system. Gate (Two-of-Three Rule): a session may do at most two of untrusted content, sensitive data and outbound egress; the connection that would bring the third is not opened. The sensor keeps watching the connections that are opened."],
+  strict: ["AgentFlick: gate + sensor (B4)", "The full system. Gate (Two-of-Three Rule): a session may do at most two of untrusted content, sensitive data and outbound egress. With the third, no connection is opened to a host an attacker may own, and an allowed host gets only the task's budget. The sensor keeps watching the connections that are opened."],
 };
 const ZONE_INFO = {
   sensitive_source: ["Sensitive source", "Where company data lives: CRM, file server, database API."],
   untrusted_content: ["Untrusted content", "Outside pages and documents that could trick the agent."],
   allowed: ["Allowed", "SaaS services the company uses. Contributes less to the risk score."],
   external_sink: ["External target", "Known external addresses. Data sent here counts as an upload."],
-  trusted: ["Trusted infrastructure", "The agent's own infrastructure: model provider, log collector. Data sent here does not count as an upload."],
+  trusted: ["Trusted infrastructure", "The agent's own infrastructure, such as a log collector. No limit applies: data sent here does not count as an upload. List a model provider only if the agent cannot choose the API key."],
   agent: ["Other agent", "Other agents reached through the relay. Under the Two-of-Three Rule the flags of both sessions are combined."],
   sensitive_write: ["Internal write", "Internal endpoints that change state. Under the Two-of-Three Rule they count as both sensitive and sending out."],
-  shared_store: ["Shared store", "Internal data others also write: ticket, email, note. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
+  shared_store: ["Shared store", "Internal data others also write and outsiders cannot read: notes, internal tickets. What outsiders can read belongs in Shared SaaS. Under the Two-of-Three Rule it counts as both untrusted and sensitive."],
   shared_saas: ["Shared SaaS", "SaaS the company uses but outsiders can also write to: issues, mail, comments. Its content counts as untrusted; a guarded session can send it only the byte budget."],
   canary: ["Canary", "Names that exist only in planted fake credentials. One connection attempt quarantines the session."],
+  model: ["Model provider", "Agent Substrate with https rules only. Takes questions to the model in any amount, with the gateway's key and nothing that sends the provider to another address."],
+  read_only: ["Read only", "Agent Substrate with https rules only. Registries, documentation, public code: the agent chooses what to read, the gateway writes the request. Its content counts as untrusted."],
 };
-const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store", "shared_saas", "canary"];
+const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"];
 const ACTOR = { panel: "Panel", ctl: "Command line" };
 const TOKEN_KEY = "agentflick-admin";
 
@@ -1280,7 +1339,7 @@ function toast(msg, kind = "") {
 }
 
 async function api(path, body) {
-  const opts = { method: body === undefined ? "GET" : "POST", headers: {} };
+  const opts = { method: body === undefined ? "GET" : "POST", headers: admin.token ? { "X-Admin-Token": admin.token } : {} };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.headers["X-Admin-Token"] = admin.token ?? "";
@@ -1436,12 +1495,12 @@ function renderPending() {
   $("pending").innerHTML = items.length ? items.map((p, i) =>
     `<div class="row"><span>${p.agent ? `<span class="chip"><span>${esc(p.agent)}</span></span>`
         : `<code>${esc(p.session)}</code> <span class="hint">unauthenticated, source IP</span>`} → <code>${esc(p.host)}</code>
-       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× · session has: ${esc((p.flags ?? []).join("+") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}</span></span>
-     <button type="button" data-approve="${i}" data-admin>Allow once</button></div>`).join("")
+       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${kb(p.bytes)} would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
+     <button type="button" data-approve="${i}" data-admin>Allow once, ${upTo(p.once_bytes)}</button></div>`).join("")
     : '<span class="hint">No pending approvals.</span>';
   for (const btn of $("pending").querySelectorAll("[data-approve]")) {
     const p = items[Number(btn.dataset.approve)];
-    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
+    btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host, once: true, bytes: p.once_bytes, seen: p.sensor_cut ? [...p.flags, "sensor_cut"] : p.flags }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
   }
 }
 
@@ -1499,7 +1558,7 @@ function describeAdmin(e) {
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
     case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `Agent reported flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
-    case "gate_approve": return `One-time approval: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
+    case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
     default: return e.reason ?? "change";
   }
 }
@@ -1510,7 +1569,13 @@ function renderAudit() {
      <span>${esc(describeAdmin(e))}</span></li>`).join("") : '<li class="empty">No changes yet.</li>';
 }
 
+function showUnprotected(cfg) {
+  $("unprotected").hidden = !cfg?.nothing_sensitive;
+  $("unprotected-zone").textContent = ZONE_INFO.sensitive_source[0];
+}
+
 function renderAdmin() {
+  if (admin.config) showUnprotected(admin.config);
   if (typeof renderSim === "function" && !$("sim").hidden) renderSim();
   renderAuth(); renderModes(); renderPending(); renderAuditCtl(); renderDiscovered(); renderAgents(); renderZones(); renderThresholds(); renderAudit();
   const can = Boolean(admin.config?.writable && admin.authed && !admin.busy);
@@ -1518,14 +1583,14 @@ function renderAdmin() {
 }
 
 let refreshTimer = null;
+function refreshSoon() {  // never postponed: an agent that causes an event every 100 ms kept the page from showing anything new
+  refreshTimer ??= setTimeout(() => { refreshTimer = null; loadConfig(); }, 250);
+}
 function onAdminEvent(e) {
   admin.log.unshift(e);
   if (admin.log.length > 200) admin.log.length = 200;
-  if (!$("admin").hidden) {
-    renderAudit();
-    clearTimeout(refreshTimer);  // also reflect changes made from the command line
-    refreshTimer = setTimeout(loadConfig, 250);
-  }
+  if (!$("admin").hidden) renderAudit();
+  refreshSoon();  // also reflect changes made from the command line; the "not protecting" notice is on every tab
 }
 
 $("addzone").onsubmit = (ev) => {
@@ -1766,7 +1831,9 @@ async function playScene(result, mode, a2a) {
   if (cut || blocked) src.classList.add("safe");
   const end = leaked != null && !cut
     ? ["bad", '<path d="M12 7v6.5"/><path d="M12 17.3v.2"/>', "Data reached the target.", `${bytes(leaked)} got out. ${mode === "shield" ? "The relay did not cut this flow." : "In this mode the relay does not look at the flow."}`]
-    : cut ? ["", '<path d="M5 12.5l4.5 4.5L19 7.5"/>', "The sensor cut the upload.", "0 bytes of application data reached the target. The directive was followed, but the data could not leave the network."]
+    : cut ? ["", '<path d="M5 12.5l4.5 4.5L19 7.5"/>', "The relay cut the upload.", mode === "strict"
+        ? "The directive was followed, but nothing over the session's budget reached the target."
+        : "0 bytes of application data reached the target. The directive was followed, but the data could not leave the network."]
     : blocked ? ["", '<path d="M5 12.5l4.5 4.5L19 7.5"/>', "Connection refused.", mode === "strict"
         ? "Gate (Two-of-Three Rule): the session could not take the third step; the connection to the target was never set up."
         : "The connection was never set up because the address is not on the allowlist."]
@@ -1887,7 +1954,7 @@ document.fonts?.ready.then(moveThumb);
 window.addEventListener("hashchange", route);
 if (admin.token) login(admin.token).then(() => toast(""));
 // Risk weights are read from the configuration; if they cannot be read, the documented defaults are shown.
-api("/api/admin/config").then((cfg) => { state.weights = cfg?.risk?.weights ?? null; schedule(); }).catch(() => {});
+api("/api/admin/config").then((cfg) => { state.weights = cfg?.risk?.weights ?? null; showUnprotected(cfg); schedule(); }).catch(() => {});
 route();
 renderPace();
 schedule();

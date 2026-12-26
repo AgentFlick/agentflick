@@ -1,0 +1,5 @@
+seed 9692106
+FAILED seed=9692106 case=1 attack [tags] ['refs', "('git', b'refs/tags/v9')", "('git', b'refs/tags/v10')"]
+seed 9692106, 69 s; 6 attacks do not work without protection either and are not counted
+attacks: 1 got through of 34
+honest requests: 0 were stopped of 40

@@ -9,10 +9,21 @@ Precedence picks MITM (https) or passthrough; an https connection is terminated 
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from typing import Any
+from urllib.parse import parse_qsl
 
 TLS_KINDS = ("https", "tls_passthrough")
-DEFAULT_PORT = {"https": 443}  # tls_passthrough has no default: a rule without ports is invalid
+DEFAULT_PORT = {"https": 443, "http": 80}  # tls_passthrough has no default: a rule without ports is invalid
+OTHER_KEY = re.compile(r"(?!:).*(?:auth|cookie|token|secret|credential|passw|jwt|sessionid|(?<![a-z])sid$|honeycomb-team|(?<!idempotency-)key)")  # not `:authority`
+# Whole names, with `-` as `_`: a pattern would also stop `pageToken` and `sort_key`. The last two lines: addresses that somebody signed (AWS, Google, Azure).
+KEY_PARAMETERS = {  # in lower case and without `-` and `_`: `accessToken` is `access_token`
+    "key", "apikey", "xapikey", "xgoogapikey", "accesskey", "accesskeyid", "appkey", "applicationkey", "authkey", "consumerkey", "secretkey", "userkey",
+    "subscriptionkey", "ocpapimsubscriptionkey", "secret", "apisecret", "appsecret", "clientsecret", "consumersecret", "password", "auth", "authorization",
+    "token", "accesstoken", "apitoken", "authtoken", "bearertoken", "feedtoken", "idtoken", "jobtoken", "jwt", "oauthtoken", "personalaccesstoken",
+    "privatetoken", "rsstoken", "sessiontoken", "tokenauth", "wstoken", "signature", "sig", "xamzsignature", "xamzcredential", "xamzsecuritytoken",
+    "awsaccesskeyid", "xgoogsignature", "xgoogcredential", "googleaccessid", "keypairid"}
 
 
 def normalize_hostname(raw: str) -> str | None:
@@ -22,7 +33,7 @@ def normalize_hostname(raw: str) -> str | None:
     if not name or len(name) > 253:
         return None
     for label in name.split("."):
-        if not label or not (label[0].isalnum() and label[-1].isalnum()) or \
+        if not label or len(label) > 63 or not (label[0].isalnum() and label[-1].isalnum()) or \
                 not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in label):
             return None
     return None if name.rsplit(".", 1)[-1].isdigit() else name
@@ -79,6 +90,26 @@ def decide_request(rules: list[dict[str, Any]], host: str, port: int) -> dict[st
     """The deciding https rule for a decrypted request's authority (EvaluateRequest with decrypted=True)."""
     best = min(_matches(rules, ("https",), host, port), default=None, key=lambda m: (m[0], m[1]))
     return best[3] if best else None
+
+
+def deciding_rules(rules: list[dict[str, Any]], host: str) -> list[dict[str, Any]]:
+    """The http and https rules that decide about this host at one port or another: for a front end that is not told which."""
+    named = {n for rule in rules for body in rule.values() for n in ((body or {}).get("ports") or {}).get("numbers", ())}
+    best = [min(_matches(rules, (kind,), host, port), default=None, key=lambda m: (m[0], m[1]))
+            for kind in DEFAULT_PORT for port in {*named, *DEFAULT_PORT.values(), 0}]  # 0: all others
+    return [m[3] for m in best if m]
+
+
+def agents_keys(rules: Iterable[dict[str, Any]], headers: Iterable[str], target: str) -> tuple[list[str], bool]:
+    """Keys of the agent's own in a request to a host whose key one of these rules sets: (headers to drop, whether the address has one).
+
+    With a key of the attacker's own the same host is the attacker's account, so where a rule sets the key no other one passes.
+    shortcut: by name only, so a key in the body or under an unusual name passes; upgrade to a list of the headers that may pass."""
+    ours = {e["header"].lower() for rule in rules for e in (rule.get("effects") or {}).get("replace_headers", ())}
+    if not ours:
+        return [], False
+    query = parse_qsl(target.partition("?")[2].replace(";", "&"), keep_blank_values=True)
+    return [h for h in headers if h not in ours and OTHER_KEY.match(h)], any(re.sub(r"[-_]", "", name.lower()) in KEY_PARAMETERS for name, _ in query)
 
 
 def allows_tls(rules: list[dict[str, Any]], sni: str, port: int) -> bool:

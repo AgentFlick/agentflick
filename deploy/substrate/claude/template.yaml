@@ -1,0 +1,24 @@
+# Claude Code in an actor. local.py fills in the words in capitals.
+metadata: {atespace: claude, name: TEMPLATE_NAME}
+workerSelector: {matchLabels: {workload: claude}}
+containers:
+- name: claude
+  image: ACTOR_IMAGE
+  env:
+  - {name: SSH_KEY, value: "SSH_KEY_VALUE"}
+  - {name: PASS, value: "PATH ANTHROPIC_BASE_URL LOGIN_VARIABLE CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC DISABLE_AUTOUPDATER"}
+  - {name: ANTHROPIC_BASE_URL, value: "MODEL_URL"}
+  - {name: LOGIN_VARIABLE, value: placeholder}   # the gateway puts the real one in
+  - {name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, value: "1"}
+  - {name: DISABLE_AUTOUPDATER, value: "1"}
+  wakeupProbe: {httpGet: {path: /, port: 8080}}
+  volumeMounts: [{name: system-info, mountPath: /run/ate}]
+volumes:
+- name: system-info
+  systemInfo:
+    dataSources:
+    - trustBundle: {names: [egress-mitm.ate.dev, system-roots.ate.dev], path: trust-bundle.pem}
+# npm fetches one description less at a time than it sees processors: with two, `npm install` takes three times as long as with eight; with six, 1.1 times.
+# Substrate keeps the memory free for the sandbox: 8 GB for Docker are enough for two.
+resources: {limits: {cpuMillicores: 6000, memoryBytes: 3221225472}}
+snapshotConfig: {preferredFidelity: SNAPSHOT_FIDELITY_MEMORY}

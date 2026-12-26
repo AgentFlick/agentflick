@@ -26,6 +26,9 @@ eval/raw/*
 # The records behind eval/results_real_model.md, and repeats of it, are published
 !eval/raw/real_model*.jsonl
 !eval/raw/real_model*.md
+# The result ledger and the output behind its records
+!eval/ledger.jsonl
+!eval/raw/round/
 
 # Editor / operating system
 .DS_Store
@@ -34,3 +37,7 @@ eval/raw/*
 
 # The operator's files for the production installation (created by deploy/agentflick.sh production)
 /deploy/production/
+
+# Private notes; never published. notes/ledger/ holds the records that show a gap until it is closed (eval/ledger.py)
+/docs/superpowers/
+/notes/

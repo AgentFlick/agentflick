@@ -1,0 +1,11 @@
+# sshd runs as the user it lets in: nothing in the actor needs root.
+HostKey /home/dev/.ssh/host_ed25519
+PidFile none
+UsePAM no
+AuthenticationMethods publickey
+PermitUserEnvironment yes
+AcceptEnv TZ
+# The Mac sleeps and actors are suspended: a dead client must not hold on to the terminal's size.
+ClientAliveInterval 30
+ClientAliveCountMax 3
+Subsystem sftp /usr/lib/openssh/sftp-server

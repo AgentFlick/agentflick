@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import resource
 from pathlib import Path
 
 from agentflick.relay.config import WILDCARD_HOSTS, AuthConfig, ConfigError, Zones, load_config, load_zones
@@ -16,15 +17,18 @@ log = logging.getLogger("relay")
 
 
 def initial_zones(state_path: str | None, default: Zones) -> Zones:
-    """Uses the zones saved from administration if there are any, otherwise zones.yaml."""
+    """Uses the zones saved from administration if there are any, otherwise zones.yaml. Saved zones it cannot read are an error: without
+    them a private host listed in the panel would be unprotected again, and nobody would notice."""
     if not state_path or not Path(state_path).exists():
         return default
     try:
         zones = load_zones(state_path)
-    except ConfigError:
-        log.exception("could not read the saved zones, using zones.yaml: %s", state_path)
-        return default
+    except ConfigError as exc:
+        raise ConfigError(f"cannot read the zones saved from administration: {exc}. Correct the file, or delete it to use zones.yaml") from exc
     log.info("loaded zones saved from administration: %s", state_path)
+    if unused := sorted(h for h, z in default.hosts.items() if zones.hosts.get(h) != z):
+        log.warning("NOT USED, because the saved list has them otherwise or not at all, are these entries of zones.yaml: %s. "
+                    "`relay.ctl zones-reset` takes the file again and drops the saved changes", ", ".join(unused))
     return zones
 
 
@@ -68,6 +72,15 @@ def auth_warnings(auth: AuthConfig, zones: Zones) -> list[str]:
     return out
 
 
+def raise_file_limit(enough: int = 65_536) -> None:
+    """Every tunnel takes two file descriptors, and many systems start a process with 1,024: a few busy agents would use them up for all."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = enough if hard == resource.RLIM_INFINITY else min(enough, hard)
+    if soft != resource.RLIM_INFINITY and soft < want:
+        with contextlib.suppress(ValueError, OSError):  # a system may allow less than it says; the relay runs all the same
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+
+
 async def autosave(relay: Relay) -> None:
     """The byte budgets change with every record; a crash may forget at most the last second of them."""
     while True:
@@ -76,6 +89,7 @@ async def autosave(relay: Relay) -> None:
 
 
 async def main() -> None:
+    raise_file_limit()
     cfg = load_config()
     default_zones = load_zones()
     zones = initial_zones(cfg.zones_state, default_zones)

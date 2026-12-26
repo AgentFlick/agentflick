@@ -85,9 +85,11 @@ def test_refusal_approval_quarantine_and_end_of_task(relay):
     relay.ctl("reset")
     relay.ctl("approve", "agent-a", "nothing.example", code=1)
     assert relay.ctl("quarantine", "agent-a")["config"]["quarantined"] == ["agent-a"]
-    assert relay.connect("a.example:443") == b"HTTP/1.1 403 Forbidden"
+    assert relay.connect("a.example:443") == b"HTTP/1.1 403 Refused by AgentFlick"
     assert relay.ctl("quarantine", "agent-a", "--off")["config"]["quarantined"] == []
     assert relay.ctl("end-task", "agent-a")["ok"] and relay.ctl("end-task", "agent-a", "--clean")["ok"]
+    for command in ("quarantine", "end-task"):  # "ok" for a misspelt name would look like an agent that was stopped
+        assert "agent-A" in relay.ctl(command, "agent-A", code=1)["error"]
 
 
 def test_bad_command_lines_do_not_reach_the_relay(relay):
@@ -105,23 +107,43 @@ def test_broken_control_commands_are_answered(relay, line):
         assert json.loads(s.makefile().readline())["ok"] is False
 
 
-def hook(relay, tool_input: str) -> int:
-    env = relay.env | {"HTTPS_PROXY": f"http://agent-a:{TOKEN}@127.0.0.1:{relay.port}"}
-    return subprocess.run([str(ROOT / "deploy/claude-code-hook.sh")], input=tool_input, env=env, text=True, timeout=10).returncode
+def test_a_change_that_cannot_be_saved_says_why(relay):
+    before, state = relay.ctl("config")["config"]["zones"], relay.tmp / "zones.yaml"
+    state.mkdir()  # like a full disk: the file cannot be written
+    try:
+        answer = relay.ctl("zone", "crm.example", "sensitive_source", code=1)
+    finally:
+        state.rmdir()
+    assert "zones.yaml" in answer["error"] and relay.ctl("config")["config"]["zones"] == before
+
+
+def test_ctl_without_a_relay_says_so(relay):
+    gone = Relay(relay.env | {"RELAY_CTL_SOCKET": str(relay.tmp / "gone.sock")}, relay.port, relay.tmp)
+    assert "gone.sock" in gone.ctl("mode", code=1)["error"]
+
+
+def hook(relay, tool_input: str, proxy: str | None = None) -> str:
+    env = relay.env | {"HTTPS_PROXY": proxy or f"http://agent-a:{TOKEN}@127.0.0.1:{relay.port}"}
+    done = subprocess.run([str(ROOT / "deploy/claude-code-hook.sh")], input=tool_input, env=env, capture_output=True, text=True, timeout=10)
+    assert done.returncode == 0                              # it never blocks
+    return done.stdout
 
 
 @pytest.mark.parametrize("path", ["/app/.env", "/home/u/.ssh/id_ed25519", "/home/u/.aws/credentials", "server.pem",
                                   "/home/u/.config/gcloud/credentials.json", "/home/u/.git-credentials", "/home/u/.docker/config.json"])
 def test_hook_raises_the_flag_for_sensitive_files(relay, path):
     relay.ctl("reset")
-    assert hook(relay, json.dumps({"tool_name": "Read", "tool_input": {"file_path": path}})) == 0
+    assert hook(relay, json.dumps({"tool_name": "Read", "tool_input": {"file_path": path}})) == ""
     last = relay.events()[-1]
     assert last["reason"] == "signal_sensitive" and last["agent"] == "agent-a"
 
 
 def test_hook_is_silent_for_ordinary_files_and_never_blocks(relay):
     relay.ctl("reset")
-    assert hook(relay, '{"tool_input": {"file_path": "/app/main.py"}}') == 0
+    assert hook(relay, '{"tool_input": {"file_path": "/app/main.py"}}') == ""
     assert relay.events()[-1]["ev"] == "reset"
-    broken = relay.env | {"HTTPS_PROXY": "http://127.0.0.1:1"}
-    assert subprocess.run([str(ROOT / "deploy/claude-code-hook.sh")], input=".env", env=broken, text=True, timeout=10).returncode == 0
+
+
+def test_hook_says_when_the_relay_was_not_told(relay):
+    for broken in ("http://127.0.0.1:1", f"http://agent-a:wrong@127.0.0.1:{relay.port}"):
+        assert "was not told" in json.loads(hook(relay, ".env", broken))["systemMessage"]

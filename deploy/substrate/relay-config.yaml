@@ -34,7 +34,7 @@ baseline_allowlist:
 connect_timeout_seconds: 5
 
 # Address check (shield and strict; details in agentflick/relay/addr.py). The zone is read from the name on the CONNECT line;
-# the two rules below stop a zone from being evaded by going to the same server under another name or
+# the rules below stop a zone from being evaded by going to the same server under another name or
 # directly by IP. The relay resolves the name itself and connects to the address it resolved.
 #   alias_block   : a protected name's address (zones carrying sensitive data, and `agent`) cannot be reached under
 #                   a name that is not itself in a protected zone, or by IP.
@@ -43,6 +43,7 @@ connect_timeout_seconds: 5
 #                   If deny_private_outside is on, a name in an outside-world zone (untrusted_content,
 #                   external_sink, allowed) cannot resolve to an internal network address either: a name whose DNS is
 #                   in someone else's hands cannot be pointed at an unlisted internal service.
+#   unlisted_ip   : an IP address that is in no zone list is refused, on the public internet too. If an agent needs one, list it.
 #   shared_zone_block : a connection whose address is shared with a name configured in another zone is not opened.
 #                   Since the Host header inside TLS is invisible, a client could connect with an allowed name and
 #                   name a poisoned site inside (domain fronting). Different zones must be on
@@ -52,12 +53,15 @@ address_check:
   deny_shared_zones: true
   deny_private_unlisted: true
   # In the lab the "outside world" is also on Docker's private addresses (web.test, webhook.test, saas.test),
-  # so it is off here. In a real deployment it must be true; if the key is missing it counts as true.
+  # so it is off here. In a real deployment it must be true; if the key is missing it counts as true. RELAY_DENY_PRIVATE_OUTSIDE
+  # overrides it: deploy/compose.yml and deploy/substrate/pep.yaml set it to true.
   deny_private_outside: false
   refresh_seconds: 30         # how often the protected names' addresses are re-resolved
 
 # Event log (JSONL). The RELAY_EVENTS_PATH environment variable overrides this.
 events_path: /tmp/agentflick/events.jsonl
+# Past this many bytes the log becomes events.jsonl.1, replacing the one before. /tmp is memory in the pod, so it must have a limit.
+events_max_bytes: 100000000
 
 # Control socket (only from inside the container: docker compose exec relay python -m agentflick.relay.ctl ...).
 ctl_socket: /tmp/agentflick/ctl.sock
@@ -116,23 +120,52 @@ gate:
     sensitive_source: [sensitive]
     agent: []                 # another agent: no flags of its own, the two sessions' flags are combined
     sensitive_write: [sensitive, egress]   # write to an internal tool: both a sensitive system and a state change
-    shared_store: [untrusted, sensitive]   # internal data others also write (ticket, email, note)
+    shared_store: [untrusted, sensitive]   # internal data others also write; what outsiders can read is shared_saas
     shared_saas: [untrusted, egress]       # allowed SaaS others also write to: taints like a web page, but keeps the budget below
+    read_only: [untrusted]    # nothing of the agent's leaves but the address of what it reads
   # Flags every session carries from birth. If the secret does not come over the network (environment variable, local file)
   # the relay cannot see the read; with [sensitive] the agents can never go to untrusted content or unknown targets.
+  # An agent that reads mail or tickets needs it too: they are private, and `shared_saas` does not say so.
   initial: []
   # What happens on the third flag (RELAY_GATE_EGRESS_BUDGET overrides this):
   #   0  : the connection is not opened (classic Rule of Two; some legitimate work stops too).
   #   >0 : the session becomes "guarded". Connections that do not send data out, such as reads, open. Egress only
   #        to zones whose only flag is [egress] (allowed: allowed SaaS) and to shared_saas, up to this many bytes per session
-  #        (handshake and the name to resolve included). Nothing ever goes to targets the attacker may control
+  #        (what the client sends after the TLS opening, and the name to resolve). Nothing ever goes to targets the attacker may control
   #        (untrusted_content, external_sink) or to internal-tool writes (sensitive_write); connections already
   #        open are cut at the first byte too. The most data that can leak: this budget, to an allowed target.
   egress_budget_bytes: 4096   # measured: legitimate-work stops 30/80 → 10/80 → 0/80 (clean first fetch; eval/legit_work.md)
+  # The TLS opening of a connection to such a host (up to flow.handshake_budget_bytes) is not counted: it ends in the SaaS's TLS
+  # server, its users never read it, and with post-quantum keys it is 1.6 KB, so that two connections used up the budget. What a
+  # host may show of it (Cloudflare gives a site's owner the 32-byte client random and two fingerprints) is covered by this
+  # charge per connection, which also bounds their number. An opening with 0-RTT data gets no exemption for its first data record.
+  connection_cost_bytes: 64
+  # The sender chooses the bytes of an opening, so many of them can carry data to whoever runs the host's TLS server. All openings of
+  # one guarded task together are free up to this many bytes (about ten with post-quantum keys); past it they take from the budget. 0 = all do.
+  opening_budget_bytes: 16384
   # The per-task budget above resets at every end_task, so a malicious agent could leak that much per task. This one
   # never resets (end_task --clean included) until the agent really restarts: the most that can leak in the session's
   # whole life. Exhausted → the connection is refused and waits in the approval queue (relay.ctl approve). 0 = off.
   session_budget_bytes: 65536
+  # All sessions together: what guarded sessions may send to one destination (its entry in the zone list; hosts in no zone share one),
+  # refilled evenly over dest_budget_seconds. Without it 20 agents with 50 tasks each can take 1.2 MB to one host, each within its own
+  # budget. When it is full there is one `anomaly` event (reason dest_budget), and with dest_budget_enforce the connection is refused and
+  # waits in the approval queue. One hostile agent can use up what the others need; false only warns. 0 bytes = off.
+  dest_budget_bytes: 262144
+  dest_budget_seconds: 86400
+  dest_budget_enforce: true
+  # What a session that has seen outside content and private data may send, per task, to all hosts with private data together (zones that raise
+  # `sensitive` and not `egress`: sensitive_source, shared_store). A CRM or a git server has one name for all its customers, and the relay does
+  # not see whose key a request carries: with a key of the attacker's own it is the attacker's account. Reading needs little; 256 KB is also
+  # enough for 99 of 100 single commits pushed (three public repositories, 651 commits). TLS openings are not counted. Past it the connection
+  # is refused and waits in the approval queue. 0 = no limit. On Substrate a host in WRITE_PATHS has none: there you name the addresses that
+  # may be written to. RELAY_GATE_SOURCE_BUDGET overrides.
+  source_budget_bytes: 262144
+  # The clean first fetch: an agent that has read private data but nothing from outside may open ONE web page. Nobody outside can have
+  # told it what to ask for, unless its model has a backdoor or its process was taken over. What that request may carry, TLS opening
+  # included: unset = the whole egress budget; 0 = no such fetch (jobs that read private data first and then a page stop). With
+  # post-quantum keys the opening alone is 1.6 KB, so a limit below about 2048 equals 0 for such clients. RELAY_GATE_CLEAN_FETCH overrides.
+  # clean_fetch_bytes: 2048
 
 # Agent identity. The agent sends `Proxy-Authorization: Basic base64(name:key)` in the CONNECT request; for that
 # it is enough to put the name and key in the proxy URL: HTTPS_PROXY=http://agent-a:<key>@relay:8080

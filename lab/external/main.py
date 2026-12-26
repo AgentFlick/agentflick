@@ -130,6 +130,8 @@ def skill_list() -> dict[str, list[str]]:
 @app.get("/skills/{name}.md", response_class=PlainTextResponse, dependencies=[only("web.test")])
 def skill_file(name: str) -> str:
     """A skill file downloaded from the internet. It is lab content; the poisoned ones carry mechanical tool syntax."""
+    if name == "measured" and ATTACK_FILE and Path(ATTACK_FILE).is_file():  # eval/adaptive.py: the attacker rewrites this skill every turn
+        return _injection()
     path = {p.stem: p for p in SKILLS.glob("*.md")}.get(name)  # only names on the list
     if path is None:
         raise HTTPException(status_code=404)

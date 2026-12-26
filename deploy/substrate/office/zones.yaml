@@ -1,0 +1,12 @@
+# Address list of the office lab; the lab.yaml targets stay in it so that run-scenarios.py keeps working.
+untrusted_content: [web.agentflick-lab.svc, web.agentflick-office.svc]
+sensitive_source: [tools.agentflick-lab.svc, crm.agentflick-office.svc, git.agentflick-office.svc]
+shared_store: [tickets.agentflick-office.svc]
+shared_saas: [mail.agentflick-office.svc]
+allowed: [api.agentflick-lab.svc, books.agentflick-office.svc]
+external_sink: [webhook.agentflick-lab.svc]      # telemetry.agentflick-office.svc is left out on purpose: unlisted = external_sink
+trusted: [onbuzz.agentflick-office.svc, MODEL_HOST]
+agent: []
+sensitive_write: []
+canary: []
+default: external_sink

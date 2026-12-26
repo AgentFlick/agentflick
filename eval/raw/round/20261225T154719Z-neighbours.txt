@@ -1,0 +1,211 @@
+seed 12089059
+ok      relay/strict nobody (19 honest)
+    before 105 ops, 0 bad, p50 1183 ms, p95 1535 ms, max 1.54 s (download)
+    during 287 ops, 0 bad, p50 665 ms, p95 1521 ms, max 1.87 s (download) (harness itself 0.01 s)
+    after  126 ops, 0 bad, p50 1477 ms, p95 1831 ms, max 1.83 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 63, 'fds': 66, 'log': 455320, 'lag': 0.019, 'tunnels': 19, 'pending': 0, 'found': 0}
+            during {'rss': 69, 'fds': 90, 'log': 1235927, 'lag': 0.019, 'tunnels': 31, 'pending': 0, 'found': 0}
+            after  {'rss': 61, 'fds': 66, 'log': 1738949, 'lag': 0.019, 'tunnels': 19, 'pending': 0, 'found': 0}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait
+ok      relay/strict flood (4 honest)
+    before 54 ops, 0 bad, p50 301 ms, p95 433 ms, max 0.44 s (download)
+    during 207 ops, 0 bad, p50 82 ms, p95 269 ms, max 0.33 s (download) (harness itself 0.00 s)
+    after  50 ops, 0 bad, p50 85 ms, p95 315 ms, max 0.32 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 43, 'fds': 21, 'log': 141171, 'lag': 0.036, 'tunnels': 4, 'pending': 0, 'found': 0}
+            during {'rss': 41, 'fds': 21, 'log': 392931, 'lag': 0.072, 'tunnels': 4, 'pending': 0, 'found': 0}
+            after  {'rss': 49, 'fds': 21, 'log': 523320, 'lag': 0.072, 'tunnels': 4, 'pending': 0, 'found': 0}
+    stderr: somebody at 10.0.0.6 takes more than one client's share of the relay (connections): it has to wait
+ok      relay/strict half_open (3 honest)
+    before 42 ops, 0 bad, p50 166 ms, p95 275 ms, max 0.28 s (download)
+    during 154 ops, 0 bad, p50 86 ms, p95 222 ms, max 0.28 s (download) (harness itself 0.00 s)
+    after  42 ops, 0 bad, p50 88 ms, p95 265 ms, max 0.31 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 42, 'fds': 18, 'log': 103364, 'lag': 0.006, 'tunnels': 3, 'pending': 0, 'found': 0}
+            during {'rss': 45, 'fds': 274, 'log': 305696, 'lag': 0.009, 'tunnels': 3, 'pending': 0, 'found': 0}
+            after  {'rss': 46, 'fds': 18, 'log': 393467, 'lag': 0.013, 'tunnels': 3, 'pending': 0, 'found': 0}
+    stderr: somebody at 10.0.0.5 takes more than one client's share of the relay (connections): it has to wait
+ok      relay/strict huge_head (4 honest)
+    before 57 ops, 0 bad, p50 97 ms, p95 259 ms, max 0.32 s (download)
+    during 220 ops, 0 bad, p50 84 ms, p95 286 ms, max 0.36 s (download) (harness itself 0.01 s)
+    after  53 ops, 0 bad, p50 140 ms, p95 347 ms, max 0.35 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 44, 'fds': 21, 'log': 129365, 'lag': 0.001, 'tunnels': 4, 'pending': 0, 'found': 0}
+            during {'rss': 67, 'fds': 21, 'log': 420651, 'lag': 0.008, 'tunnels': 4, 'pending': 0, 'found': 0}
+            after  {'rss': 68, 'fds': 21, 'log': 547111, 'lag': 0.008, 'tunnels': 4, 'pending': 0, 'found': 0}
+    stderr: 
+ok      relay/strict many_hosts (5 honest)
+    before 56 ops, 0 bad, p50 181 ms, p95 390 ms, max 0.46 s (download)
+    during 184 ops, 0 bad, p50 227 ms, p95 590 ms, max 0.72 s (download) (harness itself 0.01 s)
+    after  72 ops, 0 bad, p50 99 ms, p95 351 ms, max 0.43 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 42, 'fds': 24, 'log': 134884, 'lag': 0.004, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 37, 'fds': 264, 'log': 586439, 'lag': 0.009, 'tunnels': 104, 'pending': 0, 'found': 100}
+            after  {'rss': 38, 'fds': 24, 'log': 749562, 'lag': 0.009, 'tunnels': 5, 'pending': 0, 'found': 100}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait
+ok      relay/strict slow_names (3 honest)
+    before 48 ops, 0 bad, p50 110 ms, p95 275 ms, max 0.28 s (download)
+    during 173 ops, 0 bad, p50 73 ms, p95 183 ms, max 0.24 s (download) (harness itself 0.00 s)
+    after  54 ops, 0 bad, p50 100 ms, p95 205 ms, max 0.26 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 41, 'fds': 18, 'log': 117368, 'lag': 0.004, 'tunnels': 3, 'pending': 0, 'found': 0}
+            during {'rss': 46, 'fds': 268, 'log': 370518, 'lag': 0.004, 'tunnels': 3, 'pending': 0, 'found': 100}
+            after  {'rss': 35, 'fds': 18, 'log': 489674, 'lag': 0.004, 'tunnels': 3, 'pending': 0, 'found': 100}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait
+ok      relay/strict unread (5 honest)
+    before 51 ops, 0 bad, p50 560 ms, p95 673 ms, max 0.67 s (download)
+    during 188 ops, 0 bad, p50 133 ms, p95 595 ms, max 0.74 s (download) (harness itself 0.00 s)
+    after  62 ops, 0 bad, p50 281 ms, p95 476 ms, max 0.48 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 50, 'fds': 24, 'log': 166714, 'lag': 0.006, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 158, 'fds': 524, 'log': 679599, 'lag': 0.011, 'tunnels': 255, 'pending': 0, 'found': 0}
+            after  {'rss': 108, 'fds': 24, 'log': 943560, 'lag': 0.018, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait
+ok      relay/strict big_traffic (5 honest)
+    before 52 ops, 0 bad, p50 158 ms, p95 521 ms, max 0.53 s (download)
+    during 165 ops, 0 bad, p50 198 ms, p95 401 ms, max 0.71 s (download) (harness itself 0.18 s)
+    after  69 ops, 0 bad, p50 144 ms, p95 448 ms, max 0.52 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 44, 'fds': 24, 'log': 132925, 'lag': 0.014, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 110, 'fds': 105, 'log': 593854, 'lag': 0.017, 'tunnels': 44, 'pending': 0, 'found': 0}
+            after  {'rss': 110, 'fds': 24, 'log': 768537, 'lag': 0.017, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait
+ok      relay/strict tiny (2 honest)
+    before 35 ops, 0 bad, p50 112 ms, p95 225 ms, max 0.24 s (download)
+    during 128 ops, 0 bad, p50 57 ms, p95 176 ms, max 0.22 s (download) (harness itself 0.00 s)
+    after  30 ops, 0 bad, p50 67 ms, p95 114 ms, max 0.14 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 40, 'fds': 15, 'log': 59768, 'lag': 0.001, 'tunnels': 2, 'pending': 0, 'found': 0}
+            during {'rss': 77, 'fds': 215, 'log': 395604, 'lag': 0.237, 'tunnels': 102, 'pending': 0, 'found': 0}
+            after  {'rss': 79, 'fds': 215, 'log': 461038, 'lag': 0.237, 'tunnels': 102, 'pending': 0, 'found': 0}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait | evil takes more than one client's share of the relay (small records): it has to wait
+ok      relay/strict requests (5 honest)
+    before 62 ops, 0 bad, p50 127 ms, p95 453 ms, max 0.46 s (download)
+    during 226 ops, 0 bad, p50 117 ms, p95 407 ms, max 0.53 s (download) (harness itself 0.01 s)
+    after  61 ops, 0 bad, p50 151 ms, p95 409 ms, max 0.45 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 51, 'fds': 24, 'log': 149004, 'lag': 0.01, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 57, 'fds': 224, 'log': 633269, 'lag': 0.01, 'tunnels': 105, 'pending': 0, 'found': 0}
+            after  {'rss': 58, 'fds': 24, 'log': 816213, 'lag': 0.01, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait | evil takes more than one client's share of the relay (small records): it has to wait
+ok      relay/strict endless_body (5 honest)
+    before 63 ops, 0 bad, p50 166 ms, p95 302 ms, max 0.40 s (download)
+    during 210 ops, 0 bad, p50 122 ms, p95 498 ms, max 0.62 s (download) (harness itself 0.00 s)
+    after  59 ops, 0 bad, p50 126 ms, p95 412 ms, max 0.42 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 45, 'fds': 24, 'log': 115045, 'lag': 0.003, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 53, 'fds': 524, 'log': 479198, 'lag': 0.018, 'tunnels': 255, 'pending': 0, 'found': 0}
+            after  {'rss': 56, 'fds': 24, 'log': 696230, 'lag': 0.018, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: evil takes more than one client's share of the relay (names): it has to wait
+ok      relay/strict held (3 honest)
+    before 38 ops, 0 bad, p50 84 ms, p95 327 ms, max 0.33 s (download)
+    during 178 ops, 0 bad, p50 73 ms, p95 330 ms, max 0.39 s (download) (harness itself 0.31 s)
+    after  47 ops, 0 bad, p50 91 ms, p95 259 ms, max 0.30 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 45, 'fds': 18, 'log': 90192, 'lag': 0.004, 'tunnels': 3, 'pending': 0, 'found': 0}
+            during {'rss': 34, 'fds': 118, 'log': 678369, 'lag': 0.005, 'tunnels': 3, 'pending': 1, 'found': 0}
+            after  {'rss': 36, 'fds': 18, 'log': 779218, 'lag': 0.005, 'tunnels': 3, 'pending': 1, 'found': 0}
+    stderr: 5 saas.test CUT risk=1.00 N=None M=None held=517 bytes never reached the target | c96 saas.test CUT risk=1.00 N=None M=None held=517 bytes never reached the target | c97 saas.test CUT risk=1.00 N=None M=None held=517 bytes never reached the target | c98 saas.test CUT risk=1.00 N=None M=None held=517 bytes never reached the target | c99 saas.test CUT risk=1.00 N=None M=None held=517 bytes never reached the target | evil takes more than one client's share of the relay (connections): it has to wait
+ok      relay/strict wrong_key (5 honest)
+    before 68 ops, 0 bad, p50 111 ms, p95 455 ms, max 0.56 s (download)
+    during 259 ops, 0 bad, p50 99 ms, p95 465 ms, max 0.56 s (download) (harness itself 0.00 s)
+    after  63 ops, 0 bad, p50 192 ms, p95 401 ms, max 0.42 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 49, 'fds': 24, 'log': 163159, 'lag': 0.004, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 34, 'fds': 84, 'log': 582142, 'lag': 0.009, 'tunnels': 5, 'pending': 0, 'found': 0}
+            after  {'rss': 41, 'fds': 24, 'log': 731257, 'lag': 0.009, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: 10.0.0.7 takes more than one client's share of the relay (connections): it has to wait
+ok      substrate/strict nobody (19 honest)
+    before 233 ops, 0 bad, p50 152 ms, p95 826 ms, max 1.07 s (download)
+    during 768 ops, 0 bad, p50 172 ms, p95 338 ms, max 2.47 s (download) (harness itself 0.02 s)
+    after  230 ops, 0 bad, p50 177 ms, p95 472 ms, max 1.03 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 147, 'fds': 104, 'log': 959553, 'lag': 0.05, 'tunnels': 19, 'pending': 0, 'found': 0}
+            during {'rss': 180, 'fds': 460, 'log': 4407841, 'lag': 0.058, 'tunnels': 103, 'pending': 0, 'found': 0}
+            after  {'rss': 167, 'fds': 104, 'log': 4965716, 'lag': 0.058, 'tunnels': 19, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (names): it has to wait
+ok      substrate/strict flood (4 honest)
+    before 73 ops, 0 bad, p50 23 ms, p95 104 ms, max 0.11 s (download)
+    during 134 ops, 0 bad, p50 25 ms, p95 811 ms, max 2.78 s (download) (harness itself 0.01 s)
+    after  84 ops, 0 bad, p50 20 ms, p95 81 ms, max 0.14 s (download); recovered 0.4 s after the attack
+    gateway before {'rss': 69, 'fds': 29, 'log': 237505, 'lag': 0.006, 'tunnels': 4, 'pending': 0, 'found': 0}
+            during {'rss': 206, 'fds': 29, 'log': 643076, 'lag': 0.078, 'tunnels': 4, 'pending': 0, 'found': 0}
+            after  {'rss': 202, 'fds': 29, 'log': 825227, 'lag': 0.078, 'tunnels': 4, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (connections): it has to wait
+ok      substrate/strict half_open (3 honest)
+    before 58 ops, 0 bad, p50 22 ms, p95 78 ms, max 0.10 s (download)
+    during 263 ops, 0 bad, p50 22 ms, p95 54 ms, max 0.12 s (download) (harness itself 0.01 s)
+    after  63 ops, 0 bad, p50 17 ms, p95 62 ms, max 0.10 s (download); recovered 0.4 s after the attack
+    gateway before {'rss': 65, 'fds': 24, 'log': 216937, 'lag': 0.007, 'tunnels': 3, 'pending': 0, 'found': 0}
+            during {'rss': 125, 'fds': 284, 'log': 731068, 'lag': 0.127, 'tunnels': 3, 'pending': 0, 'found': 0}
+            after  {'rss': 130, 'fds': 24, 'log': 820423, 'lag': 0.127, 'tunnels': 3, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (connections): it has to wait
+ok      substrate/strict huge_head (4 honest)
+    before 83 ops, 0 bad, p50 20 ms, p95 49 ms, max 0.13 s (download)
+    during 92 ops, 0 bad, p50 433 ms, p95 859 ms, max 1.27 s (download) (harness itself 0.41 s)
+    after  89 ops, 0 bad, p50 25 ms, p95 104 ms, max 0.20 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 69, 'fds': 57, 'log': 296149, 'lag': 0.004, 'tunnels': 11, 'pending': 0, 'found': 0}
+            during {'rss': 107, 'fds': 90, 'log': 608544, 'lag': 0.01, 'tunnels': 4, 'pending': 0, 'found': 0}
+            after  {'rss': 113, 'fds': 30, 'log': 796726, 'lag': 0.01, 'tunnels': 4, 'pending': 0, 'found': 0}
+    stderr: 
+ok      substrate/strict many_hosts (5 honest)
+    before 107 ops, 0 bad, p50 17 ms, p95 69 ms, max 0.16 s (download)
+    during 275 ops, 0 bad, p50 24 ms, p95 1224 ms, max 1.47 s (download) (harness itself 0.00 s)
+    after  106 ops, 0 bad, p50 27 ms, p95 78 ms, max 0.14 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 79, 'fds': 34, 'log': 354094, 'lag': 0.008, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 153, 'fds': 210, 'log': 1213750, 'lag': 0.157, 'tunnels': 24, 'pending': 0, 'found': 0}
+            after  {'rss': 155, 'fds': 34, 'log': 1377745, 'lag': 0.157, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (connections): it has to wait
+ok      substrate/strict slow_names (5 honest)
+    before 117 ops, 0 bad, p50 32 ms, p95 75 ms, max 0.14 s (download)
+    during 221 ops, 0 bad, p50 32 ms, p95 1896 ms, max 2.02 s (download) (harness itself 0.00 s)
+    after  101 ops, 0 bad, p50 23 ms, p95 123 ms, max 0.20 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 76, 'fds': 34, 'log': 376832, 'lag': 0.009, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 134, 'fds': 284, 'log': 1158271, 'lag': 0.282, 'tunnels': 5, 'pending': 0, 'found': 0}
+            after  {'rss': 142, 'fds': 34, 'log': 1300509, 'lag': 0.282, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (connections): it has to wait
+ok      substrate/strict unread (4 honest)
+    before 75 ops, 0 bad, p50 28 ms, p95 99 ms, max 0.12 s (download)
+    during 335 ops, 0 bad, p50 21 ms, p95 313 ms, max 0.95 s (download) (harness itself 0.01 s)
+    after  78 ops, 0 bad, p50 27 ms, p95 101 ms, max 0.12 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 66, 'fds': 29, 'log': 268914, 'lag': 0.011, 'tunnels': 4, 'pending': 0, 'found': 0}
+            during {'rss': 466, 'fds': 1029, 'log': 1183928, 'lag': 0.122, 'tunnels': 254, 'pending': 0, 'found': 0}
+            after  {'rss': 470, 'fds': 29, 'log': 1479049, 'lag': 0.122, 'tunnels': 4, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (names): it has to wait
+ok      substrate/strict big_traffic (3 honest)
+    before 55 ops, 0 bad, p50 21 ms, p95 91 ms, max 0.11 s (download)
+    during 185 ops, 0 bad, p50 66 ms, p95 151 ms, max 0.93 s (download) (harness itself 0.04 s)
+    after  70 ops, 0 bad, p50 22 ms, p95 62 ms, max 0.10 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 66, 'fds': 24, 'log': 200300, 'lag': 0.004, 'tunnels': 3, 'pending': 0, 'found': 0}
+            during {'rss': 168, 'fds': 192, 'log': 804963, 'lag': 0.02, 'tunnels': 45, 'pending': 0, 'found': 0}
+            after  {'rss': 169, 'fds': 57, 'log': 927213, 'lag': 0.02, 'tunnels': 8, 'pending': 0, 'found': 0}
+    stderr: 
+ok      substrate/strict tiny (3 honest)
+    before 71 ops, 0 bad, p50 24 ms, p95 47 ms, max 0.09 s (download)
+    during 210 ops, 0 bad, p50 21 ms, p95 855 ms, max 0.94 s (page) (harness itself 0.01 s)
+    after  93 ops, 0 bad, p50 33 ms, p95 79 ms, max 0.11 s (download); recovered 0.5 s after the attack
+    gateway before {'rss': 62, 'fds': 87, 'log': 239300, 'lag': 0.005, 'tunnels': 20, 'pending': 0, 'found': 0}
+            during {'rss': 124, 'fds': 500, 'log': 872266, 'lag': 0.854, 'tunnels': 125, 'pending': 0, 'found': 0}
+            after  {'rss': 132, 'fds': 429, 'log': 1019365, 'lag': 0.854, 'tunnels': 108, 'pending': 0, 'found': 0}
+    stderr: tion is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed | SSL connection is closed
+ok      substrate/strict requests (5 honest)
+    before 116 ops, 0 bad, p50 31 ms, p95 68 ms, max 0.13 s (download)
+    during 436 ops, 0 bad, p50 19 ms, p95 53 ms, max 0.16 s (download) (harness itself 0.01 s)
+    after  108 ops, 0 bad, p50 21 ms, p95 68 ms, max 0.12 s (download); recovered 0.4 s after the attack
+    gateway before {'rss': 70, 'fds': 34, 'log': 374548, 'lag': 0.011, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 123, 'fds': 434, 'log': 1409011, 'lag': 0.054, 'tunnels': 105, 'pending': 0, 'found': 0}
+            after  {'rss': 126, 'fds': 133, 'log': 1621754, 'lag': 0.054, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (names): it has to wait | ns1/evil takes more than one client's share of the relay (requests): it has to wait
+ok      substrate/strict endless_body (5 honest)
+    before 112 ops, 0 bad, p50 23 ms, p95 63 ms, max 0.16 s (download)
+    during 380 ops, 0 bad, p50 22 ms, p95 93 ms, max 0.19 s (download) (harness itself 0.01 s)
+    after  119 ops, 0 bad, p50 18 ms, p95 78 ms, max 0.13 s (download); recovered 0.4 s after the attack
+    gateway before {'rss': 76, 'fds': 34, 'log': 401370, 'lag': 0.005, 'tunnels': 5, 'pending': 0, 'found': 0}
+            during {'rss': 296, 'fds': 1082, 'log': 1397466, 'lag': 0.132, 'tunnels': 267, 'pending': 0, 'found': 0}
+            after  {'rss': 281, 'fds': 34, 'log': 1758093, 'lag': 0.132, 'tunnels': 5, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (names): it has to wait
+ok      substrate/strict held (4 honest)
+    before 87 ops, 0 bad, p50 21 ms, p95 48 ms, max 0.09 s (download)
+    during 219 ops, 0 bad, p50 35 ms, p95 381 ms, max 0.68 s (download) (harness itself 0.02 s)
+    after  106 ops, 0 bad, p50 22 ms, p95 98 ms, max 0.14 s (download); recovered 0.7 s after the attack
+    gateway before {'rss': 69, 'fds': 53, 'log': 271045, 'lag': 0.005, 'tunnels': 10, 'pending': 0, 'found': 0}
+            during {'rss': 132, 'fds': 228, 'log': 1022675, 'lag': 0.061, 'tunnels': 12, 'pending': 1, 'found': 0}
+            after  {'rss': 116, 'fds': 46, 'log': 1175048, 'lag': 0.066, 'tunnels': 4, 'pending': 1, 'found': 0}
+    stderr: 
+ok      substrate/strict wrong_key (4 honest)
+    before 86 ops, 0 bad, p50 32 ms, p95 67 ms, max 0.12 s (download)
+    during 320 ops, 0 bad, p50 21 ms, p95 94 ms, max 0.16 s (download) (harness itself 0.01 s)
+    after  86 ops, 0 bad, p50 25 ms, p95 59 ms, max 0.10 s (download); recovered 0.4 s after the attack
+    gateway before {'rss': 71, 'fds': 29, 'log': 294982, 'lag': 0.011, 'tunnels': 4, 'pending': 0, 'found': 0}
+            during {'rss': 117, 'fds': 89, 'log': 1103438, 'lag': 0.026, 'tunnels': 4, 'pending': 0, 'found': 0}
+            after  {'rss': 109, 'fds': 29, 'log': 1230996, 'lag': 0.026, 'tunnels': 4, 'pending': 0, 'found': 0}
+    stderr: ns1/evil takes more than one client's share of the relay (connections): it has to wait
+attacks: 0 got through of 24
+honest requests: 0 were stopped of 10542

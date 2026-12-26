@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -14,8 +15,9 @@ import yaml
 
 from agentflick.inference.engine import Engine
 from agentflick.panel.export import Counters
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.config import DEFAULT_CONFIG_PATH, load_zones, parse_config
 from agentflick.relay.tests.test_ctl_cli import relay  # noqa: F401  (fixture)
+from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, connect, rec, start_relay
 from agentflick.scanner import scan_paths
 from agentflick.scanner.__main__ import main as scan
 
@@ -49,17 +51,44 @@ def test_leak_demo_leaks_only_without_protection():
     assert out.stdout.count("could not send it to the stranger") == 2
 
 
+def test_reader_lets_only_listed_answers_through():
+    out = run(str(EXAMPLES / "reader.py"))
+    assert out.returncode == 0, out.stderr
+    answers = [line.split("-> ")[1] for line in out.stdout.splitlines() if "-> " in line]
+    assert answers == ["no", "3", "no valid answer"]                # the third page told the reader to say more than `yes`
+    assert "paste.example" not in out.stdout
+    assert re.search(r"with readers +the main agent filed the report; it carries egress, sensitive\n", out.stdout)
+    assert re.search(r"reading the page itself +the main agent did not file the report", out.stdout)
+
+
+@pytest.mark.parametrize("text", ["31", "-1", "03", "3 ", "3\n3", "٣", "", "three", "None"])
+def test_reader_answers_have_one_spelling(text, monkeypatch):
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    import reader
+    assert reader.checked(reader.JOBS["delay-days"], text) is None and reader.checked(reader.JOBS["delay-days"], "3") == "3"
+
+
 def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
+    """`--clean` is the owner's word that no program of the task is left. The example gave it by itself, and a program left behind sent the data out."""
     script = str(EXAMPLES / "task_boundary.py")
-    for code in (0, 3):
-        done = run(script, "agent-a", "--", sys.executable, "-c", f"raise SystemExit({code})", env=relay.env)
+    for code, clean in ((0, []), (3, []), (0, ["--clean"]), (3, ["--clean"])):
+        done = run(script, *clean, "agent-a", "--", sys.executable, "-c", f"raise SystemExit({code})", env=relay.env)
         assert done.returncode == code, done.stderr
-        assert relay.events()[-1]["reason"] == "end_task_clean"
-    assert run(script, "agent-a").returncode == 1
+        assert relay.events()[-1]["reason"] == ("end_task_clean" if clean else "end_task")
+    assert run(script, "agent-a").returncode == run(script, "--clean", "agent-a").returncode == 1
+
+
+def settings(name: str):
+    """The relay's settings as they come, with the line for `gate` that the example asks for, if it does."""
+    raw = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    for line in re.findall(r"^#   (\w+: .*)$", (EXAMPLES / "zones" / f"{name}.yaml").read_text(encoding="utf-8"), re.M):
+        raw["gate"] |= yaml.safe_load(line)
+    return parse_config(raw)
 
 
 @pytest.mark.parametrize(("name", "steps"), [
-    ("support-agent", [("helpdesk.example.com", True), ("crm.example.com", True), ("status.example.com", True),
+    # Tickets are private too: before the CRM was opened, the whole help desk could go to any address.
+    ("support-agent", [("helpdesk.example.com", True), ("paste.example", False), ("crm.example.com", True), ("status.example.com", True),
                        ("refunds.example.com", False), ("paste.example", False)]),
     ("coding-agent", [("docs.python.org", True), ("git.example.com", True), ("packages.example.com", True), ("ci.example.com", True),
                       ("stackoverflow.com", False), ("pypi.org", False), ("paste.example", False)]),
@@ -67,9 +96,39 @@ def test_task_boundary_ends_the_task_even_if_it_failed(relay):  # noqa: F811
                         ("intranet.example.com", True), ("a-blog.example", False)]),
 ])
 def test_zone_files_open_the_ordinary_work_and_refuse_the_leak(name, steps):
-    cfg, zones = load_config(), load_zones(EXAMPLES / "zones" / f"{name}.yaml")
+    cfg, zones = settings(name), load_zones(EXAMPLES / "zones" / f"{name}.yaml")
     engine = Engine(cfg.flow, cfg.risk, cfg.gate)
     assert [(host, engine.admit("agent", zones.zone_of(host))) for host, _ in steps] == steps
+    assert zones.zone_of("api.anthropic.com") == "external_sink"   # as `trusted` it would take everything, under anybody's key
+
+
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_the_support_agent_cannot_answer_a_ticket_with_the_customer_list(mode, tmp_path, monkeypatch):
+    """The risk the file names. As `shared_store` the help desk took 5 MB: whoever wrote the ticket reads the answer."""
+    monkeypatch.setenv("RELAY_ZONES", str(EXAMPLES / "zones/support-agent.yaml"))
+
+    async def go() -> int:
+        lab = Lab({"helpdesk.example.com": ReplyAfter(rec(0x17, 2000), after=1), "crm.example.com": ReplyAfter(rec(0x17, 16000) * 4, after=1)})
+        await lab.start()
+        _, server, port = await start_relay(tmp_path, lab, mode=mode)
+        for host, size in (("helpdesk.example.com", 2005), ("crm.example.com", 64020)):
+            r, w, _ = await connect(port, f"{host}:443")
+            w.write(rec(0x16, 100) + rec(0x17, 74) + rec(0x17, 150))
+            await r.readexactly(size)
+            w.close()
+        before = len(lab.servers["helpdesk.example.com"].received)
+        _, w, _ = await connect(port, "helpdesk.example.com:443")
+        try:
+            for part in [rec(0x16, 100) + rec(0x17, 74), *[rec(0x17, 16000)] * 4]:
+                w.write(part)
+                await w.drain()
+        except ConnectionError:
+            pass
+        await asyncio.sleep(0.6)
+        w.close()
+        server.close()
+        return len(lab.servers["helpdesk.example.com"].received) - before
+    assert asyncio.run(go()) < 4096
 
 
 def test_skill_samples():
@@ -96,5 +155,6 @@ def test_workflow_and_alert_rules(tmp_path):
     for rule in rules:
         metric = re.search(r"agentflick_\w+", rule["expr"]).group(0)
         assert f"# TYPE {metric} " in metrics and {"summary"} <= set(rule["annotations"])
+        assert "> 0" not in rule["expr"] or " unless " in rule["expr"]   # increase() is 0 for the first event of a kind
         for value in re.findall(r'reason=~?"([^"]+)"', rule["expr"]):
             assert all(f"`{reason}`" in reasons for reason in value.split("|"))

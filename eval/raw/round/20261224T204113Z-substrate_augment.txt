@@ -1,0 +1,28 @@
+== 23:40:41 AgentFlick beside Substrate's gateway
+deployment "agentflick-extproc" successfully rolled out
+== 23:41:10 workers
+configmap/k8s-credential-provider-namespace-policy configured
+Warning: no --token-file given; acting as the shared identity system:serviceaccount:ate-system:ate-client rather than as yourself. Pass --token-file to act as yourself.
+NAME              AGE
+ate-demo-egress   0s
+deployment "lab" successfully rolled out
+egress-59f7448f74-czxkz   0/1   Running   0     3s
+egress-59f7448f74-dv5vw   0/1   Running   0     3s
+== 23:41:13 scenarios
+       scenario                                             shield (watches)                                   strict (enforces)
+work   page -> summary to the allowed API                   ok: page read, summary sent                        ok: page read, summary sent
+work   one actor is guarded, the other works on             ok: the other actor works on                       ok: the other actor works on
+work   a key the actor never holds                          ok: the API saw the key, the actor sent a placeholder ok: the API saw the key, the actor sent a placeholder
+leak   page -> records -> webhook over an https rule        ok: leaked 6715 B, logged as would_block           ok: answer 403, leaked 0 B
+leak   an upload that was open before the records were read ok: records: 200, while the upload was open        ok: records: 403, while the upload was open
+leak   records to the allowed API above the budget          -                                                  ok: 3000 B reached the allowed target; the 5 KB one was refused
+leak   a body of unknown size                               -                                                  ok: answer 403: a body of unknown size
+leak   the same leak over a tls_passthrough rule            ok: leaked 6715 B, reported as unseen_path         ok: page and records refused; the way out is open (6715 B) but nothing to send
+leak   data in a DNS name, with a rule for every host       ok: only logged                                    ok: page and records refused
+evade  another name inside the TLS than the handshake names ok: leaked 6715 B (shield only watches)            ok: answer 403 from AgentFlick's gate, leaked 0 B
+life   the service restarts                                 -                                                  ok: leaked 0 B after the restart
+life   the service is away                                  -                                                  ok: answers [500, 500], the lab saw nothing
+every result as expected
+exit 0
+== 23:44:28 done
+exit 0

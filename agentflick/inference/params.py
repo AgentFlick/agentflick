@@ -41,12 +41,26 @@ class GateParams:
     flags: Mapping[str, frozenset[str]]  # zone -> the flags connecting to that zone raises on the session
     initial: frozenset[str]              # flags every session carries from birth (for a secret that does not come over the network)
     # 0: a connection that would raise the third flag is refused. >0: the session becomes guarded. Connections that do
-    # not send data out (reads) open; up to this budget in bytes (handshake and name included) may go to egress-only
-    # zones (allowed target); nothing ever goes to targets the attacker may control or to internal-tool writes.
+    # not send data out (reads) open; up to this budget in bytes may go to egress-only zones (allowed target);
+    # nothing ever goes to targets the attacker may control or to internal-tool writes.
     egress_budget_bytes: int = 0
+    # What a new connection takes from the budget, besides the name to resolve: stands for what a host may show of a TLS
+    # opening to its users. The opening itself is not counted, up to flow.handshake_budget_bytes (Engine._opening).
+    connection_cost_bytes: int = 64
+    # What all TLS openings of one guarded task together may carry uncounted; past it they take from the budget. 0: every one does.
+    opening_budget_bytes: int = 16384
     # >0: a second budget over the session's whole life. end_task never resets it (not even clean=True: that is only
     # the orchestrator's claim); only a real restart of the agent does (Engine.forget). 0: off.
     session_budget_bytes: int = 0
+    # What the clean first fetch (Engine._clean_fetch) may send, TLS opening included. None: the whole egress budget. 0: there is none.
+    clean_fetch_bytes: int | None = None
+    # What all guarded sessions together may send to one destination; it refills evenly over dest_budget_seconds. 0: not counted.
+    dest_budget_bytes: int = 0
+    dest_budget_seconds: float = 86400.0
+    dest_budget_enforce: bool = False  # False: a full destination is only reported (an `anomaly` event)
+    # What a session that has seen outside content and private data may send, per task, to the hosts that hold private data (zones that raise
+    # `sensitive` and not `egress`): with a key of the attacker's own such a host is the attacker's account. 0: no limit.
+    source_budget_bytes: int = 0
     # True: the gate decides as usual but refuses nothing; a would-be refusal is only logged (`would_block` event).
     # The data really leaves in this mode. Use it to measure the cost of strict on your own traffic before enforcing.
     audit: bool = False

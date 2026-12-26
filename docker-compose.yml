@@ -26,6 +26,9 @@
 # in its own container and answers only for its own name (ONLY_HOST). The relay also refuses names from different
 # zones that share an address (shared_zone_block).
 #
+# An internal network also has no address of the Docker host (`isolated`, Docker Engine 28 or newer): with one, every service of the host that
+# listens on all its addresses would answer the agent.
+#
 # The agent is only on the `inner` network: it can reach neither the internet nor the outside world nor the tools directly.
 # Every path goes through the relay. If the relay crashes, the agent has nowhere else to go.
 # The relay listens only on interfaces facing the agent networks (`inner`, `inner-b`): a server on the `outside` or `toolnet`
@@ -41,15 +44,17 @@
 
 name: agentflick
 
+x-closed-network: &closed-network
+  internal: true
+  driver_opts:
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+    com.docker.network.bridge.gateway_mode_ipv6: isolated
+
 networks:
-  inner:
-    internal: true
-  inner-b:
-    internal: true
-  inner-d:
-    internal: true
-  toolnet:
-    internal: true
+  inner: *closed-network
+  inner-b: *closed-network
+  inner-d: *closed-network
+  toolnet: *closed-network
   outside: {}
   # Only for publishing the panel on the host's 127.0.0.1; there is no other service on this network.
   admin: {}
@@ -141,11 +146,33 @@ services:
       - certs-rival:/certs/rival
       - certs-agent-b:/certs/agent-b
 
+  # The relay, the panel and the agent run as user 65532. A new volume belongs to root, and so does everything in one from before 0.0.3.
+  volume-owner:
+    build:
+      context: .
+      dockerfile: agentflick/relay/Dockerfile
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    command: [chown, -R, "65532:65532", /data/events, /run/relay, /var/lib/relay, /run/sim]
+    volumes:
+      - events:/data/events
+      - ctl:/run/relay
+      - relay-state:/var/lib/relay
+      - sim:/run/sim
+
   relay:
     build:
       context: .
       dockerfile: agentflick/relay/Dockerfile
     <<: *hardening
+    depends_on:
+      volume-owner:
+        condition: service_completed_successfully
     mem_limit: 512m
     pids_limit: 512
     # The relay does not restart by itself: after a restart it would forget the mode chosen in the panel and go back to
@@ -155,6 +182,7 @@ services:
       RELAY_EVENTS_PATH: /data/events/events.jsonl
       RELAY_MODE: ${RELAY_MODE:-shield}
       RELAY_CTL_SOCKET: /run/relay/ctl.sock
+      RELAY_ZONES: /etc/agentflick/zones.yaml
       RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
       # Addresses to listen on: only the agent networks and loopback (for the health check). `relay.inner` and
       # `relay.inner-b` below are names defined only on those networks; at startup the relay resolves them to its own
@@ -166,10 +194,14 @@ services:
       ASSISTANT_TOKEN: ${ASSISTANT_TOKEN:-}
       RELAY_AUTH_UNAUTHENTICATED: ${RELAY_AUTH_UNAUTHENTICATED:-}
       RELAY_GATE_EGRESS_BUDGET: ${RELAY_GATE_EGRESS_BUDGET:-}
+      RELAY_GATE_CLEAN_FETCH: ${RELAY_GATE_CLEAN_FETCH:-}
+      RELAY_GATE_SOURCE_BUDGET: ${RELAY_GATE_SOURCE_BUDGET:-}
+      RELAY_HARDENED: ${RELAY_HARDENED:-false}
     volumes:
       - events:/data/events
       - ctl:/run/relay
       - relay-state:/var/lib/relay
+      - ./lab/zones.yaml:/etc/agentflick/zones.yaml:ro
     networks:
       inner:
         aliases: [relay.inner]
@@ -366,6 +398,7 @@ services:
       additional_contexts:
         scanner: agentflick/scanner
     <<: *hardening
+    user: "65532:65532"   # the panel's: each deletes files of the other in `sim`
     environment:
       # The agent gets only the variables it needs, not the whole .env file
       # (for example the panel admin key never reaches the agent).
@@ -488,6 +521,9 @@ services:
       PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
       PANEL_SIM_DIR: /run/sim
       PANEL_OTLP_ENDPOINT: ${PANEL_OTLP_ENDPOINT:-}   # e.g. http://collector:4318 ; empty = no OTLP export
+      PANEL_WEBHOOK_URL: ${PANEL_WEBHOOK_URL:-}
+      PANEL_ALLOWED_HOSTS: ${PANEL_ALLOWED_HOSTS:-}
+      PANEL_VIEW_AUTH: ${PANEL_VIEW_AUTH:-}
     volumes:
       - events:/data/events:ro
       - ctl:/run/relay:ro
