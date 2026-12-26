@@ -23,6 +23,7 @@ from agentflick.relay.replay import INTERNAL_SUFFIXES, KNOWN_HOSTS
 from agentflick.scanner.scan import printable
 
 PAIR = re.compile(r'(?<!\S)([\w.]+)=("(?:[^"\\]|\\.)*"|\S*)')  # only after a space: a path may hold `?ate.actor.name=other`
+OTEL = {"http.host": "server.address", "http.method": "http.request.method", "src.addr": "client.address", "http.path": "url.path"}  # agentgateway's `preset: otel`
 READS = {"GET", "HEAD", "OPTIONS"}
 LARGE, DAY = 4096, 256 * 1024  # what the gate lets one task send, and all of them to one place in a day (agentflick/relay/config.yaml)
 SHOWN = 20  # places for each agent
@@ -110,6 +111,10 @@ def read(line: str, inside: Iterable[str] = ()) -> Request | None:
         host, reached = _host(f.get("authority") if opened else f.get("sni")), ""
         method, path, size, sent = f.get("method"), f.get("path"), f.get("bytes_rcvd"), f.get("upstream") not in (None, "", "-")
     else:
+        if not f.get("http.host"):
+            f |= {name: f.get(other) for name, other in OTEL.items() if f.get(other)}
+            if f.get("url.query"):
+                f["http.path"] = f"{f.get('http.path', '')}?{f['url.query']}"
         opened = bool(f.get("http.host"))
         host, reached = _host(f.get("http.host") or f.get("tls.sni")), _host(f.get("endpoint"))
         method, path, size, sent = f.get("http.method"), f.get("http.path"), f.get("http.request.size"), "endpoint" in f
@@ -117,8 +122,9 @@ def read(line: str, inside: Iterable[str] = ()) -> Request | None:
         if not agent:
             agent, by_address = _host(f.get("src.addr")), True
         model = bool(f.get("gen_ai.provider.name"))
-        if f.get("mcp.target"):  # the agent spoke to the gateway: where the server behind it stands, only the owner knows
-            host, reached = f"mcp/{f['mcp.target']}".lower(), ""
+        if f.get("mcp.target") or f.get("protocol") == "mcp":  # the agent spoke to the gateway: where the server behind it stands, only the owner knows
+            host, reached = f"mcp/{f.get('mcp.target') or '?'}".lower(), ""
+            sent = f.get("reason") in (None, "MCP")  # such a line has no endpoint. "MCP": the server failed, or was not there
         elif internal(host) and not within(host, inside) and reached and not internal(reached):
             host = reached  # a name of the gateway's own, for a place outside
     if not agent or not host:
@@ -197,7 +203,7 @@ def show(r: Report) -> str:
     if r.unopened:
         out.append(f"- The size of {count(r.unopened.total(), 'connection')} that the gateway did not open: only the name is known. " + ", ".join(_name(h) for h, _ in r.unopened.most_common(SHOWN)))
     if missing := sum(t[2] for t in totals.values()):
-        out.append(f"- The size of {count(missing, 'request')} (`+`)." + (" agentgateway writes it only if you add the field `http.request.size` (docs/report.md)." if r.logs & {"text", "json"} else ""))
+        out.append(f"- The size of {count(missing, 'request')} (`+`)." + (" agentgateway writes it only if you add the field `http.request.size`, and never for a body sent in pieces (docs/report.md)." if r.logs & {"text", "json"} else ""))
     if r.by_address:
         out.append("- The name of some agents: they are listed by network address, which another one can have later (docs/report.md: the field `agent`).")
     if "envoy" in r.logs:

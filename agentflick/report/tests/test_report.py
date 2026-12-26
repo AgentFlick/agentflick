@@ -58,6 +58,31 @@ def test_the_same_day_in_every_log(write):
     assert "/services/" not in shown  # the path of a Slack webhook is its key
 
 
+def as_otel(*event) -> str:
+    f = fields(*event)
+    path, _, query = f.pop("http.path").partition("?")
+    f |= {"client.address": f.pop("src.addr").split(":")[0], "http.request.method": f.pop("http.method"), "server.address": f.pop("http.host"), "url.path": path}
+    return json.dumps(f | ({"url.query": query} if query else {}))
+
+
+def test_the_other_names_agentgateway_can_use():
+    asked = (13, "a", "GET", "api.github.com", "/search?q=secret", None, False)
+    assert make([as_otel(*e) for e in (*DAY, asked)]) == make([as_json(*e) for e in (*DAY, asked)])
+    assert make([as_otel(*DAY[2]).replace("ate.actor.name", "x")]).out == {"10.0.0.9": {"api.github.com": [9017, 1, 0]}}
+
+
+@pytest.mark.parametrize("more, place", [  # as agentgateway 1.8.1 wrote them on 26 December 2026: never an `endpoint`
+    ({"mcp.method.name": "tools/call", "mcp.target": "one"}, "mcp/one"), ({"mcp.method.name": "initialize"}, "mcp/?"),
+    ({"mcp.method.name": "initialize", "reason": "MCP", "error": "mcp: failed to send message"}, "mcp/?"),
+    ({"mcp.method.name": "tools/call", "mcp.target": "two", "reason": "Authorization"}, None), ({"protocol": "http", "reason": "Authorization"}, None)])
+@pytest.mark.parametrize("write", [as_text, as_json])
+def test_a_message_to_an_mcp_server_is_no_refused_request(write, more, place):
+    line = write(1, "a", "POST", "tools.internal", "/mcp", 300, True, **({"protocol": "mcp", "http.status": 200} | more))
+    r = make([line])
+    assert (r.out, r.refused, r.inside) == (({"support/a": {place: [304, 1, 0]}}, 0, [0, 0]) if place else ({}, 1, [0, 0]))
+    assert make([line], ["one", "?"]).out == {}
+
+
 @pytest.mark.parametrize("sentence, lines, there", [
     ("The size of 1 request (`+`)", [as_json(*DAY[11])], True), ("The size of", [as_json(*DAY[2]), as_json(*DAY[0])], False),
     ("Envoy under Substrate writes", [as_envoy(*DAY[2])], True), ("Envoy under Substrate writes", [as_json(*DAY[2])], False),
