@@ -20,7 +20,11 @@ import json, os, runpy, socket, sys, errno
 T, LOG = os.environ["HELD_TABLE"], os.environ["HELD_DNS"]
 real_gai, real_connect = socket.getaddrinfo, socket.socket.connect
 import ipaddress
-def table(): return json.load(open(T))
+known = [None, None]
+def table():  # read again only when it was changed: at its start the relay asks for thousands of names, and reading it for each took all its time
+    now = os.stat(T); now = now.st_ino, now.st_mtime_ns, now.st_size
+    if known[0] != now: known[1] = json.load(open(T)); known[0] = now
+    return known[1]
 def is_ip(h):
     try: ipaddress.ip_address(h.split("%")[0]); return True
     except ValueError: return False
