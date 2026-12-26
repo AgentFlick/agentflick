@@ -787,6 +787,11 @@ class Engine:
         a = self._score(c, s, t)
         return replace(a, action=c.action, new_action=new, action_bytes=c.out_app if c.action == "UPLOAD" else None)
 
+    def compared(self, conn: str) -> int:
+        """With how many reads each record that leaves here is compared: _count_out()."""
+        c = self.conns.get(conn)
+        return len(self.session(c.session).reads) if c is not None and c.zone in self.risk.sink_scores else 0
+
     def assess(self, conn: str, t: float) -> Assessment:
         """Computes the connection's current upload risk without adding new bytes (end-of-hold decision)."""
         c = self.conns.get(conn)
@@ -819,15 +824,16 @@ class Engine:
         for group in [*by_conn.values(), *([reads] if len(by_conn) > 1 else [])]:  # several files exfiltrated together
             if len(group) > 1:
                 candidates.append((sum(r.n for r in group), max(r.m_after for r in group), max(r.t for r in group)))
-        best_time = 0.0
+        # combine() in the order of RISK_COMPONENTS, but without a dictionary for every read: there can be 256 for each record.
+        best_time, before, after = 0.0, w["tainted"] * tainted + w["sensitive_read"], w["sink_type"] * sink
         for n, m, rt in candidates:
             tp = time_proximity(t - rt, self.flow.window_seconds)
             best_time = max(best_time, tp)
-            comps = base | {"sensitive_read": 1.0, "size_similarity": size_similarity(m, n, self.flow),
-                            "time_proximity": tp}
-            score = combine(comps, w)
+            similar = size_similarity(m, n, self.flow)
+            score = round(min(1.0, max(0.0, before + w["size_similarity"] * similar + w["time_proximity"] * tp + after)), 4)
             if best_n is None or score > best_risk:
-                best_risk, best_comps, best_n, best_m = score, comps, n, m
+                best_risk, best_n, best_m = score, n, m
+                best_comps = base | {"sensitive_read": 1.0, "size_similarity": similar, "time_proximity": tp}
 
         # Holding: if the highest risk this flow could reach (with an exact size match) can get to the cut threshold,
         # records are not forwarded to the target until a decision is made.
