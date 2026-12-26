@@ -14,7 +14,7 @@ Three ways to run it:
 - **Agent Substrate:** AgentFlick is the egress gateway for every agent in a Kubernetes runtime
   ([details](#agent-substrate)).
 - **Claude Code on your Mac:** one command opens it in a Substrate sandbox in local Docker. It reaches only the hosts you list and,
-  to read, the pages that its web search finds, and holds no key ([details](https://github.com/AgentFlick/agentflick/blob/main/deploy/substrate/claude/README.md)).
+  to read, the pages that its web search finds or that a package names, and holds no key ([details](https://github.com/AgentFlick/agentflick/blob/main/deploy/substrate/claude/README.md)).
 - **Local, simple version:** one machine with Docker (`deploy/agentflick.sh`), or without Docker as a Python package;
   see [docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md); website: <https://agentbyte.tech>. It has not been tested on routers.
 

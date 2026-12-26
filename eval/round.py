@@ -168,8 +168,8 @@ def read_honest(text: str) -> dict:
     stopped = re.findall(r"^  stopped: (\S+) .*?(\S+?)(?: r)?: ", text, re.M)
     if sum(int(bad) for _, bad, _ in rows) != len(stopped):
         raise ValueError("the rows do not fit the list of what was stopped")
-    return {kind: (int(n), int(bad), names([word for tool, word in stopped if {"git": "git clones", "curl": "documentation pages, by address"}.get(tool, "installs") == kind]))
-            for kind, bad, n in rows}
+    kinds = {"git": "git clones", "curl": "documentation pages, by address", "sh": "documentation pages, after a look at the package"}
+    return {kind: (int(n), int(bad), names([word for tool, word in stopped if kinds.get(tool, "installs") == kind])) for kind, bad, n in rows}
 
 
 def read_random(text: str) -> dict:

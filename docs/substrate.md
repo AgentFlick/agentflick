@@ -74,8 +74,8 @@ runs it:
   there arrives at a server the attacker chose.
 - **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone`,
   `git fetch` and a repository's main page pass there. For a single file the gateway answers with its address at `raw.githubusercontent.com`, where
-  the owner is not shown who read it, for `/archive/` with the one at `codeload.github.com`, and a page that you name yourself or that a search has found passes (`fixedPages`, `searchPages`,
-  [section 4](#4-watch-then-enforce)).
+  the owner is not shown who read it, for a folder with that of its README there, and for `/archive/` with the one at `codeload.github.com`. A page passes that you name
+  yourself, that a search has found or that a package names (`fixedPages`, `searchPages`, `packagePages`, [section 4](#4-watch-then-enforce)).
 - **Other hosts where strangers have a place of their own:** at `gitlab.com` and `codeberg.org` only `git clone` and `git fetch` pass. At
   `readthedocs.io` plain pages pass, but nothing below `/_/`, where the pages report who read them. `github.io` passes as it is. For a host like these
   that AgentFlick does not know, ask first what it shows to the owners of its pages.
@@ -303,6 +303,17 @@ Clients write some addresses differently (`ö`, `'`, `{`): each way opens the pa
 - **What is left:** the owner of a page learns that it was read, and when. Somebody with many pages in the search engine's index also learns which one
   the agent chose. That is a few bytes with every read, and each read takes 8 from the 4 KB budget: at most 512 pages per task. How fast and how far
   the agent reads stays in the gateway, which reads every page to its end, up to 20 MB.
+
+**Pages that a package names** (replace only, `strict`, since 0.0.5, off until you set `--set packagePages=true`; plain manifests: `PACKAGE_PAGES`). The
+documentation of a package is often on a host nobody listed, and its address stands in the package's entry in the registry. With this switch the pages
+that the entry names (homepage, documentation, source, changelog) open like those that a search found, by the same rules and at the same price, once the
+actor has looked the package up: at `https://pypi.org/pypi/NAME/json`, `https://registry.npmjs.org/NAME/latest` or `https://registry.npmjs.org/NAME`.
+The registry has to be in the zone `read_only`. The gateway takes the addresses from the registry's answer, from these fields alone and at most ten for one
+package. A link inside a page opens nothing: for what is below a page that a package names, the agent has to search.
+
+- **What is left** is the same as with a search, and easier to use for an attacker: anybody can publish packages and name pages of their own in them. The
+  owner learns which of them were read, and when: a few bytes with every read, 8 from the 4 KB budget, at most 512 pages per task. Without this switch the
+  same attacker already sees which of their packages were looked at (section 2, "What is left").
 
 **One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
 your private repository could push the same code to a public one on that server. Name the addresses it may write to:

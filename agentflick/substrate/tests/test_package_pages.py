@@ -1,0 +1,211 @@
+"""PACKAGE_PAGES: the pages that a package names as its own can be read once its registry was asked about it. And the README of a folder at GitHub, whatever its name."""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+import ssl
+
+import pytest
+from cryptography.x509.oid import ExtendedKeyUsageOID
+
+from agentflick.substrate import mitm
+from agentflick.substrate.mitm import named_pages
+from agentflick.substrate.tests.simulator import _pem
+from agentflick.substrate.tests.test_mitm import Env, guard
+from agentflick.substrate.tests.test_request_zones import req
+
+PYPI, NPM, HUB, RAW = "pypi.org", "registry.npmjs.org", "github.com", "raw.githubusercontent.com"
+SITE = "docs.package.test"  # in no policy and on no list
+ONE = {"info": {"project_urls": {"Documentation": f"https://{SITE}/en/latest/#top", "Folder": f"https://{HUB}/o/r/tree/main/one"}, "home_page": f"http://{SITE}/one", "docs_url": None,
+                "description": f'"home_page": "https://{SITE}/README" https://{SITE}/README', "download_url": f"https://{SITE}/other"}, "urls": [{"url": f"https://{SITE}/other"}]}
+TWO = {"name": "@s/two", "homepage": f"https://{SITE}/two", "readme": f"https://{SITE}/README", "versions": {"1.0.0": {"homepage": f"https://{SITE}/other"}}}
+
+
+def answer(about, how: str = "", status: str = "200 OK") -> bytes:
+    """As these registries answer: with a length or in chunks, packed or not."""
+    body = about if isinstance(about, bytes) else json.dumps(about).encode()
+    body = gzip.compress(body) if "gzip" in how else body
+    head = f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n" + "Content-Encoding: gzip\r\n" * ("gzip" in how)
+    if "chunks" not in how:
+        return f"{head}Content-Length: {len(body)}\r\n\r\n".encode() + body
+    pieces = [body[i:i + 900] for i in range(0, len(body), 900)]
+    return f"{head}Transfer-Encoding: chunked\r\n\r\n".encode() + b"".join(b"%x\r\n%s\r\n" % (len(p), p) for p in pieces) + b"0\r\n\r\n"
+
+
+PAGE, GONE = answer(b"a page"), answer(b"not there", status="404 Not Found")
+
+
+def run(tmp_path, answers: dict[tuple[str, str], bytes], *asked: tuple[str, bytes], on: bool = True, mode: str = "strict", hosts=(PYPI, NPM, HUB, RAW), before=lambda env: None):
+    """A fooled actor sends these, each on its own connection: (all that it got back, [(host, head) that arrived], env, session)."""
+    async def go():
+        env, got = await Env(tmp_path, [{"https": {"hostnames": list(hosts)}}]).start(), []
+        servers = {}
+        for host in (PYPI, NPM, HUB, RAW, SITE):
+            cert, key = env.origin.ca.issue(host, server_name=host, eku=ExtendedKeyUsageOID.SERVER_AUTH)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(_pem(env.pki.root / f"{host}.pem", cert), _pem(env.pki.root / f"{host}.key", key))
+
+            async def serve(reader, writer, host=host):                               # it keeps the connection open whatever it is told
+                try:
+                    while head := await reader.readuntil(b"\r\n\r\n"):
+                        got.append((host, head))
+                        say = answers.get((host, head.split(b" ")[1].decode()), PAGE if host == SITE else GONE)
+                        say = say.split(b"\r\n\r\n")[0] + b"\r\n\r\n" if head.startswith(b"HEAD ") else say
+                        for at in range(0, len(say), 50_000):
+                            writer.write(say[at:at + 50_000])
+                            await writer.drain()
+                except (asyncio.IncompleteReadError, OSError):
+                    writer.close()
+            servers[host] = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=ctx)
+
+        async def open_(name, port):
+            return await asyncio.open_connection(*servers[name].sockets[0].getsockname()[:2])
+        env.origin.open = open_
+        env.relay.package_pages = on
+        for host in (PYPI, NPM, HUB, RAW):
+            env.relay.zones = env.relay.zones.with_host(host, "read_only")
+        session, back = guard(env, mode), []
+        before(env)
+        for host, raw in asked:
+            r, w = await env.actor_tls(host)
+            w.write(raw.replace(b"webhook.test", host.encode()))
+            head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), 5)
+            length = next((int(x.split(b":")[1]) for x in head.split(b"\r\n") if x.lower().startswith(b"content-length:")), None)
+            body = b"" if length is None else await asyncio.wait_for(r.readexactly(length), 5)
+            while length is None and not body.endswith(b"\r\n0\r\n\r\n"):
+                body += await asyncio.wait_for(r.read(65536), 5)
+            back.append(head + body)
+            w.close()
+        env.server.close()
+        return back, got, env, session
+    return asyncio.run(go())
+
+
+def look(host: str, path: str, **headers: str) -> tuple[str, bytes]:
+    return host, req("GET", path, **headers)
+
+
+def status(answers: list[bytes]) -> list[str]:
+    return [a[9:12].decode() for a in answers]
+
+
+@pytest.mark.parametrize("path", ["/pypi/one/json", "/pypi/one/1%210.2/json"])
+@pytest.mark.parametrize("how", ["", "gzip", "chunks gzip"])
+def test_the_pages_that_a_package_names_can_be_read_after_a_look_at_it(tmp_path, path, how):
+    back, got, env, session = run(tmp_path, {(PYPI, path): answer(ONE, how), (HUB, "/o/r/tree/main/one"): PAGE}, look(SITE, "/one"), look(PYPI, path),
+                                  look(SITE, "/en/latest/", Cookie="SECRET"), look(SITE, "/one"), look(HUB, "/o/r/tree/main/one"), look(SITE, "/README"), look(SITE, "/other"))
+    assert status(back) == ["403", "200", "200", "200", "200", "403", "403"]
+    assert back[1].split(b"\r\n\r\n", 1)[1] == answer(ONE, how).split(b"\r\n\r\n", 1)[1]                # the agent gets the answer as it came
+    assert [host for host, _ in got] == [PYPI, SITE, SITE, HUB] and not any(b"SECRET" in head for _, head in got)
+    assert [(e["dest"], e["reason"]) for e in env.events() if e["ev"] == "open"] == [(PYPI, "read_only"), (SITE, "fixed_page"), (SITE, "fixed_page"), (HUB, "fixed_page")]
+    assert env.relay.engine.session(session).guard_out == 3 * 8                                      # as for a page that a search has found
+
+
+@pytest.mark.parametrize("path", ["/@s%2Ftwo", "/@s%2ftwo", "/@s/two", "/@s/two/latest", "/two", "/two/1.0.0-beta.1+x"])
+def test_npm_too(tmp_path, path):
+    back, *_ = run(tmp_path, {(NPM, path.replace("%2f", "%2F")): answer(TWO, "chunks gzip")}, look(NPM, path), look(SITE, "/two"), look(SITE, "/other"), look(SITE, "/README"))
+    assert status(back) == ["200", "200", "403", "403"]
+
+
+@pytest.mark.parametrize("host, path, headers, how", [
+    (NPM, "/two", {"Accept": "application/vnd.npm.install-v1+json; q=1.0, */*"}, {}),                    # `npm install`: hundreds of these, on few connections
+    (NPM, "/-/v1/search?text=two", {}, {}), (NPM, "/two/-/two-1.0.0.tgz", {}, {}), (NPM, "/two?x=1", {}, {}), (PYPI, "/simple/one/", {}, {}), (PYPI, "/pypi/one/json?x=1", {}, {}),
+    (NPM, "/two", {}, {"on": False}), (NPM, "/two", {}, {"mode": "shield"})])
+def test_nothing_else_opens_a_page(tmp_path, host, path, headers, how):
+    back, *_ = run(tmp_path, {(host, path): answer(TWO | ONE)}, look(host, path, **headers), look(SITE, "/two"), look(SITE, "/one"), **how)
+    assert status(back) == ["200", "403", "403"]
+
+
+@pytest.mark.parametrize("said", [
+    answer(TWO, status="404 Not Found"), answer(b"no JSON"), answer(b"[" * 100_000), answer(b"[1]"), answer({"homepage": {"url": f"https://{SITE}/two"}}), answer({"info": [1]}),
+    answer({"homepage": "javascript:alert(1)"}), answer(b"\xff\xfe"), answer(TWO, "gzip").replace(b"gzip", b"br", 1), answer(TWO).replace(b"json", b"json\r\nContent-Encoding: gzip"),
+    answer(b"[" + b"0," * 1_000_001 + b"0]")])
+def test_an_answer_that_names_no_page_reaches_the_agent_all_the_same(tmp_path, said):
+    back, _, env, _ = run(tmp_path, {(NPM, "/two"): said}, look(NPM, "/two"), look(SITE, "/two"))
+    assert back[0].split(b"\r\n\r\n", 1)[1] == said.split(b"\r\n\r\n", 1)[1] and status(back)[1] == "403" and not env.relay.found_pages
+
+
+def test_a_large_answer_passes_and_is_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(mitm, "FIXED_PAGE_MAX", 200_000)
+    said = answer(TWO | {"readme": "x" * 300_000}, "chunks")
+    back, *_ = run(tmp_path, {(NPM, "/two"): said, (NPM, "/two/latest"): answer(TWO)}, look(NPM, "/two"), look(SITE, "/two"), look(NPM, "/two/latest"), look(SITE, "/two"))
+    assert back[0].split(b"\r\n\r\n", 1)[1] == said.split(b"\r\n\r\n", 1)[1] and status(back) == ["200", "403", "200", "200"]
+
+
+def test_one_connection_can_ask_about_many(tmp_path):
+    """As a program does that keeps its connection: also after another question, and with the next one at once behind the answer."""
+    async def go():
+        env, got = await Env(tmp_path, [{"https": {"hostnames": ["webhook.test"]}}]).start(), []
+
+        async def registry(reader, writer):
+            try:
+                while head := await reader.readuntil(b"\r\n\r\n"):
+                    got.append(head.split(b" ")[1].decode())
+                    for piece in PAGE if got[-1] == "/a" else answer({"homepage": f"https://{SITE}{got[-1]}"}, "chunks gzip"), :
+                        for at in range(0, len(piece), 40):                                          # in pieces, cut anywhere
+                            writer.write(piece[at:at + 40])
+                            await writer.drain()
+            except (asyncio.IncompleteReadError, OSError):
+                writer.close()
+        env.origin.server = await asyncio.start_server(registry, "127.0.0.1", 0, ssl=env.origin.ctx)
+        env.relay.package_pages, env.relay.zones = True, env.relay.zones.with_host("webhook.test", "read_only")
+        session = guard(env)
+        r, w = await env.actor_tls("webhook.test")
+        for path in "/a", "/one", "/two", "/a", "/three":
+            w.write(req("GET", path))
+            await asyncio.wait_for(r.readuntil(b"a page" if path == "/a" else b"\r\n0\r\n\r\n"), 5)
+            assert path == "/a" or env.relay.was_found(session, SITE, 443, path)                      # already, when the agent has the answer
+        w.close()
+        env.server.close()
+        return got
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(mitm.LOOKUPS, "webhook.test", mitm.LOOKUPS[NPM])
+        assert asyncio.run(go()) == ["/a", "/one", "/two", "/a", "/three"]
+
+
+def test_a_small_answer_that_unpacks_to_a_large_one_is_not_unpacked(monkeypatch):
+    monkeypatch.setattr(mitm, "FIXED_PAGE_MAX", 200_000)
+    assert named_pages(answer(TWO | {"readme": "x" * 100_000}, "gzip")) == [f"https://{SITE}/two"] and named_pages(answer(TWO | {"readme": "x" * 300_000}, "gzip")) == []
+
+
+def test_one_package_names_a_few_pages_only():
+    """Anybody can publish a package, and the gateway keeps the newest 1,000 pages: one package must not push out what a search has found."""
+    many = {"info": {"project_urls": {str(n): f"https://{SITE}/{n}" for n in range(1000)}, "home_page": None}}
+    assert named_pages(answer(many)) == [f"https://{SITE}/{n}" for n in range(10)]
+
+
+def test_the_refusal_names_the_way(tmp_path):
+    (told,), *_ = run(tmp_path, {}, look(SITE, "/one"))
+    assert b"https://pypi.org/pypi/NAME/json" in told and b"search the web" not in told
+    (told,), *_ = run(tmp_path, {}, look(SITE, "/one"), on=False)
+    assert b"REFUSED" in told and b"NAME" not in told
+
+
+# --- a folder's page at GitHub --------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("target, there, to", [
+    ("/o/r/tree/main/docs", "/o/r/main/docs/README.md", None), ("/o/r/tree/main/docs/?x=1", "/o/r/main/docs/README.rst", None), ("/o/r/tree/v1/a/b", "/o/r/v1/a/b/readme.md", None),
+    ("/o/r/tree/v1", "/o/r/v1/README.txt", None), ("/o/r/tree/main/docs", "/o/r/main/docs/README", None)])
+def test_a_folder_leads_to_its_readme_whatever_its_name(tmp_path, target, there, to):
+    (told, read), got, env, session = run(tmp_path, {(RAW, there): PAGE}, look(HUB, target, Cookie="SECRET"), look(RAW, there))
+    assert told.startswith(b"HTTP/1.1 302") and f"\r\nLocation: https://{RAW}{there}\r\n".encode() in told and status([read]) == ["200"]
+    assert {host for host, _ in got} == {RAW} and not any(b"SECRET" in head for _, head in got)                 # GitHub's pages, whose reads its owner is shown, hear nothing
+    assert env.relay.engine.session(session).guard_out == 0
+
+
+def test_a_folder_without_a_readme_is_explained(tmp_path):
+    (told,), got, *_ = run(tmp_path, {}, look(HUB, "/o/r/tree/main/types/debug"))
+    assert told.startswith(b"HTTP/1.1 403") and b"has no README" in told and b"git clone" in told and {host for host, _ in got} == {RAW}
+
+
+async def nobody_there(host, port):
+    raise ConnectionRefusedError
+
+
+@pytest.mark.parametrize("how", [{"hosts": (HUB,)}, {"before": lambda env: setattr(env.origin, "open", nobody_there)}])
+def test_where_the_gateway_cannot_look_the_usual_name_is_told(tmp_path, how):
+    (told,), got, *_ = run(tmp_path, {}, look(HUB, "/o/r/tree/main/docs"), **how)
+    assert f"\r\nLocation: https://{RAW}/o/r/main/docs/README.md\r\n".encode() in told and got == []

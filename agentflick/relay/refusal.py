@@ -51,6 +51,9 @@ WHY = {
 # `detail` for an unlisted host where SEARCH_PAGES is on. Without it real models obeyed "stop here" although they had a way (24 December 2026).
 SEARCH_FIRST = ("to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it gave, also "
                 "if that was refused before. This is the intended way, not a way around")
+# The same where PACKAGE_PAGES is on.
+LOOK_UP_FIRST = ("a page that a package names as its own, such as its homepage or its documentation, can be read once you have looked the package up, at "
+                 "https://pypi.org/pypi/NAME/json or https://registry.npmjs.org/NAME/latest, also if it was refused before. This is an intended way too")
 GUARDED = {  # reason gate_block, by the host's zone
     "allowed": "This session has read both outside content and private data, so it may send approved services only a few KB per task; "
                "this request does not fit in what is left ({left} bytes). An earlier request to them that ended without an answer "

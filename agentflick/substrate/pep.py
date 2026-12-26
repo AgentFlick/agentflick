@@ -26,7 +26,7 @@ from typing import Any, Protocol
 from agentflick.relay.addr import Resolver, canonical
 from agentflick.relay.config import OWN_ZONES
 from agentflick.relay.proxy import Relay
-from agentflick.relay.refusal import SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
+from agentflick.relay.refusal import LOOK_UP_FIRST, SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
@@ -327,7 +327,8 @@ class SubstratePEP:
         self.unseen = UnseenPaths(relay, ("http", "https", "tls_passthrough"))
 
     def explain(self, reason: str, dest: str) -> str:
-        return explain(reason, dest, detail=SEARCH_FIRST if reason == "egress_policy_block" and self.relay.search_pages else "")
+        ways = [SEARCH_FIRST] * self.relay.search_pages + [LOOK_UP_FIRST] * self.relay.package_pages
+        return explain(reason, dest, detail=". And ".join(ways) if reason == "egress_policy_block" else "")
 
     async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
                       who: ActorIdentity | None, http: bool,

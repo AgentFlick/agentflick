@@ -228,9 +228,9 @@ class Relay:
         # end that writes the request itself can use them: Substrate's `https` rules.
         self.fixed_pages: set[tuple[str, int, str]] = set()
         self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
-        # Pages that the model provider's own web search returned to a session (session, host, port, target), and their hosts (session, host).
-        # Only a front end that reads the provider's answers fills this: Substrate's `https` rules, with SEARCH_PAGES.
-        self.search_pages = False
+        # Pages that the model provider's own web search returned to a session, and pages that a package names as its own in the registry's answer to it.
+        # Only a front end that reads these answers fills this: Substrate's `https` rules, with SEARCH_PAGES and PACKAGE_PAGES.
+        self.search_pages = self.package_pages = False
         self.found_pages: dict[str, dict[str, None]] = {}  # session -> addresses, in both the newest at the end
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
@@ -488,7 +488,7 @@ class Relay:
         self.emit(ev="admin", conn="-", dest=page[0], actor=actor, agent=self._label(session), reason="fixed_page")  # never the path
 
     def found_page(self, session: str, url: str, sent_from: str = "") -> None:
-        """A web search, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
+        """A web search, a package's entry in its registry, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
         reads, as with every fixed page. They stay when a task ends, because what the search said stays in the conversation."""
         try:
             url = re.sub(r"(?i)^http://([^/?:]+)(?::80)?(?=[/?]|$)", r"https://\1", urljoin(sent_from, url).partition("#")[0])  # where the gateway sends the agent

@@ -43,6 +43,9 @@ spec:
         - {name: FIXED_PAGES, value: ""}
         # "true": in strict an actor may also read the pages that the model provider's own web search returned to it, on any host (docs/substrate.md).
         - {name: SEARCH_PAGES, value: "false"}
+        # "true": in strict an actor may also read the pages that a package names in its own entry at pypi.org or registry.npmjs.org, on any host
+        # (docs/substrate.md).
+        - {name: PACKAGE_PAGES, value: "false"}
         # Hosts where only these addresses may be written to: whole https addresses, separated by spaces (docs/substrate.md).
         - {name: WRITE_PATHS, value: ""}
         # A name in a zone for outside hosts may not lead to a private address. "false" only if yours do on purpose (docs/substrate.md).
