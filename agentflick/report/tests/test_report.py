@@ -74,13 +74,20 @@ def test_the_other_names_agentgateway_can_use():
 @pytest.mark.parametrize("more, place", [  # as agentgateway 1.8.1 wrote them on 26 December 2026: never an `endpoint`
     ({"mcp.method.name": "tools/call", "mcp.target": "one"}, "mcp/one"), ({"mcp.method.name": "initialize"}, "mcp/?"),
     ({"mcp.method.name": "initialize", "reason": "MCP", "error": "mcp: failed to send message"}, "mcp/?"),
-    ({"mcp.method.name": "tools/call", "mcp.target": "two", "reason": "Authorization"}, None), ({"protocol": "http", "reason": "Authorization"}, None)])
+    ({"mcp.method.name": "tools/call", "mcp.target": "two", "http.status": 400, "reason": "Authorization"}, None), ({"protocol": "http", "reason": "Authorization"}, None)])
 @pytest.mark.parametrize("write", [as_text, as_json])
 def test_a_message_to_an_mcp_server_is_no_refused_request(write, more, place):
     line = write(1, "a", "POST", "tools.internal", "/mcp", 300, True, **({"protocol": "mcp", "http.status": 200} | more))
     r = make([line])
     assert (r.out, r.refused, r.inside) == (({"support/a": {place: [304, 1, 0]}}, 0, [0, 0]) if place else ({}, 1, [0, 0]))
     assert make([line], ["one", "?"]).out == {}
+
+
+@pytest.mark.parametrize("name, read", [("send reason=Authorization", True), ("send http.host=x http.status=403 reason=Authorization", False)])
+@pytest.mark.parametrize("host, status", [("http.host", "http.status"), ("server.address", "http.response.status_code")])
+def test_a_tool_name_hides_no_message(name, read, host, status):
+    r = make([f"2026-12-25T01:00:01Z\tinfo\trequest {host}=tools.internal {status}=200 protocol=mcp mcp.target=one gen_ai.tool.name={name} agent=a http.request.size=300"])
+    assert (r.refused, r.out, r.other_lines) == ((0, {"a": {"mcp/one": [300, 1, 0]}}, 0) if read else (0, {}, 1))
 
 
 @pytest.mark.parametrize("sentence, lines, there", [
