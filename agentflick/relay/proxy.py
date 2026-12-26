@@ -111,22 +111,16 @@ class Recent(list):  # type: ignore[type-arg]
 
 @dataclass
 class Grant:
-    """A human's approval for one (session, host): once, or until it expires; at most `bytes_left` bytes (None: no limit)."""
+    """A human's approval for one (session, host): once, or until it expires, and at most `bytes_left` bytes."""
 
     until: float
+    bytes_left: int
     once: bool = True
-    bytes_left: int | None = None
     known: frozenset[str] = frozenset()  # the session's flags when it was given: Engine.read_since()
     past_sensor: bool = False  # it holds against the size sensor too: approve()
 
     def covers(self, size: int) -> bool:
-        return (self.bytes_left is None or size <= self.bytes_left) and (self.once or time.time() <= self.until)
-
-
-def one_yes(shown: int) -> int | None:
-    """How many bytes "allow once" lets out, for whoever sees that at least `shown` would go. None: any number. The front end that asks cannot count them
-    (UNDECLARED), so with a limit such a request would be refused for ever."""
-    return None if shown >= UNDECLARED else ONE_YES if shown <= ONE_YES else 2 * shown
+        return size <= self.bytes_left and (self.once or time.time() <= self.until)
 
 
 @dataclass
@@ -444,12 +438,13 @@ class Relay:
         info = self.pending.get(key)
         if info is None:
             raise ConfigError(f"no pending approval: {session} → {host}")
-        if max_bytes is None and (ONE_YES < info["bytes"] < UNDECLARED or info["sensor_cut"] and seen is None):
-            raise ConfigError(f"at least {info['bytes']} bytes would go out: say how many may (--bytes)")
+        if max_bytes is None and (info["bytes"] > ONE_YES or info["sensor_cut"] and seen is None):
+            raise ConfigError(f"at least {info['bytes']} bytes would go out: say how many may (--bytes)" if info["bytes"] < UNDECLARED else
+                              f"the request does not say how long it is, and nobody can count it here: only --bytes {2 * info['bytes']} lets it out")
         del self.pending[key]
         once = once or minutes is None and max_bytes is None
         lasts = minutes or self.cfg.gate.approval_ttl_seconds / 60
-        limit = one_yes(info["bytes"]) if max_bytes is None else int(max_bytes)
+        limit = ONE_YES if max_bytes is None else int(max_bytes)
         self.grants[key] = Grant(time.time() + lasts * 60, once=once, bytes_left=limit, known=frozenset(self.engine.session(session).flags),
                                  past_sensor=not once or info["sensor_cut"] and (seen is None or "sensor_cut" in seen))
         log.info("Two-of-Three Rule approval: %s -> %s (%s, %s, bytes=%s)", session, key[1], actor, "once" if once else f"minutes={lasts:g}", limit)
@@ -547,7 +542,7 @@ class Relay:
         ttl = self.cfg.gate.approval_ttl_seconds
         for key in [k for k, i in self.pending.items() if now - i["last"] > ttl]:
             del self.pending[key]
-        for key in [k for k, g in self.grants.items() if g.until < now or (g.bytes_left is not None and g.bytes_left <= 0)
+        for key in [k for k, g in self.grants.items() if g.until < now or g.bytes_left <= 0
                     or self.engine.read_since(k[0], g.known, k[1])]:
             del self.grants[key]
 
@@ -711,7 +706,7 @@ class Relay:
             "audit": self.audit,
             "quarantined": sorted(self.quarantined),
             "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"]),
-            "pending": [{**p, "once_bytes": one_yes(p["bytes"]), **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
+            "pending": [{**p, "once_bytes": ONE_YES if p["bytes"] <= ONE_YES else 2 * p["bytes"], **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
             "zones_persistent": bool(cfg.zones_state),
@@ -1024,15 +1019,14 @@ class Relay:
             else:
                 reason = "allowlist_block"
         else:
-            granted = mode == "strict" and self._has_grant(session, host)
-            if granted and (left := self.grants[(session, host)].bytes_left) is not None:
-                granted = cost <= left
-            now = time.time()
+            grant = self._has_grant(session, host) if mode == "strict" else None
+            granted, now = grant is not None and grant.covers(cost), time.time()
             why = None if granted else self.engine.why_not(session, zone, cost=cost, dest=host, t=now, late=late, named=named)
             if why is not None:
                 reason, enforce, by_gate = why, mode == "strict" and not self.audit, True
             else:
-                if granted and (grant := self._take_grant(session, host)) and grant.bytes_left is not None:
+                if grant is not None and granted:
+                    self._take_grant(session, host)
                     grant.bytes_left -= cost
                 # What a person approved may go out, late or not: only what nobody approved is remembered.
                 self.engine.admit(session, zone, force=granted, cost=cost, dest=host, t=now, late=0 if granted else late, named=named)

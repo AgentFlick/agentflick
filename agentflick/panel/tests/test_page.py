@@ -65,15 +65,15 @@ def test_the_queue_is_asked_for_again_when_a_waiting_session_opens_something():
 def test_the_list_of_changes_says_how_long_an_approval_lasts():
     """Each was called a one-time approval, also one for an hour."""
     given = {"ev": "admin", "conn": "-", "dest": "h.example", "zone": "external_sink", "actor": "ctl", "reason": "gate_approve"}
-    said = page(given, {**given, "minutes": 60, "limit": 2**20}, {**given, "minutes": 5, "limit": 2000}, {**given, "limit": 5 * 2**19})["audit"]
-    assert [part.split(":")[0] for part in said.split("pproval")[1:]] == [", at most 2.5 MB", " for 5 minutes, at most 2 KB", " for 60 minutes, at most 1 MB", ""]
-    assert said.count("One-time approval") == 2
+    said = page(given, {**given, "minutes": 60, "limit": 2**20}, {**given, "minutes": 5, "limit": 2000}, {**given, "limit": 5 * 2**19}, {**given, "limit": 2**41})["audit"]
+    assert [part.split(":")[0] for part in said.split("pproval")[1:]] == [", without a limit", ", at most 2.5 MB", " for 5 minutes, at most 2 KB", " for 60 minutes, at most 1 MB", ""]
+    assert said.count("One-time approval") == 3
 
 
 def test_the_button_says_how_much_a_click_lets_out():
     """It said "Allow once", and that was any amount."""
     waiting = {"session": "ns/a", "agent": "ns/a", "host": "h.example", "zone": "external_sink", "count": 1, "flags": ["egress", "untrusted"], "bytes": 79}
-    said = page({"config": {"pending": [{**waiting, "once_bytes": 2**20}, {**waiting, "once_bytes": 6_000_000}, {**waiting, "bytes": 2**40 + 79, "once_bytes": None}]}})["pending"]
+    said = page({"config": {"pending": [{**waiting, "once_bytes": 2**20}, {**waiting, "once_bytes": 6_000_000}, {**waiting, "bytes": 2**40 + 79, "once_bytes": 2**41 + 158}]}})["pending"]
     assert [part.split(" ns/a")[0].strip() for part in said.split("Allow once, ")[1:]] == ["at most 1 MB", "at most 5.7 MB", "without a limit"]
 
 

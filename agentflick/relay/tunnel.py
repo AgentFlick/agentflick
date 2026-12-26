@@ -283,11 +283,8 @@ class Tunnel:
 
     @staticmethod
     def _within_grant(grant: Grant, nbytes: int) -> bool:
-        if grant.bytes_left is not None:
-            grant.bytes_left -= nbytes  # shared by every connection opened under this approval
-            if grant.bytes_left < 0:
-                return False
-        return grant.once or time.time() <= grant.until
+        grant.bytes_left -= nbytes  # shared by every connection opened under this approval
+        return grant.bytes_left >= 0 and (grant.once or time.time() <= grant.until)
 
     def _past_sensor(self) -> bool:
         """Whether a person let go what the sensor cuts here, and the session has read nothing new since. For the sensor such bytes do not count as sent,
@@ -301,8 +298,7 @@ class Tunnel:
         relay = self.relay
         if self.grant is None and (grant := relay._has_grant(self.session, self.dest)) is not None and grant.past_sensor and grant.covers(size):
             self.grant = relay._take_grant(self.session, self.dest)
-            if grant.bytes_left is not None:
-                grant.bytes_left -= size
+            grant.bytes_left -= size
             if self.mode == "strict":  # from now on it is an approved connection, for the budget too
                 c = relay.engine.conns[self.conn]
                 c.approved, c.known = True, grant.known

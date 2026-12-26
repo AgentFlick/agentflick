@@ -328,19 +328,23 @@ def test_approval_lets_one_refused_request_through(tmp_path):
 
 
 def test_a_request_of_any_length_can_be_approved(tmp_path):
-    """Here nobody counts what a request sends, only what it says. With the usual megabyte, one that says nothing would be refused for ever."""
+    """Here nobody counts what a request sends, only what it says. The panel's button is for that; without a number nobody lets out more than a megabyte, and
+    not what cannot be counted either: an agent could ask for a few bytes, and for that while the person looks."""
     async def scenario(svc):
         await svc.ask("web.test"), await svc.ask("tools.test")
         got = []
         for length in None, 900_000, 3_000_000:
             before = await svc.ask("webhook.test", "POST", length, False)
             shown = svc.relay.snapshot()["pending"][0]
+            bare = [svc.relay.control({"cmd": "approve", "session": ME, "host": "webhook.test", **more})["ok"] for more in ({"minutes": 5}, {}, {"seen": shown["flags"]})
+                    if shown["bytes"] > 1 << 20]
+            assert not any(bare)
             svc.relay.approve(ME, "webhook.test", max_bytes=shown["once_bytes"], seen=shown["flags"], once=True)
             got.append((shown["once_bytes"], [allowed(a) for a in (before, *[await svc.ask("webhook.test", "POST", length, False) for _ in range(2)])]))
         return got
     _, got = run(tmp_path, scenario)
     assert [passed for _, passed in got] == [[False, True, False]] * 3
-    assert got[0][0] is None and got[1][0] == 1 << 20 and got[2][0] > 6_000_000
+    assert got[0][0] > 1 << 40 and got[1][0] == 1 << 20 and 6_000_000 < got[2][0] < 1 << 23
 
 
 def test_a_request_to_another_agent_is_refused_because_its_flags_cannot_be_merged(tmp_path):
