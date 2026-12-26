@@ -1557,7 +1557,7 @@ function describeAdmin(e) {
     case "audit_off": return "Gate audit off: refusals are enforced";
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
-    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `Agent reported flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
+    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `${e.actor === "gateway" ? `Asked ${e.dest} for something stored there` : "Agent reported"} flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
     case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
     default: return e.reason ?? "change";
   }

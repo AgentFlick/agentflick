@@ -240,7 +240,7 @@ def test_an_actor_has_one_place_in_the_queue_however_many_connections_it_has(tmp
 
 def test_looking_through_questions_takes_a_share_of_the_time_from_each_actor(tmp_path, monkeypatch):
     """Nothing else moves in the gateway meanwhile. The slowest question that is allowed takes 0.4 s: asked again and again, it left a tenth for all others."""
-    monkeypatch.setattr(mitm, "asks_elsewhere", lambda body, host: time.sleep(0.1 if b"slow" in body else 0))
+    monkeypatch.setattr(mitm, "asks_elsewhere", lambda body, host: (time.sleep(0.1 if b"slow" in body else 0), None))
 
     async def go():
         env = await Env(tmp_path).start()
@@ -596,6 +596,33 @@ def test_a_passthrough_rule_does_not_open_a_model_host(tmp_path):
         return answer, env.origin.requests
     answer, seen = asyncio.run(go())
     assert answer.startswith(b"HTTP/1.1 403") and b"https` rule" in answer and seen == []
+
+
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_what_the_provider_has_stored_counts_as_private_data(tmp_path, mode):
+    """Another session of the same account can have left private data there: whoever asks for it by its number no longer counts as clean."""
+    def clean(env, session):
+        env.relay.end_task(session, clean=True)
+    stored = asked(json.dumps({"previous_response_id": "resp_of_somebody_else", "input": "x"}).encode(), "/v1/responses")
+    answers, seen, env, session = ask(tmp_path, "model", asked(), stored, stored, before=clean, mode=mode)
+    assert [a[:12] for a in answers] == [b"HTTP/1.1 200"] * 3 and len(seen) == 3
+    assert env.relay.engine.session(session).flags == {"sensitive"}
+    (event,) = [e for e in env.events() if e.get("reason") == "signal_sensitive"]
+    assert event["dest"] == "webhook.test" and event["agent"] == session
+    assert not ask(tmp_path, "model", asked(), before=clean, mode=mode)[2].relay.engine.session(session).flags
+
+
+@pytest.mark.parametrize("named, initial, warned", [(False, [], 1), (True, [], 0), (False, ["sensitive"], 0)])
+def test_a_host_with_the_owners_key_and_no_zone_is_named(tmp_path, caplog, named, initial, warned):
+    def before(env, session):
+        env.relay.end_task(session, clean=True)
+        if not named:
+            env.relay.zones = env.relay.zones.with_host("webhook.test", None)
+        env.relay.cfg = dataclasses.replace(env.relay.cfg, gate=dataclasses.replace(env.relay.cfg.gate, initial=frozenset(initial)))
+    answers, _, env, _ = ask(tmp_path, "external_sink", asked(), asked(), before=before)
+    assert [a[:12] for a in answers] == [b"HTTP/1.1 200"] * 2
+    assert [e["dest"] for e in env.events() if e.get("reason") == "unlisted_key"] == ["webhook.test"] * warned
+    assert caplog.text.count("webhook.test is in no zone") == warned
 
 
 def test_quarantine_leaves_the_model(tmp_path):

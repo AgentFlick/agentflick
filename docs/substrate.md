@@ -50,6 +50,10 @@ default: external_sink                                   # everything else
 
 The chart puts it into the ConfigMap `agentflick-zones`.
 
+**List every host whose key the gateway sets** ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)). It most likely holds
+your data, and in no zone it counts as a web page: what an actor reads there does not count as private. The gateway names such a host once in its log
+and in its events (reason `unlisted_key`) and refuses nothing for it.
+
 **A `trusted` host has no limit.** With an API key of the attacker's own, the model provider is a place to send data to like any other. List it
 only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 AgentFlick then takes every other key out of the requests to it, and refuses one with trailers (`400`), where a key could stand too.
@@ -60,7 +64,7 @@ still ask the model, install packages and read documentation.
 
 | Zone | What passes | For |
 |---|---|---|
-| `model` | Questions to the model (the addresses of Anthropic's, OpenAI's and Gemini's formats, whichever this host speaks), the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
+| `model` | Questions to the model (the addresses of Anthropic's, OpenAI's and Gemini's formats, whichever this host speaks), the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words. A question that names something stored there by its number (`previous_response_id`, a container, a file) passes too, but the actor then counts as having read private data: another one with the same account may have left it there | the model provider, instead of `trusted` |
 | `read_only` | `GET` and `HEAD` without a body, and `git fetch`. The gateway writes the request itself, so only the address is the agent's, and in a `git fetch` the ids of commits and the names of branches; no key is added. What comes back counts as outside content | package registries, documentation, public code |
 
 A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if they are shown to nobody but whoever

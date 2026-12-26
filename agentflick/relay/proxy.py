@@ -236,6 +236,7 @@ class Relay:
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
         self._warned_writes: set[str] = set()
+        self._warned_keys: set[str] = set()
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
         self.lookups: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()  # gone with its last question
         self.connection_pace, self.log_pace, self.record_pace = Pace(*CONNECTIONS_PACE), Pace(*LINES_PACE), Pace(*SMALL_RECORDS_PACE)
@@ -985,6 +986,25 @@ class Relay:
                         "writes to this git server" if known else "writes to it" if request is not None else "connects under tls_passthrough, where the path cannot be seen")
             self.emit(ev="anomaly", conn="-", dest=host, zone=zone, reason="write_paths_unset", agent=session)
         return known
+
+    def read_private(self, session: str, host: str, field: str) -> None:
+        """A question to the model names something stored at the provider: private data of another session may come back."""
+        if self.engine.raise_flag(session, "sensitive", host):
+            self.save_sessions()
+            log.info("%s: `%s` names something stored at %s: it counts as private data", session, field, host)
+            self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason="signal_sensitive")
+
+    def sets_key(self, session: str, host: str) -> None:
+        """The gateway puts the owner's key into requests to this host: it has most likely the owner's data, and in no zone nobody notices a read.
+        Only said: which zone is right depends on who else can write and read there, and a wrong one either stops honest work or lets data out."""
+        gate, zones = self.cfg.gate, self.zones
+        if (self.mode not in ("shield", "strict") or host in self._warned_keys or len(self._warned_keys) >= 1000  # names under a wildcard are the agent's choice
+                or zones.match(host) is not None or self.effective_zone(host) == "agent" or "sensitive" in gate.initial | gate.flags.get(zones.default, frozenset())):
+            return
+        self._warned_keys.add(host)
+        log.warning("%s is in no zone, but a rule sets the key for it: private data that an agent reads there does not count as private. List it "
+                    "(docs/substrate.md, section 2): `sensitive_source` for your data, `model` for a model provider, `allowed` for a service without any", host)
+        self.emit(ev="anomaly", conn="-", dest=host, zone=zones.default, reason="unlisted_key", agent=session)
 
     def effective_zone(self, host: str, zones: Zones | None = None) -> str:
         """The host's zone. A host bound to an active agent identity is in the `agent` zone wherever it sits in the zone list:

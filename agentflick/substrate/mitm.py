@@ -428,6 +428,8 @@ class Mitm:
                 rule: dict[str, Any] = {}  # the one by which it passes
                 forward, refusal = await self._judge(pep, who, host, port, head, keys, rule, conn)
                 injected.update(keys)
+                if keys:
+                    pep.relay.sets_key(who.agent, host)
                 target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith((b"GET ", b"HEAD ")) else ""
                 if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
                     refusal = page(text)
@@ -618,8 +620,12 @@ class Mitm:
         if "transfer-encoding" in headers or length > MAX_BODY or (length and method != "POST"):
             return None, None, f"a question needs a Content-Length of at most {MAX_BODY}"
         body = b"".join([part async for part in http.exactly(length)])
-        if method == "POST" and (why := await self._look_through(relay, agent, host, asks_elsewhere, body, host)):
-            return None, body, why
+        if method == "POST":
+            why, stored = await self._look_through(relay, agent, host, asks_elsewhere, body, host)
+            if why:
+                return None, body, why
+            if stored:
+                relay.read_private(agent, host, stored)
         kept = known(query)
         # The provider must read the body as it was read here: no other type, character set or encoding of it.
         out = [f"{method} {path}{kept and '?' + kept} HTTP/1.1".encode("latin-1"), b"Host: " + headers["host"].encode("latin-1"), b"Accept-Encoding: identity"]
