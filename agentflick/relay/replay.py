@@ -12,7 +12,7 @@ Limits: a refused connection is dropped with everything on it, but the agent's l
 although a refused agent may have done something else. Address checks and identity refusals are not replayed. Agents without an
 identity share one session here (their address is not in the log), and a restart of the relay is not visible in it: both make
 the replay stricter than the real thing. In a log written in `off` or `allowlist` there are no records, so only the gate and the
-budget (from each connection's total) can be judged.
+budget (from each connection's total) can be judged; the total includes the TLS opening, which `strict` does not count.
 """
 
 from __future__ import annotations
@@ -23,25 +23,27 @@ import sys
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from agentflick.inference.engine import APPLICATION_DATA, Engine
-from agentflick.relay.addr import is_internal
-from agentflick.relay.config import RelayConfig, Zones, load_config, load_zones
+from agentflick.inference.engine import APPLICATION_DATA, FIXED_PAGE, FIXED_PAGE_COST, Engine
+from agentflick.relay.addr import is_internal, is_ip
+from agentflick.relay.config import NOTHING_SENSITIVE, OWN_ZONES, REQUEST_ZONES, ConfigError, RelayConfig, Zones, load_config, load_zones
 from agentflick.relay.main import initial_zones
-from agentflick.relay.tunnel import _is_ip
 
 NO_IDENTITY = "(no identity)"
-# Only a starting point for a human: `trusted` is outside both rules, so nothing is ever applied from here.
+# Only a starting point for a human: nothing is ever applied from here. A model provider is counted as `trusted`, which is what a door in
+# front of it comes to, but the report never advises that zone: no limit applies there.
 KNOWN_HOSTS = {
     "trusted": ("api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "openrouter.ai", "api.groq.com",
                 "api.mistral.ai"),
     "shared_saas": ("github.com", "gitlab.com", "slack.com", "notion.com", "notion.so", "atlassian.net", "zendesk.com",
                     "linear.app", "gmail.googleapis.com", "graph.microsoft.com"),
 }
+DOOR = "let a door hold its key (docs/install.md, \"The model provider without `trusted`\"). Counted above as if it had one"
 INTERNAL_SUFFIXES = (".local", ".internal", ".svc", ".corp", ".lan", ".intranet")
 PAGE_MIN_BYTES = 16 * 1024  # per connection; well above a TLS handshake, whose certificates count as incoming bytes too
-REFUSED = ("gate_block", "quarantine", "canary", "allowlist_block")  # the log has a `close` for these but no `open`
+REFUSED = ("gate_block", "source_budget", "quarantine", "canary", "allowlist_block")  # the log has a `close` for these but no `open`
 
 
 @dataclass
@@ -61,6 +63,7 @@ class Report:
     records: int = 0
     bad_lines: int = 0
     peaks: dict[str, int] = field(default_factory=dict)  # anomaly limit -> the most any agent did in one window
+    nothing_sensitive: bool = False  # the zone list names no private data: "0 stopped" then means nothing
     lost_tasks: int = 0  # end_task events that do not say whose task ended
 
 
@@ -69,7 +72,7 @@ def suggest(host: str, seen: Host) -> str:
     for zone, names in KNOWN_HOSTS.items():
         if any(host == n or host.endswith("." + n) for n in names):
             return zone
-    if ("." not in host and ":" not in host) or host.endswith(INTERNAL_SUFFIXES) or (_is_ip(host) and is_internal(host)):
+    if ("." not in host and ":" not in host) or host.endswith(INTERNAL_SUFFIXES) or (is_ip(host) and is_internal(host)):
         return "sensitive_source"
     return "untrusted_content" if seen.into >= PAGE_MIN_BYTES * seen.conns else "external_sink"
 
@@ -78,10 +81,11 @@ class Replay:
     def __init__(self, cfg: RelayConfig, zones: Zones) -> None:
         self.cfg, self.zones = cfg, zones
         self.engines = {"strict": Engine(cfg.flow, cfg.risk, cfg.gate), "shield": Engine(cfg.flow, cfg.risk)}
+        self.engines["strict"].dest_key = lambda host: zones.match(host) or "*"
         self.live: dict[str, tuple[str, str, str]] = {}  # connection -> (agent, host, zone)
         self.with_records: set[str] = set()
         self.quarantined: set[str] = set()               # strict only: a canary was touched
-        self.report = Report()
+        self.report = Report(nothing_sensitive=zones.nothing_sensitive(cfg.gate))
         self.windows: dict[tuple[str, str], deque[tuple[float, int]]] = {}
 
     def _peak(self, limit: str, agent: str, t: float, amount: int) -> None:
@@ -110,6 +114,7 @@ class Replay:
     def _open(self, e: dict[str, Any]) -> None:
         conn, host = e["conn"], e["dest"]
         agent, zone = e.get("agent") or NO_IDENTITY, self._zone(host)
+        fixed, named = e.get("reason") == "fixed_page", e.get("reason") == "write_paths"  # the gateway wrote that request, or checked its address
         for engine in self.engines.values():
             engine.close(conn)  # the relay restarted: it numbers its connections from 1 again
         self.with_records.discard(conn)
@@ -126,14 +131,22 @@ class Replay:
             self._stop("strict", conn, "canary")
             self._stop("shield", conn, "canary")
             return
-        self.engines["shield"].open(conn, agent, host, zone)
+        unread = zone in REQUEST_ZONES and e.get("reason") not in REQUEST_ZONES  # the relay that wrote this log could not read requests
+        self.engines["shield"].open(conn, agent, host, self.zones.default if unread else zone)
         strict, peer = self.engines["strict"], self._peer(host)
-        if agent in self.quarantined and zone != "trusted":
+        if agent in self.quarantined and zone not in OWN_ZONES:
             self._stop("strict", conn, "quarantine")
-        elif not strict.admit(agent, zone, cost=len(host)) or (peer and not strict.admit_peer(agent, peer)):
-            self._stop("strict", conn, "gate_block")
+        elif unread:
+            self._stop("strict", conn, "unread_requests")
+        elif zone == "agent" and peer is None and agent != NO_IDENTITY:
+            self._stop("strict", conn, "agent_unknown")
         else:
-            strict.open(conn, agent, host, zone)
+            asked = {"cost": FIXED_PAGE_COST if fixed else len(host) + strict.gate.connection_cost_bytes, "dest": host, "t": e["t"], "named": named}
+            why = strict.why_not(agent, FIXED_PAGE if fixed else zone, **asked)
+            if why or not strict.admit(agent, FIXED_PAGE if fixed else zone, **asked) or (peer and not strict.admit_peer(agent, peer)):
+                self._stop("strict", conn, why or "gate_block")
+            else:
+                strict.open(conn, agent, host, zone, approved=fixed or named, paid=strict.guarded(agent))
 
     def _record(self, conn: str, direction: str, rec_type: int, length: int, t: float, modes: tuple[str, ...]) -> None:
         for mode in modes:
@@ -201,25 +214,27 @@ def with_suggestions(report: Report, cfg: RelayConfig, zones: Zones) -> tuple[Zo
     found = {h: suggest(h, seen) for h, seen in sorted(report.hosts.items())
              if zones.match(h) is None and h not in cfg.auth.hosts}
     # An address cannot be written into the zone lists; it stays an external target.
-    return Zones(zones.hosts | {h: z for h, z in found.items() if not _is_ip(h)}, zones.default), found  # type: ignore[dict-item]
+    return Zones(zones.hosts | {h: z for h, z in found.items() if not is_ip(h)}, zones.default), found  # type: ignore[dict-item]
 
 
 def text(report: Report, found: dict[str, str]) -> str:
     total = sum(report.conns.values())
     out = [f"{total} connections, {report.records} records, {len(report.hosts)} hosts"]
+    if report.nothing_sensitive:
+        out += ["", f"{NOTHING_SENSITIVE}. The numbers below say nothing about your leaks until then."]
     for mode in ("strict", "shield"):
         stops = getattr(report, mode)
         out += ["", f"{mode} would have stopped {sum(stops.values())}/{total} connections"]
         out += [f"  {n:>5} x  {agent} -> {host}  [{zone}]  {reason}" for (agent, host, zone, reason), n in stops.most_common()]
     if found:
-        out += ["", "Hosts in no zone (they count as the default zone). Check each one, then run what is right:"]
+        out += ["", "Hosts in no zone (they count as the default zone). Check each one, then run what is right.",
+                "Which of them hold your data only you know: a public name is never suggested as `sensitive_source`."]
         for host, zone in found.items():
             h = report.hosts[host]
             size = f"# {h.conns} connections, {h.out} B out, {h.into} B in, by {', '.join(sorted(h.agents))}"
-            out.append(f"  {size}\n  " + (f"# {host} is an address: give the service a name" if _is_ip(host)
+            out.append(f"  {size}\n  " + (f"# {host} is an address: give the service a name" if is_ip(host)
+                                         else f"# {host} is a model provider: {DOOR}" if zone == "trusted"
                                          else f"python -m agentflick.relay.ctl zone {host} {zone}"))
-        if "trusted" in found.values():
-            out.append("  `trusted` is outside both rules: only for the agent's own model provider or log collector.")
     if report.peaks:
         out += ["", "Rate warnings: twice the busiest window in this log, for `anomaly:` in config.yaml (warns only, off by default)"]
         out += [f"  {limit}: {2 * n}" for limit, n in report.peaks.items() if n]
@@ -231,6 +246,8 @@ def text(report: Report, found: dict[str, str]) -> str:
         out += ["", f"{report.lost_tasks} end-of-task events name no agent and were ignored."]
     if report.bad_lines:
         out += ["", f"{report.bad_lines} lines could not be read."]
+    if report.nothing_sensitive:
+        return "\n".join(out)  # no advice to switch to strict: it would change nothing
     out += ["", "If the strict list holds only what you want stopped:  python -m agentflick.relay.ctl mode strict",
             "(until the next restart; to keep it set RELAY_MODE=strict in .env)"]
     return "\n".join(out)
@@ -243,11 +260,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--zones", help="judge with this zones.yaml (default: the relay's, with changes made in the panel)")
     parser.add_argument("--suggested", action="store_true", help="judge as if the suggested zones were accepted")
     args = parser.parse_args(argv)
-    cfg = load_config(args.config)
-    zones = load_zones(args.zones) if args.zones else initial_zones(cfg.zones_state, load_zones())
+    try:
+        cfg = load_config(args.config)
+        zones = load_zones(args.zones) if args.zones else initial_zones(cfg.zones_state, load_zones())
+    except ConfigError as exc:
+        parser.error(str(exc))
+    older = Path(f"{cfg.events_path}.1")
 
     def lines() -> Iterable[str]:
-        for path in args.log or [cfg.events_path]:
+        for path in args.log or [*([older] if older.exists() else []), cfg.events_path]:
             with open(path, encoding="utf-8", errors="replace") as fh:
                 yield from fh
 

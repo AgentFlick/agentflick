@@ -16,16 +16,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import datetime as dt
 import json
 import logging
+import math
 import os
 import re
 import socket
 import ssl
-import tempfile
+import time
+import weakref
+from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, AsyncIterator, Callable, Iterable, Protocol
 from urllib.parse import urlencode, urlsplit
 
 from cryptography import x509
@@ -33,13 +37,18 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from agentflick.relay.config import REQUEST_ZONES, may_write, one_spelling
+from agentflick.relay.git_door import asks_git
+from agentflick.relay.model_door import MAX_BODY, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
+from agentflick.relay.refusal import moved, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
-from agentflick.substrate.policy import decide_request, normalize_hostname
+from agentflick.substrate.policy import OTHER_KEY, agents_keys, decide_request, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.mitm")
 
-HEAD_LIMIT = 64 * 1024
+HEAD_LIMIT, HEAD_LINES = 64 * 1024, 256  # Envoy and Apache take 100 lines unless told otherwise
 CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
+CHUNK_LINE, TRAILERS = re.compile(rb"([0-9A-Fa-f]{1,16})[ \t]*(?:;[^\r\n]*)?\r\n"), re.compile(rb"(?:[^\r\n]+\r\n)*\r\n")  # of a site's answer
 TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
 CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")  # never in a field value (RFC 9110); a tab is
 SINGLE = (b"host", b"content-length", b"transfer-encoding")  # duplicates are a smuggling shape
@@ -48,19 +57,75 @@ LEAF_CACHE_MAX = 512  # minted leaf contexts kept; a `*` https rule must not gro
 TARGET = re.compile(rb"[\x21-\x7e]+")  # request-target: visible ASCII only (no CR/LF/space/control)
 UPSTREAM_TIMEOUT = 10.0
 TOKEN_RESPONSE_MAX = 64 * 1024
-FORBIDDEN = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-BAD_GATEWAY = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+DRAIN_TIMEOUT, DRAIN_LIMIT = 2.0, 1 << 20  # after a refusal: how long and how much of the request is still read and thrown away
+UNREACHABLE = b"The gateway could not reach this host. This is a network fault, not a refusal.\n"
+BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+               % (len(UNREACHABLE), UNREACHABLE))
+OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
+FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
+                 b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+# Read-only hosts where strangers have a place of their own, and where a part of the addresses is shown to them: (host, what passes, what the agent is told).
+# - GitHub shows the owner of a repository which addresses in it were read, also those that do not exist (Insights, Traffic): an address there can be a
+#   message to a stranger. So only what `git fetch` asks for passes, and a repository's main page: that is one address per repository, and its owner sees
+#   a count, as with a clone.
+# - GitLab reports who downloads an archive to the owner of the group, and below /api/ it opens addresses that a project has set. Codeberg counts
+#   downloads. A `git fetch` tells nobody more than that there was one.
+# - Read the Docs shows the owner of a site which pages were read. It learns that from a script in the page, which asks for an address below /_/.
+# - PyPI publishes every look into its index that had an answer, with the path as it was sent, and it answers `/simple/TEXT/../six/` like `/simple/six/`.
+#   So the path is plain there, with one name below /simple/. Which package it was still says a little: docs/substrate.md.
+FETCH = r"/info/refs\?service=git-upload-pack|/git-upload-pack"
+PARTS = (
+    (re.compile(r"github\.com"), re.compile(rf"(?:/(?!\.\.?(?:/|\Z))[\w.-]+){{2}}(?:/|{FETCH})?"),
+     "GitHub shows the owner of a repository which of its pages were read, so only `git clone`, `git fetch` and a repository's main page pass. "
+     "Single files, such as the README.md or README.rst of a folder, are at raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH"),
+    (re.compile(r"codeberg\.org"), re.compile(rf"(?:/(?!\.\.?/)[\w.-]+){{2}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
+    (re.compile(r"gitlab\.com"), re.compile(rf"(?!/(?:api|v2)/)(?:/(?!\.\.?/)[\w.][\w.-]*){{2,}}(?:{FETCH})"), "Only `git clone` and `git fetch` pass there"),
+    (re.compile(r"(?:.+\.)?(?:readthedocs|rtfd)\.(?:io|org)"), re.compile(r"(?!/_proxito)(?:/(?!_/)[\w-][\w.-]*)*/?(?:\?badge=[\w.-]+)?"),
+     "Read the Docs shows the owner of a site what is asked for below /_/, so only plain pages pass"),
+    (re.compile(r"pypi\.org"), re.compile(r"(?!/simple/[^/?]+/[^?])(?:/(?!\.\.?(?:[/?]|\Z))(?:[\w.!+~@-]|%(?!25|2F|5C))+)*/?(?:\?.*)?"),
+     "PyPI publishes which pages of its index are read, with the address as it was sent, so only plain addresses pass, and /simple/NAME/ below /simple/"),
+)
+# What github.com has elsewhere too, where the owner is not shown who read it: the agent is sent there, and GitHub does not hear of it.
+GITHUB_ELSEWHERE = (
+    (re.compile(r"((?:/[\w.-]+){2})/(?:blob|raw)(/[^?/]+/[^?]+)(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2"),
+    (re.compile(r"((?:/[\w.-]+){2})/archive/([^?]+)\.(zip|tar\.gz)"), r"https://codeload.github.com\1/\3/\2"),
+    (re.compile(r"((?:/[\w.-]+){2})/?\?tab=[\w-]+"), r"https://github.com\1"),
+    (re.compile(r"((?:/[\w.-]+){2})/tree/(?:main|master)/?(?:\?.*)?"), r"https://github.com\1"),
+    (re.compile(r"((?:/[\w.-]+){2})/tree(/[^?/]+/[^?]+?)/?(?:\?.*)?"), r"https://raw.githubusercontent.com\1\2/README.md"),  # a folder; most have one
+)
+# Model hosts: the agent's headers that pass. The provider takes some of them for a sign that a subscription is used by Claude Code.
+ASKERS = re.compile(rb"(?:accept|user-agent|x-app|anthropic-(?:version|beta|dangerous-direct-browser-access)|x-(?:stainless|claude-code)-[\w-]+):", re.I)
+# Read-only hosts: a word that a client's `Accept` has in it, and what the gateway then writes. Both registries send far more without it.
+ACCEPTS = ((b"application/vnd.npm.install-v1+json", b"application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*"),
+           (b"application/vnd.pypi.simple.v1+json", b"application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html; q=0.1, text/html; q=0.01"))
+FIXED_PAGE_IDLE, FIXED_PAGE_TIME = 30.0, 120.0
+FIXED_PAGE_MAX = 20_000_000  # bytes that may have to wait in memory for the agent, of each of the four pages that it may read at a time
+MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e\x80-\xff]+)[ \t]*\r\n", re.I)
+BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in it has no CR
+EVENT_END = re.compile(rb"(?<!\r)\n")
+EVENT_MAX = 2_000_000  # bytes of one event of a model's answer; whole connections with several searches brought 150 KB at most
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+AGAIN = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 
 
 class CredentialSource(Protocol):
     async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes: ...
 
 
+def upstream_context(extra: str) -> ssl.SSLContext:
+    """Trusts the public roots and those in the file `extra`. The ConfigMap behind it is optional: without it, origins with a private CA are refused."""
+    ctx = ssl.create_default_context()
+    if os.path.exists(extra):
+        ctx.load_verify_locations(extra)
+    elif extra:
+        log.info("%s is not there: only publicly trusted origins", extra)
+    return ctx
+
+
 class MitmCA:
     """Mints leaf certificates from the egress MITM CA pool (substrate internal/localca JSON)."""
 
-    def __init__(self, pool_file: str, workdir: str) -> None:
+    def __init__(self, pool_file: str) -> None:
         pool = json.loads(Path(pool_file).read_text())
         active = pool.get("ActiveForSigning") or ""
         cas = pool["CAs"]
@@ -72,14 +137,13 @@ class MitmCA:
             self.authority = x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski)
         except x509.ExtensionNotFound:
             self.authority = x509.AuthorityKeyIdentifier.from_issuer_public_key(self.cert.public_key())
-        self.workdir = Path(workdir)
-        self.workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self._contexts: dict[str, tuple[dt.datetime, ssl.SSLContext]] = {}
+        self._contexts: dict[tuple[str, str], tuple[dt.datetime, ssl.SSLContext]] = {}
 
-    def context(self, host: str) -> ssl.SSLContext:
+    def context(self, who: str, host: str) -> ssl.SSLContext:
+        """`who`: the certificate that one agent got tells the next one, by its date or by how fast it comes, that somebody was there before."""
         now = dt.datetime.now(dt.UTC)
-        hit = self._contexts.get(host)
-        if hit and hit[0] - now > dt.timedelta(hours=1):
+        hit = self._contexts.get((who, host))
+        if hit and dt.timedelta(hours=1) < hit[0] - now < LEAF_LIFETIME + dt.timedelta(minutes=5):  # more is left only if the clock was fast when it was made
             return hit[1]
         key = ec.generate_private_key(ec.SECP384R1())
         expires = now + LEAF_LIFETIME
@@ -88,30 +152,32 @@ class MitmCA:
                 .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host[:64])]))
                 .issuer_name(self.cert.subject).public_key(key.public_key())
                 .serial_number(x509.random_serial_number())
-                .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(expires)
+                .not_valid_before(now - dt.timedelta(days=7)).not_valid_after(expires)  # good for an agent, too, whose clock is behind this one
                 .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
                 .add_extension(self.authority, critical=False)
                 .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
                 .sign(self.key, hashes.SHA384()))
-        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                serialization.NoEncryption()) + leaf.public_bytes(serialization.Encoding.PEM)
-        # ssl only loads keys from files: a private tmpfs file, removed right after loading
-        fd, path = tempfile.mkstemp(dir=self.workdir)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        pipes = []  # ssl loads keys from files only, and one of these is on no disk
         try:
-            os.write(fd, pem)
-            os.close(fd)
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            ctx.load_cert_chain(path)
+            for pem in (leaf.public_bytes(serialization.Encoding.PEM),
+                        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())):
+                out, into = os.pipe()
+                pipes.append(out)
+                os.write(into, pem)
+                os.close(into)
+            ctx.load_cert_chain(*(f"/dev/fd/{out}" for out in pipes))
         finally:
-            os.unlink(path)
+            for out in pipes:
+                os.close(out)
         ctx.set_alpn_protocols(["http/1.1"])
-        self._contexts.pop(host, None)
+        self._contexts.pop((who, host), None)
         if len(self._contexts) >= LEAF_CACHE_MAX:
             self._contexts.pop(next(iter(self._contexts)))  # oldest minted first (dict keeps insertion order)
-        self._contexts[host] = (expires, ctx)
+        self._contexts[who, host] = (expires, ctx)
         return ctx
 
 
@@ -124,9 +190,12 @@ class BioTLS:
         self.obj = ctx.wrap_bio(self.inb, self.outb, server_side=True)
         self.inb.write(prefix)
         self.r, self.w = reader, writer
+        self.wrote = 0
 
     async def _flush(self) -> None:
         if data := self.outb.read():
+            if self.w.is_closing():
+                raise ConnectionResetError("the agent has hung up")  # to write now is an AttributeError in Python
             self.w.write(data)
             await self.w.drain()
 
@@ -161,23 +230,37 @@ class BioTLS:
                 return b""
 
     async def write(self, data: bytes) -> None:
+        self.wrote += len(data)
         self.obj.write(data)
+        await self._flush()
+
+    async def goodbye(self) -> None:
+        with contextlib.suppress(ssl.SSLError):  # it would wait for the client's
+            self.obj.unwrap()
         await self._flush()
 
 
 class HttpReader:
     """Buffered HTTP/1.1 framing over BioTLS (request side only)."""
 
-    def __init__(self, tls: BioTLS) -> None:
-        self.tls, self.buf = tls, bytearray()
+    def __init__(self, tls: BioTLS, small_records: Callable[[int], float] = lambda count: 0.0) -> None:
+        self.tls, self.buf, self.small, self.small_records = tls, bytearray(), 0, small_records
 
     async def _more(self) -> bool:
-        data = await self.tls.read()
+        data = await self.tls.read()  # one record
         self.buf += data
+        self.small += len(data) < 1024
+        if self.small >= 100:  # a request in one-byte records is half a second of work, and no other actor gets a turn
+            self.small, wait = 0, self.small_records(self.small)
+            await asyncio.sleep(wait)
         return bool(data)
 
     async def head(self) -> bytes | None:
-        while (i := self.buf.find(b"\r\n\r\n")) < 0:
+        while True:
+            while self.buf.startswith(b"\r\n"):  # some clients end a body with an empty line (RFC 9112, 2.2)
+                del self.buf[:2]
+            if (i := self.buf.find(b"\r\n\r\n")) >= 0:
+                break
             if len(self.buf) > HEAD_LIMIT:
                 raise ValueError("request head too large")
             if not await self._more():
@@ -185,7 +268,10 @@ class HttpReader:
                     raise ValueError("truncated request head")
                 return None
         head, self.buf = bytes(self.buf[:i + 4]), self.buf[i + 4:]
-        return head
+        if head.count(b"\r\n") > HEAD_LINES:
+            raise ValueError("a request head of so many lines")
+        line, rest = head.split(b"\r\n", 1)
+        return re.sub(rb"[\x80-\xff]", lambda m: b"%%%02X" % m[0][0], line) + b"\r\n" + rest  # curl sends letters outside ASCII as they are typed
 
     async def exactly(self, n: int):
         while n:
@@ -203,7 +289,7 @@ class HttpReader:
         line, self.buf = bytes(self.buf[:i + 2]), self.buf[i + 2:]
         return line
 
-    async def chunked(self):
+    async def chunked(self, trailers_pass: bool = True):
         """The body as the origin must read it. Anything two parsers could split differently ends the stream: a bare LF in an
         extension or a trailer would otherwise let the origin find a second request here, one no policy has seen."""
         while True:
@@ -213,6 +299,7 @@ class HttpReader:
             size = int(raw, 16)
             if size == 0:
                 break
+            self.small += size < 1024
             yield raw + b"\r\n"  # extensions are for this hop only (RFC 9112, 7.1.1)
             async for part in self.exactly(size):
                 yield part
@@ -223,9 +310,18 @@ class HttpReader:
         while (line := await self.line()) != b"\r\n":
             name = _field(line[:-2])[0]
             trailers += line
-            if name in SINGLE or len(trailers) > HEAD_LIMIT:
+            if name in SINGLE or not trailers_pass or len(trailers) > HEAD_LIMIT:
                 raise ValueError("trailer not allowed")
         yield b"0\r\n" + trailers + b"\r\n"  # only now: a body with a bad trailer is never completed
+
+
+def unchunked(raw: bytes | bytearray) -> bytes:
+    """The body in what HttpReader.chunked() has passed."""
+    out, at = [], 0
+    while size := int(raw[at:(start := raw.index(b"\r\n", at) + 2)], 16):
+        out.append(raw[start:start + size])
+        at = start + size + 2
+    return b"".join(out)
 
 
 def _sanitize(secret: bytes) -> bytes:
@@ -235,148 +331,420 @@ def _sanitize(secret: bytes) -> bytes:
     return secret
 
 
-def redact(buf: bytes, secrets: set[bytes]) -> tuple[bytes, bytes]:
+def redact(buf: bytes, secrets: Iterable[bytes], last: bool = False) -> tuple[bytes, bytes]:
     """(bytes safe to send, tail to hold): an origin that echoes the injected credential must not hand it to the actor.
 
     Same-length `*` fill keeps Content-Length and chunk framing intact. The held tail is only the longest suffix that
-    is a proper prefix of a secret, so streams (SSE) are not delayed otherwise.
+    is a proper prefix of a secret, so streams (SSE) are not delayed otherwise. `last`: nothing follows, so nothing is held.
     shortcut: a secret re-encoded by the origin (gzip, base64, split by chunk framing) is not found; upgrade by
     stripping Accept-Encoding on the forwarded head and scanning decoded bodies.
     """
-    hold = 0
+    found, hold = [], 0
     for s in secrets:
-        buf = buf.replace(s, b"*" * len(s))
-        for k in range(min(len(s) - 1, len(buf)), hold, -1):
-            if s.startswith(buf[-k:]):
-                hold = k
-                break
-    return buf[:len(buf) - hold], buf[len(buf) - hold:]
+        at = -1
+        while (at := buf.find(s, at + 1)) >= 0:
+            found.append((at, at + len(s)))
+        hold = next((k for k in range(0 if last else min(len(s) - 1, len(buf)), hold, -1) if s.startswith(buf[-k:])), hold)
+    cut = len(buf) - hold
+    for start, end in sorted(found, reverse=True):
+        if start < cut < end:  # the tail begins inside this one
+            cut = start
+    out = bytearray(buf[:cut])
+    for start, end in found:
+        if end <= cut:
+            out[start:end] = b"*" * (end - start)
+    return bytes(out), buf[cut:]
+
+
+class Room:
+    """Memory for the questions of one actor. One that does not fit waits until others have been sent on, in the order in which they came."""
+
+    def __init__(self, size: int) -> None:
+        self.size = self.free = size
+        self._first, self._more = asyncio.Lock(), asyncio.Event()
+
+    async def take(self, n: int) -> Callable[[], None]:
+        """Returns what gives it back."""
+        n = min(n, self.size)
+        async with self._first:
+            while self.free < n:
+                self._more.clear()
+                await self._more.wait()
+            self.free -= n
+        return partial(self._give, n)
+
+    def _give(self, n: int) -> None:
+        self.free += n
+        self._more.set()
 
 
 class Mitm:
     def __init__(self, ca: MitmCA, upstream_ctx: ssl.SSLContext, credentials: CredentialSource | None,
                  never_dial: Callable[[str], bool] = never_dialled) -> None:
         self.ca, self.upstream_ctx, self.credentials, self.never_dial = ca, upstream_ctx, credentials, never_dial
+        # Questions to a model are read whole. One of all actors' is looked through at a time, and an actor has one place in that queue.
+        self._asking: weakref.WeakValueDictionary[str, Room] = weakref.WeakValueDictionary()  # gone with its last user
+        self._looking = asyncio.Lock()
+        self._place: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._reading: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()
 
     async def serve(self, pep: Any, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, who: Any,
                     host: str, port: int, prefix: bytes, source: str, conn: str) -> None:
         try:
-            tls = BioTLS(self.ca.context(host), reader, writer, prefix)
+            tls = BioTLS(self.ca.context(who.agent, host), reader, writer, prefix)
             await asyncio.wait_for(tls.handshake(), UPSTREAM_TIMEOUT)
         except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
             log.info("%s %s actor TLS handshake failed (does it trust the MITM CA?): %s", conn, host, exc)
             writer.close()
             return
-        http = HttpReader(tls)
+        http = HttpReader(tls, lambda count: pep.relay.small_records(who.agent, count, host, conn=conn))
         upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
         pipe: asyncio.Task | None = None
         admit: asyncio.Task | None = None
-        injected: set[bytes] = set()  # filled by _authorize, read live by the response pipe
+        injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
+        asking: Callable[[], None] | None = None  # gives back the room of the question in memory
+        had: int | None = None  # how much the agent had got when its last request was sent
+
+        def ask(size: int, now: bool = False) -> bytes | None:
+            """The refusal, if the session may not send so much there: before anything leaves, and again when it is written."""
+            text = pep.relay.refuse_request(who.agent, host, _wire_size(size), agent=who.agent, conn_id=conn, now=now)
+            return None if text is None else page(text)
+
+        async def told(head: bytes) -> bytes:
+            """The head of a request whose body has to be here before any of it leaves. A client that waits for the word to send it gets it."""
+            if _headers(head).get(b"expect", b"").lower() != b"100-continue":
+                return head
+            if had is not None:
+                await self._answered(pipe, tls, had)  # that comes first
+            await tls.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            return b"\r\n".join(line for line in head.split(b"\r\n") if not line.lower().startswith(b"expect:"))
+
         try:
             while (head := await http.head()) is not None:
-                try:
-                    forward, refusal = await self._authorize(pep, who, host, port, head, injected)
-                except Exception as exc:  # ate-api did not answer: the request is not forwarded
-                    log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
-                    refusal = BAD_GATEWAY
-                if refusal is not None:
-                    await tls.write(refusal)
+                await pep.relay.request_turn(who.agent, host)
+                changed = pep.relay.changes_from_now(who.agent, host)
+                question = None
+                keys: list[bytes] = []  # put into this request
+                rule: dict[str, Any] = {}  # the one by which it passes
+                forward, refusal = await self._judge(pep, who, host, port, head, keys, rule, conn)
+                injected.update(keys)
+                target = head.split(b" ", 2)[1].decode("latin-1") if head.startswith((b"GET ", b"HEAD ")) else ""
+                if refusal is None and (text := pep.relay.refuse_write(who.agent, host, _request(head), conn_id=conn)):
+                    refusal = page(text)
+                zone = pep.relay.effective_zone(host) if pep.relay.mode in ("shield", "strict") else ""
+                fixed = refusal is None and pep.relay.is_fixed_page(who.agent, host, port, target)
+                if refusal is None and not fixed and zone in REQUEST_ZONES:
+                    forward, sent = await told(forward), _headers(head)
+                    enforcing = pep.relay.mode == "strict" and not pep.relay.audit
+                    size = MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0"))
+                    if zone == "model":
+                        asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
+                        written, question, detail = await self._question(http, head, forward, host, keys, pep.relay, who.agent)
+                    else:
+                        written = _read_head(head, host if port == 443 else f"{host}:{port}")
+                        detail = next((why for name, _, why in PARTS if name.fullmatch(host)), "")
+                        if written is not None and head.startswith(b"POST "):
+                            asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(size)
+                            written, question = await self._git_question(http, head, written, pep.relay, who.agent, host)
+                    if written is not None:
+                        if enforcing or (zone == "read_only" and question is not None):  # the body of a git fetch was unpacked
+                            forward = written
+                        if not enforcing and zone == "read_only" and any(OTHER_KEY.match(name.decode("latin-1")) for name in sent):
+                            pep.relay.refuse_kind(who.agent, host, "it has a key, which `strict` leaves out", conn_id=conn)
+                    elif enforcing and host == "github.com" and (to := next(
+                            (m.expand(there) for here, there in GITHUB_ELSEWHERE if (m := here.fullmatch(target))), None)):
+                        refusal = moved(to)
+                    elif text := pep.relay.refuse_kind(who.agent, host, detail, conn_id=conn):
+                        refusal = page(text)
+                if fixed:
+                    await self._fixed_page(pep, who, host, port, head, target, source, conn, tls)
                     return
-                if upstream is None:
+                if refusal is None:
+                    headers = _headers(forward)
+                    own = 0 if zone in REQUEST_ZONES else sum(map(len, keys))  # in it; the agent does not pay for them
+                    declared = int(headers.get(b"content-length", b"0"))
+                    bodies = self._body(http, forward, trailers_pass=not _sets(rule))  # a key of the agent's could be in one
+                while refusal is None:  # once, or once more when the server is there: by then an approval may be used up, or the session know a secret
+                    if question is None or upstream is None:
+                        refusal = ask(len(forward) - own + declared)
+                    if refusal is None and question is None and conn in pep.relay.engine.holds:
+                        # A budget applies: all of the request is here before any of it leaves. In pieces it could be cut in the middle, when others
+                        # have used up the rest, and each piece would have 22 bytes more around it.
+                        forward = await told(forward)
+                        whole, question = bytearray(forward), b""
+                        for body in bodies:
+                            async for part in body:
+                                whole += part
+                                if not declared:  # in chunks: only now it is known how long it is
+                                    refusal = ask(len(whole) - own)
+                                    if conn not in pep.relay.engine.holds:  # refused, or no budget applies any more: the rest is not kept here
+                                        question = None
+                                        break
+                        forward, declared = bytes(whole), 0
+                    # While the body came the task may have ended, or the host have another zone now, or another rule, or none.
+                    if refusal is None and (why := await self._policy_now(pep, who, host, port, rule)):
+                        refusal = self._refused(pep, who, host, conn, *why)
+                    if refusal is None and (why := changed()):
+                        refusal = self._refused(pep, who, host, conn, why, None if why == "quarantine" else AGAIN)
+                    if refusal is not None or upstream is not None:
+                        break
                     upstream, admit = await self._open(pep, who, host, port, source, conn)
-                    if upstream is None:
-                        await tls.write(BAD_GATEWAY)
-                        return
-                    pipe = asyncio.create_task(self._pipe_back(upstream[0], tls, injected))
-                up_w = upstream[1]
+                    if isinstance(upstream, bytes):  # refused, or no server there, or not opened because of such a change
+                        refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
+                    else:
+                        found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
+                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found))
+                if refusal is None:
+                    refusal = ask(len(forward) - own + len(question or b""), now=True)
+                if refusal is not None:
+                    pep.relay.request_over(conn)
+                    if had is not None:  # some clients ask again before they have the answer: that one comes first
+                        await self._answered(pipe, tls, had)
+                    await _last_answer(tls, refusal)
+                    return
+                up_w, had = upstream[1], tls.wrote
                 up_w.write(forward)
-                for body in self._body(http, forward):
+                if question:
+                    up_w.write(question)
+                for body in bodies if question is None else ():
                     async for part in body:
+                        if pep.relay.leaves(conn, _wire_size(len(part))):
+                            return  # a budget applies since it began to send, and this is more
                         up_w.write(part)
                         await up_w.drain()
                 await up_w.drain()
-        except (ValueError, ConnectionError, ssl.SSLError) as exc:
+                question = None
+                if asking is not None:
+                    asking()
+                    asking = None
+        except (ValueError, OSError) as exc:
             log.info("%s %s MITM stream ended: %s", conn, host, exc)
-            try:
+            with contextlib.suppress(OSError):
                 await tls.write(BAD_REQUEST)
-            except (ssl.SSLError, ConnectionError):
-                pass
         finally:
+            pep.relay.request_over(conn)
+            if asking is not None:
+                asking()
+            if had is not None:  # the agent may have closed only its own side: what is on its way still reaches it
+                await self._answered(pipe, tls, had)
             if pipe is not None:
-                try:
-                    await asyncio.wait_for(pipe, 5)
-                except (TimeoutError, ConnectionError, ssl.SSLError):
-                    pipe.cancel()
+                pipe.cancel()
+                await asyncio.gather(pipe, return_exceptions=True)
             if upstream is not None:
                 upstream[1].close()
             if admit is not None:
                 await asyncio.gather(admit, return_exceptions=True)
             writer.close()
 
+    async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, head: bytes, target: str, source: str, conn: str, tls: BioTLS) -> None:
+        """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
+        agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
+        to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES it is one, for the
+        site knew nothing but this request when it named the address. One page per connection, and it is read at the gateway's own pace
+        and to its end, whatever the agent does: how fast and how far the agent reads, and that it wanted only the head, would be a message too."""
+        async with self._reading.setdefault(who.agent, asyncio.Semaphore(4)):
+            up, admit = (await self._judge(pep, who, host, port, head, [], {}, conn))[1], None  # again: while it waited, the policy may have changed
+            if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
+                up = self._refused(pep, who, host, conn, "egress_policy_block")
+            if up is None:
+                up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
+            if admit is None:
+                await _last_answer(tls, up)
+                return
+            came: asyncio.Queue[bytes] = asyncio.Queue()
+            whole = False
+
+            async def read() -> None:
+                nonlocal whole
+                left = FIXED_PAGE_MAX
+                try:
+                    async with asyncio.timeout(FIXED_PAGE_TIME):
+                        up[1].write(FIXED_REQUEST % (one_spelling(target).encode("latin-1"), (host if port == 443 else f"{host}:{port}").encode()))
+                        await up[1].drain()
+                        pieces = _one_answer(up[0])
+                        data = await asyncio.wait_for(anext(pieces), FIXED_PAGE_IDLE)
+                        if pep.relay.search_pages and (moved := MOVED.match(data)):
+                            pep.relay.found_page(who.agent, moved[1].decode(errors="replace"), f"https://{host}:{port}{target}")
+                        while data and left > 0:
+                            came.put_nowait(data)
+                            left -= len(data)
+                            data = await asyncio.wait_for(anext(pieces, b""), FIXED_PAGE_IDLE)
+                        whole = not data and said_goodbye(up[1])
+                except (TimeoutError, ConnectionError, ssl.SSLError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError) as exc:
+                    log.info("%s %s fixed page ended early: %s", conn, host, type(exc).__name__)
+                finally:
+                    up[1].transport.abort()  # close() would wait half a minute for the site's goodbye, and keep the place that long
+                    came.put_nowait(b"")
+
+            reading = asyncio.create_task(read())
+            try:
+                async with asyncio.timeout(FIXED_PAGE_TIME):
+                    while data := await came.get():
+                        await tls.write(data)
+                        if head.startswith(b"HEAD "):
+                            break
+                    if whole:
+                        await tls.goodbye()
+            except (TimeoutError, ConnectionError, ssl.SSLError) as exc:
+                log.info("%s %s the agent did not take the whole page: %s", conn, host, type(exc).__name__)
+            finally:
+                await asyncio.gather(reading, admit, return_exceptions=True)
+
+    async def _look_through(self, relay: Any, agent: str, host: str, look: Callable[..., Any], *args: Any) -> Any:
+        """In a thread, but most of it lets no other one run: so each actor has a share of the time, and pays for a question before its next one."""
+        async with self._place.setdefault(agent, asyncio.Lock()):
+            if wait := relay.look_pace.wait(agent, time.monotonic(), turns=0):
+                relay.slowed(agent, "questions", host)
+                await asyncio.sleep(wait)
+            async with self._looking:
+                began = time.monotonic()
+                try:
+                    return await asyncio.to_thread(look, *args)
+                finally:
+                    relay.look_pace.wait(agent, time.monotonic(), turns=round(1000 * (time.monotonic() - began)))
+
+    async def _question(self, http: HttpReader, head: bytes, forward: bytes, host: str, keys: list[bytes], relay: Any,
+                        agent: str) -> tuple[bytes | None, bytes | None, str]:
+        """For a `model` host: (the head to forward or None, the body if it was read, why not). The host takes any amount from the agent, so
+        it must be the owner's account there, and a question only: with the owner's key the provider also stores files, and with some
+        fields of a question it connects to an address that the agent chose."""
+        method, target, headers = _request(head)
+        path, _, query = target.partition("?")
+        length = int(headers.get("content-length", "0"))
+        if not keys:
+            return None, None, "the gateway has put no key into this request: no rule sets one (`replace_headers`), or the request lacks that header"
+        if not asks_the_model(method, path, ""):
+            return None, None, ONLY_QUESTIONS
+        if "transfer-encoding" in headers or length > MAX_BODY or (length and method != "POST"):
+            return None, None, f"a question needs a Content-Length of at most {MAX_BODY}"
+        body = b"".join([part async for part in http.exactly(length)])
+        if method == "POST" and (why := await self._look_through(relay, agent, host, asks_elsewhere, body, host)):
+            return None, body, why
+        kept = known(query)
+        # The provider must read the body as it was read here: no other type, character set or encoding of it.
+        out = [f"{method} {path}{kept and '?' + kept} HTTP/1.1".encode("latin-1"), b"Host: " + headers["host"].encode("latin-1"), b"Accept-Encoding: identity"]
+        out += [line for line in forward[:-4].split(b"\r\n")[1:] if ASKERS.match(line) or any(key in line for key in keys)]
+        if method == "POST":
+            out += [b"Content-Type: application/json", b"Content-Length: %d" % len(body)]
+        return b"\r\n".join(out) + b"\r\n\r\n", body, ""
+
+    async def _git_question(self, http: HttpReader, head: bytes, written: bytes, relay: Any, agent: str, host: str) -> tuple[bytes | None, bytes]:
+        """For a `git fetch` from a `read_only` host: the head and the body that the gateway writes, or None and the body as it came."""
+        raw = bytearray()
+        for body in self._body(http, head, trailers_pass=False):
+            async for part in body:
+                raw += part
+                if len(raw) > MAX_BODY:
+                    raise ValueError("a git fetch with a question of this size")
+        sent = _headers(head)
+        asked = await self._look_through(relay, agent, host, asks_git, unchunked(raw) if b"transfer-encoding" in sent else bytes(raw),
+                                         sent.get(b"content-encoding") == b"gzip")
+        if asked is None:
+            return None, bytes(raw)
+        return written[:-2] + b"Content-Length: %d\r\n\r\n" % len(asked), asked
+
     @staticmethod
-    def _body(http: HttpReader, head: bytes):
+    def _body(http: HttpReader, head: bytes, trailers_pass: bool = True):
         headers = _headers(head)
         te = headers.get(b"transfer-encoding", b"").lower()
         if te:
-            return [http.chunked()]
+            return [http.chunked(trailers_pass)]
         n = int(headers.get(b"content-length", b"0"))
         return [http.exactly(n)] if n else []
 
+    @staticmethod
+    async def _policy_now(pep: Any, who: Any, host: str, port: int, rule: dict[str, Any]) -> tuple[str, bytes | None] | None:
+        """Why a request that has passed by this rule may not leave any more, and the answer for the agent if it is another one than usual."""
+        try:
+            now = decide_request(await pep.directory.egress_policy(who.atespace, who.name, who.uid) or [], host, port)
+        except Exception as exc:  # as in _judge()
+            log.error("%s request could not be authorised again: %s", host, type(exc).__name__)
+            return "control_plane_error", None
+        return None if now == rule else ("egress_policy_block", None if now is None else AGAIN)
+
+    async def _judge(self, pep: Any, who: Any, host: str, port: int, head: bytes, injected: list[bytes], used: dict[str, Any],
+                     conn: str) -> tuple[bytes | None, bytes | None]:
+        """_authorize(), with the refusal as the answer for the agent: (head for the origin, None) or (None, answer)."""
+        try:
+            forward, why = await self._authorize(pep, who, host, port, head, injected, used)
+        except Exception as exc:  # ate-api did not answer: the request is not forwarded
+            log.error("%s %s request could not be authorised: %s", conn, host, type(exc).__name__)
+            forward, why = None, "control_plane_error"
+        return (forward, None) if why is None else (None, self._refused(pep, who, host, conn, why))
+
+    @staticmethod
+    def _refused(pep: Any, who: Any, host: str, conn: str, why: str, answer: bytes | None = None) -> bytes:
+        """The refusal: a line in the log, and the answer for the agent."""
+        pep.relay.emit(ev="close", conn=f"{conn}r", dest=host, mode=pep.relay.mode, decision="cut", reason=why, agent=who.agent)
+        return answer or {"bad_request": BAD_REQUEST, "control_plane_error": BAD_GATEWAY}.get(why) or page(pep.explain(why, host))
+
     async def _authorize(self, pep: Any, who: Any, host: str, port: int, head: bytes,
-                         injected: set[bytes]) -> tuple[bytes, None] | tuple[None, bytes]:
-        """(head for the origin, None) or (None, refusal for the actor: 403 policy, 400 malformed).
+                         injected: list[bytes], used: dict[str, Any]) -> tuple[bytes, None] | tuple[None, str]:
+        """(head for the origin, None) or (None, the reason to refuse the request, as it is written to the log).
 
         The forwarded head carries the injected credential: it must never be written back to the actor.
         """
+        forbidden = "egress_policy_block"
         lines = head[:-4].split(b"\r\n")
         parts = lines[0].split(b" ")
         if len(parts) != 3 or not TOKEN.fullmatch(parts[0]) or parts[2] not in (b"HTTP/1.1", b"HTTP/1.0"):
-            return None, BAD_REQUEST
+            return None, "bad_request"
         method = parts[0]  # case-sensitive (RFC 9110): "connect" is not CONNECT, and is refused below as unknown form
         if not TARGET.fullmatch(parts[1]):
-            return None, BAD_REQUEST  # a bare LF in the target could smuggle a Host line past the Host==SNI check
+            return None, "bad_request"  # a bare LF in the target could smuggle a Host line past the Host==SNI check
         if not (parts[1].startswith(b"/") or (method == b"OPTIONS" and parts[1] == b"*")):
-            return None, FORBIDDEN  # origin-form only: an absolute-form target could name another authority
+            return None, forbidden  # origin-form only: an absolute-form target could name another authority
         try:
             headers = _headers(head)
         except ValueError:
-            return None, BAD_REQUEST
+            return None, "bad_request"
         if method == b"CONNECT" or b"upgrade" in headers.get(b"connection", b"").lower() or b"upgrade" in headers:
-            return None, FORBIDDEN  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
+            return None, forbidden  # contract: actor CONNECT and HTTP upgrades get 403 inside the tunnel
         if b"transfer-encoding" in headers and b"content-length" in headers:
-            return None, BAD_REQUEST  # request smuggling
+            return None, "bad_request"  # request smuggling
         te = headers.get(b"transfer-encoding", b"absent").lower()
         if te != b"absent" and (te != b"chunked" or parts[2] != b"HTTP/1.1"):
-            return None, BAD_REQUEST  # HTTP/1.0 has no chunked framing: servers disagree on what the body is
+            return None, "bad_request"  # HTTP/1.0 has no chunked framing: servers disagree on what the body is
         if te == b"absent" and not re.fullmatch(rb"[0-9]{1,15}", headers.get(b"content-length", b"0")):
-            return None, BAD_REQUEST
+            return None, "bad_request"
         name, _, aport = headers.get(b"host", b"").decode("latin-1").partition(":")
         if normalize_hostname(name) != host or (aport and aport != str(port)):
-            return None, FORBIDDEN  # shortcut: one upstream per tunnel, so the authority must be the SNI host
-        rules = await pep.directory.egress_policy(who.atespace, who.name)
+            return None, forbidden  # shortcut: one upstream per tunnel, so the authority must be the SNI host
+        rules = await pep.directory.egress_policy(who.atespace, who.name, who.uid)
         rule = decide_request(rules or [], host, port)
         if rule is None:
-            return None, FORBIDDEN
-        replace = {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
+            page = who.agent, host, port, parts[1].decode("ascii")
+            found = method in (b"GET", b"HEAD") and pep.relay.was_found(*page) and pep.relay.is_fixed_page(*page)
+            return (head, None) if found else (None, forbidden)  # the head is not sent: _fixed_page() writes its own
+        used.update(rule)
+        replace = _sets(rule)
         if replace and any(line.split(b":", 1)[0].strip().lower() in replace for line in lines[1:]):
             # the actor may have been deleted or recreated since the tunnel opened: re-check before a credential
             status = await pep.directory.status(who.atespace, who.name)
             if status is None or status.uid != who.uid or status.state not in LIVE_STATES:
-                return None, FORBIDDEN
+                return None, "actor_not_live"
+        dropped, in_address = agents_keys([rule], (k.decode("latin-1") for k in headers), parts[1].decode("ascii"))
+        if in_address:
+            log.info("%s/%s: a key in the address of a request to %s, where a rule sets the key: refused", who.atespace, who.name, host)
+            return None, "other_key"
         out = [lines[0]]
-        injecting = False
+        injecting: set[bytes] = set()
         for line in lines[1:]:
             key = line.split(b":", 1)[0].strip().lower()
             entry = replace.get(key)
+            if key in injecting:
+                continue
             if entry is not None:
                 try:
                     value = await self._credential(entry, who, pep.directory)
                 except (ValueError, LookupError, ConnectionError) as exc:
                     log.warning("%s/%s credential for %s refused: %s", who.atespace, who.name, host, exc)
-                    return None, FORBIDDEN
-                injected.add(value)
-                injecting = True
+                    return None, "credential"
+                injected.append(value)
+                injecting.add(key)
                 line = entry["header"].encode() + b": " + entry.get("prefix", "").encode() + value
+            elif key.decode("latin-1") in dropped:
+                continue
             out.append(line)
         if injecting:  # an encoded or partial body would hide an echoed credential from redact()
             out = out[:1] + [x for x in out[1:] if x.split(b":", 1)[0].strip().lower()
@@ -461,12 +829,21 @@ class Mitm:
         status_line, _, rest = raw.partition(b"\r\n")
         return int(status_line.split(b" ", 2)[1]), rest.partition(b"\r\n\r\n")[2]  # oversize: truncated, JSON fails
 
-    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str):
-        """TLS to the origin through the core relay (gate, address check, sensor) over a socketpair."""
+    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str, fixed_page: bool = False):
+        """TLS to the origin through the core relay (gate, address check, sensor) over a socketpair: (streams, relay task),
+        or (answer for the actor, None)."""
         a, b = socket.socketpair()
         ra, wa = await asyncio.open_connection(sock=a)
+        answer = BAD_GATEWAY
+
+        async def on_refusal(text: str) -> None:
+            nonlocal answer
+            answer = page(text)
+            wa.close()
+
         admit = asyncio.create_task(pep.relay.admit(ra, wa, host, port, agent=who.agent, source=source,
-                                                    established=True, conn_id=conn))
+                                                    established=True, on_refusal=on_refusal, conn_id=conn, fixed_page=fixed_page,
+                                                    reads_requests=True))
         try:
             up = await asyncio.wait_for(
                 asyncio.open_connection(sock=b, ssl=self.upstream_ctx, server_hostname=host), UPSTREAM_TIMEOUT)
@@ -474,21 +851,190 @@ class Mitm:
             log.info("%s %s upstream TLS failed (refused by the relay or origin): %s", conn, host, exc)
             b.close()
             await asyncio.gather(admit, return_exceptions=True)
-            return None, None
+            return answer, None
         return up, admit
 
-    @staticmethod
-    async def _pipe_back(up_r: asyncio.StreamReader, tls: BioTLS, injected: set[bytes]) -> None:
-        held = b""  # tail that may be the start of a secret split across reads
+    async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, who: str, host: str, prefix: bytes, text: str) -> None:
+        """Answers a refused connection with a page that says so, instead of dropping it.
+
+        Also for `tls_passthrough` hosts: the actor sees the gateway's certificate, never the host's. Its request is read, thrown away
+        and neither logged nor sent on. A client that does not trust the MITM CA sees a certificate error instead.
+        """
         try:
-            while data := await up_r.read(65536):
+            async with asyncio.timeout(UPSTREAM_TIMEOUT):
+                tls = BioTLS(self.ca.context(who, host), reader, writer, prefix)
+                await tls.handshake()
+                if await HttpReader(tls).head() is not None:
+                    await _last_answer(tls, page(text))
+        except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
+            log.info("%s the refusal could not be explained: %s", host, exc)
+        finally:
+            writer.close()
+
+    @staticmethod
+    async def _answered(pipe: asyncio.Task, tls: BioTLS, had: int) -> None:
+        """Waits for the answer to the last request, which was written when the agent had got `had` bytes. An origin keeps the connection open after its
+        answer: a quarter of a second of silence is the end of it. Before the answer it may think for five seconds."""
+        for _ in range(20):
+            before = tls.wrote
+            if (await asyncio.wait([pipe], timeout=0.25))[0] or had != tls.wrote == before:
+                return
+
+    @staticmethod
+    async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None) -> None:
+        held = b""  # tail that may be the start of a secret split across reads
+        line = b""  # the event of a model's answer that has not ended yet
+        try:
+            while data := await up[0].read(65536):
+                if found is not None:  # before the agent has them: it may ask at once
+                    line += data
+                    if EVENT_END.search(data):  # not with every piece: one event can have many
+                        pages, line = found_pages(line)
+                        for url in pages:
+                            found(url)
+                    elif len(line) > EVENT_MAX:
+                        line = b""
                 out, held = redact(held + data, injected)
                 if out:
                     await tls.write(out)
             if held:
-                await tls.write(held)
+                await tls.write(redact(held, injected, last=True)[0])
+            if said_goodbye(up[1]):
+                await tls.goodbye()
         finally:
             tls.w.close()  # origin closed (or was cut): end the actor's connection too
+
+
+def said_goodbye(w: asyncio.StreamWriter) -> bool:
+    """Whether what the server sent ended as TLS says it must. If not, and the answer had no length, part of it may be missing: the client should know."""
+    try:
+        w.get_extra_info("ssl_object").read(1)
+    except ssl.SSLZeroReturnError:
+        return True
+    except ssl.SSLError:
+        pass
+    return False
+
+
+def found_pages(data: bytes) -> tuple[list[str], bytes]:
+    """From what has arrived of a model provider's answers: the addresses that its own web search returned, and the rest, which is no whole line
+    yet. An event is one line of JSON. What the model writes, and what it repeats of the agent's, are strings in there: they cannot pass for one.
+    shortcut: streamed answers only, which is what Claude Code asks for, with lines that end in \\n, which is what Anthropic sends; upgrade when either changes."""
+    *lines, rest = EVENT_END.split(BETWEEN_CHUNKS.sub(b"", data))
+    pages = []
+    for line in lines:
+        if line.startswith(b"data:") and b'"web_search_tool_result"' in line:
+            try:
+                block = json.loads(line[5:])["content_block"]
+                if block["type"] == "web_search_tool_result":
+                    pages += [str(result["url"]) for result in block["content"]]
+            except (ValueError, KeyError, TypeError):
+                continue  # another event, or the search's error
+    return pages, rest
+
+
+async def _one_answer(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
+    """The answer to a GET, up to where it says that it ends: some sites keep the connection open whatever they are told. First its head, which says that
+    this connection ends here, then the rest as it comes."""
+    head = b"HTTP/1.1 100 "
+    while re.match(rb"HTTP/1\.1 1\d\d ", head):
+        head = await r.readuntil(b"\r\n\r\n")
+    chunked, length = re.search(rb"(?i)\r\ntransfer-encoding:[^\r]*chunked", head), re.search(rb"(?i)\r\ncontent-length:[ \t]*(\d+)", head)
+    yield re.sub(rb"(?i)\r\n(?:connection|keep-alive):[^\r]*", b"", head)[:-2] + b"Connection: close\r\n\r\n"
+    left = 0 if re.match(rb"HTTP/1\.[01] [23]04 ", head) else math.inf if chunked or not length else int(length[1])
+    if left and chunked:
+        async for data in _chunks(r):
+            yield data
+        return
+    while left > 0 and (data := await r.read(int(min(left, 65536)))):
+        yield data
+        left -= len(data)
+
+
+async def _chunks(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
+    """A body in chunks as it comes, up to its end. Not chunk by chunk: a site can send millions of them, of one byte each."""
+    rest, left = b"", 0  # `left`: what is still to come of a chunk, and of the line break behind it
+    while data := await r.read(65536):
+        rest += data
+        at = min(left, len(rest))
+        left -= at
+        while at < len(rest):
+            if line := CHUNK_LINE.match(rest, at):
+                if size := int(line[1], 16):
+                    to = line.end() + size + 2
+                    at, left = min(to, len(rest)), max(0, to - len(rest))
+                    continue
+                if end := TRAILERS.match(rest, line.end()):
+                    yield rest[:end.end()]
+                    return
+            elif rest.find(b"\r\n", at) >= 0:
+                raise ValueError("not the size of a chunk")
+            if len(rest) - at > HEAD_LIMIT:
+                raise ValueError("a line without an end")
+            break
+        if at:
+            yield rest[:at]
+            rest = rest[at:]
+    if rest:
+        yield rest
+
+
+async def _last_answer(tls: BioTLS, answer: bytes) -> None:
+    """Writes the last answer of a connection, then reads what the client is still sending: closing with unread data would reset the
+    connection, and the client could lose the answer."""
+    await tls.write(answer)
+    try:
+        async with asyncio.timeout(DRAIN_TIMEOUT):
+            left = DRAIN_LIMIT
+            while left > 0 and (data := await tls.read()):
+                left -= len(data)
+    except (TimeoutError, ConnectionError, ssl.SSLError):
+        pass
+
+
+def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
+    method, target = head.split(b" ", 2)[:2]
+    return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
+
+
+def _read_head(head: bytes, authority: str) -> bytes | None:
+    """For a `read_only` host: the head as the gateway writes it, or None if the request is more than a read.
+
+    Only whoever runs the host sees the address that is read. But PyPI publishes every download, with its path as it was sent and strings out
+    of pip's User-Agent. So an address has one spelling, nothing in the headers is the agent's text, and no key is added."""
+    method, target, headers = _request(head)
+    host = authority.partition(":")[0]
+    target = one_spelling(target)
+    if host == "github.com":
+        target = target.lower()  # only names of owners and repositories pass there: `EvIl` is `evil`
+    sent = _headers(head)
+    fetch = method == "POST"  # `git fetch`; may_write() has looked at the address and the type
+    if method not in ("GET", "HEAD", "POST") or not may_write((), method, target, headers):
+        return None
+    if any(name.fullmatch(host) and not part.fullmatch(target) for name, part, _ in PARTS):
+        return None
+    if not fetch and (b"transfer-encoding" in sent or int(sent.get(b"content-length", b"0"))):
+        return None
+    version = head.split(b"\r\n", 1)[0].rsplit(b" ", 1)[1]
+    out = [f"{method} {target} ".encode("latin-1") + version, b"Host: " + authority.encode(), OUR_NAME,
+           b"Accept: " + next((full for word, full in ACCEPTS if word in sent.get(b"accept", b"")), b"*/*"),
+           b"Accept-Encoding: " + (b"gzip" if b"gzip" in sent.get(b"accept-encoding", b"") else b"identity")]
+    if sent.get(b"git-protocol") == b"version=2":
+        out.append(b"Git-Protocol: version=2")
+    if fetch:
+        out.append(b"Content-Type: application/x-git-upload-pack-request")  # its length and its body: _git_question()
+    return b"\r\n".join(out) + b"\r\n\r\n"
+
+
+def _sets(rule: dict[str, Any]) -> dict[bytes, dict[str, Any]]:
+    """The headers that a rule sets, by their names in lower case."""
+    return {e["header"].lower().encode(): e for e in rule.get("effects", {}).get("replace_headers", [])}
+
+
+def _wire_size(n: int) -> int:
+    """What n bytes that are written at once take from the budget: they leave in TLS records of at most 16 KiB with 22 bytes around each. (TLS 1.2 has 7
+    more: a number that the gateway's TLS chooses.)"""
+    return n + 22 * -(-n // 16384)
 
 
 def _field(line: bytes) -> tuple[bytes, bytes]:

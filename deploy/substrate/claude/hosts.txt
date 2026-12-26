@@ -1,0 +1,36 @@
+# What the agents may read, one per line: a host, or the whole https address of one page. ~/.agentflick/hosts is the second half of this list: the
+# lines that `local.py allow` or you have added. A line that is deleted, here or there, counts from the next `local.py start` on.
+#
+# An address can carry data, so a host belongs here only if nobody but whoever runs it is shown which addresses are read there: not the owners of
+# the pages, either. Never a host that opens other addresses for you (proxy.golang.org, web.archive.org, a translator). A page on any other host
+# needs no line here once the agent's web search has returned it.
+
+# packages. The exception: PyPI publishes every download and every look at a package in its index, npm how many downloads there were, so each can
+# mean a few bits. Without them nothing installs
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+
+# public code; the last two are where GitHub sends downloads
+github.com
+raw.githubusercontent.com
+codeload.github.com
+release-assets.githubusercontent.com
+# only `git clone` and `git fetch` pass at these two
+codeberg.org
+gitlab.com
+
+# documentation; nodejs.org also has the headers that npm needs to compile an addon
+docs.python.org
+devguide.python.org
+developer.mozilla.org
+nodejs.org
+docs.docker.com
+code.claude.com
+platform.claude.com
+arxiv.org
+# Sites of many owners, who are not shown what is read there. At Read the Docs only plain pages pass; .org and rtfd.io lead to readthedocs.io
+*.github.io
+*.readthedocs.io
+*.readthedocs.org
+*.rtfd.io

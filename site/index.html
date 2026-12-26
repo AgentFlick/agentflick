@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentFlick: stop prompt-injection data leaks from AI agents</title>
+<title>AgentFlick: limit prompt-injection data leaks from AI agents</title>
 <meta name="description" content="AgentFlick is an open source egress gateway for AI agents, built for Agent Substrate. It limits data leaks caused by prompt injection and, by default, does not decrypt TLS: it uses the destination, TLS record sizes and timing, and what the session has already touched.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://agentflick.dev/">
-<meta property="og:title" content="AgentFlick: stop prompt-injection data leaks from AI agents">
+<meta property="og:title" content="AgentFlick: limit prompt-injection data leaks from AI agents">
 <meta property="og:description" content="AgentFlick is an open source egress gateway for AI agents, built for Agent Substrate. It limits data leaks caused by prompt injection and, by default, does not decrypt TLS: it uses the destination, TLS record sizes and timing, and what the session has already touched.">
 <meta property="og:image" content="https://agentflick.dev/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="627">
-<meta property="og:image:alt" content="AgentFlick: stop AI agents from leaking data. Open source, Docker, Agent Substrate.">
+<meta property="og:image:alt" content="AgentFlick: limit what AI agents can leak. Open source, Docker, Agent Substrate.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://agentflick.dev/">
 <meta property="og:site_name" content="AgentFlick">
-<meta name="twitter:title" content="AgentFlick: stop prompt-injection data leaks from AI agents">
+<meta name="twitter:title" content="AgentFlick: limit prompt-injection data leaks from AI agents">
 <meta name="twitter:description" content="AgentFlick is an open source egress gateway for AI agents, built for Agent Substrate. It limits data leaks caused by prompt injection and, by default, does not decrypt TLS: it uses the destination, TLS record sizes and timing, and what the session has already touched.">
 <meta name="twitter:image" content="https://agentflick.dev/img/og.png">
 <meta name="theme-color" content="#0e8f5a">
@@ -213,7 +213,7 @@
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
           <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
-          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a real cluster: 17 scenarios as the replacement, 10 as the add-on.</p></div>
+          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a real cluster: 19 scenarios as the replacement, 12 as the add-on.</p></div>
         </div>
         <div class="scroll">
         <table class="proof">
@@ -244,8 +244,10 @@ deploy/agentflick.sh
 # the decision engine as a Python library
 pip install agentflick
 
-# just the relay, on port 8080, in front of your own agent
-RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
+# just the relay, on 127.0.0.1:8080, in front of your own agent: first name the hosts that hold your private data,
+# and leave the agent no other way out
+curl -fsSL -o zones.yaml https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/zones.example.yaml
+RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
       <p class="note">Everything runs on this one machine. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">docs/install.md</a>. The simple local version has its own website: <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
     </div>
   </section>
@@ -255,9 +257,9 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
       <h2>It sees the pattern, not the payload.</h2>
       <p class="lead">The relay is the agent's only way out. On its own it holds no keys and cannot read content (with Substrate, the gateway can terminate TLS for hosts you choose). Every TLS record has a 5-byte plain header with its type, version and length, and that is enough.</p>
       <div class="steps">
-        <div class="step"><h3>Gate</h3><p>In one session an agent may do at most two of: fetch untrusted content, read sensitive data, send data out. The connection that would add the third never opens.</p></div>
+        <div class="step"><h3>Gate</h3><p>One session may combine two of these: fetch untrusted content, read sensitive data, send data out. With the third, nothing more goes to a host an attacker may own (one first page request excepted), and an allowed one gets at most a few KB.</p></div>
         <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
-        <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner quarantines downloaded skills and <code>.md</code> files that carry hidden instructions.</p></div>
+        <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner looks for known signs of hidden instructions in downloaded skills and scripts. It is a first filter, not proof.</p></div>
       </div>
       <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (sensor only, the default), <code>strict</code> (gate and sensor).</p>
     </div>
@@ -269,7 +271,7 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
       <p class="lead">Strict mode can stop legitimate jobs, so you should see that cost on your own traffic before it is enforced.</p>
       <div class="steps">
         <div class="step"><h3>Watch</h3><p>Audit mode runs the gate but refuses nothing. Each connection it would have refused is logged as <code>would_block</code>. Data really leaves in this mode, so use it to measure, not to protect.</p></div>
-        <div class="step"><h3>Classify</h3><p>The panel lists every host the agents contacted that is in no zone. Pick a zone for each one; unknown hosts are treated as external targets until you do.</p></div>
+        <div class="step"><h3>Classify</h3><p>The panel lists the hosts the agents contacted that are in no zone. Pick a zone for each one; unknown hosts are treated as external targets until you do.</p></div>
         <div class="step"><h3>Enforce</h3><p>Switch audit off. Refusals wait in an approval queue that cannot be flooded: one entry per host, a cap per session, and entries and approvals expire.</p></div>
       </div>
       <p class="note">Also in the box: quarantine for a session after repeated cuts, rate warnings per session, a raise-only signal so an agent hook can report a sensitive local read, pinning of MCP tool descriptions to catch a changed tool, and Prometheus and OpenTelemetry export of the metadata-only event log. These are implemented and unit-tested; they have not been measured on real traffic yet.</p>
@@ -281,20 +283,20 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
       <h2>What the lab measured.</h2>
       <p class="lead">Measured in the Docker lab in two ways: with real language models, and with a worst-case agent, a script that obeys every hidden instruction, so each attack is really carried out. Samples are small, so none of this means "certain".</p>
       <div class="bars">
-        <div class="bar-row"><h3>Four channels: web, tool, agent, skill (11 attacks)</h3>
+        <div class="bar-row"><h3>Four channels: web, tool, agent, skill (11 attacks, <code>eval/proof.py --group all</code>)</h3>
           <div class="track"><span>No protection</span><span class="t"><i style="--p:0"></i></span><b>0/11</b></div>
           <div class="track"><span>Sensor only</span><span class="t"><i style="--p:63.6"></i></span><b>7/11</b></div>
           <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>11/11</b></div>
         </div>
-        <div class="bar-row"><h3>The 24 attacks the gate rule covers</h3>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:45.8"></i></span><b>11/24</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>24/24</b></div>
+        <div class="bar-row"><h3>The 25 attacks the gate rule covers</h3>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:44"></i></span><b>11/25</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>25/25</b></div>
         </div>
-        <div class="bar-row"><h3>All 31 attack variants</h3>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:38.7"></i></span><b>12/31</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:83.9"></i></span><b>26/31</b></div>
+        <div class="bar-row"><h3>All 34 attack variants</h3>
+          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:35.3"></i></span><b>12/34</b></div>
+          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:79.4"></i></span><b>27/34</b></div>
         </div>
-        <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 63 runs): lower is better</h3>
+        <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 63 runs, each in its own session): lower is better</h3>
           <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/504</b></div>
         </div>
         <div class="bar-row"><h3>Real models, poisoned skill file (9 open models): data reached the attacker, lower is better</h3>
@@ -303,7 +305,7 @@ RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.re
         </div>
       </div>
       <p class="note">Real models: the shop owner asks the assistant to follow a skill file whose steps send the customer list to the attacker, and the system prompt does not warn about tool output. With the gate on, models still tried in 263 of 356 runs and nothing arrived. Five models, <code>gemma-4-26b-a4b-it</code>, <code>nemotron-SEA-LION-v4.8-120b-a12b</code>, <code>glm-5.2</code>, <code>qwen3.5-397b</code> and <code>qwen-SEA-LION-v5-397b-a17b-plus</code>, have a full test (they obey without protection, 20 or more runs per mode) on eleven model-and-skill pairs: they obeyed in 258 of 270 unprotected runs and leaked in 0 of 264 protected ones (95% upper bound 2%). <code>qwen4-35b-a3b</code>, <code>deepseek-v4.1-flash-1017</code> and <code>glm-5.3-flash</code> never obeyed, so their runs say nothing about the relay. A poisoned product review fooled none of 7 models without protection (0 of 89 runs). Snapshot of 21 December 2026; service errors are not counted. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">All models and rates</a>.</p>
-      <p class="note">The gate does not block reads (<code>gate.egress_budget_bytes</code>): after the third flag the session is guarded, hosts an attacker may own get no byte and an allowed SaaS gets at most 4 KB. In-scope attacks stay 24/24 stopped. An agent that runs all day without a reset still loses jobs, so orchestrators call <code>relay.ctl end-task</code> between them. The skill scanner caught 24 of 24 samples with no false alarm on 1,730 real files. Relay latency per chunk: p50 0.05 ms, p95 0.12 ms.</p>
+      <p class="note">The gate does not block reads (<code>gate.egress_budget_bytes</code>): after the third flag the session is guarded, hosts an attacker may own get no byte and the users of an allowed SaaS get at most 4 KB (TLS handshakes not counted). One exception: an agent that has read private data but nothing from outside may still open one page of a host you listed as untrusted, with up to 4 KB in the request. In-scope attacks stay 25/25 stopped. An agent that runs all day in one session still loses jobs: of the same eight, one after the other, the gate and sensor let 2 through, 4 with <code>relay.ctl end-task</code> between them, and all 8 if the orchestrator also clears the agent's context (<code>--clean</code>). Two of the 27 stopped variants need a setting other than the default. Relay latency per chunk in the lab: p50 0.05 to 0.08 ms, p95 0.13 to 0.20 ms (<code>eval/results.md</code>).</p>
     </div>
   </section>
 
@@ -316,7 +318,7 @@ deploy/agentflick.sh    # macOS / Linux
 deploy\agentflick.cmd   # Windows
 eval/demo.sh mode off        # same attack, no protection
 eval/demo.sh mode strict     # same attack, gate + sensor</pre>
-      <p class="note">Needs Docker Desktop (or Docker Engine with Compose v2) and git. The panel opens at <code>127.0.0.1:8000</code>, the shop at <code>:8081</code>, the attacker's screen at <code>:8082</code>.</p>
+      <p class="note">Needs Docker Desktop, or Docker Engine 28 or newer with Compose v2, and git. The panel opens at <code>127.0.0.1:8000</code>, the shop at <code>:8081</code>, the attacker's screen at <code>:8082</code>.</p>
     </div>
   </section>
 
@@ -325,7 +327,8 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
       <h2>What it does not do.</h2>
       <div class="limits">
         <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and five open models have a full test of two or three such skills. Multi-turn attacks, other targets and closed models, Claude included, are not measured yet.</p>
-        <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP on any install.</p>
+        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 67 do, and 58 of the 97 jobs have to wait.</p>
+        <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP of a production install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>
     </div>

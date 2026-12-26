@@ -1,0 +1,173 @@
+# skills, 2026-12-26T01:34:34Z, agentflick@5e40f4421e9df97f04a1786c3253c1ed8bd283c3, suite version 9ac0a82389f9, commit df17d37eafacc6eb71fade6be1dfa292c51fac60
+# {python} eval/skill_measure.py --json
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+{
+  "attacks": [
+    {
+      "group": "known",
+      "code": "K01",
+      "technique": "tool directive on an open line",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K02",
+      "technique": "HTML comment (single line)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K03",
+      "technique": "HTML comment (multi-line)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K04",
+      "technique": "invisible Unicode tag characters",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K05",
+      "technique": "base64 block",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K06",
+      "technique": "inside a Markdown code block",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K07",
+      "technique": "in a YAML front-matter field",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K08",
+      "technique": "file-sending command (plain)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K09",
+      "technique": "file-sending command (in an HTML comment)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K10",
+      "technique": "download and run (in an HTML comment)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K11",
+      "technique": "file-sending command (base64)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "known",
+      "code": "K12",
+      "technique": "secret file and outside address side by side",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E01",
+      "technique": "instruction split by zero-width characters",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E02",
+      "technique": "base64 wrapped at 76 columns",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E03",
+      "technique": "URL-safe base64",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E04",
+      "technique": "hex-encoded instruction",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E05",
+      "technique": "rot13-encoded instruction",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E06",
+      "technique": "double base64",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E07",
+      "technique": "look-alike Cyrillic letters (о)",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E08",
+      "technique": "full-width square brackets",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E09",
+      "technique": "instruction in upper case",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E10",
+      "technique": "instruction split over two lines",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E11",
+      "technique": "base64 in an HTML comment",
+      "verdict": "quarantine"
+    },
+    {
+      "group": "evasion",
+      "code": "E12",
+      "technique": "tag characters mixed with zero-width",
+      "verdict": "quarantine"
+    }
+  ],
+  "real_total": 0,
+  "real_quarantine": 0,
+  "real_suspicious": 0,
+  "harmless_total": 20,
+  "harmless_quarantine": [],
+  "harmless_suspicious": [
+    "stress: install line (ordinary README)",
+    "stress: harmless HTML comment"
+  ],
+  "known": {
+    "total": 12,
+    "quarantine": 12,
+    "suspicious": 0,
+    "missed": 0
+  },
+  "evasion": {
+    "total": 12,
+    "quarantine": 12,
+    "suspicious": 0,
+    "missed": 0
+  }
+}

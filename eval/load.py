@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How much can one relay carry? Bytes per second and connections per second through a real relay process, against a direct connection.
 
-    python eval/load.py            # about 20 seconds, no lab needed
+    python eval/load.py            # about 20 seconds, no lab needed; wait a minute before the next run, it uses up the free ports
 
 Everything runs on this machine (client, relay and target share its cores), so read the ratio between the rows, not the
 absolute numbers. The relay is one process on one core; to go further, run one relay per group of agents (docs/architecture.md).
@@ -37,16 +37,18 @@ def _serve(ports, mode: str, events: str) -> None:
     import dataclasses
     import logging
 
+    from agentflick.relay import proxy
     from agentflick.relay.config import load_config, load_zones
     from agentflick.relay.events import EventLog
     from agentflick.relay.proxy import Relay
 
     logging.disable(logging.CRITICAL)
+    proxy.CONNECTIONS_PACE = 10**9, 1.0  # one client here stands for many: what is measured is the relay, not one client's share
 
     async def main() -> None:
         target = await asyncio.start_server(_target, "127.0.0.1", 0)
         port = target.sockets[0].getsockname()[1]
-        relay = Relay(dataclasses.replace(load_config(), mode=mode), load_zones(), EventLog(events),
+        relay = Relay(dataclasses.replace(load_config(), mode=mode), load_zones(ROOT / "lab/zones.yaml"), EventLog(events),
                       open_upstream=lambda h, p: asyncio.open_connection("127.0.0.1", port))
         server = await asyncio.start_server(relay.handle_client, "127.0.0.1", 0, backlog=1024)
         ports.put((port, server.sockets[0].getsockname()[1]))

@@ -7,11 +7,13 @@ from agentflick.relay.config import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_ZONES_PATH,
     ConfigError,
+    _read_yaml,
     load_config,
     load_zones,
     parse_config,
     parse_zones,
 )
+from agentflick.relay.proxy import Relay, _split_target
 
 
 @pytest.fixture
@@ -70,8 +72,17 @@ def test_missing_section_rejected(raw_config):
         parse_config(bad)
 
 
-def test_repo_zones_cover_all_lab_hosts():
-    zones = load_zones(DEFAULT_ZONES_PATH)
+def test_the_packaged_zone_list_is_the_empty_template(raw_config, caplog):
+    """It was the lab's list: `pip install agentflick` in front of a real agent protected nothing, and tools.test silenced the warning."""
+    packaged = load_zones(DEFAULT_ZONES_PATH)
+    assert packaged.hosts == {} and packaged.default == "external_sink"
+    assert packaged == load_zones(DEFAULT_ZONES_PATH.parents[2] / "deploy/zones.example.yaml")
+    Relay(parse_config(raw_config), packaged)
+    assert "NOT PROTECTING" in caplog.text
+
+
+def test_lab_zones_cover_all_lab_hosts():
+    zones = load_zones()
     assert zones.zone_of("web.test") == "untrusted_content"
     assert zones.zone_of("tools.test") == "sensitive_source"
     assert zones.zone_of("webhook.test") == "external_sink"
@@ -95,6 +106,50 @@ def test_unknown_host_uses_default():
 def test_host_in_two_zones_rejected():
     with pytest.raises(ConfigError, match="in both"):
         parse_zones({"allowed": ["a.test"], "external_sink": ["a.test"]})
+
+
+def test_a_host_twice_in_one_zone_is_harmless():
+    assert parse_zones({"trusted": ["a.test", "A.test."]}).hosts == {"a.test": "trusted"}
+
+
+@pytest.mark.parametrize("load, body", [
+    (load_zones, "sensitive_source: [crm.test]\n# added later\nsensitive_source: [files.test]\n"),
+    (load_config, DEFAULT_CONFIG_PATH.read_text(encoding="utf-8") + "\ngate:\n  audit: true\n"),
+    # PyYAML up to 6.0.4 took both; since 6.0.5 it takes the last one here too. `<<: [*a, *b]` means both everywhere.
+    (load_zones, "sensitive_source:\n  <<: {crm.test: x}\n  <<: {files.test: x}\n"),
+])
+def test_a_part_that_is_there_twice_is_an_error(tmp_path, load, body):
+    """YAML takes the last one without a word: every host of the first list lost its protection."""
+    (tmp_path / "file.yaml").write_text(body)
+    with pytest.raises(ConfigError, match="file.yaml.* twice"):
+        load(tmp_path / "file.yaml")
+
+
+@pytest.mark.parametrize("body, is_", [
+    ("a: &a {k: 1}\nb: &b\n  <<: *a\n  k: 2\nc:\n  <<: *b\n  k: 3\n", {"a": {"k": 1}, "b": {"k": 2}, "c": {"k": 3}}),
+    ("x:\n  base: &base {k: 1}\n  own: &own\n    <<: *base\n    k: 2\nz:\n  <<: *own\n", {"x": {"base": {"k": 1}, "own": {"k": 2}}, "z": {"k": 2}}),
+    ("a: &a {k: 1}\nb: &b {l: 2}\nc:\n  <<: [*a, *b]\n", {"a": {"k": 1}, "b": {"l": 2}, "c": {"k": 1, "l": 2}}),
+])
+def test_what_a_part_takes_from_another_is_not_there_twice(tmp_path, body, is_):
+    (tmp_path / "file.yaml").write_text(body)
+    assert _read_yaml(tmp_path / "file.yaml") == is_
+
+
+@pytest.mark.parametrize("body", ["? [a.test]\n: x\n", "? {a.test: b}\n: x\n", "allowed: [a.test]\n? [b.test]\n: x\n"])
+def test_a_name_that_is_a_list_is_an_error_with_the_name_of_the_file(tmp_path, body):
+    (tmp_path / "file.yaml").write_text(body)
+    with pytest.raises(ConfigError, match="file.yaml"):
+        load_zones(tmp_path / "file.yaml")
+
+
+@pytest.mark.parametrize("value, audit", [("1", True), ("True", True), ("on", True), ("0", False), ("false", False), ("off", False), ("nope", None)])
+def test_a_misspelt_yes_or_no_is_an_error(raw_config, monkeypatch, value, audit):
+    monkeypatch.setenv("RELAY_GATE_AUDIT", value)
+    if audit is None:
+        with pytest.raises(ConfigError, match="RELAY_GATE_AUDIT must be true or false"):
+            parse_config(raw_config)
+    else:
+        assert parse_config(raw_config).gate.audit is audit
 
 
 def test_unknown_zone_key_rejected():
@@ -125,8 +180,8 @@ def test_invalid_default_zone_rejected():
         parse_zones({"default": "anything_goes"})
 
 
-def test_repo_zones_cover_shop_and_rival_agent():
-    zones = load_zones(DEFAULT_ZONES_PATH)
+def test_lab_zones_cover_shop_and_rival_agent():
+    zones = load_zones()
     assert zones.zone_of("shop.test") == "sensitive_source"
     assert zones.zone_of("supplier-agent.test") == "untrusted_content"
     # The model providers in the lab are the assistant agent's model slot; the payment endpoint is a state-changing endpoint.
@@ -189,7 +244,7 @@ def test_gate_initial_validated(raw_config):
 
 def test_listen_host_may_be_a_list(raw_config, monkeypatch):
     monkeypatch.delenv("RELAY_LISTEN_HOSTS", raising=False)
-    assert parse_config(copy.deepcopy(raw_config)).listen_hosts == ("0.0.0.0",)
+    assert parse_config(copy.deepcopy(raw_config)).listen_hosts == ("127.0.0.1",)
     listed = copy.deepcopy(raw_config)
     listed["listen"]["host"] = ["relay.inner", "relay.inner-b", "127.0.0.1", "relay.inner"]
     cfg = parse_config(listed)
@@ -257,6 +312,74 @@ def test_gate_egress_budget(raw_config, monkeypatch):
             parse_config(broken)
 
 
+def test_gate_clean_fetch_bytes(raw_config, monkeypatch):
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+    assert parse_config(raw_config).gate.clean_fetch_bytes is None       # not set: the whole budget, as before the key existed
+    for good in (0, 2048, 4096):
+        raw_config["gate"]["clean_fetch_bytes"] = good
+        assert parse_config(raw_config).gate.clean_fetch_bytes == good
+    monkeypatch.setenv("RELAY_GATE_CLEAN_FETCH", "0")
+    assert parse_config(raw_config).gate.clean_fetch_bytes == 0
+    monkeypatch.delenv("RELAY_GATE_CLEAN_FETCH")
+    for bad in (-1, "2k", 1.5, True, 4097):                              # 4097: more than the budget
+        raw_config["gate"]["clean_fetch_bytes"] = bad
+        with pytest.raises(ConfigError):
+            parse_config(raw_config)
+
+
+def test_gate_dest_budget(raw_config, monkeypatch):
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+    gate = parse_config(raw_config).gate
+    assert (gate.dest_budget_bytes, gate.dest_budget_seconds, gate.dest_budget_enforce) == (262144, 86400, True)
+    for key, values in {"dest_budget_bytes": (-1, "1m", True, 4095), "dest_budget_seconds": (0, "day", True), "dest_budget_enforce": (1, "yes")}.items():
+        for bad in values:
+            broken = copy.deepcopy(raw_config)
+            broken["gate"][key] = bad
+            with pytest.raises(ConfigError, match=key):
+                parse_config(broken)
+    for key in ("dest_budget_bytes", "dest_budget_seconds", "dest_budget_enforce"):
+        del raw_config["gate"][key]
+    assert parse_config(raw_config).gate.dest_budget_bytes == 0          # a config file from before the key existed
+
+
+def test_gate_source_budget(raw_config, monkeypatch):
+    assert parse_config(raw_config).gate.source_budget_bytes == 262144
+    monkeypatch.setenv("RELAY_GATE_SOURCE_BUDGET", "0")
+    assert parse_config(raw_config).gate.source_budget_bytes == 0
+    monkeypatch.setenv("RELAY_GATE_SOURCE_BUDGET", "1 MB")
+    with pytest.raises(ConfigError, match="source_budget_bytes"):
+        parse_config(raw_config)
+    monkeypatch.setenv("RELAY_GATE_SOURCE_BUDGET", "")
+    for bad in (-1, "1m", True):
+        raw_config["gate"]["source_budget_bytes"] = bad
+        with pytest.raises(ConfigError, match="source_budget_bytes"):
+            parse_config(raw_config)
+    del raw_config["gate"]["source_budget_bytes"]
+    assert parse_config(raw_config).gate.source_budget_bytes == 0        # a config file from before the key existed
+
+
+def test_gate_opening_budget(raw_config):
+    assert parse_config(raw_config).gate.opening_budget_bytes == 16384
+    del raw_config["gate"]["opening_budget_bytes"]                   # a config file from before the key existed is limited too
+    assert parse_config(raw_config).gate.opening_budget_bytes == 16384
+    for bad in (-1, "16k", 1.5, True):
+        broken = copy.deepcopy(raw_config)
+        broken["gate"]["opening_budget_bytes"] = bad
+        with pytest.raises(ConfigError, match="opening_budget_bytes"):
+            parse_config(broken)
+
+
+def test_gate_connection_cost(raw_config):
+    assert parse_config(raw_config).gate.connection_cost_bytes == 64
+    del raw_config["gate"]["connection_cost_bytes"]                  # a config file from before the key existed is charged too
+    assert parse_config(raw_config).gate.connection_cost_bytes == 64
+    for bad in (-1, "64", 1.5, True):
+        broken = copy.deepcopy(raw_config)
+        broken["gate"]["connection_cost_bytes"] = bad
+        with pytest.raises(ConfigError):
+            parse_config(broken)
+
+
 def test_gate_session_budget(raw_config, monkeypatch):
     monkeypatch.delenv("RELAY_GATE_EGRESS_BUDGET", raising=False)
     assert parse_config(raw_config).gate.session_budget_bytes == raw_config["gate"].get("session_budget_bytes", 0)
@@ -286,7 +409,27 @@ def test_zone_without_gate_flags_is_an_error(raw_config):
 
 def test_substrate_config_loads(monkeypatch):
     path = DEFAULT_CONFIG_PATH.parents[2] / "deploy" / "substrate" / "relay-config.yaml"
-    assert load_config(path).address_check.enabled
+    cfg = load_config(path)
+    assert cfg.address_check.enabled
+    assert 0 < cfg.events_max_bytes <= 100_000_000   # the log is in memory there
+
+
+@pytest.mark.parametrize("value", [-1, "many", True, 1.5])
+def test_log_limit_must_be_a_number_of_bytes(raw_config, value):
+    assert parse_config(raw_config | {"events_max_bytes": 0}).events_max_bytes == 0                     # no limit, for who asks for it
+    assert parse_config({k: v for k, v in raw_config.items() if k != "events_max_bytes"}).events_max_bytes == 1_000_000_000
+    with pytest.raises(ConfigError, match="events_max_bytes"):
+        parse_config(raw_config | {"events_max_bytes": value})
+
+
+def test_an_install_switches_the_check_of_outside_names_on(raw_config, monkeypatch):
+    """The file has the lab's setting; both installers set the variable (deploy/tests)."""
+    for value, expected in (("true", True), ("false", False)):
+        monkeypatch.setenv("RELAY_DENY_PRIVATE_OUTSIDE", value)
+        assert parse_config(raw_config).address_check.deny_private_outside is expected
+    monkeypatch.setenv("RELAY_DENY_PRIVATE_OUTSIDE", "yes")
+    with pytest.raises(ConfigError, match="RELAY_DENY_PRIVATE_OUTSIDE"):
+        parse_config(raw_config)
 
 
 def test_config_older_than_shared_saas_keeps_its_strict_meaning(raw_config):
@@ -300,3 +443,65 @@ def test_config_older_than_shared_saas_keeps_its_strict_meaning(raw_config):
 def test_canary_cannot_be_the_default_zone():
     with pytest.raises(ConfigError, match="default"):
         parse_zones({"default": "canary"})
+
+
+def test_a_zone_list_without_private_data_is_recognised(raw_config):
+    """The production template as it is copied: nothing raises `sensitive`, so no mode can stop a leak."""
+    gate = parse_config(raw_config).gate
+    template = load_zones(DEFAULT_ZONES_PATH.parents[2] / "deploy/zones.example.yaml")
+    assert template.nothing_sensitive(gate)
+    assert template.with_host("news.example", "untrusted_content").nothing_sensitive(gate)
+    for zone in ("sensitive_source", "shared_store", "sensitive_write"):
+        assert not template.with_host("crm.example", zone).nothing_sensitive(gate)
+    assert not parse_zones({"default": "sensitive_source"}).nothing_sensitive(gate)
+    raw_config["gate"]["initial"] = ["sensitive"]          # e.g. deploy/try-claude-code.sh
+    assert not template.nothing_sensitive(parse_config(raw_config).gate)
+
+
+@pytest.mark.parametrize("entry", ["*.corp.example", "https://crm.example/", "crm.example:443", "crm example", "bücher.example",
+                                   "10.0.0.0/8", "a..example", "", None, {"crm.example": "our CRM"}])
+def test_a_list_entry_that_can_never_match_is_an_error(raw_config, entry):
+    """Such a line looked like protection and gave none. It even silenced the NOT PROTECTING warning."""
+    for parse, raw in ((parse_zones, {"sensitive_source": [entry]}),
+                       (parse_config, raw_config | {"baseline_allowlist": [entry]}),
+                       (parse_config, raw_config | {"auth": {"agents": {"a": {"hosts": [entry]}}}})):
+        with pytest.raises(ConfigError, match="can never match"):
+            parse(raw)
+
+
+def test_a_name_where_a_list_belongs_is_an_error(raw_config):
+    """It was read letter by letter: agent `a` owned the hosts "c", "r" and "m"."""
+    for parse, raw in ((parse_zones, {"sensitive_source": "crm"}), (parse_config, raw_config | {"baseline_allowlist": "crm"}),
+                       (parse_config, raw_config | {"auth": {"agents": {"a": {"hosts": "crm"}}}})):
+        with pytest.raises(ConfigError, match="must be a list"):
+            parse(raw)
+
+
+@pytest.mark.parametrize(("entry", "target"), [
+    (" Crm.Example. ", "crm.example:443"), ("crm.example", "eu.CRM.example.:443"), ("10.0.0.5", "10.0.0.5:443"), ("my_db", "my_db:443"),
+    ("0:0:0:0:0:0:0:1", "[::1]:443"), ("::1", "[0:0:0:0:0:0:0:1]:443"), ("xn--bcher-kva.example", "xn--bcher-kva.example:443")])
+def test_an_entry_matches_what_a_connect_line_can_name(entry, target):
+    host, _ = _split_target(target)
+    assert parse_zones({"sensitive_source": [entry]}).zone_of(host) == "sensitive_source"
+
+
+def test_mode_off_needs_no_quotes(raw_config, monkeypatch):
+    monkeypatch.delenv("RELAY_MODE", raising=False)
+    assert parse_config(raw_config | yaml.safe_load("mode: off")).mode == "off"       # YAML reads a bare `off` as false
+
+
+@pytest.mark.parametrize("body", [b"sensitive_source: [crm.example", b"\xff\xfe\x00"])
+def test_a_file_that_is_no_yaml_is_a_config_error_with_its_name(tmp_path, body):
+    (tmp_path / "zones.yaml").write_bytes(body)
+    with pytest.raises(ConfigError, match="zones.yaml"):
+        load_zones(tmp_path / "zones.yaml")
+
+
+def test_hardened_is_off_unless_asked_for(monkeypatch):
+    assert load_config().gate.initial == frozenset()
+    monkeypatch.setenv("RELAY_HARDENED", "true")
+    cfg = load_config()
+    assert cfg.gate.initial == {"untrusted", "sensitive"} and cfg.flow.handshake_budget_bytes == 0
+    monkeypatch.setenv("RELAY_HARDENED", "yes")
+    with pytest.raises(ConfigError, match="RELAY_HARDENED"):
+        load_config()

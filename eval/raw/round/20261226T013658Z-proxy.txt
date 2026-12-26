@@ -1,0 +1,7 @@
+# proxy, 2026-12-26T01:36:58Z, agentflick@5e40f4421e9df97f04a1786c3253c1ed8bd283c3, suite version 9e732d2e560e, commit df17d37eafacc6eb71fade6be1dfa292c51fac60
+# {python} eval/proxy_attacks.py --seed {seed}  (seed 940162852)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+seed 940162852, 56 s; 44 attacks do not work without protection either and are not counted
+attacks: 0 got through of 139
+honest requests: 0 were stopped of 32

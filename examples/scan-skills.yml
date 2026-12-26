@@ -1,8 +1,8 @@
-# Copy to .github/workflows/scan-skills.yml: a pull request that adds a skill with something hidden in it fails.
+# Copy to .github/workflows/scan-skills.yml: a pull request fails if a text or script in it has one of the signs the scanner knows, or
+# something it cannot read. It is a first filter: a malicious skill written in plain words passes, so read new skills yourself.
 name: scan skills
 on:
   pull_request:
-    paths: ["**/*.md", "**/*.mdc", ".claude/**", ".cursor/**"]
 permissions:
   contents: read
 jobs:
@@ -13,4 +13,4 @@ jobs:
       - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
       - run: pip install "git+https://github.com/AgentFlick/agentflick"
-      - run: python -m agentflick.scanner .claude   # the folder your agent loads its skills from
+      - run: python -m agentflick.scanner --strict .claude AGENTS.md   # everything your agent loads by itself; name only what exists

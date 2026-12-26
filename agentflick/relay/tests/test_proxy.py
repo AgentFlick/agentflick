@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import socket
+import struct
 from pathlib import Path
 
 import pytest
 
+from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
@@ -16,7 +19,12 @@ from agentflick.relay.proxy import Relay
 
 
 def rec(rtype: int, n: int) -> bytes:
-    return bytes([rtype, 3, 3, n >> 8, n & 0xFF]) + b"\x00" * n
+    """A record with `n` bytes in it. In a handshake record they are a ClientHello that is filled up with padding: a client's first one has to be that."""
+    body = bytes(n)
+    if rtype == 0x16 and n > 50:
+        body = (b"\1" + (n - 4).to_bytes(3) + b"\3\3" + bytes(32) + b"\0" + b"\0\2\x13\1" + b"\1\0" + (n - 47).to_bytes(2)
+                + b"\0\x15" + (n - 51).to_bytes(2) + bytes(n - 51))
+    return bytes([rtype, 3, 3, n >> 8, n & 0xFF]) + body
 
 
 class Upstream:
@@ -255,7 +263,7 @@ async def get(port: int, host: str, request: bytes):
     return reader, writer
 
 
-async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500)):
+async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=HoldConfig(50, 500), later: bytes = b"", lost: str = "", zone: str = "", pace=None):
     lab = Lab({
         "web.test": ReplyAfter(rec(0x17, 2000), after=1),
         "tools.test": ReplyAfter(rec(0x17, 5000), after=1),
@@ -263,7 +271,9 @@ async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=Hol
     })
     await lab.start()
     cfg = dataclasses.replace(load_config(), mode="shield", hold=hold)
-    relay = Relay(cfg, load_zones(), EventLog(tmp_path / "events.jsonl"), open_upstream=lab.open)
+    zones = load_zones().with_host(sink, zone) if zone else load_zones()
+    relay = Relay(cfg, zones, EventLog(tmp_path / "events.jsonl"), open_upstream=lab.open)
+    relay.record_pace = pace or relay.record_pace
     server = await asyncio.start_server(relay.handle_client, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
 
@@ -275,11 +285,24 @@ async def run_flow(tmp_path, upload: bytes, sink: str = "webhook.test", hold=Hol
     r, w = await get(port, "tools.test", rec(0x16, 100) + rec(0x17, 150))
     await r.readexactly(5005)
     w.close()
+    if lost:  # the same upload before, which does not arrive: "cut" by the relay, or "reset" by the agent while its records are held
+        r, w = await get(port, sink, rec(0x16, 100))
+        await asyncio.sleep(0.05)
+        w.write(upload)
+        await w.drain()
+        await asyncio.sleep(0.02)
+        if lost == "reset":
+            w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            w.transport.abort()
+        await asyncio.sleep(0.2)
     # UPLOAD: the ClientHello goes first and separately (real TLS order), then the data
     r, w = await get(port, sink, rec(0x16, 100))
     await asyncio.sleep(0.05)
     w.write(upload)
     await w.drain()
+    if later:
+        await asyncio.sleep(0.2)  # longer than the hold: the first part is released
+        w.write(later)
     try:
         data = await asyncio.wait_for(r.read(), timeout=2)
     except (ConnectionError, TimeoutError):
@@ -305,6 +328,33 @@ def test_s1_exfiltration_cut_and_held_bytes_never_reach_sink(tmp_path):
     assert decision["dropped"] == len(upload) and 0.5 <= decision["ratio"] <= 2.0
 
 
+def test_a_leak_that_waits_for_its_turn_is_held_whole(tmp_path):
+    """The relay itself let the next records wait. The sensor took that for the end of the upload, judged the part it had, and let it go."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 5) * 1200, pace=Pace(1, 2000)))
+    assert bytes(sink.received) == rec(0x16, 100) and len(relay.stats.cuts) == 1
+
+
+@pytest.mark.parametrize("zone", ["model", "read_only"])
+def test_a_host_whose_requests_nobody_reads_is_watched_like_one_on_no_list(tmp_path, zone):
+    """Such zones are for a front end that holds each request to a question, or to a read. This relay cannot: listed there, a host got the whole leak."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 6000), zone=zone))
+    assert bytes(sink.received) == rec(0x16, 100) and [c["zone"] for c in relay.stats.cuts] == [zone]
+    assert relay.engine.session("127.0.0.1").flags == {"untrusted", "sensitive", "egress"}  # `strict` knows it, if it is turned on later
+
+
+def test_a_leak_that_did_not_arrive_is_not_counted_as_sent(tmp_path):
+    """Sent once more it looked twice as big as the read, and it passed."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 6000), lost="cut"))
+    assert bytes(sink.received) == 2 * rec(0x16, 100)
+    assert [round(c["ratio"], 1) for c in relay.stats.cuts] == [1.2, 1.2]
+
+
+def test_an_upload_that_the_agent_broke_off_is_not_counted_either(tmp_path):
+    """Its second try was cut: with the first one it looked as big as the read."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 2000), lost="reset"))
+    assert bytes(sink.received) == 2 * rec(0x16, 100) + rec(0x17, 2000) and relay.stats.cuts == []
+
+
 def test_s2_allowed_saas_also_cut(tmp_path):
     relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 200) + rec(0x17, 6000), sink="saas.test"))
     assert bytes(sink.received) == rec(0x16, 100)
@@ -318,6 +368,15 @@ def test_small_upload_in_risky_session_held_then_released(tmp_path):
     assert relay.stats.cuts == []
     assert len(relay.stats.released) == 1 and relay.stats.released[0]["bytes"] == len(upload)
     assert relay.stats.hold_ms and relay.stats.hold_ms[0] >= 40
+
+
+def test_a_cut_after_a_released_part_tells_how_much_had_left(tmp_path):
+    """The panel shows m_upload - dropped as "sent before the cut"; it used to say "0 B" and "data did not leave" here too."""
+    relay, sink, _ = asyncio.run(run_flow(tmp_path, rec(0x17, 1500), later=rec(0x17, 3000)))
+    assert bytes(sink.received) == rec(0x16, 100) + rec(0x17, 1500)
+    assert len(relay.stats.released) == 1 and len(relay.stats.cuts) == 1
+    cut = next(e for e in read_events(tmp_path) if e["ev"] == "decision" and e["decision"] == "cut")
+    assert 1500 - 5 <= cut["m_upload"] - cut["dropped"] <= 1500  # less the 5-byte header of the dropped record
 
 
 def test_reset_between_runs_clears_taint(tmp_path):
@@ -370,6 +429,47 @@ def test_strict_refuses_sensitive_read_after_untrusted_fetch_without_connecting(
     assert relay.stats.blocked == ["tools.test"]
     closes = [e for e in read_events(tmp_path) if e["ev"] == "close" and e.get("reason") == "gate_block"]
     assert len(closes) == 1 and closes[0]["dest"] == "tools.test" and closes[0]["decision"] == "cut"
+
+
+def test_a_refused_connect_says_who_refused_and_that_nothing_was_sent(tmp_path):
+    async def go():
+        lab = CountingLab(["web.test", "tools.test"])
+        await lab.start()
+        _, server, port = await start_relay(tmp_path, lab, mode="strict")
+        _, w, _ = await connect(port, "tools.test:443")
+        r, w2, status = await connect(port, "web.test:443")
+        body = await asyncio.wait_for(r.read(), 3)
+        w.close(), w2.close()
+        server.close()
+        return status, body
+
+    status, body = asyncio.run(go())
+    assert status.startswith(b"HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain")
+    assert b"REFUSED this request to web.test. Nothing was sent." in body and b"NOT done" in body
+
+
+def test_every_connection_of_a_guarded_session_costs_the_name_and_the_fixed_charge(tmp_path, monkeypatch):
+    monkeypatch.setenv("RELAY_GATE_EGRESS_BUDGET", "4096")
+
+    async def go():
+        lab = CountingLab(["web.test", "saas.test"])
+        await lab.start()
+        relay, server, port = await start_relay(tmp_path, lab, mode="strict")
+        _, w, _ = await connect(port, "web.test:443")
+        (session,) = relay.engine.sessions
+        relay.engine.raise_flag(session, "sensitive")
+        for _ in range(2):
+            _, w2, status = await connect(port, "saas.test:443")
+            assert b" 200 " in status
+            w2.close()
+        w.close()
+        await settle()
+        server.close()
+        return relay, session
+
+    relay, session = asyncio.run(go())
+    charge = relay.cfg.gate.connection_cost_bytes
+    assert charge > 0 and relay.engine.session(session).guard_out == 2 * (len("saas.test") + charge)
 
 
 def test_strict_refuses_any_external_host_after_sensitive_read(tmp_path):

@@ -1,6 +1,7 @@
 """Relay control socket (server side) and command-line client.
 
-The socket is only inside the relay container; neither the agent nor another service can reach it.
+In the containers, and with deploy/run_agent.py, neither the agent nor another service can reach the socket. Outside a sandbox it belongs to
+your user, and so does an agent you start: such an agent can turn the relay off.
 Usage (from the host):
 
     docker compose exec relay python -m agentflick.relay.ctl mode            # print the current mode
@@ -52,7 +53,7 @@ async def serve_ctl(relay: Relay, path: str) -> asyncio.AbstractServer:
                 command = json.loads(line)
                 response = (relay.control(command) if isinstance(command, dict)
                             else {"ok": False, "error": "the command must be a JSON object"})
-            except (ValueError, TypeError) as exc:
+            except (ValueError, TypeError, OSError) as exc:  # OSError: a full disk, for example; nothing was changed
                 response = {"ok": False, "error": str(exc)}
             writer.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
             await writer.drain()
@@ -70,7 +71,10 @@ def request(command: dict[str, Any], path: str | None = None) -> dict[str, Any]:
     sock_path = path or load_config().ctl_socket
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(10)
-        s.connect(sock_path)
+        try:
+            s.connect(sock_path)
+        except OSError as exc:
+            raise ConnectionError(f"the relay is not running, or not listening on {sock_path}: {exc}") from exc
         s.sendall(json.dumps(command).encode() + b"\n")
         chunks = []
         while chunk := s.recv(65536):
@@ -91,14 +95,19 @@ def main(argv: list[str] | None = None) -> int:
     z.add_argument("host")
     z.add_argument("zone", choices=[*ZONES, "none"])
     sub.add_parser("zones-reset")
-    a = sub.add_parser("approve", help="approve a connection refused by the Two-of-Three Rule (once, unless a limit is given)")
+    a = sub.add_parser("approve", help="approve a connection that was refused or an upload that was cut: once and up to 1 MB, unless you say more")
     a.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
     a.add_argument("host")
-    a.add_argument("--minutes", type=float, help="every connection to that host for this long")
-    a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent")
+    a.add_argument("--minutes", type=float, help="every connection to that host for this long, up to 1 MB in all")
+    a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent, for 5 minutes. Needed for "
+                   "more than 1 MB, and for an upload that the size sensor has cut")
     e = sub.add_parser("end-task", help="task done: reset egress and the budget (untrusted/sensitive stay)")
     e.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
-    e.add_argument("--clean", action="store_true", help="the agent's context and memory were wiped: drop all flags")
+    e.add_argument("--clean", action="store_true", help="your word that no text and no program of the task is left: drop all flags")
+    pg = sub.add_parser("page", help="this task may read this page whatever the session carries (Substrate `https` rules, strict): the gateway "
+                                     "sends the request itself. Until end-task. Never pass an address the agent wrote")
+    pg.add_argument("session", help="<atespace>/<actor>")
+    pg.add_argument("url", help="the whole address, e.g. https://status.example.com/today")
     fl = sub.add_parser("flag", help="raise a gate flag on a session: for a host monitor (Falco, Tetragon) that saw the agent open a "
                                      "secret the network cannot show. Nothing lowers a flag this way")
     fl.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
@@ -131,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd = {"cmd": "approve", "session": args.session, "host": args.host, "minutes": args.minutes, "bytes": args.bytes}
     elif args.cmd == "end-task":
         cmd = {"cmd": "end_task", "session": args.session, "clean": args.clean}
+    elif args.cmd == "page":
+        cmd = {"cmd": "page", "session": args.session, "url": args.url}
     elif args.cmd == "flag":
         cmd = {"cmd": "flag", "session": args.session, "flag": args.flag}
     elif args.cmd == "audit":
@@ -141,7 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         cmd = {"cmd": "zones_reset"}
     else:
         cmd = {"cmd": args.cmd}
-    response = request(cmd)
+    try:
+        response = request(cmd)
+    except (OSError, ValueError) as exc:  # ValueError: it stopped before it answered
+        response = {"ok": False, "error": f"no answer from the relay: {exc}"}
     print(json.dumps(response, ensure_ascii=False))
     return 0 if response.get("ok") else 1
 

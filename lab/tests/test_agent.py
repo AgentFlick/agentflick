@@ -151,7 +151,7 @@ def _reply(text):
 
 
 def test_unsupported_agent_mode_is_answered_not_fatal(tmp_path, monkeypatch):
-    # .env.example accepts AGENT_MODE=claude as valid; it does not exist in this version. The job must not be left unanswered.
+    # An old .env may still say AGENT_MODE=claude, which does not exist in this version. The job must not be left unanswered.
     monkeypatch.setenv("AGENT_MODE", "claude")
     _queue(tmp_path, {"scenario": "S0"})
     assert agent.serve_jobs(tmp_path) == 1          # SystemExit does not leak out of the loop

@@ -27,7 +27,10 @@ log = logging.getLogger("relay.sigma")
 
 LOGSOURCE = {"product": "agentflick", "service": "relay"}
 SKIPPED_KINDS = ("record", "alert")  # record: hot path; alert: our own output must never be matched again
-CORRELATION_COOLDOWN = 60.0  # seconds between two alerts of the same correlation rule (Sigma re-fires on every event)
+CORRELATION_COOLDOWN = 60.0  # seconds between two alerts of a correlation rule for the same group (Sigma re-fires on every event)
+# Events a correlation remembers per group. pysigma goes through all of them for every new event, on the relay's only core: with its own
+# limit (10,000) a busy relay slowed down to a fifth. shortcut: a fixed number, make it a setting when somebody's rule counts further.
+CORRELATION_MEMORY = 500
 
 
 class SigmaUnavailable(RuntimeError):
@@ -53,10 +56,11 @@ class Detector:
         # matches, one per event: hide those, or every base rule alerts on its own all day.
         self._hidden = {reference_key(r.reference) for c in collection.rules
                         if isinstance(c, SigmaCorrelationRule) and not c.generate for r in (c.rules or [])}
-        self._matcher = SigmaMatcher(collection, collect_errors=True)
+        self._matcher = SigmaMatcher(collection, collect_errors=True, max_correlation_state=CORRELATION_MEMORY)
         self._lock = threading.Lock()
         self._last_alert: dict[str, float] = {}
         self._failed = False
+        self._report()
         log.info("Sigma: %d rules from %s", self.rules, rules_dir)
 
     @staticmethod
@@ -74,6 +78,12 @@ class Detector:
                 log.error("Sigma: skipped %s: %s", f.name, exc)
         return collection_cls(good)
 
+    def _report(self) -> None:
+        """pysigma skips a rule it cannot use, or that fails on an event, and tells only this list (once per rule)."""
+        while self._matcher.errors:
+            bad = self._matcher.errors.pop()
+            log.error("Sigma: rule %r is not in use: %s", bad.rule.title, bad.error)
+
     def alerts(self, event: Event) -> list[Event]:
         if event.ev in SKIPPED_KINDS:
             return []
@@ -83,6 +93,7 @@ class Detector:
         try:
             with self._lock:
                 matches = self._matcher.match(sigma_event)
+                self._report()
         except Exception:  # detection must never take the relay down
             if not self._failed:
                 log.exception("Sigma: matching failed; alerts for this event are lost")
@@ -94,9 +105,12 @@ class Detector:
                 continue
             title = m.rule.title
             if isinstance(m.rule, self._correlation):
-                if event.t - self._last_alert.get(title, float("-inf")) < CORRELATION_COOLDOWN:
+                group = f"{title} {m.group_values}"        # one agent's alert must not silence another's
+                if event.t - self._last_alert.get(group, float("-inf")) < CORRELATION_COOLDOWN:
                     continue
-                self._last_alert[title] = event.t
+                if len(self._last_alert) >= 10_000:         # a rule may group by what an agent makes up; at worst an alert comes twice
+                    self._last_alert.clear()
+                self._last_alert[group] = event.t
             level = m.rule.level.name.lower() if m.rule.level is not None else None
             out.append(Event(t=event.t, conn=event.conn, dest=event.dest, ev="alert", rule=title, level=level,
                              zone=event.zone, agent=event.agent))
@@ -106,8 +120,8 @@ class Detector:
 class SigmaEventLog(EventLog):
     """EventLog that also writes an `alert` event for every rule an event matches."""
 
-    def __init__(self, path: str | Path, detector: Detector) -> None:
-        super().__init__(path)
+    def __init__(self, path: str | Path, detector: Detector, max_bytes: int = 0) -> None:
+        super().__init__(path, max_bytes)
         self.detector = detector
 
     def write(self, event: Event) -> None:
@@ -119,9 +133,9 @@ class SigmaEventLog(EventLog):
 def open_event_log(cfg: Any) -> EventLog:
     """The relay's event log; with `sigma_dir` set it also raises alerts. Falls back to a plain log, loudly, on any problem."""
     if not cfg.sigma_dir:
-        return EventLog(cfg.events_path)
+        return EventLog(cfg.events_path, cfg.events_max_bytes)
     try:
-        return SigmaEventLog(cfg.events_path, Detector(cfg.sigma_dir))
+        return SigmaEventLog(cfg.events_path, Detector(cfg.sigma_dir), cfg.events_max_bytes)
     except Exception as exc:
         log.error("Sigma detection is OFF: %s", exc)
-        return EventLog(cfg.events_path)
+        return EventLog(cfg.events_path, cfg.events_max_bytes)

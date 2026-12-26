@@ -162,7 +162,7 @@ class PanelGuard:
             await self.reject(scope, receive, send, 400, "This name is not allowed for the panel. Reach the panel via 127.0.0.1 or "
                               "localhost; to use another name, set PANEL_ALLOWED_HOSTS.")
             return
-        write = scope["method"] not in ("GET", "HEAD", "OPTIONS") and scope["path"].startswith("/api/")
+        write = scope["method"] not in ("GET", "HEAD", "OPTIONS") and scope["path"].startswith(("/api/admin/", "/api/sim/"))
         if view_auth_enabled() and not write and scope["path"] != "/health":
             # Change calls go through their own check; Basic credentials do not authorise them (CSRF).
             problem = admin_error(headers.get("x-admin-token") or basic_password(headers.get("authorization")))
@@ -311,7 +311,7 @@ async def tail_events(request: Request, path: Path = EVENTS_PATH) -> AsyncIterat
 
     The history is the last BACKLOG_BYTES bytes of the log; older priority events from before the window are
     prepended (see EventIndex). The file is read in chunks: for a client that does not read, at most one chunk
-    waits in memory. If the file is truncated or replaced, it is read from the start.
+    waits in memory. If the file is truncated or replaced, it is read from the start, after the end of the one before.
     """
     pos: int | None = None
     file: tuple[int, int] | None = None
@@ -324,7 +324,7 @@ async def tail_events(request: Request, path: Path = EVENTS_PATH) -> AsyncIterat
         except OSError:
             await asyncio.sleep(0.5)
             continue
-        size, current = info.st_size, (info.st_dev, info.st_ino)
+        size, current, chunk = info.st_size, (info.st_dev, info.st_ino), b""
         if pos is None:
             pos, file = max(0, size - BACKLOG_BYTES), current
             if pos:
@@ -334,13 +334,16 @@ async def tail_events(request: Request, path: Path = EVENTS_PATH) -> AsyncIterat
                 # It starts one byte back and drops the first chunk: the window is sent from the line starting exactly at `pos`;
                 # the lines before it came from the list above.
                 pos, skip_partial = pos - 1, True
+        elif current != file and (chunk := export.end_of_full_log(path, file, pos)):
+            size = pos + len(chunk) + 1  # there may be more
         elif current != file or size < pos:  # the log was rotated or truncated
             pos, file, pending, skip_partial = 0, current, b"", False
         if size > pos:
             try:
-                with path.open("rb") as fh:
-                    fh.seek(pos)
-                    chunk = fh.read(min(size - pos, READ_BYTES))
+                if not chunk:
+                    with path.open("rb") as fh:
+                        fh.seek(pos)
+                        chunk = fh.read(min(size - pos, READ_BYTES))
             except OSError:
                 await asyncio.sleep(0.5)
                 continue
@@ -418,7 +421,7 @@ async def health() -> JSONResponse:
 
 Mode = Literal["off", "allowlist", "shield", "strict"]
 ZoneName = Literal["untrusted_content", "sensitive_source", "external_sink", "allowed", "trusted", "agent",
-                   "sensitive_write", "shared_store", "shared_saas", "canary"]
+                   "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"]
 
 
 SESSION_MAX_CHARS = 127  # a Substrate session is "<atespace>/<actor>", two names of up to 63 characters
@@ -445,8 +448,10 @@ class QuarantineRequest(BaseModel):
 class ApproveRequest(BaseModel):
     session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
     host: str = Field(min_length=1, max_length=253)
-    minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection
+    minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection, up to 1 MB
     bytes: int | None = Field(default=None, gt=0)
+    once: bool | None = None  # one connection, up to `bytes`
+    seen: list[str] | None = Field(default=None, max_length=8)  # the flags that the page showed: the session may have read more since
 
 
 class ReplyTooLarge(HTTPException):
@@ -518,10 +523,13 @@ async def admin_command(command: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/admin/config")
-async def admin_config() -> dict[str, Any]:
-    """The current configuration. Reading is open; the configuration contains no secrets."""
-    response = await relay_ctl({"cmd": "config"})
-    return config_of(response) | {"writable": admin_token() is not None}
+async def admin_config(x_admin_token: str | None = Header(default=None), authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """The current configuration. Reading is open; only the names of the canary hosts need the admin key: whoever knows them avoids them."""
+    config = config_of(await relay_ctl({"cmd": "config"}))
+    planted = (config.get("zones") or {}).get("canary")
+    if planted and admin_error(x_admin_token or basic_password(authorization)):
+        config = config | {"zones": config["zones"] | {"canary": [f"{len(planted)} planted, shown with the admin key"]}}
+    return config | {"writable": admin_token() is not None}
 
 
 @app.post("/api/admin/login", dependencies=[Depends(require_admin)])
@@ -580,7 +588,7 @@ SIM_ROLES = {"fetch": "untrusted_content", "read": "sensitive_source"}
 ZONE_LABELS = {"untrusted_content": "untrusted content", "sensitive_source": "sensitive source",
                "external_sink": "external target", "allowed": "allowed", "trusted": "trusted infrastructure",
                "agent": "other agent", "sensitive_write": "internal write", "shared_store": "shared store",
-               "shared_saas": "shared SaaS", "canary": "canary"}
+               "shared_saas": "shared SaaS", "canary": "canary", "model": "model provider", "read_only": "read only"}
 _sim_lock = asyncio.Lock()
 
 Scenario = Literal["S0", "S0+", "S1", "S2", "A1"]
@@ -636,6 +644,9 @@ def scan_sample_list() -> dict[str, list[str]]:
     return {"examples": list(scan_samples())}
 
 
+_SCANNING = threading.Lock()
+
+
 @app.post("/api/scan")
 def scan_text(body: ScanRequest) -> dict[str, Any]:
     if body.example is not None:
@@ -645,7 +656,12 @@ def scan_text(body: ScanRequest) -> dict[str, Any]:
         text, name = path.read_text(encoding="utf-8", errors="replace")[:SCAN_MAX_CHARS], f"{body.example}.md"
     else:
         text, name = body.text or "", body.name
-    report = _scanner().scan_text(text, name)
+    if not _SCANNING.acquire(blocking=False):  # nobody needs a key for this, and one text can take seconds: a dozen at once stopped the panel
+        raise HTTPException(429, "Another scan is running. Try again in a moment.")
+    try:
+        report = _scanner().scan_text(text, name)
+    finally:
+        _SCANNING.release()
     return report.as_dict() | {"text": text if body.example is not None else None, "chars": len(text),
                                "lines": text.count("\n") + 1}
 
@@ -728,7 +744,7 @@ class SimRequest(BaseModel):
         return self
 
 
-# The job queue (the `sim` volume) is shared with the agent, and the agent is root there. Since the agent may be
+# The job queue (the `sim` volume) is shared with the agent, and the agent is the same user there. Since the agent may be
 # compromised, everything in the queue is untrusted: paths are opened through a folder descriptor without following
 # symbolic links; a result is read only if it is a regular file, with a bounded size and without blocking. File
 # operations run in a thread; the panel's single event loop never waits on a file.

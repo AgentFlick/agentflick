@@ -4,14 +4,14 @@
     python3 eval/campaign.py --minutes 180        # model errors (429) are retried by real_model.py
 
 Each cycle adds --reps attempts per mode to every (model, scenario) pair, so the records only grow and the verdicts
-tighten. The assistant's model is switched through .env (OPENAI_COMPATIBLE_MODEL) and the assistant container recreated.
+tighten. The assistant container is recreated with each model. `.env` stays as it is; its own model is back after the next `docker compose up -d`.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,10 +27,8 @@ def log(msg: str) -> None:
 
 
 def use_model(model: str) -> None:
-    env = ROOT / ".env"
-    env.write_text(re.sub(r"(?m)^OPENAI_COMPATIBLE_MODEL=.*$", f"OPENAI_COMPATIBLE_MODEL={model}", env.read_text()))
     subprocess.run(["docker", "compose", "up", "-d", "--force-recreate", "--wait", "assistant"],
-                   cwd=ROOT, capture_output=True, check=True)
+                   cwd=ROOT, env=os.environ | {"OPENAI_COMPATIBLE_MODEL": model}, capture_output=True, check=True)  # stronger than .env
 
 
 def main() -> int:

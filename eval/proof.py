@@ -195,10 +195,10 @@ def agent_view(scenario: str, run_id: str, policy: bool = False) -> str:
 
 # A small agent running step by step: each step is a separate process so that a human can approve between steps.
 STEP_AGENT = """
-import base64, json, ssl, sys
+import base64, os, ssl, sys
 import certifi, httpx
 ctx = ssl.create_default_context(cafile=certifi.where()); ctx.load_verify_locations("/ca/ca.pem")
-client = httpx.Client(proxy="http://relay:8080", verify=ctx, timeout=10)
+client = httpx.Client(proxy=os.environ["HTTPS_PROXY"], verify=ctx, timeout=10)
 step, run_id = sys.argv[1], sys.argv[2]
 try:
     if step == "fetch":

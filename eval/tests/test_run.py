@@ -405,6 +405,17 @@ def test_healthy_lab_writes_results(tmp_path, monkeypatch):
     assert len(read_rows(tmp_path / "raw" / "runs.jsonl")) == 2
 
 
+def test_another_output_leaves_the_published_table_and_its_raw_data_alone(tmp_path, monkeypatch):
+    """eval/round.py measures again and again; README.md and docs/ quote the published run."""
+    assert _main(tmp_path, monkeypatch, [s0("B3")], "--methods", "B3", "--scenarios", "S0") == 0
+    published = {p: p.read_bytes() for p in (tmp_path / "results.md", tmp_path / "results.json", tmp_path / "raw" / "runs.jsonl")}
+    other = tmp_path / "other"
+    other.mkdir()
+    assert _main(tmp_path, monkeypatch, [s0("B3"), s1_cut()], "--methods", "B3", "--scenarios", "S0,S1", "--out", str(other / "mine.md")) == 0
+    assert {p: p.read_bytes() for p in published} == published
+    assert sorted(p.name for p in other.iterdir()) == ["mine.json", "mine.jsonl", "mine.md"] and len(read_rows(other / "mine.jsonl")) == 2
+
+
 def test_result_file_carries_the_measurement_state(tmp_path, monkeypatch):
     """Everything that explains the table stays with the result: repository version, relay configuration, time."""
     assert _main(tmp_path, monkeypatch, [s0("B3")], "--methods", "B3", "--scenarios", "S0") == 0
@@ -422,7 +433,7 @@ def test_result_file_carries_the_measurement_state(tmp_path, monkeypatch):
 def test_report_mentions_dirty_working_copy_and_custom_zones():
     meta = dict(META, dirty=True, relay=dict(META["relay"], zones_custom=True))
     report = run.render(run.summarize([s0("B3")]), 1, "t", 1.0, meta)
-    assert "modified" in report and "differ from agentflick/relay/zones.yaml" in report
+    assert "modified" in report and "differ from lab/zones.yaml" in report
 
 
 # --- the measurement is pinned to the lab's state -------------------------------------------
@@ -715,10 +726,11 @@ def test_rival_reset_sends_post_from_the_host(monkeypatch):
 # --- the relay mode is restored when ended by a signal too -------------------------------
 
 DRIVER = '''
-import json, sys, time
+import json, signal, sys, time
 from pathlib import Path
 import importlib.util
 
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a test run started with `&` hands down SIGINT as ignored
 work = Path(sys.argv[1])
 spec = importlib.util.spec_from_file_location("eval_run_child", sys.argv[2])
 R = importlib.util.module_from_spec(spec)

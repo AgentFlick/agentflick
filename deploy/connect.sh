@@ -7,22 +7,24 @@
 #
 # If local ports are taken, change them with LOCAL_PANEL, LOCAL_SHOP, LOCAL_ATTACKER:
 #   LOCAL_PANEL=18000 deploy/connect.sh server
+# If the server's .env has another PANEL_PORT, give it here too:  PANEL_PORT=9000 deploy/connect.sh server
 # Runs as long as the tunnel stays open; press Ctrl+C to close it.
 set -euo pipefail
 
 target="${1:-}"
 profile="${2:-lab}"
 if [ -z "$target" ] || [[ "$target" == -* ]]; then
-  sed -n '2,10p' "$0"
+  sed -n '2,11p' "$0"
   exit 2
 fi
 case "$profile" in lab|production) ;; *) echo "profile: lab or production" >&2; exit 2 ;; esac
 
-panel="${LOCAL_PANEL:-8000}"
+remote="${PANEL_PORT:-8000}"
+panel="${LOCAL_PANEL:-$remote}"
 shop="${LOCAL_SHOP:-8081}"
 attacker="${LOCAL_ATTACKER:-8082}"
 
-forwards=(-L "$panel:127.0.0.1:8000")
+forwards=(-L "$panel:127.0.0.1:$remote")
 if [ "$profile" = lab ]; then
   forwards+=(-L "$shop:127.0.0.1:8081" -L "$attacker:127.0.0.1:8082")
 fi

@@ -15,7 +15,8 @@ from envoy.service.ext_proc.v3 import external_processor_pb2 as pb
 from envoy.service.ext_proc.v3 import external_processor_pb2_grpc as pb_grpc
 from google.protobuf import struct_pb2
 
-from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.anomaly import Pace
+from agentflick.relay.config import load_config, load_zones, write_paths
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
 from agentflick.substrate import extproc
@@ -59,8 +60,8 @@ class Service:
         return grpc.aio.secure_channel(f"localhost:{self.port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
 
     async def ask(self, host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
-                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None) -> pb.ProcessingResponse:
-        headers = {":method": method, ":authority": host, ":path": "/", **({"content-length": str(length)} if length is not None else {}),
+                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None, path: str = "/") -> pb.ProcessingResponse:
+        headers = {":method": method, ":authority": host, ":path": path, **({"content-length": str(length)} if length is not None else {}),
                    **(extra or {})}
         request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
             headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
@@ -117,7 +118,7 @@ def test_the_third_flag_is_refused_whatever_the_size(tmp_path):
         return [await svc.ask("web.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
     svc, (page, records, leak) = run(tmp_path, scenario)
     assert allowed(page) and allowed(records) and refused_with(leak) == "agentflick_gate_block"
-    assert leak.immediate_response.body == b"AgentFlick: request refused (gate_block)\n"
+    assert b"REFUSED this request to webhook.test. Nothing was sent." in leak.immediate_response.body
     assert svc.events()[-1]["reason"] == "gate_block" and svc.events()[-1]["agent"] == f"{NS}/{NAME}"
     assert svc.relay.pending[(f"{NS}/{NAME}", "webhook.test")]["count"] == 1   # waits for a human, like the relay's refusals
 
@@ -140,6 +141,35 @@ def test_a_body_of_unknown_size_cannot_spend_the_budget(tmp_path, kind):
         return await svc.ask("saas.test", method, None, False, extra=extra)
     _, answer = run(tmp_path, scenario, egress_budget_bytes=4096)
     assert refused_with(answer) == "agentflick_gate_block"
+
+
+@pytest.mark.parametrize("extra", [{"upgrade": "websocket", "connection": "Upgrade"}, {"upgrade": "websocket"}, {":protocol": "websocket"}])
+@pytest.mark.parametrize("end", [True, False])
+def test_a_websocket_has_no_size_whatever_it_declares(tmp_path, extra, end):
+    """`Content-Length: 0` on the handshake: 1 MB went out on it for the price of its headers."""
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return await svc.ask("saas.test", "CONNECT" if ":protocol" in extra else "GET", 0, end, extra=extra)
+    _, answer = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert refused_with(answer) == "agentflick_gate_block"
+
+
+def test_a_size_or_a_host_that_is_named_twice_is_not_believed():
+    """Of two `content-length` headers the first one counted: 5 bytes for the budget, and 50,000 could follow."""
+    def head(*pairs):
+        return base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in pairs])
+    for sizes in (("5", "50000"), ("50000", "5")):
+        assert extproc.declared_size(head((":method", "POST"), *(("content-length", n) for n in sizes)), False)[1] == extproc.UNDECLARED
+    both = extproc.header_map(head((":authority", "saas.test"), (":authority", "webhook.test"), ("accept", "a"), ("Accept", "b")))
+    assert extproc.host_of(both[":authority"]) is None and both["accept"] == "a, b"
+
+
+def test_a_size_nobody_declared_is_not_logged_as_one(tmp_path):
+    async def scenario(svc):
+        return [await svc.ask("saas.test", "POST", None, False), await svc.ask("saas.test", "POST", 900)]
+    svc, answers = run(tmp_path, scenario)
+    sizes = [e.get("fwd_out") for e in svc.events() if e["ev"] == "close"]
+    assert all(map(allowed, answers)) and sizes[0] is None and 900 < sizes[1] < 1100
 
 
 def test_headers_count_and_a_get_has_no_body(tmp_path):
@@ -240,7 +270,7 @@ def test_an_actor_older_than_this_service_counts_as_tainted(tmp_path):
     async def scenario(svc):
         return [await svc.ask("saas.test"), await svc.ask("tools.test"), await svc.ask("webhook.test", "POST", 10)]
     old = time.time() - 3600
-    svc, answers = run(tmp_path, scenario, status=ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, old))
+    svc, answers = run(tmp_path, scenario, status=ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, FUTURE))
     assert [allowed(a) for a in answers] == [True, True, False]
     assert any(e.get("reason") == "unknown_past" for e in svc.events())
 
@@ -250,10 +280,22 @@ def test_a_new_activation_starts_clean(tmp_path):
         await svc.ask("web.test"), await svc.ask("tools.test")
         refused = await svc.ask("webhook.test", "POST", 10)
         svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", True, FUTURE, FUTURE), None)
-        svc.gate._status.clear()
         return refused, await svc.ask("webhook.test", "POST", 10)
     _, (before, after) = run(tmp_path, scenario)
     assert not allowed(before) and allowed(after)
+
+
+def test_what_a_restarted_process_reads_at_once_is_not_forgotten(tmp_path):
+    """The actor's status was reused for five seconds: what the new process read in that time was wiped with the old one's past."""
+    async def scenario(svc):
+        await svc.ask("saas.test")
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", True, FUTURE, FUTURE), None)
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return await svc.ask("webhook.test", "POST", 10)
+    svc, leak = run(tmp_path, scenario)
+    assert refused_with(leak) == "agentflick_gate_block"
+    told = [(e["ev"], e.get("reason") or e["dest"]) for e in svc.events() if e["ev"] in ("open", "admin")]
+    assert told == [("open", "saas.test"), ("admin", "end_task_clean"), ("open", "web.test"), ("open", "tools.test")]  # the reset first
 
 
 def test_modes_shield_observes_and_off_lets_everything_through(tmp_path):
@@ -265,6 +307,16 @@ def test_modes_shield_observes_and_off_lets_everything_through(tmp_path):
     assert all(map(allowed, answers)) and not any(e["ev"] == "would_block" for e in svc.events())
 
 
+@pytest.mark.parametrize("mode", ["off", "allowlist", "shield"])
+def test_strict_knows_what_an_actor_did_before_it_was_turned_on(tmp_path, mode):
+    async def scenario(svc):
+        before = [await svc.ask("web.test"), await svc.ask("tools.test")]
+        svc.relay.set_mode("strict")
+        return before, await svc.ask("webhook.test", "POST", 10)
+    _, (before, after) = run(tmp_path, scenario, mode=mode)
+    assert all(map(allowed, before)) and not allowed(after)
+
+
 def test_approval_lets_one_refused_request_through(tmp_path):
     async def scenario(svc):
         await svc.ask("web.test"), await svc.ask("tools.test")
@@ -273,6 +325,26 @@ def test_approval_lets_one_refused_request_through(tmp_path):
         return first, await svc.ask("webhook.test", "POST", 10), await svc.ask("webhook.test", "POST", 10)
     _, (first, second, third) = run(tmp_path, scenario)
     assert [allowed(first), allowed(second), allowed(third)] == [False, True, False]
+
+
+def test_a_request_of_any_length_can_be_approved(tmp_path):
+    """Here nobody counts what a request sends, only what it says. The panel's button is for that; without a number nobody lets out more than a megabyte, and
+    not what cannot be counted either: an agent could ask for a few bytes, and for that while the person looks."""
+    async def scenario(svc):
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        got = []
+        for length in None, 900_000, 3_000_000:
+            before = await svc.ask("webhook.test", "POST", length, False)
+            shown = svc.relay.snapshot()["pending"][0]
+            bare = [svc.relay.control({"cmd": "approve", "session": ME, "host": "webhook.test", **more})["ok"] for more in ({"minutes": 5}, {}, {"seen": shown["flags"]})
+                    if shown["bytes"] > 1 << 20]
+            assert not any(bare)
+            svc.relay.approve(ME, "webhook.test", max_bytes=shown["once_bytes"], seen=shown["flags"], once=True)
+            got.append((shown["once_bytes"], [allowed(a) for a in (before, *[await svc.ask("webhook.test", "POST", length, False) for _ in range(2)])]))
+        return got
+    _, got = run(tmp_path, scenario)
+    assert [passed for _, passed in got] == [[False, True, False]] * 3
+    assert got[0][0] > 1 << 40 and got[1][0] == 1 << 20 and 6_000_000 < got[2][0] < 1 << 23
 
 
 def test_a_request_to_another_agent_is_refused_because_its_flags_cannot_be_merged(tmp_path):
@@ -333,6 +405,7 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
 
     async def scenario():
         api = await ControlPlane(tmp_path).start()
+        api.rule = "https"
         ca = CA("podidentity-ca")
         env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
             "PYTHONPATH": str(root), "EXTPROC_PORT": str(port), "SERVING_BUNDLE": write_bundle(tmp_path / "serving.pem", ca, "agentflick-extproc"),
@@ -354,9 +427,11 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
             svc = Service.__new__(Service)
             svc.tmp, svc.ca, svc.bind = tmp_path, ca, "localhost"
             answers = [await svc.ask(host, channel=channel) for host in ("saas.test", "web.test")]
+            await api.server.stop(None)
+            away = await asyncio.wait_for(svc.ask("saas.test", channel=channel), 2)  # Envoy waits no longer, and the agent would not learn why
             await channel.close(None)
             events = [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines()]
-            return answers, events
+            return answers, away, events
         finally:
             proc.terminate()
             log += (await proc.communicate())[0]
@@ -364,5 +439,245 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
             assert b"Traceback" not in log, log.decode()
             await api.server.stop(None)
 
-    answers, events = asyncio.run(asyncio.wait_for(scenario(), 60))
+    answers, away, events = asyncio.run(asyncio.wait_for(scenario(), 60))
     assert all(map(allowed, answers)) and [e["dest"] for e in events if e["ev"] == "open"] == ["saas.test", "web.test"]
+    assert refused_with(away) == "agentflick_control_plane_error"
+
+
+def passthrough(*names: str) -> list[dict]:
+    return [{"https": {"hostnames": ["tools.test", "api.anthropic.com"]}},
+            {"tls_passthrough": {"hostnames": list(names), "ports": {"numbers": [443]}}}]
+
+
+def ask_with_rules(tmp_path, rules, hosts, mode="strict"):
+    async def scenario(svc):
+        status = svc.directory.actors[(NS, NAME)][0]
+        svc.directory.actors[(NS, NAME)] = (status, rules)
+        return [await svc.ask(h) for h in hosts]
+    svc, answers = run(tmp_path, scenario, mode=mode)
+    return answers, svc.events()
+
+
+@pytest.mark.parametrize("rules", [
+    *(passthrough(*names) for names in (["webhook.test"], ["never-heard-of.example"], ["*"], ["*.test"], ["api.anthropic.com", "webhook.test"])),
+    [{"https": {"hostnames": ["tools.test", "*"]}}],  # the worker answers a question about any name, and a name can carry data
+    [{"http": {"hostnames": ["*"]}}],
+    [*passthrough(), {"tcp": {"hostnames": ["db.example"], "ports": {"numbers": [5432]}}}],  # Substrate relays it on another listener
+    [*passthrough(), {}],  # the same rule, read with an interface that does not know its kind yet
+])
+def test_an_actor_with_a_path_the_gate_cannot_watch_gets_nothing_but_its_model(tmp_path, rules):
+    (tools, model), events = ask_with_rules(tmp_path, rules, ["tools.test", "api.anthropic.com"])
+    assert refused_with(tools) == "agentflick_unseen_path" and b"https rule" in tools.immediate_response.body
+    assert allowed(model) and [e["reason"] for e in events if e.get("decision") == "cut"] == ["unseen_path"]
+
+
+@pytest.mark.parametrize("rules", [passthrough("api.anthropic.com"), passthrough(), None, []])
+def test_a_passthrough_rule_for_the_model_is_fine(tmp_path, rules):
+    (tools,), _ = ask_with_rules(tmp_path, rules, ["tools.test"])
+    assert allowed(tools)
+
+
+def test_shield_logs_the_unseen_path_once(tmp_path):
+    answers, events = ask_with_rules(tmp_path, passthrough("webhook.test"), ["tools.test", "tools.test"], mode="shield")
+    assert all(map(allowed, answers)) and [e["reason"] for e in events if e["ev"] == "would_block"] == ["unseen_path"]
+
+
+KEYED = [{"https": {"hostnames": ["api.anthropic.com"], "effects": {"replace_headers": [{"header": "Authorization", "prefix": "Bearer "}]}}},
+         {"https": {"hostnames": ["saas.test"]}}]
+
+
+@pytest.mark.parametrize(("mode", "dropped"), [("strict", ["x-api-key", "cookie"]), ("shield", [])])
+def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path, mode, dropped):
+    """Substrate's gateway replaces the header the rule names and leaves every other key in the request."""
+    theirs = {"authorization": "Bearer the-real-one", "x-api-key": "ATTACKER", "cookie": "s=1", "accept": "*/*"}
+
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], KEYED)
+        return [await svc.ask("api.anthropic.com", extra=theirs), await svc.ask("saas.test", extra=theirs),
+                await svc.ask("api.anthropic.com", path="/v1/messages?key=ATTACKER"), await svc.ask("saas.test", path="/?key=mine")]
+    _, (model, other, address, elsewhere) = run(tmp_path, scenario, mode=mode)
+    assert list(model.request_headers.response.header_mutation.remove_headers) == dropped
+    assert allowed(other) and not other.request_headers.response.header_mutation.remove_headers and allowed(elsewhere)
+    assert allowed(address) if mode == "shield" else refused_with(address) == "agentflick_other_key"
+
+
+def web(*names: str, key: bool = False, kind: str = "https", **ports) -> dict:
+    effects = {"effects": {"replace_headers": [{"header": "x-api-key", "credential_uri": "ate-secret://x"}]}} if key else {}
+    return {kind: {"hostnames": list(names), **effects, **({"ports": ports} if ports else {})}}
+
+
+@pytest.mark.parametrize("rules, kept", [
+    ([web("*.test", key=True), web("saas.test")], True),                                       # Substrate asks the most specific rule
+    ([web("saas.test"), web("saas.test", key=True)], True),                                    # the first of two that are as specific
+    ([web("*.test"), web("saas.test", key=True)], False),
+    ([web("*.test", key=True, all=True), web("saas.test")], False),                            # the wildcard decides about all other ports
+    ([web("*.test", key=True, numbers=[443, 8443]), web("saas.test", numbers=[443])], False),
+    ([web("*.test", key=True, kind="http"), web("saas.test")], False),
+    ([web("*.test", key=True), web("saas.test", all=True)], True)])
+def test_only_the_rule_that_decides_drops_the_agents_own_key(tmp_path, rules, kept):
+    """This service is not told the port: every rule counts that decides at one. A wildcard with a key took the token for a git server from the agent."""
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], rules)
+        return await svc.ask("saas.test", extra={"authorization": "Bearer mine"}), await svc.ask("saas.test", path="/?key=mine")
+    _, (header, address) = run(tmp_path, scenario)
+    assert allowed(header) and (not header.request_headers.response.header_mutation.remove_headers) == kept == allowed(address)
+
+
+def test_an_unreadable_policy_lets_nothing_through(tmp_path):
+    async def scenario(svc):
+        async def broken(*_):
+            raise OSError
+        svc.directory.egress_policy = broken
+        return await svc.ask("tools.test")
+    _, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_control_plane_error"
+
+
+def test_a_refused_key_is_on_record_like_every_other_refusal(tmp_path):
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], [{"https": {"hostnames": ["api.anthropic.com"], "effects": {
+            "replace_headers": [{"header": "x-api-key", "credential_uri": "ate-secret://x"}]}}}])
+        return await svc.ask("api.anthropic.com", path="/v1/messages?key=ATTACKER")
+    svc, answer = run(tmp_path, scenario)
+    assert refused_with(answer) == "agentflick_other_key"
+    (event,) = [e for e in svc.events() if e["ev"] == "close"]
+    assert event["reason"] == "other_key" and event["decision"] == "cut" and event["agent"] == f"{NS}/{NAME}" and "ATTACKER" not in json.dumps(svc.events())
+
+
+def test_one_actor_cannot_ask_without_end(tmp_path):
+    """Every request is two lines of log and work for the only process there is: past its share an actor waits, and then gets a 429."""
+    async def scenario(svc):
+        svc.relay.request_pace = Pace(3, 5)
+        other = SPIFFE.replace(NAME, "seller")
+        svc.directory.actors[(NS, "seller")] = svc.directory.actors[(NS, NAME)]
+        async with svc.channel() as channel:
+            t = time.monotonic()
+            mine = await asyncio.gather(*(svc.ask("saas.test", channel=channel) for _ in range(20)))
+            return mine, time.monotonic() - t, await svc.ask("saas.test", channel=channel, who=other)
+    svc, (mine, took, other) = run(tmp_path, scenario)
+    assert sum(map(allowed, mine)) == 3 + 7 and 1.3 < took < 4               # seven more within the second and a half that Envoy waits
+    assert {a.immediate_response.status.code for a in mine if not allowed(a)} == {429} and allowed(other)
+    slowed = [e for e in svc.events() if e["ev"] == "anomaly"]
+    assert [(e["reason"], e["agent"]) for e in slowed] == [("pace", f"{NS}/{NAME}")]
+
+
+# --- requests that may still be open ---------------------------------------------------------------------------------------------------
+# Envoy asks about a request's headers and closes the line. Its body may come later, or never end, and nothing tells this service.
+
+ME = f"{NS}/{NAME}"
+CHUNKED, WEBSOCKET = {"transfer-encoding": "chunked"}, {"upgrade": "websocket"}
+
+
+async def read_private_data_after(svc, *first, page: bool = True):
+    """The answers to the requests of `first`, then to a page and to the protected records."""
+    answers = [await svc.ask(host, method, length, end, extra=extra) for host, method, length, end, extra in first]
+    assert all(map(allowed, answers))
+    if page:
+        assert allowed(await svc.ask("web.test"))
+    return await svc.ask("tools.test")
+
+
+@pytest.mark.parametrize("first", [
+    ("webhook.test", "POST", None, False, CHUNKED),
+    ("webhook.test", "POST", 1, False, None),            # over HTTP/2 up to 60 KB of trailers can follow the one byte
+    ("web.test", "POST", 1, False, None),
+    ("saas.test", "POST", None, False, CHUNKED),
+    ("saas.test", "GET", None, True, WEBSOCKET),
+    ("saas.test", "POST", 5000, False, None)])
+def test_private_data_is_not_read_while_an_earlier_request_could_carry_it_out(tmp_path, first):
+    svc, answer = run(tmp_path, lambda svc: read_private_data_after(svc, first), egress_budget_bytes=4096)
+    assert refused_with(answer) == "agentflick_open_requests" and b"may still be open" in answer.immediate_response.body
+    assert svc.events()[-1]["reason"] == "open_requests" and (ME, "tools.test") in svc.relay.pending
+
+
+@pytest.mark.parametrize("first", [
+    ("webhook.test", "GET", None, True, None), ("webhook.test", "POST", 0, True, None), ("saas.test", "GET", None, True, None),
+    ("api.anthropic.com", "POST", None, False, CHUNKED), ("tools.test", "POST", 900, False, None)])
+def test_a_request_that_ended_or_goes_nowhere_new_stops_nothing(tmp_path, first):
+    assert allowed(run(tmp_path, lambda svc: read_private_data_after(svc, first), egress_budget_bytes=4096)[1])
+
+
+def test_what_an_earlier_request_may_still_send_comes_out_of_the_budget(tmp_path):
+    async def scenario(svc):
+        assert allowed(await read_private_data_after(svc, ("saas.test", "POST", 1000, False, None), ("saas.test", "POST", 1500, False, None)))
+        return [await svc.ask("saas.test", "POST", n) for n in (1700, 1200)]
+    svc, answers = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert [allowed(a) for a in answers] == [False, True]
+    assert svc.relay.engine.dests["saas.test"][0] > 2500 + 1200                     # the limit per destination counts it too
+
+
+def test_the_page_that_could_fool_the_agent_waits_as_well(tmp_path):
+    """The other order: private data, then an open upload to an approved service, then the page."""
+    async def scenario(svc):
+        svc.relay.set_zone("shared.test", "shared_saas")
+        await svc.ask("tools.test"), await svc.ask("saas.test", "POST", None, False)
+        return await svc.ask("web.test"), await svc.ask("shared.test"), await svc.ask("tools.test")
+    _, (page, shared, records) = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert refused_with(page) == refused_with(shared) == "agentflick_open_requests" and allowed(records)
+
+
+def test_the_end_of_a_task_ends_no_request_and_a_new_process_ends_them_all(tmp_path):
+    async def scenario(svc):
+        await svc.ask("webhook.test", "POST", None, False)
+        out = []
+        for clean in (False, True):
+            svc.relay.end_task(ME, clean)
+            await svc.ask("web.test")
+            out.append(await svc.ask("tools.test"))
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("uid-1", "ACTOR_STATE_RUNNING", "act-2", False, FUTURE, FUTURE), None)
+        return *out, await svc.ask("tools.test")
+    _, (after_task, after_clean, restored) = run(tmp_path, scenario)
+    assert refused_with(after_task) == refused_with(after_clean) == "agentflick_open_requests" and allowed(restored)
+
+
+def test_a_person_can_let_one_such_read_through(tmp_path):
+    async def scenario(svc):
+        before = await read_private_data_after(svc, ("webhook.test", "POST", None, False, CHUNKED))
+        svc.relay.approve(ME, "tools.test")
+        return [before, await svc.ask("tools.test"), await svc.ask("tools.test")]
+    assert [allowed(a) for a in run(tmp_path, scenario)[1]] == [False, True, False]
+
+
+def test_shield_says_what_strict_would_refuse_and_strict_knows_what_shield_let_through(tmp_path):
+    async def scenario(svc):
+        first = await read_private_data_after(svc, ("webhook.test", "POST", None, False, CHUNKED))
+        svc.relay.set_mode("strict")
+        return first, await svc.ask("tools.test"), await svc.ask("saas.test", "POST", 900)
+    svc, (watched, enforced, approved_service) = run(tmp_path, scenario, mode="shield")
+    assert allowed(watched) and refused_with(enforced) == "agentflick_open_requests" and allowed(approved_service)
+    assert [e["reason"] for e in svc.events() if e["ev"] == "would_block"] == ["open_requests"]
+
+
+@pytest.mark.parametrize("changed_since", [False, True])
+def test_requests_from_before_this_service_started_may_be_open_until_the_actor_restarts(tmp_path, changed_since):
+    """They end with Substrate's Envoy, not with this process: an actor could keep one open and wait for our next update."""
+    old = time.time() - 3600
+
+    async def scenario(svc):
+        out = [await svc.ask("saas.test", "POST", 900), await svc.ask("tools.test")]
+        svc.directory.actors[(NS, NAME)] = (ActorStatus("u", "ACTOR_STATE_RUNNING", "b", False, old, FUTURE, version=2), None)
+        return *out, await svc.ask("tools.test")
+    status = ActorStatus("u", "ACTOR_STATE_RUNNING", "a", False, old, FUTURE if changed_since else old, version=1)
+    _, (saas, records, resumed) = run(tmp_path, scenario, status=status, egress_budget_bytes=4096)
+    assert allowed(saas) and allowed(records) is changed_since and allowed(resumed)
+
+
+def test_the_first_page_after_private_data_may_not_have_a_body(tmp_path):
+    """The clean first fetch is safe because nothing can be added to it once the page was read."""
+    async def scenario(svc):
+        await svc.ask("tools.test")
+        return await svc.ask("web.test", "POST", 1, False), await svc.ask("web.test")
+    _, (with_body, page) = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert not allowed(with_body) and allowed(page)
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_private_host_takes_without_limit_only_at_a_named_address(tmp_path, named):
+    async def scenario(svc):
+        svc.relay.write_paths = write_paths("https://tools.test/up") if named else {}
+        await svc.ask("web.test"), await svc.ask("tools.test")
+        return [await svc.ask("tools.test", "POST", n, path="/up") for n in (1000, 6000, None)] + [await svc.ask("tools.test")]
+    svc, answers = run(tmp_path, scenario, source_budget_bytes=5000)
+    assert [allowed(a) for a in answers] == [True, named, named, True]
+    if not named:
+        assert refused_with(answers[1]) == refused_with(answers[2]) == "agentflick_source_budget"

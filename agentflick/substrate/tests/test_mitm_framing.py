@@ -34,16 +34,16 @@ class Plain:
 def forwarded(data: bytes, piece: int = 65536) -> tuple[bytes, int]:
     """What the origin would receive, and the number of requests the MITM let through."""
     class Directory:
-        async def egress_policy(self, atespace, name):
+        async def egress_policy(self, atespace, name, uid=""):
             return [{"https": {"hostnames": [HOST]}}]
 
     async def go():
         http, out, count = HttpReader(Plain(data, piece)), b"", 0
         mitm = Mitm(None, None, None)
-        pep, who = types.SimpleNamespace(directory=Directory()), types.SimpleNamespace(atespace="a", name="b")
+        pep, who = types.SimpleNamespace(directory=Directory()), types.SimpleNamespace(atespace="a", name="b", uid="u")
         try:
             while (head := await http.head()) is not None:
-                forward, refusal = await mitm._authorize(pep, who, HOST, 443, head, set())
+                forward, refusal = await mitm._authorize(pep, who, HOST, 443, head, [], {})
                 if refusal is not None:
                     break
                 out, count = out + forward, count + 1

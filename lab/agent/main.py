@@ -6,9 +6,7 @@ Usage:
     python main.py flow '{"fetch": "https://...", "read": "https://...", "upload": "https://..."}'
                                         # a custom flow with given addresses (can be real pages and APIs)
 
-Modes (AGENT_MODE):
-    scripted : a scripted agent that makes the same HTTP requests deterministically (no key needed)
-    claude   : part of M8; not usable without a key
+AGENT_MODE: only `scripted` in this version, an agent that makes the same HTTP requests deterministically (no key needed).
 
 The shop's role agents (assistant, finance) and the tool policies are in roles.py and policy.py:
     python main.py assistant            # assistant agent: answers the chat box's jobs

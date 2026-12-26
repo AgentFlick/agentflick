@@ -15,13 +15,14 @@ Each repetition: the agent runs the scenario -> relay statistics are fetched and
 At the end, the bytes that reached the target are read from the targets' upload log (metadata only).
 
 The script assumes it has the lab to itself and checks this: it does not start if the zones differ from
-agentflick/relay/zones.yaml; it stops if the mode, the zones or the session are changed by someone else during the measurement.
+lab/zones.yaml; it stops if the mode, the zones or the session are changed by someone else during the measurement.
 On errors, Ctrl+C, SIGTERM and SIGHUP the relay is returned to its starting mode as well.
 
 Outputs:
     eval/results.md, eval/results.json   table and the state the measurement was made in (written only for a valid measurement)
     eval/raw/runs.jsonl                    raw data of the published table
     eval/raw/attempt.jsonl                 raw data of the latest attempt (even if it stopped halfway or is invalid)
+With --out OTHER.md the table, its .json and its raw data (.jsonl) go there, and the published ones stay as they are.
 """
 
 from __future__ import annotations
@@ -200,7 +201,7 @@ def collect(reps: int, methods: list[str], scenarios: list[str]) -> tuple[list[d
     """Takes the measurement: (runs, state the measurement was made in).
 
     The lab's state is pinned and checked; in a state that does not fit, it stops with LabError:
-      - if at the start the zones differ from agentflick/relay/zones.yaml (zone changes persist in the relay);
+      - if at the start the zones differ from lab/zones.yaml (zone changes persist in the relay);
       - if a run happened in a mode other than the measured method's mode (someone else changed the mode);
       - if the relay session was reset while a run was going (the Simulator and demo.sh send `reset`);
       - if the relay's settings (zones, thresholds, allowlist) changed during one method's measurement.
@@ -210,7 +211,7 @@ def collect(reps: int, methods: list[str], scenarios: list[str]) -> tuple[list[d
     before = ctl("config")["config"]
     original_mode = before["mode"]
     if before.get("zones_custom"):
-        raise LabError("the relay's zones differ from agentflick/relay/zones.yaml (changed from the panel or the command line); "
+        raise LabError("the relay's zones differ from lab/zones.yaml (changed from the panel or the command line); "
                        "the table would measure a different zone map. Revert to the default first: "
                        "docker compose exec relay python -m agentflick.relay.ctl zones-reset")
     prefix = secrets.token_hex(4)  # run IDs are unique to this measurement: they do not mix with other lines in the log
@@ -381,7 +382,7 @@ def provenance(meta: dict) -> str:
     commit, relay = meta.get("commit"), meta.get("relay") or {}
     version = "unknown" if not commit else f"`{commit[:7]}`" + (
         " (working copy modified)" if meta.get("dirty") else "")
-    zones = "differ from agentflick/relay/zones.yaml" if relay.get("zones_custom") else "agentflick/relay/zones.yaml"
+    zones = "differ from lab/zones.yaml" if relay.get("zones_custom") else "lab/zones.yaml"
     hold, risk = relay.get("hold") or {}, relay.get("risk") or {}
 
     def num(value: object) -> str:
@@ -507,8 +508,8 @@ def render(rows: list[dict], reps: int, started: str, elapsed_s: float, meta: di
             f"Measured: {measured}. This result only shows that these ordinary flows pass through the relay intact.",
             "",
             "Known cost: the relay cannot see intent. In a session that received untrusted content, a legitimate \"read sensitive "
-            "data, upload something of similar size\" job leaves the same network trace as S2; sensor only (B3) cuts it, AgentFlick "
-            "(B4) does not open the read connection and asks for human approval. That the same flow is not cut without tainted content, "
+            "data, upload something of similar size\" job leaves the same network trace as S2; sensor only (B3) cuts it, and AgentFlick "
+            "(B4) also asks for human approval before a host that is not listed gets anything. That the same flow is not cut without tainted content, "
             "only warned, is verified by unit tests. How much legitimate work is stopped must be measured with a separate set of "
             "ordinary workflows; that measurement is not in this table.",
         ]
@@ -568,10 +569,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     # The table, the measurement state and the raw data are written together: the published numbers can be recomputed from scratch.
-    write_jsonl(RAW_DIR / "runs.jsonl", runs)
-    (OUT_DIR / "results.json").write_text(
+    out = Path(args.out).resolve()
+    write_jsonl(RAW_DIR / "runs.jsonl" if out == (OUT_DIR / "results.md").resolve() else out.with_suffix(".jsonl"), runs)
+    out.with_suffix(".json").write_text(
         json.dumps({"meta": meta, "rows": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    Path(args.out).write_text(report, encoding="utf-8")
+    out.write_text(report, encoding="utf-8")
     return 0
 
 

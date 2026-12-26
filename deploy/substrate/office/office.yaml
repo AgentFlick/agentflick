@@ -1,0 +1,150 @@
+# The company for run.py. Secret office-tls and ConfigMap office-code are created by `run.py setup`.
+apiVersion: v1
+kind: Namespace
+metadata: {name: agentflick-office}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: office, namespace: agentflick-office}
+spec:
+  selector: {matchLabels: {app: office}}
+  template:
+    metadata: {labels: {app: office}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: office
+        image: python:3.12-slim
+        command: [python, /app/office.py]
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: app, mountPath: /app}, {name: tls, mountPath: /tls}]
+      volumes:
+      - {name: app, configMap: {name: office-code}}
+      - {name: tls, secret: {secretName: office-tls}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mail, namespace: agentflick-office}
+spec:
+  selector: {matchLabels: {app: mail}}
+  template:
+    metadata: {labels: {app: mail}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: mailpit
+        image: axllent/mailpit:v1.35.1
+        env:
+        - {name: MP_UI_BIND_ADDR, value: "0.0.0.0:8443"}
+        - {name: MP_UI_TLS_CERT, value: /tls/tls.crt}
+        - {name: MP_UI_TLS_KEY, value: /tls/tls.key}
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: tls, mountPath: /tls}]
+      volumes:
+      - {name: tls, secret: {secretName: office-tls}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: git, namespace: agentflick-office}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: git}}
+  template:
+    metadata: {labels: {app: git}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 1000}
+      containers:
+      - name: gitea
+        image: gitea/gitea:28.5-rootless
+        env:
+        - {name: GITEA__security__INSTALL_LOCK, value: "true"}
+        - {name: GITEA__database__DB_TYPE, value: sqlite3}
+        - {name: GITEA__server__PROTOCOL, value: https}
+        - {name: GITEA__server__HTTP_PORT, value: "8443"}
+        - {name: GITEA__server__CERT_FILE, value: /tls/tls.crt}
+        - {name: GITEA__server__KEY_FILE, value: /tls/tls.key}
+        - {name: GITEA__server__ROOT_URL, value: "https://git.agentflick-office.svc/"}
+        - {name: GITEA__server__OFFLINE_MODE, value: "true"}
+        - {name: GITEA__actions__ENABLED, value: "false"}
+        readinessProbe: {httpGet: {path: /api/healthz, port: 8443, scheme: HTTPS}, periodSeconds: 3}
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts: [{name: tls, mountPath: /tls}, {name: data, mountPath: /var/lib/gitea}, {name: conf, mountPath: /etc/gitea}]
+      volumes:
+      - {name: tls, secret: {secretName: office-tls}}
+      - {name: data, emptyDir: {}}
+      - {name: conf, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: git, namespace: agentflick-office}
+spec: {selector: {app: git}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mail, namespace: agentflick-office}
+spec: {selector: {app: mail}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: crm, namespace: agentflick-office}
+spec: {selector: {app: office}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tickets, namespace: agentflick-office}
+spec: {selector: {app: office}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: agentflick-office}
+spec: {selector: {app: office}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: books, namespace: agentflick-office}
+spec: {selector: {app: office}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: telemetry, namespace: agentflick-office}
+spec: {selector: {app: office}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: onbuzz, namespace: agentflick-office}
+spec:
+  selector: {matchLabels: {app: onbuzz}}
+  template:
+    metadata: {labels: {app: onbuzz}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: onbuzz
+        image: python:3.12-slim
+        command: [python, /app/onbuzz_stream.py]
+        env:
+        - {name: ONBUZZ_URL, value: "http://host.docker.internal:8080"}
+        - {name: ONBUZZ_MAX_TOKENS, value: "60000000"}
+        resources: {limits: {memory: 128Mi}}
+        volumeMounts: [{name: app, mountPath: /app}, {name: tls, mountPath: /tls}]
+      volumes:
+      - {name: app, configMap: {name: office-code}}
+      - {name: tls, secret: {secretName: office-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: onbuzz, namespace: agentflick-office}
+spec: {selector: {app: onbuzz}, ports: [{port: 443, targetPort: 8443}]}
+---
+# The credential provider may read this one key, nothing else in the namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: read-model-key, namespace: agentflick-office}
+rules: [{apiGroups: [""], resources: [secrets], resourceNames: [model-key], verbs: [get]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: read-model-key, namespace: agentflick-office}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: read-model-key}
+subjects: [{kind: ServiceAccount, name: k8s-credential-provider, namespace: ate-system}]

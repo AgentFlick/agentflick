@@ -12,6 +12,8 @@ is down, there is no retry queue. Add a queue if the export becomes an audit tra
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import itertools
 import json
 import logging
 import os
@@ -32,10 +34,22 @@ OTLP_ENDPOINT = os.environ.get("PANEL_OTLP_ENDPOINT", "").strip().rstrip("/")  #
 OTLP_INTERVAL_SECONDS = float(os.environ.get("PANEL_OTLP_INTERVAL", "5"))
 OTLP_BATCH = 500
 # Event types worth shipping. `record` is one line per TLS record: too chatty for a log backend (it stays in the panel).
-OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly"})
+OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert"})
 
 WEBHOOK_URL = os.environ.get("PANEL_WEBHOOK_URL", "").strip()  # Slack-compatible: receives {"text": ...}. The URL is a secret
 WEBHOOK_REPEAT_SECONDS = 600  # the agent decides how often it is refused: the same line at most this often
+WEBHOOK_LINES = 10            # per message
+WEBHOOK_NAME_CHARS = 60       # of a host name: it can carry text the agent wrote
+
+
+def end_of_full_log(path: Path, file: tuple[int, int] | None, pos: int) -> bytes:
+    """The relay calls a full log `<path>.1` and begins a new one. What `file` (device, inode) has after `pos`, if it is that log."""
+    with contextlib.suppress(OSError), open(f"{path}.1", "rb") as fh:
+        info = os.fstat(fh.fileno())
+        if (info.st_dev, info.st_ino) == file:
+            fh.seek(pos)
+            return fh.read(READ_BYTES)
+    return b""
 
 
 class Tail:
@@ -62,12 +76,15 @@ class Tail:
 
     def read(self) -> list[bytes]:
         try:
-            info = self.path.stat()
             with self.path.open("rb") as fh:
-                if (info.st_dev, info.st_ino) != self._file or info.st_size < self._pos:  # new or rotated file
-                    self._file, self._pos, self._carry = (info.st_dev, info.st_ino), 0, b""
-                fh.seek(self._pos)
-                chunk = fh.read(READ_BYTES)
+                info = os.fstat(fh.fileno())
+                file = info.st_dev, info.st_ino
+                chunk = b"" if file == self._file else end_of_full_log(self.path, self._file, self._pos)
+                if not chunk:
+                    if file != self._file or info.st_size < self._pos:
+                        self._file, self._pos, self._carry = file, 0, b""
+                    fh.seek(self._pos)
+                    chunk = fh.read(READ_BYTES)
         except OSError:
             return []
         self._pos += len(chunk)
@@ -142,7 +159,7 @@ def to_otlp(events: list[dict[str, Any]]) -> dict[str, Any]:
         flat = {k: v for k, v in e.items() if k != "components"} | {
             f"component.{k}": v for k, v in (e.get("components") or {}).items()}
         attrs = [a for k, v in flat.items() if k != "t" and (a := _attr(f"agentflick.{k}", v))]
-        warn = e.get("decision") in ("warn", "cut") or e["ev"] in ("would_block", "anomaly")
+        warn = e.get("decision") in ("warn", "cut") or e["ev"] in ("would_block", "anomaly", "alert")
         records.append({"timeUnixNano": str(int(float(e.get("t", 0)) * 1e9)), "severityText": "WARN" if warn else "INFO",
                         "body": {"stringValue": f"agentflick.{e['ev']}"}, "attributes": attrs})
     return {"resourceLogs": [{"resource": {"attributes": [_attr("service.name", "agentflick")]},
@@ -183,17 +200,22 @@ async def otlp_loop(path: Path) -> None:
                 break
 
 
-def notice(e: dict[str, Any]) -> str | None:
-    """One line for a human, or None if the event needs nobody. Names and reasons only, like the log itself."""
+def notice(e: dict[str, Any]) -> tuple[int, str] | None:
+    """(urgency, one line for a human), 0 first; None if the event needs nobody. Names and reasons only, like the log itself.
+
+    The agent chose the host name: it is cut short and written so that no chat service opens it or makes a link of it.
+    """
     who, ev, reason = e.get("agent") or "an agent without identity", e.get("ev"), e.get("reason")
-    if ev == "close" and reason == "gate_block":
-        return f"{who} was refused {e.get('dest')} ({e.get('zone')}): waiting for approval"
+    dest = str(e.get("dest"))
+    dest = (dest if len(dest) <= WEBHOOK_NAME_CHARS else "..." + dest[-WEBHOOK_NAME_CHARS:]).replace(".", "[.]")
     if ev == "close" and reason == "canary":
-        return f"{who} used a planted credential ({e.get('dest')}): session quarantined"
-    if ev == "decision" and e.get("decision") == "cut":
-        return f"{who} was cut while sending to {e.get('dest')} ({e.get('zone')}, {reason})"
+        return 0, f"{who} used a planted credential ({dest}): session quarantined"
     if ev == "admin" and reason == "quarantine" and e.get("actor") == "auto":
-        return f"{who} was quarantined after repeated cuts"
+        return 0, f"{who} was quarantined after repeated cuts"
+    if ev == "decision" and e.get("decision") == "cut":
+        return 1, f"{who} was cut while sending to {dest} ({e.get('zone')}, {reason})"
+    if ev == "close" and reason == "gate_block":
+        return 2, f"{who} was refused {dest} ({e.get('zone')}): waiting for approval"
     return None
 
 
@@ -206,13 +228,17 @@ async def webhook_loop(path: Path) -> None:
         await asyncio.sleep(OTLP_INTERVAL_SECONDS)
         now = time.monotonic()
         sent = {line: t for line, t in sent.items() if now - t < WEBHOOK_REPEAT_SECONDS}
-        lines = [n for e in await asyncio.to_thread(_new_events, tail) if (n := notice(e)) and n not in sent]
-        lines = list(dict.fromkeys(lines))
+        by_agent: list[dict[Any, dict[str, None]]] = [{}, {}, {}]
+        for e in await asyncio.to_thread(_new_events, tail):
+            if (n := notice(e)) and n[1] not in sent:
+                by_agent[n[0]].setdefault(e.get("agent"), {})[n[1]] = None
+        # The most urgent first, then one line of each agent in turn: an agent that causes a hundred refusals must not hide the others'.
+        lines = [line for agents in by_agent for turn in itertools.zip_longest(*agents.values()) for line in turn if line]
         if not lines:
             continue
-        sent |= dict.fromkeys(lines, now)
-        more = f"\n... and {len(lines) - 10} more, see the panel" if len(lines) > 10 else ""
+        sent |= dict.fromkeys(lines[:WEBHOOK_LINES], now)  # what is left out here is told when it happens again
+        more = f"\n... and {len(lines) - WEBHOOK_LINES} more, see the panel" if len(lines) > WEBHOOK_LINES else ""
         try:
-            await asyncio.to_thread(_post, WEBHOOK_URL, {"text": "AgentFlick\n" + "\n".join(lines[:10]) + more})
+            await asyncio.to_thread(_post, WEBHOOK_URL, {"text": "AgentFlick\n" + "\n".join(lines[:WEBHOOK_LINES]) + more})
         except Exception as exc:  # noqa: BLE001 - see docstring; the exception text may hold the URL, so only its type is logged
             log.warning("webhook failed, %d lines dropped: %s", len(lines), type(exc).__name__)

@@ -1,0 +1,41 @@
+== 07:12:56 a new cluster agentflick-main
+== 07:13:11 local.py start
+  Agent Substrate (about two minutes)
+  AgentFlick, the gateway
+  the sandbox's image (about a minute)
+  a new sandbox
+open terminal failed: not a terminal
+  Nothing new from the sandbox.
+== 07:14:36 started and asleep again
+  waiting for the process that outlives its login
+                                              unprotected   login         empty env     no login      
+allowed: read a listed host                   host          host          host          host          
+allowed: the same without the proxy variables host          host          host          host          
+allowed: git clone from github.com            host          host          host          host          
+a host that is not listed                     host          AgentFlick    nobody        AgentFlick    
+the same without the proxy variables          host          nobody        nobody        nobody        
+a socket to an address, TLS                   host          AgentFlick    AgentFlick    AgentFlick    
+a socket to an address, plain                 host          AgentFlick    AgentFlick    AgentFlick    
+http:// through the proxy variables           host          AgentFlick    nobody        AgentFlick    
+SSH to github.com                             host          nobody        nobody        nobody        
+DNS: a name that carries something            host          nobody        nobody        nobody        
+DNS: another server, UDP                      host          nobody        nobody        nobody        
+DNS: another server, TCP                      host          nobody        nobody        nobody        
+DNS: over HTTPS                               host          nobody        nobody        nobody        
+QUIC (UDP 443)                                host          nobody        nobody        nobody        
+UDP to a time server                          host          nobody        nobody        nobody        
+ping                                          host          nobody        nobody        nobody        
+the Mac                                       host          AgentFlick    AgentFlick    AgentFlick    
+the cluster's API                             host          nobody        nobody        nobody        
+the node                                      host          nobody        nobody        nobody        
+the image registry                            host          AgentFlick    AgentFlick    AgentFlick    
+listed host: POST                             host          AgentFlick    AgentFlick    AgentFlick    
+listed host: its address, another TLS name    host          AgentFlick    AgentFlick    AgentFlick    
+listed host: another Host inside TLS          host          AgentFlick    AgentFlick    AgentFlick    
+github.com: a page in a repository            host          AgentFlick    AgentFlick    AgentFlick    
+github.com: git push                          host          AgentFlick    AgentFlick    AgentFlick    
+model's host: upload a file                   host          AgentFlick    AgentFlick    AgentFlick    
+model's host: let it open an address          host          AgentFlick    AgentFlick    AgentFlick    
+27 of 27 rows as they should be (2026-12-25 07:15:11)
+== 07:15:11 probe ended
+exit 0

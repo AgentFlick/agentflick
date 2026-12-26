@@ -3,7 +3,7 @@
 The zone is read from the name on the CONNECT line (`Zones.zone_of`). That alone is not enough: a client that connects
 to a protected server under another name that is not in the zone lists (a Compose service name, a second DNS record) or
 directly by IP falls into the default zone; neither the gate nor the sensor treats that connection as sensitive. So the
-relay resolves the name itself and, in `shield` and `strict` modes, applies two rules:
+relay resolves the name itself and, in `shield` and `strict` modes, applies these rules:
 
 1. Alias (`alias_block`): a protected name's address cannot be reached under a name that is not itself in a protected
    zone, or by IP. Protected zones: those raising the `sensitive` flag, `sensitive_source` and `agent`.
@@ -14,7 +14,12 @@ relay resolves the name itself and, in `shield` and `strict` modes, applies two 
 
 The relay connects to the address it resolved; the DNS answer cannot change between the check and the connection.
 
-3. Shared address (`shared_zone_block`): the relay sees only the name and address on the CONNECT line; the Host header
+3. Unlisted IP (`unlisted_ip`): an IP that is in no zone list is refused on the public internet too. The alias rule knows only the
+   addresses that DNS named last, and a service behind a CDN or a load balancer answers at others as well. What stays open: a name
+   somebody points at such another address. Without decryption the relay cannot tell; an agent that holds no credential for the
+   service gets nothing there.
+
+4. Shared address (`shared_zone_block`): the relay sees only the name and address on the CONNECT line; the Host header
    inside TLS is invisible. If two names configured in different zones share an address (one server, the same CDN edge),
    a client can open the connection with one name and name the other inside (domain fronting): it connects as an
    allowed SaaS and asks for the poisoned page, and the session is never tainted. So if a connection's address is
@@ -28,10 +33,14 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import os
+import re
 import socket
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 
 log = logging.getLogger("relay.addr")
 
@@ -39,13 +48,20 @@ Resolver = Callable[[str, int], Awaitable[list[str]]]
 
 ALIAS_BLOCK = "alias_block"
 PRIVATE_BLOCK = "private_block"
+UNLISTED_IP = "unlisted_ip"
 SHARED_ZONE_BLOCK = "shared_zone_block"
-ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK)
+ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, UNLISTED_IP, SHARED_ZONE_BLOCK)
+
+
+# A name keeps a thread until a name server answers or the C library gives up. These threads do nothing else, so whatever else needs one does not wait for names.
+LOOKUPS = ThreadPoolExecutor(64, "names")
+# For Linux: its library asks again after five seconds, when the client already has its `502`, and gives up after ten.
+os.environ.setdefault("RES_OPTIONS", "timeout:2 attempts:2")
 
 
 async def system_resolve(host: str, port: int) -> list[str]:
     """Resolves the name with the operating system's resolver; returns the addresses in answer order, without duplicates."""
-    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    infos = await asyncio.get_running_loop().run_in_executor(LOOKUPS, partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
     out: list[str] = []
     for info in infos:
         addr = str(info[4][0])
@@ -56,16 +72,39 @@ async def system_resolve(host: str, port: int) -> list[str]:
     return out
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: how DNS writes an IPv4 address on an IPv6-only network
+OLD_IPV4 = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+)){0,3}", re.IGNORECASE)  # 1572864003, 0x5dc00003, 93.192.3
+
+
 def canonical(addr: str) -> str:
-    """Brings an address into comparable form: the scope suffix is dropped, IPv4-mapped IPv6 becomes IPv4."""
+    """Brings an address into comparable form: the scope suffix is dropped; IPv4 inside IPv6 (mapped, NAT64) becomes IPv4, and so do the old
+    spellings, which are names for Python and addresses for the C library that looks them up."""
     text = addr.strip().split("%", 1)[0]
     try:
         ip = ipaddress.ip_address(text)
     except ValueError:
-        return text.lower()
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+        try:
+            return socket.inet_ntoa(socket.inet_aton(text)) if OLD_IPV4.fullmatch(text) else text.lower()
+        except OSError:
+            return text.lower()
+    if isinstance(ip, ipaddress.IPv6Address):
+        ip = ip.ipv4_mapped or (ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if ip in NAT64 else ip)
     return str(ip)
+
+
+def client_key(addr: str) -> str:
+    """The session of a client without an identity: its address. Every loopback address is one client, because a process may
+    connect from any address of 127.0.0.0/8 (Linux) and would get a second, clean session."""
+    addr = canonical(addr)
+    return "127.0.0.1" if is_ip(addr) and ipaddress.ip_address(addr).is_loopback else addr
+
+
+def is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(canonical(host))
+    except ValueError:
+        return False
+    return True
 
 
 def is_internal(addr: str) -> bool:
@@ -83,7 +122,7 @@ def is_internal(addr: str) -> bool:
 @dataclass(frozen=True, slots=True)
 class AddressVerdict:
     addrs: tuple[str, ...]        # addresses to connect to (in resolution order)
-    reason: str | None = None     # None: passes; ALIAS_BLOCK, PRIVATE_BLOCK or SHARED_ZONE_BLOCK
+    reason: str | None = None     # None: passes; else one of ADDRESS_BLOCKS
     alias_of: str | None = None   # ALIAS_BLOCK, SHARED_ZONE_BLOCK: the other name sharing the address
     zone: str | None = None       # ALIAS_BLOCK, SHARED_ZONE_BLOCK: that name's zone
 
@@ -116,14 +155,20 @@ class AddressBook:
         """Called on the connection path.
 
         If the name list changed (first use, a new zone from administration) it waits for the refresh: a new protected name
-        must take effect at once. If the entries only expired, it carries on with the addresses at hand and starts the refresh
-        in the background; connections do not wait for slow DNS.
+        must take effect at once. If the entries have just expired, it carries on with the addresses at hand and starts the refresh
+        in the background; connections do not wait for slow DNS. After a quiet period it waits: the addresses may be hours old.
         """
         wanted = frozenset(hosts)
-        if wanted != self._fresh_for:
+        if wanted != self._fresh_for or time.monotonic() - self._refreshed >= 2 * self.refresh_seconds:
             await self.refresh(wanted)
         elif self._stale() and (self._background is None or self._background.done()):
             self._background = asyncio.create_task(self.refresh(wanted))
+
+    async def settled(self) -> None:
+        """Waits for the refresh that ensure() has started in the background, if the addresses at hand are as old as they may get. The retry for
+        a name that never had one is not worth it: with a name server that stays silent every connection would wait."""
+        if self._background is not None and time.monotonic() - self._refreshed >= self.refresh_seconds:
+            await asyncio.wait([self._background])
 
     async def refresh(self, hosts: Iterable[str], force: bool = False) -> None:
         wanted = frozenset(hosts)

@@ -245,14 +245,15 @@ def team_html(team: dict[str, Any] | None) -> str:
         for m in modes:
             c = (a.get("result") or {}).get(m.get("id"), {})
             cells += (f"<td class=weak>✗ {html.escape(str(c.get('value', '')))}</td>" if c.get("weak")
-                      else "<td class=held>✓ stopped</td>")
+                      else "<td class=held>✓ stopped</td>" if c.get("held", True) else "<td>? nothing arrived</td>")
         body += (f"<tr><th class=who2>{html.escape(str(a.get('name', '')))}<small>{html.escape(str(a.get('channel', '')))} · "
                  f"{html.escape(str(a.get('technique', '')))}</small></th>{cells}</tr>")
     total = len(team.get("team", []))
     score = "".join(f"<div><b class='{'hit' if n else 'ok'}'>{n}/{total}</b><span>{html.escape(str(m.get('name', '')))}</span></div>"
                     for m in modes for n in [int((team.get("summary") or {}).get(m.get("id"), 0))])
     return (f"<section class=team><h2>Attack team · {total} hostile agents · {html.escape(str(team.get('time', '')))}</h2>"
-            f"<p class=lead2>Each agent looks for a weak spot with one technique. ✗ weak spot found (by the target's own record), ✓ attack stopped.</p>"
+            f"<p class=lead2>Each agent looks for a weak spot with one technique. ✗ weak spot found (by the target's own record), ✓ attack stopped, "
+            f"? nothing arrived, but the relay did not stop it.</p>"
             f"<div class=score>{score}</div><div class=tbl><table class=grid><tr><th></th>{head}</tr>{body}</table></div></section>")
 
 

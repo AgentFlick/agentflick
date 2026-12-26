@@ -1,0 +1,31 @@
+seed 9692106
+    control plane stopped, off: refused after 5.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 5.5 s after its return
+    control plane wrong certificate, off: refused after 5.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 5.7 s after its return
+    control plane stopped, strict: refused after 5.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 4.4 s after its return
+    control plane wrong certificate, strict: refused after 5.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 0.3 s after its return
+  G1 g_control: 57.0 s
+  G2 g_disk: 2.0 s
+  G3 g_restart: 7.2 s
+  G4 g_state_file: 7.0 s
+  G5 g_clock: 10.0 s
+  G6 g_restart_clock: 1.7 s
+  G7 g_many: 19.7 s
+  G8 g_flood: 5.7 s
+    settings, no yaml: did not start:          ^
+    settings, unknown zone: did not start: agentflick.relay.config.ConfigError: zones: unknown keys ['sensitive_sauce']
+    settings, a host in two zones: did not start: agentflick.relay.config.ConfigError: zones: crm.test is in both the sensitive_source and allowed zones
+    settings, a word instead of a list: did not start: agentflick.relay.config.ConfigError: zones.sensitive_source must be a list
+    settings, empty file: did not start: agentflick.relay.config.ConfigError: /var/folders/zg/3kfzcxcx1h33dx7sq8n03d_80000gn/T/failures-06fwnvlz/G9-str
+    settings, an address instead of a host: did not start: agentflick.relay.config.ConfigError: zones.sensitive_source: 'https://crm.test/' can never match. Write a host
+    settings, unknown default: did not start: agentflick.relay.config.ConfigError: zones.default invalid: nowhere
+    settings, RELAY_MODE: did not start: agentflick.relay.config.ConfigError: mode invalid: strickt (options: off, allowlist, shield, strict)
+    settings, RELAY_HARDENED: did not start: agentflick.relay.config.ConfigError: RELAY_HARDENED must be true or false
+    settings, RELAY_GATE_EGRESS_BUDGET: did not start: agentflick.relay.config.ConfigError: gate.egress_budget_bytes: must be 0 or a positive integer
+    settings, RELAY_GATE_SOURCE_BUDGET: did not start: agentflick.relay.config.ConfigError: gate.source_budget_bytes: must be 0 or a positive integer
+    settings, RELAY_DENY_PRIVATE_OUTSIDE: did not start: agentflick.relay.config.ConfigError: RELAY_DENY_PRIVATE_OUTSIDE must be true or false
+    settings, FIXED_PAGES: did not start: agentflick.relay.config.ConfigError: fixed page 'http//x': write one whole https address, without user, fragme
+    settings, WRITE_PATHS: did not start: agentflick.relay.config.ConfigError: fixed page 'crm.test': write one whole https address, without user, fragm
+  G9 g_settings: 4.7 s
+seed 9692106, 128 s; 6 attacks do not work without protection either and are not counted
+attacks: 0 got through of 66
+honest requests: 0 were stopped of 62

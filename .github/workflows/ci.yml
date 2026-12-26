@@ -24,22 +24,25 @@ jobs:
     name: Tests and attack matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ["3.12", "3.14"]   # what the images use, and the newest that `requires-python` promises
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: |
-            requirements-dev.txt
-            agentflick/relay/requirements.txt
-            agentflick/panel/requirements.txt
+          cache-dependency-path: requirements-dev.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
       - name: Envoy image (one test runs the ext_proc service behind a real Envoy)
         run: docker pull envoyproxy/envoy:v1.34-latest
       - name: Tests
         run: python -m pytest
+      - name: Alert rules (pysigma is optional and in no requirements file, so the step above skips them)
+        # In a directory of its own: it brings ten packages that nothing else here needs.
+        run: python -m pip install --target "$RUNNER_TEMP/sigma" pysigma==2.5.0 && PYTHONPATH="$RUNNER_TEMP/sigma" python -m pytest agentflick/relay/tests/test_sigma.py
       - name: Attack matrix
         # Must stop every attack within the Two-of-Three Rule's scope; this step fails on a regression.
         run: |
@@ -47,6 +50,14 @@ jobs:
           grep -Eq "attacks within the rule's scope: .*strict ([0-9]+)/\1" attacks.txt
       - name: Script syntax
         run: bash -n eval/demo.sh
+      - name: Result ledger (lines are only ever added, and the tables are made from them)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE"
+          python eval/ledger.py check FETCH_HEAD
+          python eval/ledger.py
+          git diff --exit-code eval/ledger.md
       - name: Substrate gateway image builds and loads its configuration
         run: |
           docker build -f deploy/substrate/Dockerfile -t agentflick-egress .
@@ -54,13 +65,20 @@ jobs:
           import agentflick.substrate.__main__, agentflick.substrate.extproc
           from agentflick.relay.config import load_config, load_zones
           load_config(), load_zones()"
+      - name: Image of the Claude Code sandbox builds and starts
+        run: |
+          docker build -t agentflick-claude deploy/substrate/claude
+          docker run --rm --entrypoint claude agentflick-claude --version
+          docker run -d --name sandbox -e SSH_KEY=none agentflick-claude
+          timeout 20 sh -c 'until docker exec sandbox curl -sfo /dev/null localhost:8080; do sleep 1; done'
+          docker exec sandbox readlink /etc/ssl/certs/ca-certificates.crt
 
   lab:
     name: Lab (end to end)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Configuration
         run: |
           cp .env.example .env

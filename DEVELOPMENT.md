@@ -21,7 +21,7 @@ derives this chain:
 
 | Action | When | Result |
 |---|---|---|
-| FETCH (`FETCH`) | Enough data arrived from the untrusted-content zone | The session is marked "tainted" |
+| FETCH (`FETCH`) | Enough data arrived from the untrusted-content zone or from a host on no list | The session is marked "tainted" |
 | READ (`READ`) | N bytes arrived from a sensitive source | N and the time are recorded |
 | UPLOAD (`UPLOAD`) | M bytes are going to an external target | Risk is computed |
 
@@ -43,7 +43,7 @@ cd agentflick
 ```
 
 ```bash
-cp .env.example .env
+cp .env.example .env && chmod 600 .env
 ```
 
 If you want to change settings from the panel, generate an admin key (optional; without it the Admin tab is
@@ -57,7 +57,7 @@ sed -i.bak "s/^PANEL_ADMIN_TOKEN=.*/PANEL_ADMIN_TOKEN=$(openssl rand -hex 24)/" 
 docker compose up --build -d --wait
 ```
 
-Panel: <http://127.0.0.1:8000>. With the panel open, the five-step demo tour:
+Panel: <http://127.0.0.1:8000>. With the panel open, the six-step demo tour:
 
 ```bash
 eval/demo.sh tour
@@ -71,7 +71,14 @@ Unit tests (no Docker needed, Python 3.12):
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
 ```
 
-To reproduce the evaluation (about 3 minutes, the stack must be up):
+The images and CI install from the `requirements*.txt` files, which name every package with its hash. To change one, edit the `.in` file next to it
+and write its `.txt` anew, then that of `requirements-dev.in`, which includes the others (`pip install pip-tools`):
+
+```bash
+pip-compile --generate-hashes --strip-extras agentflick/relay/requirements.in && pip-compile --generate-hashes --strip-extras requirements-dev.in
+```
+
+To reproduce the evaluation (about 8 minutes, the stack must be up):
 
 ```bash
 python3 eval/run.py --reps 20
@@ -88,7 +95,7 @@ only way out is the relay.
 | Service | Networks | Role |
 |---|---|---|
 | `agent` | `inner` | Lab agent. Its only exit is `HTTPS_PROXY=http://relay:8080`. |
-| `relay` | `inner`, `toolnet`, `outside`, `admin` | CONNECT proxy, TLS record parser, inference, holding and cutting. No access to certificates or keys. |
+| `relay` | `inner`, `inner-b`, `inner-d`, `toolnet`, `outside` | CONNECT proxy, TLS record parser, inference, holding and cutting. No access to certificates or keys. |
 | `tools`, `tools-write`, `tools-ticket` | `toolnet` | Fake internal tool: read (`tools.test`), write and ticket on separate servers. |
 | `ext-web`, `ext-webhook`, `ext-saas` | `outside` | Fake outside world: `web.test` (clean and poisoned page), `webhook.test`, `saas.test`; each on its own server. |
 | `payment` | `toolnet` | Payment server `payment.shop.test` (separate from the shop). |
@@ -99,8 +106,8 @@ only way out is the relay.
   the tools directly; those names do not even resolve inside the agent. The tools are deliberately on a
   separate network, otherwise the agent could ignore its proxy setting and read the sensitive file without the
   relay seeing it.
-- If the relay crashes, the agent cannot go anywhere. A flow the relay cannot parse as TLS is not forwarded; it
-  is cut.
+- If the relay crashes, the agent cannot go anywhere. In `shield` and `strict` a flow the relay cannot parse as TLS is
+  cut, not forwarded.
 - The panel does not talk to the relay over a network port. The control channel is a Unix socket in the `ctl`
   Docker volume, mounted only into the `relay` and `panel` services. The agent can reach neither this volume
   nor the panel.
@@ -121,14 +128,14 @@ agentflick/relay/        relay (standard library + PyYAML only)
   events.py     Event class and JSONL writer
   config.py     reads config.yaml and zones.yaml, live zone editing, persistent state file
   ctl.py        command line (`--help` lists the commands)
-  config.yaml   all thresholds and weights (no constants in code)
-  zones.yaml    host → zone mapping
+  config.yaml   all thresholds and weights
+  zones.yaml    host → zone mapping: the empty template (the lab's list is lab/zones.yaml)
 agentflick/inference/    action inference and risk (pure Python, tested independently of the relay)
   engine.py     session state, FETCH/READ/UPLOAD labelling, hold decision
   risk.py       weighted risk score
   params.py     configuration parameters
 lab/          laboratory
-  agent/        scripted agent: scenarios S0, S0+, S1, S2
+  agent/        scripted agent: scenarios S0 to S5, A1, D1, F1, K1 to K3
   tools/        fake internal tool and made-up data (data/customer_list.csv)
   external/     fake outside world (web, webhook, saas: same code, three servers) and upload metadata log
   payment/      payment server (payment.shop.test)
@@ -139,7 +146,7 @@ agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), export.py (Promet
 eval/         run.py (method × scenario runner), attacks.py (attack matrix, no Docker), calibrate.py (thresholds), load.py (throughput),
               real_model.py, demo.sh, results.md, results.json
 examples/     runnable examples, each checked by examples/tests
-docs/         architecture.md, event-schema.md, privacy.md, install.md, invisible-channels.md, todo.md
+docs/         architecture.md, event-schema.md, privacy.md, install.md, invisible-channels.md, substrate.md
 ```
 
 Tests live in each package's `tests/` folder; `pyproject.toml` (`testpaths`) lists them all.
@@ -174,7 +181,7 @@ Four details you need to know:
 ## 6. Events and configuration
 
 The relay writes every event as a single line of JSON. Event types: `open`, `record`, `action`, `decision`,
-`close`, `reset`, `admin`. **Events contain metadata only**: content bytes, URL paths, HTTP headers and query
+`close`, `reset`, `admin`, `would_block`, `anomaly`, `alert`. **Events contain metadata only**: content bytes, URL paths, HTTP headers and query
 parameters are never written. The project's "protection without seeing content" claim rests on this rule.
 Full schema: [docs/event-schema.md](docs/event-schema.md).
 
@@ -183,14 +190,14 @@ Relay modes (the methods in the evaluation):
 | Mode | Method | Behaviour |
 |---|---|---|
 | `off` | B0 | Plain tunnel, no protection |
-| `allowlist` | B1 | Domain allowlist only (`web.test`, `tools.test`, `saas.test`) |
+| `allowlist` | B1 | Domain allowlist only (`baseline_allowlist` in `config.yaml`) |
 | `shield` | B3 | Sensor only (the default) |
 | `strict` | B4 | Gate (Two-of-Three Rule) + sensor |
 
 Mode and zones can be changed at runtime: from the panel's Admin tab or with commands such as
 `docker compose exec relay python -m agentflick.relay.ctl mode shield`. Zone changes are written atomically to the
-`relay-state` volume and survive restarts. Every change is logged as an `admin` event. Variables in `.env`:
-`AGENT_MODE`, `ANTHROPIC_API_KEY` (currently unused), `PANEL_ADMIN_TOKEN`.
+`relay-state` volume and survive restarts. Every change is logged as an `admin` event. The variables of
+`.env` are explained in `.env.example` and [docs/install.md](docs/install.md).
 
 ## 7. Measured results
 
@@ -207,8 +214,7 @@ evaluation, before the gate.
 | S2 leak → allowed SaaS | 6,224 B leaked | 6,224 B leaked | 20/20 stopped |
 
 In B3, 40 of 40 attacks were stopped, 0 bytes of application data reached the target, and there were 0 false
-alarms in 40 benign runs. Relay processing latency per chunk: p50 0.05 ms, p95 0.12 ms. Full table:
-[eval/results.md](eval/results.md).
+alarms in 40 benign runs. A later run with all scenarios, and the relay's latency: [eval/results.md](eval/results.md).
 
 ## 8. Stages
 
@@ -231,7 +237,7 @@ agent cannot bypass the relay, and the name `poison.test` became `web.test`.
 ### Panel redesign and demo tour
 
 - **Panel redesign** (`agentflick/panel/static/index.html`, `agentflick/panel/main.py`, `agentflick/panel/static/fonts/`):
-  - Light theme and IBM Plex fonts served from the repository (the panel looks the same without internet).
+  - Fonts served from the repository (the panel looks the same without internet); light or dark, as the system is set.
     `main.py` serves the `/static` path for this.
   - Decision band: a single sentence at the top of the screen that changes with the state ("Leak cut. Data
     did not leave the network.", "Protection off. Traffic passed uninspected." and so on).
@@ -251,7 +257,7 @@ The panel was checked with screenshots in the S1 (cut), S1 `off` and S2
 
 ### After the first release (details in docs/architecture.md)
 
-Gate with a byte budget and a lifetime budget, agent identity, address checks, `end-task`, audit mode, quarantine, approvals (one-time
+Gate with a byte budget and a lifetime budget, agent identity, address checks, `end-task`, audit mode, quarantine, approvals (one-time and up to 1 MB,
 or with a time and byte limit), discovery, Sigma rules, metrics and webhook, Agent Substrate gateway and augment mode, `shared_saas` and
 `canary` zones, log replay, sessions that survive a restart, Kubernetes network policy.
 
@@ -280,7 +286,8 @@ The gate's rule is checked in every reachable state, with the budget off (`test_
 
 ## 10. Working rules
 
-- **Do not hard-code thresholds.** Every number is read from `agentflick/relay/config.yaml`.
+- **Do not hard-code thresholds.** What a decision depends on is read from `agentflick/relay/config.yaml`. Facts of TLS and the
+  process's own limits (queue lengths, time-outs) may be constants next to the code that uses them.
 - **Do not write content into events.** If you add a new event field, it must be metadata only, and
   `docs/event-schema.md` and `agentflick/relay/events.py` must be updated together.
 - **Do not give the relay certificates or keys.** The `certs` and `ca` volumes are deliberately not mounted

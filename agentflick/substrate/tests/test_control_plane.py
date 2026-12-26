@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 
 import grpc
 import pytest
+from google.protobuf.timestamp_pb2 import Timestamp
 
+from agentflick.relay.config import load_config, load_zones
+from agentflick.relay.events import EventLog
+from agentflick.relay.proxy import Relay
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
+from agentflick.substrate.pep import ActivationTracker
 from agentflick.substrate.tests.control_plane import UID, ControlPlane, write_bundle
 from agentflick.substrate.tests.simulator import CA, Pki, atunnel, client_hello
 from agentflick.substrate.tests.test_mitm import pool_json
@@ -38,15 +45,61 @@ def test_directory_reads_actors_policies_and_tokens(tmp_path):
         d = directory(api)
         status = await d.status("team-a", "buyer")
         assert (status.uid, status.state, status.instance, status.fresh) == (UID, "ACTOR_STATE_RUNNING", "act-1", True)
-        assert status.created == status.changed == api.created.seconds
+        assert status.created == status.changed == api.created.seconds and status.source == ""
+        api.source_tag = {"atespace": "team-a", "name": "workspace-1"}
+        assert (await d.status("team-a", "buyer")).source == "team-a/workspace-1"
         assert await d.status("team-a", "nobody") is None
         rules = await d.egress_policy("team-a", "buyer")
         assert rules == [{"tls_passthrough": {"hostnames": ["saas.test", "localhost"], "ports": {"numbers": [443]}}}]
         assert await d.egress_policy("team-a", "nobody") is None
-        assert await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 60) == "jwt-for-a+b"
+        assert (await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 60)).startswith("jwt-for-a+b.")
         with pytest.raises(LookupError, match="PERMISSION_DENIED"):
             await d.mint_actor_jwt("team-a", "nobody", [], 60)
     run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("ahead", [-3600, 0, 3600])
+@pytest.mark.parametrize("age, known", [(600, False), (-90, True)])
+def test_a_wrong_clock_makes_no_old_actor_new_and_no_new_one_old(tmp_path, caplog, ahead, age, known):
+    """After a restart the gateway knew an actor from before by its age, and measured that with its own clock: with one that was an hour slow, an agent
+    that had read the CRM and a poisoned page began again with nothing remembered."""
+    async def scenario(api):
+        relay = Relay(dataclasses.replace(load_config(), mode="strict"), load_zones(), EventLog(tmp_path / "events.jsonl"), open_upstream=None)
+        gate, api.ahead = ActivationTracker(relay), ahead
+        api.created = Timestamp(seconds=int(time.time() + ahead - age))
+        d = directory(api)
+        gate.track("team-a/buyer", await d.status("team-a", "buyer"))
+        calls = len(api.peers)
+        await d.status("team-a", "buyer")
+        assert len(api.peers) == calls + 1                                                 # the time is asked for once
+        return relay.engine.session("team-a/buyer").flags
+    assert ("sensitive" not in run(tmp_path, scenario)) is known and "jwt-for" not in caplog.text
+
+
+def test_the_time_is_asked_for_by_one_and_keeps_nobody_waiting(tmp_path):
+    """As long as ate-api signed nothing every new connection asked again, and each waited five seconds for no answer."""
+    async def scenario(api):
+        for signs in (True, False, None):
+            api.signs, d, calls, began = signs, directory(api), len(api.peers), time.monotonic()
+            await asyncio.gather(*(d.status("team-a", "buyer") for _ in range(20)))
+            for _ in range(20):
+                await d.status("team-a", "buyer")
+            assert len(api.peers) - calls == 41 and time.monotonic() - began < 2, signs
+    run(tmp_path, scenario)
+
+
+def test_a_time_that_could_not_be_asked_for_is_asked_for_again(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("agentflick.substrate.ateapi_client.ASK_AGAIN", 0)
+
+    async def scenario(api):
+        api.ahead, api.signs = 3600, False
+        d = directory(api)
+        here = [(await d.status("team-a", "buyer")).since for _ in range(2)]
+        api.signs = True
+        there = [(await d.status("team-a", "buyer")).since for _ in range(2)]
+        assert abs(here[0] - time.time()) < 60 and there[0] == there[1] and abs(there[0] - here[0] - 3600) < 5
+    run(tmp_path, scenario)
+    assert caplog.text.count("what time it is") == 1
 
 
 def test_policy_is_cached_but_an_outage_is_not_an_answer(tmp_path):
@@ -65,6 +118,67 @@ def test_policy_is_cached_but_an_outage_is_not_an_answer(tmp_path):
     run(tmp_path, scenario)
 
 
+def test_the_policy_of_a_deleted_actor_is_not_the_one_of_the_next_with_that_name(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.status("team-a", "buyer")
+        assert (await d.egress_policy("team-a", "buyer"))[0]["tls_passthrough"]["hostnames"] == ["saas.test", "localhost"]
+        api.actors[("team-a", "buyer")], api.hostnames = "the-next-life", ["model.test"]
+        await d.status("team-a", "buyer")  # what the gateway asks first, for every connection
+        assert (await d.egress_policy("team-a", "buyer"))[0]["tls_passthrough"]["hostnames"] == ["model.test"]
+        calls = len(api.peers)
+        await d.status("team-a", "buyer")
+        await d.egress_policy("team-a", "buyer")
+        assert len(api.peers) == calls + 1, "and it is kept again"
+    run(tmp_path, scenario)
+
+
+def test_the_uid_in_the_certificate_decides_whose_policy_it_is(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.status("team-a", "buyer")
+        assert (await d.egress_policy("team-a", "buyer", UID))[0]["tls_passthrough"]["hostnames"] == ["saas.test", "localhost"]
+        api.actors[("team-a", "buyer")], api.hostnames = "the-next-life", ["model.test"]  # and an old answer was the last one to arrive
+        assert (await d.egress_policy("team-a", "buyer", "the-next-life"))[0]["tls_passthrough"]["hostnames"] == ["model.test"]
+    run(tmp_path, scenario)
+
+
+def test_an_answer_that_was_on_its_way_is_not_kept_for_the_next_actor(tmp_path):
+    async def scenario(api):
+        d = directory(api)
+        await d.status("team-a", "buyer")
+        api.gate = asyncio.Event()
+        late = asyncio.create_task(d.egress_policy("team-a", "buyer"))
+        while not api.waiting:
+            await asyncio.sleep(0.01)
+        api.actors[("team-a", "buyer")] = "the-next-life"
+        await d.status("team-a", "buyer")
+        api.gate.set()
+        await late
+        api.hostnames = ["model.test"]
+        assert (await d.egress_policy("team-a", "buyer"))[0]["tls_passthrough"]["hostnames"] == ["model.test"]
+    run(tmp_path, scenario)
+
+
+def test_a_call_outlives_an_address_that_died(tmp_path):
+    """The control service's pods were replaced: the address the gateway knows takes the connection and never says a word."""
+    async def go():
+        dead = socket.create_server(("127.0.0.1", 0))
+        dead.setblocking(False)
+        api = ControlPlane(tmp_path)
+        api.port = dead.getsockname()[1]
+        call = asyncio.create_task(directory(api).status("team-a", "buyer"))
+        silent, _ = await asyncio.wait_for(asyncio.get_running_loop().sock_accept(dead), 5)
+        dead.close()
+        await api.start(api.port)
+        try:
+            assert (await call).uid == UID
+        finally:
+            silent.close()
+            await api.server.stop(None)
+    asyncio.run(go())
+
+
 def test_both_clients_pick_up_a_rotated_certificate(tmp_path):
     """The pod certificate is short-lived and replaced in place: a client that keeps the old one stops working when it expires."""
     async def scenario(api):
@@ -76,7 +190,7 @@ def test_both_clients_pick_up_a_rotated_certificate(tmp_path):
         write_bundle(Path(api.bundle), api.ca, "agentflick-egress")
         await d.status("team-a", "buyer")
         await creds.fetch("ate-secret://x", "spiffe://a")
-        assert api.peers[2] == api.peers[3] != api.peers[0]
+        assert api.peers[-2] == api.peers[-1] != api.peers[0]
         with pytest.raises(LookupError, match="NOT_FOUND"):
             await creds.fetch("ate-secret://missing", "spiffe://a")
     run(tmp_path, scenario)
@@ -109,15 +223,15 @@ def test_gateway_process_end_to_end(tmp_path):
                 assert line, log.decode()
                 log += line
 
-            async def dial(sni: str | None, name: str = "buyer", uid: str = UID) -> bytes:
+            async def dial(sni: str | None, name: str = "buyer", uid: str = UID, answer: bytes = b"") -> bytes:
                 r, w, status = await atunnel(pki, port, pki.atunnel_cert("team-a", name, uid))
                 if sni and b" 200 " in status:
                     w.write(client_hello(sni))
-                    assert await closed(r) == b""
+                    assert (await r.read(1) if answer else await closed(r)) == answer
                 w.close()
                 return status
 
-            assert b" 200 " in await dial("evil.example")             # the policy does not list it
+            assert b" 200 " in await dial("evil.example", answer=b"\x16")  # not in the policy: the gateway itself answers
             assert b" 200 " in await dial("localhost")                # listed, but resolves to loopback: never dialled
             assert b" 403 " in await dial(None, name="nobody")        # no such actor
             assert b" 403 " in await dial(None, uid="an-older-life")  # the certificate of a deleted actor with the same name

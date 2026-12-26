@@ -1,0 +1,16 @@
+model: a question                            200 
+model: 300 KB in a question                  200 
+model: Anthropic's web search                200 
+model: mcp_servers                           200 
+model: web_fetch                             200 
+model: picture by URL                        200 
+model: 300 KB to /v1/files                   200 
+model: /v1/messages/batches                  200 
+model: chunked                               200 
+model: another account's bearer token        200 
+read only: GET                               200 
+read only: GET with own headers              200 
+read only: POST                              200 
+read only: GET with a body                   200 
+read only: git push                          200 
+model: with the key, then without            200 200

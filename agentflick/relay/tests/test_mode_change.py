@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 
+import pytest
+
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
-from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, Upstream, connect, get, read_events, rec, settle, start_relay
+from agentflick.relay.tests.test_proxy import CountingLab, Lab, ReplyAfter, Upstream, connect, get, read_events, rec, settle, start_relay
 
 
 async def closed(reader: asyncio.StreamReader) -> bool:
@@ -115,25 +117,33 @@ def test_reset_session_cannot_keep_reading_the_sensitive_source(tmp_path):
     assert again.startswith(b"HTTP/1.1 403")
 
 
-def test_connection_caught_mid_setup_is_not_opened_under_the_old_mode(tmp_path):
-    class Slow(Upstream):
-        def __init__(self) -> None:
-            super().__init__()
-            self.go = asyncio.Event()
-            self.connected = 0
+class Slow(Upstream):
+    """A target that takes until `go` to accept the connection."""
 
-        async def open(self, host, port):
-            await self.go.wait()
-            self.connected += 1
-            return await super().open(host, port)
+    def __init__(self) -> None:
+        super().__init__()
+        self.go = asyncio.Event()
 
+    async def open(self, host, port):
+        await self.go.wait()
+        return await super().open(host, port)
+
+
+@pytest.mark.parametrize(("mode", "host", "change", "reason"), [
+    ("off", "tools.test", lambda r: r.set_mode("strict"), "mode_change"),
+    ("strict", "saas.test", lambda r: r.reset(), "reset"),
+    ("strict", "saas.test", lambda r: r.end_task("127.0.0.1"), "end_task"),
+    ("strict", "saas.test", lambda r: r.quarantine("127.0.0.1"), "quarantine"),
+    ("strict", "saas.test", lambda r: r.set_zone("saas.test", "external_sink"), "zone_change"),
+])
+def test_connection_caught_mid_setup_is_not_opened_with_the_old_decision(tmp_path, mode, host, change, reason):
     async def scenario():
         up = Slow()
         await up.start()
-        relay, server, port = await start_relay(tmp_path, up, mode="off")
-        pending = asyncio.create_task(connect(port, "tools.test:443"))
+        relay, server, port = await start_relay(tmp_path, up, mode=mode, zones_state=None)
+        pending = asyncio.create_task(connect(port, f"{host}:443"))
         await settle()
-        relay.set_mode("strict")                         # the mode changed while connecting to the target
+        change(relay)                                    # while connecting to the target
         up.go.set()
         _, _, status = await asyncio.wait_for(pending, 2)
         await settle()
@@ -144,7 +154,95 @@ def test_connection_caught_mid_setup_is_not_opened_under_the_old_mode(tmp_path):
     assert status.startswith(b"HTTP/1.1 503") and b"Retry-After: 0" in status
     assert not relay.tunnels and bytes(up.received) == b""
     closes = [e for e in read_events(tmp_path) if e["ev"] == "close"]
-    assert [e["reason"] for e in closes] == ["mode_change"] and not [e for e in read_events(tmp_path) if e["ev"] == "open"]
+    assert [e["reason"] for e in closes] == [reason] and not [e for e in read_events(tmp_path) if e["ev"] == "open"]
+
+
+def test_a_quarantine_does_not_disturb_what_it_allows(tmp_path):
+    async def scenario():
+        up = Slow()
+        await up.start()
+        relay, server, port = await start_relay(tmp_path, up, mode="strict")
+        pending = asyncio.create_task(connect(port, "api.anthropic.com:443"))
+        await settle()
+        relay.quarantine("127.0.0.1")
+        up.go.set()
+        _, w, status = await asyncio.wait_for(pending, 2)
+        w.close()
+        await settle()
+        server.close()
+        return status
+
+    assert asyncio.run(scenario()).startswith(b"HTTP/1.1 200")
+
+
+# --- what the gate knows after a mode change ------------------------------------------------------------------------------
+
+def gate(budget: int):
+    return dataclasses.replace(load_config().gate, egress_budget_bytes=budget)
+
+
+@pytest.mark.parametrize("mode", ["off", "allowlist", "shield"])
+def test_strict_knows_what_a_session_did_before_it_was_turned_on(tmp_path, mode):
+    """The guide says: watch in shield, then switch. An agent that had read a page and the records by then started strict without a flag."""
+    async def scenario():
+        lab = CountingLab(["web.test", "tools.test", "webhook.test"])
+        await lab.start()
+        relay, server, port = await start_relay(tmp_path, lab, mode=mode, gate=gate(4096))
+        for host in ("web.test", "tools.test"):
+            _, w, status = await connect(port, f"{host}:443")
+            assert b" 200 " in status
+            w.close()
+        spent = relay.engine.session("127.0.0.1").guard_out
+        relay.set_mode("strict")
+        _, _, status = await connect(port, "webhook.test:443")
+        server.close()
+        return status, spent, lab.opened
+
+    status, spent, opened = asyncio.run(scenario())
+    assert status.startswith(b"HTTP/1.1 403") and "webhook.test" not in opened and spent == 0
+
+
+def test_shield_leaves_the_budget_alone(tmp_path):
+    """`shield` is the sensor only. A session that strict had guarded was still cut there by the gate's budget."""
+    async def scenario():
+        lab = CountingLab(["web.test", "tools.test", "saas.test", "webhook.test"])
+        await lab.start()
+        relay, server, port = await start_relay(tmp_path, lab, mode="strict", gate=gate(1000))
+        for host in ("web.test", "tools.test"):
+            _, w, _ = await connect(port, f"{host}:443")
+            w.close()
+        relay.set_mode("shield")
+        for host in ("saas.test", "webhook.test"):
+            r, w, _ = await connect(port, f"{host}:443")
+            w.write(rec(0x17, 3000))
+            await w.drain()
+            await settle()
+            w.close()
+        server.close()
+        return relay, [len(lab.servers[h].received) for h in ("saas.test", "webhook.test")]
+
+    relay, received = asyncio.run(scenario())
+    assert received == [3005, 3005] and not relay.stats.cuts
+
+
+def test_audit_off_ends_the_connections_that_only_audit_let_through(tmp_path):
+    """They carry no budget: one that stayed open could send without limit after enforcement was back."""
+    async def scenario():
+        lab = CountingLab(["web.test", "tools.test", "webhook.test"])
+        await lab.start()
+        relay, server, port = await start_relay(tmp_path, lab, mode="strict", gate=dataclasses.replace(gate(4096), audit=True))
+        for host in ("web.test", "tools.test"):
+            _, w, _ = await connect(port, f"{host}:443")
+            w.close()
+        reader, _, status = await connect(port, "webhook.test:443")
+        relay.control({"cmd": "audit", "on": False})
+        gone = await closed(reader)
+        await settle()
+        server.close()
+        return relay, status, gone
+
+    relay, status, gone = asyncio.run(scenario())
+    assert status.startswith(b"HTTP/1.1 200") and gone and not relay.tunnels
 
 
 def test_held_upload_is_dropped_when_the_session_is_reset(tmp_path):

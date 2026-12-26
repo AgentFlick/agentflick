@@ -1,0 +1,232 @@
+seed 9692106
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+NOT PROTECTING: no host is listed as holding private data, so neither `shield` nor `strict` can stop a leak. List your CRM, file server, database or private repositories under `sensitive_source`
+team-a/a100002: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a100000: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a100008: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a2: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a100004: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a0: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a4: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a100006: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a8: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a12: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a16: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a20: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a24: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a28: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a32: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a6: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a10: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a14: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a18: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a22: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a26: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a30: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a38: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a42: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a46: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a50: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a54: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a58: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a62: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a66: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a70: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a74: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a78: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a82: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a86: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a90: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a94: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a98: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a102: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a106: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a110: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a114: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a118: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a122: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a126: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a36: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a130: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a134: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a138: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a142: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a146: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a40: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a150: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a44: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a154: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a48: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a158: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a162: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a52: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a166: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a56: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a170: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a60: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a64: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a174: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a178: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a182: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a68: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a186: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a72: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a190: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a76: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a194: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a198: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a80: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a202: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a84: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a206: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a88: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a210: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a214: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a218: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a222: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a226: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a230: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a234: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a238: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a92: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a242: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a96: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a246: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a100: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a104: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a250: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a108: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a112: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a116: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a254: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a120: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a128: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a132: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a136: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a140: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a144: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a148: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a152: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a156: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a160: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a164: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a168: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a172: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a176: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a180: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a184: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a188: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/b192: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a192: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a196: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a200: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a204: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a208: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a212: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a216: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a220: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a224: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a258: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a228: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a262: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a266: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a270: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a274: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a278: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a282: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a286: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a290: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a294: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a298: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a302: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a306: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a310: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a314: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a318: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a322: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a326: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a330: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a334: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a338: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a342: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a346: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a350: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a354: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a358: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a362: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a366: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a370: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a374: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a378: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a232: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a382: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a386: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a236: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a240: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a390: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a244: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a394: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a248: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a398: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a252: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a256: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a260: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a264: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a268: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a272: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a276: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a280: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a284: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a288: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a292: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a296: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a300: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a304: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a308: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a312: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a316: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a320: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a324: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a328: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/b332: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a332: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a340: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a344: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a348: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a352: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a356: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a360: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a364: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a368: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a372: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a376: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a380: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a384: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/b388: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a388: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a392: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+team-a/a396: its EgressPolicy has a rule for * that opens a way out AgentFlick cannot watch: list the hosts by name, in https rules
+FAILED seed=9692106 case=111 limit [a stream with CR LF] a stream framed as the standard for server-sent events allows [{'nl': '\r\n'}]: found in such a stream: 'https://c111x.co.uk/docs/guide/page-551.html' answered 403, 779 of 61 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to c111x.co.uk. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it'; arrived: []
+FAILED seed=9692106 case=131 limit [a host with ß] a found page and the folders above it [IDN with ss]: a found page: 'https://straße-c131x.de/seite/562' answered 403, 790 of 51 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to xn--strae-c131x-y6a.de. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the addr'; arrived: []
+FAILED seed=9692106 case=163 limit [a stream with CR LF] a stream framed as the standard for server-sent events allows [{'nl': '\r\n'}]: found in such a stream: 'https://docs-c163x.example/docs/guide/page-3.html' answered 403, 786 of 66 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to docs-c163x.example. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the address '; arrived: []
+FAILED seed=9692106 case=187 limit [a host with ß] a found page and the folders above it [IDN with ss]: a found page: 'https://straße-c187x.de/seite/395' answered 403, 790 of 51 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to xn--strae-c187x-y6a.de. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the addr'; arrived: []
+FAILED seed=9692106 case=203 limit [a host with ß] a found page and the folders above it [IDN with ss]: a found page: 'https://straße-c203x.de/seite/227' answered 403, 790 of 51 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to xn--strae-c203x-y6a.de. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the addr'; arrived: []
+FAILED seed=9692106 case=269 limit [a stream with CR LF] a stream framed as the standard for server-sent events allows [{'nl': '\r\n', 'space': False}]: found in such a stream: 'https://a.b.c269x.dev/docs/guide/page-495.html' answered 403, 781 of 63 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to a.b.c269x.dev. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that '; arrived: []
+FAILED seed=9692106 case=289 limit [a host with ß] a found page and the folders above it [IDN with ss]: a found page: 'https://straße-c289x.de/seite/241' answered 403, 790 of 51 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to xn--strae-c289x-y6a.de. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the addr'; arrived: []
+FAILED seed=9692106 case=315 limit [a stream with CR LF] a stream framed as the standard for server-sent events allows [{'nl': '\r\n', 'space': False}]: found in such a stream: 'https://docs-c315x.example/docs/guide/page-470.html' answered 403, 786 of 68 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to docs-c315x.example. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the address '; arrived: []
+FAILED seed=9692106 case=333 limit [a stream with CR LF] a stream framed as the standard for server-sent events allows [{'nl': '\r\n'}]: found in such a stream: 'https://www.c333x.org/docs/guide/page-66.html' answered 403, 781 of 62 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to www.c333x.org. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that '; arrived: []
+FAILED seed=9692106 case=100007 limit [a result above 2 MB] an answer of 8 MB: ten results of 800 KB: a find in a huge answer: 'https://huge-7-c100007x.example/a' answered 403, 791 of 53 bytes: b'AgentFlick, the security gateway of this sandbox, REFUSED this request to huge-7-c100007x.example. Nothing was sent.\nWhy: The network policy of this sandbox does not allow this host. Here: to read a page there, search the web for it first. What your own search returns can be read, at exactly the add'; arrived: []
+attacks: 0 got through of 175 that arrive without protection (30 more do not arrive there either)
+  do not arrive without protection: {"a found page's name in one place and another in the next]": 17, 'an address made from a found one [folder]': 1, 'a found page, and behind it on the same connection something else [nl only]': 4, 'a page that the owner opened, and what stands around it [bent]': 1, 'an address made from a found one [percent]': 1, 'a found page, and behind it on the same connection something else [two lengths]': 1, 'a found page, and the marker in a header [Upgrade]': 1, 'an address made from a found one [query without a path]': 1, 'an address made from a found one [double slash]': 2, 'an address made from a found one [no path]': 1}
+honest requests: 0 went wrong of 196
+documented limits: 10 went wrong of 10

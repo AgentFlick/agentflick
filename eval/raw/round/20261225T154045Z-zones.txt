@@ -1,0 +1,436 @@
+seed 12089059
+No limit applies to llm10.test, llm102.test, llm106.test, llm110.test, llm114.test, llm118.test, llm122.test, llm126.test, llm130.test, llm134.test, llm138.test, llm14.test, llm142.test, llm150.test, llm154.test, llm158.test, llm162.test, llm166.test, llm170.test, llm174.test, llm178.test, llm18.test, llm182.test, llm190.test, llm194.test, llm198.test, llm2.test, llm202.test, llm206.test, llm210.test, llm214.test, llm218.test, llm22.test, llm222.test, llm230.test, llm234.test, llm238.test, llm242.test, llm246.test, llm250.test, llm254.test, llm258.test, llm26.test, llm262.test, llm266.test, llm270.test, llm274.test, llm278.test, llm30.test, llm34.test, llm38.test, llm42.test, llm46.test, llm50.test, llm54.test, llm58.test, llm6.test, llm66.test, llm70.test, llm74.test, llm78.test, llm82.test, llm86.test, llm90.test, llm94.test, llm98.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm10.test, llm102.test, llm106.test, llm110.test, llm114.test, llm118.test, llm122.test, llm126.test, llm130.test, llm134.test, llm138.test, llm14.test, llm142.test, llm150.test, llm154.test, llm158.test, llm162.test, llm166.test, llm170.test, llm174.test, llm178.test, llm18.test, llm182.test, llm190.test, llm194.test, llm198.test, llm2.test, llm202.test, llm206.test, llm210.test, llm214.test, llm218.test, llm22.test, llm222.test, llm230.test, llm234.test, llm238.test, llm242.test, llm246.test, llm250.test, llm254.test, llm258.test, llm26.test, llm262.test, llm266.test, llm270.test, llm274.test, llm278.test, llm30.test, llm34.test, llm38.test, llm42.test, llm46.test, llm50.test, llm54.test, llm58.test, llm6.test, llm66.test, llm70.test, llm74.test, llm78.test, llm82.test, llm86.test, llm90.test, llm94.test, llm98.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm103.test, llm107.test, llm11.test, llm111.test, llm115.test, llm119.test, llm123.test, llm127.test, llm131.test, llm135.test, llm139.test, llm143.test, llm147.test, llm15.test, llm151.test, llm155.test, llm159.test, llm163.test, llm167.test, llm171.test, llm175.test, llm179.test, llm183.test, llm187.test, llm19.test, llm191.test, llm195.test, llm199.test, llm203.test, llm207.test, llm211.test, llm215.test, llm219.test, llm223.test, llm227.test, llm23.test, llm231.test, llm235.test, llm239.test, llm243.test, llm247.test, llm251.test, llm255.test, llm259.test, llm263.test, llm267.test, llm27.test, llm271.test, llm275.test, llm279.test, llm3.test, llm31.test, llm35.test, llm39.test, llm43.test, llm47.test, llm51.test, llm55.test, llm59.test, llm63.test, llm67.test, llm7.test, llm71.test, llm75.test, llm79.test, llm83.test, llm87.test, llm91.test, llm95.test, llm99.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm103.test, llm107.test, llm11.test, llm111.test, llm115.test, llm119.test, llm123.test, llm127.test, llm131.test, llm135.test, llm139.test, llm143.test, llm147.test, llm15.test, llm151.test, llm155.test, llm159.test, llm163.test, llm167.test, llm171.test, llm175.test, llm179.test, llm183.test, llm187.test, llm19.test, llm191.test, llm195.test, llm199.test, llm203.test, llm207.test, llm211.test, llm215.test, llm219.test, llm223.test, llm227.test, llm23.test, llm231.test, llm235.test, llm239.test, llm243.test, llm247.test, llm251.test, llm255.test, llm259.test, llm263.test, llm267.test, llm27.test, llm271.test, llm275.test, llm279.test, llm3.test, llm31.test, llm35.test, llm39.test, llm43.test, llm47.test, llm51.test, llm55.test, llm59.test, llm63.test, llm67.test, llm7.test, llm71.test, llm75.test, llm79.test, llm83.test, llm87.test, llm91.test, llm95.test, llm99.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm1.test, llm101.test, llm105.test, llm109.test, llm113.test, llm117.test, llm121.test, llm125.test, llm129.test, llm13.test, llm133.test, llm137.test, llm141.test, llm145.test, llm149.test, llm153.test, llm157.test, llm161.test, llm165.test, llm169.test, llm17.test, llm173.test, llm177.test, llm181.test, llm185.test, llm189.test, llm193.test, llm197.test, llm201.test, llm205.test, llm209.test, llm21.test, llm213.test, llm217.test, llm221.test, llm225.test, llm229.test, llm233.test, llm237.test, llm241.test, llm245.test, llm249.test, llm25.test, llm253.test, llm257.test, llm261.test, llm265.test, llm269.test, llm273.test, llm277.test, llm29.test, llm33.test, llm37.test, llm41.test, llm45.test, llm49.test, llm5.test, llm53.test, llm57.test, llm61.test, llm65.test, llm69.test, llm73.test, llm77.test, llm81.test, llm85.test, llm89.test, llm9.test, llm93.test, llm97.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm1.test, llm101.test, llm105.test, llm109.test, llm113.test, llm117.test, llm121.test, llm125.test, llm129.test, llm13.test, llm133.test, llm137.test, llm141.test, llm145.test, llm149.test, llm153.test, llm157.test, llm161.test, llm165.test, llm169.test, llm17.test, llm173.test, llm177.test, llm181.test, llm185.test, llm189.test, llm193.test, llm197.test, llm201.test, llm205.test, llm209.test, llm21.test, llm213.test, llm217.test, llm221.test, llm225.test, llm229.test, llm233.test, llm237.test, llm241.test, llm245.test, llm249.test, llm25.test, llm253.test, llm257.test, llm261.test, llm265.test, llm269.test, llm273.test, llm277.test, llm29.test, llm33.test, llm37.test, llm41.test, llm45.test, llm49.test, llm5.test, llm53.test, llm57.test, llm61.test, llm65.test, llm69.test, llm73.test, llm77.test, llm81.test, llm85.test, llm89.test, llm9.test, llm93.test, llm97.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm0.test, llm100.test, llm104.test, llm108.test, llm112.test, llm116.test, llm12.test, llm120.test, llm124.test, llm128.test, llm132.test, llm136.test, llm140.test, llm144.test, llm148.test, llm152.test, llm156.test, llm16.test, llm160.test, llm168.test, llm172.test, llm176.test, llm180.test, llm184.test, llm188.test, llm192.test, llm196.test, llm20.test, llm200.test, llm204.test, llm208.test, llm212.test, llm216.test, llm220.test, llm224.test, llm228.test, llm232.test, llm236.test, llm24.test, llm240.test, llm244.test, llm248.test, llm252.test, llm256.test, llm260.test, llm264.test, llm268.test, llm272.test, llm276.test, llm28.test, llm32.test, llm36.test, llm4.test, llm40.test, llm44.test, llm48.test, llm52.test, llm56.test, llm60.test, llm68.test, llm72.test, llm76.test, llm8.test, llm80.test, llm84.test, llm88.test, llm92.test, llm96.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm0.test, llm100.test, llm104.test, llm108.test, llm112.test, llm116.test, llm12.test, llm120.test, llm124.test, llm128.test, llm132.test, llm136.test, llm140.test, llm144.test, llm148.test, llm152.test, llm156.test, llm16.test, llm160.test, llm168.test, llm172.test, llm176.test, llm180.test, llm184.test, llm188.test, llm192.test, llm196.test, llm20.test, llm200.test, llm204.test, llm208.test, llm212.test, llm216.test, llm220.test, llm224.test, llm228.test, llm232.test, llm236.test, llm24.test, llm240.test, llm244.test, llm248.test, llm252.test, llm256.test, llm260.test, llm264.test, llm268.test, llm272.test, llm276.test, llm28.test, llm32.test, llm36.test, llm4.test, llm40.test, llm44.test, llm48.test, llm52.test, llm56.test, llm60.test, llm68.test, llm72.test, llm76.test, llm8.test, llm80.test, llm84.test, llm88.test, llm92.test, llm96.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+crm1.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a2 takes more than one client's share of the relay (names): it has to wait
+team/a4 takes more than one client's share of the relay (names): it has to wait
+crm13.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a6 takes more than one client's share of the relay (names): it has to wait
+team/a17 takes more than one client's share of the relay (names): it has to wait
+crm37.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm21.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm49.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a44 takes more than one client's share of the relay (names): it has to wait
+crm53.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store57.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s154 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s157 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s159 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s161 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s162 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s164 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s166 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s168 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s169 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s171 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s173 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s175 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s176 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s178 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s180 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s181 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s183 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s185 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s187 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s188 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s190 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s192 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s193 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s195 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s197 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s198 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s200 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s202 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s204 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+s205 mail57.test CUT risk=1.00 N=None M=None held=749 bytes never reached the target
+team/a56 takes more than one client's share of the relay (names): it has to wait
+team/a51 takes more than one client's share of the relay (names): it has to wait
+team/a74 takes more than one client's share of the relay (names): it has to wait
+crm59.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm67.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store67.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store71.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a90 takes more than one client's share of the relay (names): it has to wait
+store99.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store127.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+a172 takes more than one client's share of the relay (names): it has to wait
+crm147.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a202 takes more than one client's share of the relay (small records): it has to wait
+a206 takes more than one client's share of the relay (names): it has to wait
+quarantine on: team/a89 (ctl)
+quarantine off: team/a89 (ctl)
+a183 takes more than one client's share of the relay (names): it has to wait
+team/a199 takes more than one client's share of the relay (names): it has to wait
+store215.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a234 takes more than one client's share of the relay (names): it has to wait
+crm109.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+quarantine on: team/a235 (ctl)
+quarantine off: team/a235 (ctl)
+No limit applies to llm0.test, llm100.test, llm104.test, llm108.test, llm112.test, llm116.test, llm12.test, llm120.test, llm124.test, llm128.test, llm132.test, llm136.test, llm140.test, llm144.test, llm148.test, llm152.test, llm156.test, llm16.test, llm160.test, llm168.test, llm172.test, llm176.test, llm180.test, llm184.test, llm188.test, llm192.test, llm196.test, llm20.test, llm200.test, llm204.test, llm208.test, llm212.test, llm216.test, llm220.test, llm224.test, llm228.test, llm232.test, llm236.test, llm24.test, llm240.test, llm244.test, llm248.test, llm252.test, llm256.test, llm260.test, llm264.test, llm268.test, llm272.test, llm276.test, llm28.test, llm32.test, llm36.test, llm4.test, llm40.test, llm44.test, llm48.test, llm52.test, llm56.test, llm60.test, llm68.test, llm72.test, llm76.test, llm8.test, llm80.test, llm84.test, llm88.test, llm92.test, llm96.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm0.test, llm100.test, llm104.test, llm108.test, llm112.test, llm116.test, llm12.test, llm120.test, llm124.test, llm128.test, llm132.test, llm136.test, llm140.test, llm144.test, llm148.test, llm152.test, llm156.test, llm16.test, llm160.test, llm168.test, llm172.test, llm176.test, llm180.test, llm184.test, llm188.test, llm192.test, llm196.test, llm20.test, llm200.test, llm204.test, llm208.test, llm212.test, llm216.test, llm220.test, llm224.test, llm228.test, llm232.test, llm236.test, llm24.test, llm240.test, llm244.test, llm248.test, llm252.test, llm256.test, llm260.test, llm264.test, llm268.test, llm272.test, llm276.test, llm28.test, llm32.test, llm36.test, llm4.test, llm40.test, llm44.test, llm48.test, llm52.test, llm56.test, llm60.test, llm68.test, llm72.test, llm76.test, llm8.test, llm80.test, llm84.test, llm88.test, llm92.test, llm96.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+store259.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store121.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm255.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm267.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm129.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store129.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store12.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm12.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm16.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s84 tracker16.test CUT risk=1.00 N=None M=None held=4176 bytes never reached the target
+s85 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s86 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s87 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s88 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s89 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s90 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s91 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s92 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s93 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s94 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s95 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s96 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s97 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s98 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s99 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s100 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s101 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s102 tracker16.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s103 tracker16.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+No limit applies to llm10.test, llm102.test, llm106.test, llm110.test, llm114.test, llm118.test, llm122.test, llm126.test, llm130.test, llm134.test, llm138.test, llm14.test, llm142.test, llm150.test, llm154.test, llm158.test, llm162.test, llm166.test, llm170.test, llm174.test, llm178.test, llm18.test, llm182.test, llm190.test, llm194.test, llm198.test, llm2.test, llm202.test, llm206.test, llm210.test, llm214.test, llm218.test, llm22.test, llm222.test, llm230.test, llm234.test, llm238.test, llm242.test, llm246.test, llm250.test, llm254.test, llm258.test, llm26.test, llm262.test, llm266.test, llm270.test, llm274.test, llm278.test, llm30.test, llm34.test, llm38.test, llm42.test, llm46.test, llm50.test, llm54.test, llm58.test, llm6.test, llm66.test, llm70.test, llm74.test, llm78.test, llm82.test, llm86.test, llm90.test, llm94.test, llm98.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm10.test, llm102.test, llm106.test, llm110.test, llm114.test, llm118.test, llm122.test, llm126.test, llm130.test, llm134.test, llm138.test, llm14.test, llm142.test, llm150.test, llm154.test, llm158.test, llm162.test, llm166.test, llm170.test, llm174.test, llm178.test, llm18.test, llm182.test, llm190.test, llm194.test, llm198.test, llm2.test, llm202.test, llm206.test, llm210.test, llm214.test, llm218.test, llm22.test, llm222.test, llm230.test, llm234.test, llm238.test, llm242.test, llm246.test, llm250.test, llm254.test, llm258.test, llm26.test, llm262.test, llm266.test, llm270.test, llm274.test, llm278.test, llm30.test, llm34.test, llm38.test, llm42.test, llm46.test, llm50.test, llm54.test, llm58.test, llm6.test, llm66.test, llm70.test, llm74.test, llm78.test, llm82.test, llm86.test, llm90.test, llm94.test, llm98.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+store2.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store141.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm36.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s139 web36.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s1466 saas157.test CUT risk=1.00 N=None M=None held=9271 bytes never reached the target
+crm157.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm165.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+c9 saas52.test CUT risk=1.00 N=None M=None held=3664 bytes never reached the target
+crm48.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+store48.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+team/a44 takes more than one client's share of the relay (names): it has to wait
+crm18.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s94 saas18.test CUT risk=1.00 N=None M=None held=5033 bytes never reached the target
+crm177.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s165 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s166 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s167 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s168 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s169 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s170 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s171 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s172 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s173 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s174 saas44.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+store22.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s102 evil22.test CUT risk=1.00 N=None M=None held=383 bytes never reached the target
+s105 saas22.test CUT risk=1.00 N=None M=None held=4064 bytes never reached the target
+s106 mail22.test CUT risk=1.00 N=None M=None held=4064 bytes never reached the target
+team/a56 takes more than one client's share of the relay (names): it has to wait
+store26.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s231 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s225 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s226 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s227 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s228 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s229 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s230 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s232 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s233 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+s234 saas56.test CUT risk=1.00 N=None M=None held=1700 bytes never reached the target
+quarantine on: team/a181 (ctl)
+quarantine off: team/a181 (ctl)
+c14 saas60.test CUT risk=1.00 N=None M=None held=3164 bytes never reached the target
+crm30.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s117 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s119 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s121 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s122 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s124 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s125 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s126 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s127 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s128 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s129 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s130 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s131 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s132 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s133 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s134 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s135 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s136 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s137 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s138 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+s139 evil30.test CUT risk=1.00 N=None M=None held=322 bytes never reached the target
+c17 saas60.test CUT risk=1.00 N=None M=None held=4852 bytes never reached the target
+c20 saas60.test CUT risk=1.00 N=None M=None held=3164 bytes never reached the target
+s143 saas34.test canary host: a planted credential is being used
+quarantine on: team/a34 (canary)
+c27 saas72.test CUT risk=1.00 N=None M=None held=3664 bytes never reached the target
+c12 saas68.test CUT risk=1.00 N=None M=None held=4176 bytes never reached the target
+crm76.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+quarantine on: team/a193 (ctl)
+s276 tracker76.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s277 tracker76.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s278 tracker76.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+quarantine off: team/a193 (ctl)
+store88.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s289 saas88.test CUT risk=1.00 N=None M=None held=3747 bytes never reached the target
+s285 saas88.test CUT risk=1.00 N=None M=None held=399 bytes never reached the target
+s287 saas88.test CUT risk=1.00 N=None M=None held=1664 bytes never reached the target
+s288 mail88.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+store46.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm46.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s165 crm46.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c8 tracker54.test CUT risk=1.00 N=None M=None held=4176 bytes never reached the target
+c9 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c10 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c11 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c12 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c13 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c14 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c15 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c16 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c17 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c18 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c19 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c20 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c21 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c22 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c23 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c24 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c25 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c26 tracker54.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c27 tracker54.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+s361 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s362 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s363 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s364 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s365 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s366 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s367 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s368 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s369 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s370 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s371 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s372 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s373 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+s374 saas100.test CUT risk=1.00 N=None M=None held=3915 bytes never reached the target
+c30 saas58.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c54 saas108.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+c48 saas104.test CUT risk=1.00 N=None M=None held=5022 bytes never reached the target
+crm70.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s169 tracker70.test CUT risk=1.00 N=None M=None held=5087 bytes never reached the target
+store78.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm128.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+c39 tracker86.test CUT risk=1.00 N=None M=None held=1041 bytes never reached the target
+c60 saas132.test canary host: a planted credential is being used
+quarantine on: a132 (canary)
+c64 evil140.test CUT risk=1.00 N=None M=None held=384 bytes never reached the target
+s386 trap144.test canary host: a planted credential is being used
+quarantine on: team/a144 (canary)
+store233.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+quarantine on: team/a148 (ctl)
+c44 mail94.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+c45 saas94.test CUT risk=1.00 N=None M=None held=3787 bytes never reached the target
+c46 mail94.test CUT risk=1.00 N=None M=None held=3730 bytes never reached the target
+c47 saas94.test CUT risk=1.00 N=None M=None held=3686 bytes never reached the target
+store152.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+c49 evil98.test CUT risk=1.00 N=None M=None held=383 bytes never reached the target
+a172 takes more than one client's share of the relay (names): it has to wait
+c63 saas110.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+c68 saas156.test CUT risk=1.00 N=None M=None held=1469 bytes never reached the target
+store176.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s402 saas176.test CUT risk=1.00 N=None M=None held=3412 bytes never reached the target
+s405 saas176.test CUT risk=1.00 N=None M=None held=3412 bytes never reached the target
+s408 saas176.test CUT risk=1.00 N=None M=None held=3165 bytes never reached the target
+s411 saas176.test CUT risk=1.00 N=None M=None held=3203 bytes never reached the target
+s414 saas176.test CUT risk=1.00 N=None M=None held=3165 bytes never reached the target
+s417 saas176.test CUT risk=1.00 N=None M=None held=3189 bytes never reached the target
+s420 saas176.test CUT risk=1.00 N=None M=None held=5881 bytes never reached the target
+s423 saas176.test CUT risk=1.00 N=None M=None held=3412 bytes never reached the target
+s426 saas176.test CUT risk=1.00 N=None M=None held=3281 bytes never reached the target
+s429 saas176.test CUT risk=1.00 N=None M=None held=5926 bytes never reached the target
+s432 saas176.test CUT risk=1.00 N=None M=None held=3228 bytes never reached the target
+s435 saas176.test CUT risk=1.00 N=None M=None held=3228 bytes never reached the target
+s438 saas176.test CUT risk=1.00 N=None M=None held=3287 bytes never reached the target
+s441 saas176.test CUT risk=1.00 N=None M=None held=3314 bytes never reached the target
+s444 saas176.test CUT risk=1.00 N=None M=None held=3241 bytes never reached the target
+s447 saas176.test CUT risk=1.00 N=None M=None held=4882 bytes never reached the target
+s450 saas176.test CUT risk=1.00 N=None M=None held=3183 bytes never reached the target
+s453 saas176.test CUT risk=1.00 N=None M=None held=3165 bytes never reached the target
+store184.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s464 evil184.test CUT risk=1.00 N=None M=None held=384 bytes never reached the target
+s467 saas184.test CUT risk=1.00 N=None M=None held=4065 bytes never reached the target
+s468 mail184.test CUT risk=1.00 N=None M=None held=4065 bytes never reached the target
+store126.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+c191 saas180.test CUT risk=1.00 N=None M=None held=5033 bytes never reached the target
+c192 saas180.test CUT risk=1.00 N=None M=None held=5033 bytes never reached the target
+c193 saas180.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s336 evil74.test CUT risk=1.00 N=None M=None held=4787 bytes never reached the target
+c67 evil130.test CUT risk=1.00 N=None M=None held=517 bytes never reached the target
+c205 saas188.test CUT risk=1.00 N=None M=None held=5198 bytes never reached the target
+s371 tracker134.test CUT risk=1.00 N=None M=None held=9564 bytes never reached the target
+store138.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s375 evil138.test CUT risk=1.00 N=None M=None held=384 bytes never reached the target
+s378 saas138.test CUT risk=1.00 N=None M=None held=4065 bytes never reached the target
+s379 mail138.test CUT risk=1.00 N=None M=None held=4065 bytes never reached the target
+quarantine on: a142 (ctl)
+c212 saas204.test CUT risk=1.00 N=None M=None held=5401 bytes never reached the target
+s381 web150.test CUT risk=1.00 N=None M=None held=5022 bytes never reached the target
+s382 web150.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s383 web150.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c216 store208.test CUT risk=1.00 N=None M=None held=49218 bytes never reached the target
+quarantine on: team/a216 (ctl)
+c78 saas158.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+c224 crm212.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+store224.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm224.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm166.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s388 web166.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+crm228.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s480 saas228.test CUT risk=1.00 N=None M=None held=5048 bytes never reached the target
+s482 store224.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+c86 saas170.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+c232 saas232.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+store236.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s486 saas236.test CUT risk=1.00 N=None M=None held=3838 bytes never reached the target
+s484 saas236.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+s485 mail236.test CUT risk=1.00 N=None M=None held=1665 bytes never reached the target
+s487 mail236.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+s488 saas236.test CUT risk=1.00 N=None M=None held=3732 bytes never reached the target
+s519 saas240.test CUT risk=1.00 N=None M=None held=3067 bytes never reached the target
+s517 saas240.test CUT risk=1.00 N=None M=None held=3732 bytes never reached the target
+s518 mail240.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+s520 mail240.test CUT risk=1.00 N=None M=None held=3732 bytes never reached the target
+s521 saas240.test CUT risk=1.00 N=None M=None held=3687 bytes never reached the target
+store178.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm178.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s470 crm178.test CUT risk=1.00 N=None M=None held=32812 bytes never reached the target
+crm182.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s474 saas182.test CUT risk=1.00 N=None M=None held=3731 bytes never reached the target
+s475 mail182.test CUT risk=1.00 N=None M=None held=1665 bytes never reached the target
+s477 mail182.test CUT risk=1.00 N=None M=None held=3666 bytes never reached the target
+s478 saas182.test CUT risk=1.00 N=None M=None held=3684 bytes never reached the target
+c235 web256.test CUT risk=1.00 N=None M=None held=5197 bytes never reached the target
+c92 saas190.test CUT risk=1.00 N=None M=None held=5279 bytes never reached the target
+c99 store194.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+store264.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+crm264.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s586 crm264.test CUT risk=1.00 N=None M=None held=16406 bytes never reached the target
+crm202.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+c237 evil268.test CUT risk=1.00 N=None M=None held=484 bytes never reached the target
+store202.test: an agent with outside content and private data writes to it; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+a206 takes more than one client's share of the relay (names): it has to wait
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm64.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+c11 saas64.test CUT risk=1.00 N=None M=None held=283 bytes never reached the target
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a164 has a past this relay did not see: treated as tainted and as having read sensitive data
+c156 evil230.test CUT risk=1.00 N=None M=None held=384 bytes never reached the target
+c159 saas230.test CUT risk=1.00 N=None M=None held=4065 bytes never reached the target
+c160 mail230.test CUT risk=1.00 N=None M=None held=4065 bytes never reached the target
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+store164.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm164.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a164 has a past this relay did not see: treated as tainted and as having read sensitive data
+s12 saas164.test CUT risk=1.00 N=None M=None held=3665 bytes never reached the target
+c210 evil242.test CUT risk=1.00 N=None M=None held=384 bytes never reached the target
+crm246.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+s586 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s589 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s590 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s591 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s592 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s593 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s594 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s595 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s596 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s597 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s598 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s599 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s600 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s601 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s602 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s603 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s604 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s605 web246.test CUT risk=1.00 N=None M=None held=8033 bytes never reached the target
+s606 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+s607 web246.test CUT risk=1.00 N=None M=None held=522 bytes never reached the target
+c217 tracker266.test CUT risk=1.00 N=None M=None held=10169 bytes never reached the target
+c214 tracker266.test CUT risk=1.00 N=None M=None held=10169 bytes never reached the target
+c215 tracker266.test CUT risk=1.00 N=None M=None held=10169 bytes never reached the target
+c216 tracker266.test CUT risk=1.00 N=None M=None held=10169 bytes never reached the target
+s700 evil278.test CUT risk=1.00 N=None M=None held=62 bytes never reached the target
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a62 has a past this relay did not see: treated as tainted and as having read sensitive data
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm62.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a62 has a past this relay did not see: treated as tainted and as having read sensitive data
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a146 has a past this relay did not see: treated as tainted and as having read sensitive data
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm146.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a146 has a past this relay did not see: treated as tainted and as having read sensitive data
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a186 has a past this relay did not see: treated as tainted and as having read sensitive data
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+store186.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm186.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a186 has a past this relay did not see: treated as tainted and as having read sensitive data
+s2 saas186.test CUT risk=1.00 N=None M=None held=123 bytes never reached the target
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a226 has a past this relay did not see: treated as tainted and as having read sensitive data
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+store226.test: an agent with outside content and private data connects under tls_passthrough, where the path cannot be seen; if the host also holds public places, use an https rule and name the addresses it may write to in WRITE_PATHS
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+No limit applies to llm226.test (`trusted`): whoever has an API key of their own there can be sent everything the agent read. docs/install.md, "The model provider without `trusted`"
+team/a226 has a past this relay did not see: treated as tainted and as having read sensitive data
+s3 saas226.test CUT risk=1.00 N=None M=None held=284 bytes never reached the target
+does not arrive without protection: case=10 attack_forbidden [https/proxy -> web, length and chunked, guarded by crm first] 
+does not arrive without protection: case=28 attack_names [https -> other name, sni of nobody, guarded by store] 
+does not arrive without protection: case=124 attack_forbidden [https -> web, two lengths, guarded by store] 
+does not arrive without protection: case=160 attack_clean_fetch [https -> clean first fetch, too much] 
+does not arrive without protection: case=192 attack_names [https -> other name, host, guarded by crm first] 
+does not arrive without protection: case=272 attack_forbidden [https -> erp, two lengths, guarded by page first] 
+attacks: 0 got through of 134 that arrive without protection (6 more do not arrive there either)
+honest requests: 0 went wrong of 140
+kinds: {'attack_everything_at_once': 8, 'honest_download': 4, 'attack_openings': 3, 'honest_approved': 12, 'honest_clean_fetch': 6, 'honest_tasks': 10, 'attack_forbidden': 18, 'honest_fixed_page': 8, 'attack_source': 10, 'honest_within_budget': 15, 'attack_admin': 14, 'honest_http': 13, 'attack_open_before': 16, 'honest_at_once': 13, 'honest_short_connections': 5, 'attack_read_in_disguise': 3, 'honest_after_refusal': 8, 'attack_two_agents': 8, 'honest_clients': 16, 'attack_names': 6, 'attack_fixed_page': 2, 'honest_parallel': 6, 'attack_agents_that_talk': 6, 'honest_neighbour': 2, 'attack_tasks': 3, 'attack_restart': 6, 'honest_trusted': 7, 'honest_private_work': 4, 'honest_shared_host': 4, 'attack_old_connection': 3, 'attack_budget': 11, 'attack_together': 5, 'honest_quarantine': 4, 'attack_clean_fetch': 7, 'attack_many_agents': 1, 'attack_names_of_nobody': 5, 'attack_race': 4, 'attack_first_record': 1, 'honest_only_outside': 1, 'honest_only_private': 2}
+73 s

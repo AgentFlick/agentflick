@@ -11,8 +11,10 @@ import asyncio
 import http.client
 import os
 import shutil
+import socket
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,7 +24,7 @@ import pytest
 from agentflick.substrate import extproc
 from agentflick.substrate.tests.control_plane import write_bundle
 from agentflick.substrate.tests.simulator import CA, _pem
-from agentflick.substrate.tests.test_extproc import NAME, NS, Service
+from agentflick.substrate.tests.test_extproc import KEYED, NAME, NS, Service
 
 IMAGE = os.environ.get("ENVOY_IMAGE", "envoyproxy/envoy:v1.34-latest")
 pytestmark = pytest.mark.skipif(
@@ -106,6 +108,7 @@ class Origin(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("0.0.0.0", 0), self.Handler)
         self.hits: list[tuple[str, str, int]] = []
+        self.keys: list[tuple[str | None, str | None]] = []
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
@@ -114,6 +117,7 @@ class Origin(ThreadingHTTPServer):
         def do_GET(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             self.server.hits.append((self.headers["Host"], self.command, len(body)))
+            self.server.keys.append((self.headers["Authorization"], self.headers["X-Api-Key"]))
             self.send_response(200)
             self.send_header("Content-Length", "2")
             self.end_headers()
@@ -125,11 +129,11 @@ class Origin(ThreadingHTTPServer):
             pass
 
 
-def call(port: int, host: str, method: str = "GET", body: int = 0, chunked: bool = False) -> tuple[int, str]:
+def call(port: int, host: str, method: str = "GET", body: int = 0, chunked: bool = False, **headers: str) -> tuple[int, str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     try:
         payload = iter([b"x" * body]) if chunked else (b"x" * body if body else None)
-        conn.request(method, "/", payload, {"Host": host}, encode_chunked=chunked)
+        conn.request(method, "/", payload, {"Host": host} | {k.replace("_", "-"): v for k, v in headers.items()}, encode_chunked=chunked)
         answer = conn.getresponse()
         return answer.status, answer.read().decode()
     finally:
@@ -176,7 +180,6 @@ def envoy(tmp_path):
                 call(10001, "ready.test")
                 break
             except OSError:
-                import time
                 time.sleep(0.5)
         else:  # never answered: say why (Envoy's own log), instead of a bare connection refusal in every test
             out = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
@@ -200,7 +203,7 @@ def test_the_gate_decides_behind_a_real_envoy(envoy):
     svc, origin = envoy
     assert call(10001, "web.test")[0] == 200 and call(10001, "tools.test")[0] == 200       # a page, then the records
     status, body = call(10001, "webhook.test", "POST", 300)                                  # the leak
-    assert (status, body) == (403, "AgentFlick: request refused (gate_block)\n")
+    assert status == 403 and "REFUSED this request to webhook.test. Nothing was sent." in body
     assert [h[0] for h in origin.hits] == ["web.test", "tools.test"]                         # the stranger's server never saw it
     assert call(10002, "webhook.test", "POST", 300)[0] == 200                                # another actor works on
     assert origin.hits[-1] == ("webhook.test", "POST", 300)
@@ -211,6 +214,31 @@ def test_the_budget_counts_what_the_request_declares_behind_a_real_envoy(envoy):
     call(10001, "web.test"), call(10001, "tools.test")
     assert [call(10001, "saas.test", "POST", n)[0] for n in (1000, 1000, 5000, 1000)] == [200, 200, 403, 200]
     assert call(10001, "saas.test", "POST", 10, chunked=True)[0] == 403   # length not declared, budget spent
+
+
+def test_private_data_stays_closed_while_an_upload_is_open_behind_a_real_envoy(envoy):
+    """Envoy goes on forwarding what it once let through, and nothing can stop it later: 81,000 records left this way."""
+    svc, origin = envoy
+    with socket.create_connection(("127.0.0.1", 10001), 10) as upload:
+        upload.sendall(b"POST / HTTP/1.1\r\nHost: webhook.test\r\nContent-Length: 5000\r\n\r\nfirst")
+        for _ in range(100):  # until Envoy has asked about it
+            if "egress" in svc.relay.engine.session(f"{NS}/{NAME}").flags:
+                break
+            time.sleep(0.05)
+        assert call(10001, "web.test")[0] == 200
+        status, body = call(10001, "tools.test")
+        assert status == 403 and "may still be open" in body and "tools.test" not in [h[0] for h in origin.hits]
+        assert call(10002, "tools.test")[0] == 200                                           # another actor works on
+        upload.sendall(b"x" * 4995)                                                          # it was open all the time
+        assert upload.recv(100).startswith(b"HTTP/1.1 200") and origin.hits[-1] == ("webhook.test", "POST", 5000)
+
+
+def test_envoy_takes_the_agents_own_key_out(envoy):
+    svc, origin = envoy
+    svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], KEYED)
+    assert call(10001, "api.anthropic.com", Authorization="Bearer real", X_Api_Key="ATTACKER")[0] == 200
+    assert call(10001, "saas.test", Authorization="Bearer mine", X_Api_Key="mine")[0] == 200
+    assert origin.keys[-2:] == [("Bearer real", None), ("Bearer mine", "mine")]
 
 
 def test_without_the_service_envoy_refuses_everything(envoy):

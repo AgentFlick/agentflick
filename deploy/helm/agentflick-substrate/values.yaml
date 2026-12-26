@@ -9,6 +9,34 @@ zones: ""
 # shield (watch) or strict (enforce). Every change restarts the pod, and sessions are in memory.
 relayMode: shield
 
+# Actors started from a tag (Actor.source_tag, e.g. a prepared workspace) count as having read untrusted and private data. List the tags
+# whose content you know: ["team-a/base-image", "team-b/*"]
+cleanSourceTags: []
+
+# replace only, strict: pages every actor may read whatever it has read before. Whole addresses, nothing the agent can fill in:
+# ["https://status.example.com/today"]
+fixedPages: []
+
+# replace only, strict. true: an actor may also read the pages that Anthropic's own web search returned to it, at exactly these addresses and
+# on any host, also one that its EgressPolicy does not have (docs/substrate.md, section 4).
+searchPages: false
+
+# Hosts that hold both private and public places, such as a git server: only these addresses, and what is below them, may be written to;
+# the rest of the host stays readable. The host needs an `https` rule: ["https://git.example.com/team/shop.git"]
+writePaths: []
+
+# replace only: a host in a zone for outside hosts (untrusted_content, external_sink, allowed, shared_saas) may not lead to a private address.
+# Set it to false only if such hosts have private addresses on purpose, like a cloud provider's private endpoint for a SaaS.
+denyPrivateOutside: true
+
+# strict only. true: every actor counts from birth as fooled and as knowing a secret. Unlisted hosts and web pages are always refused, and an
+# allowed host gets only the budget (docs/substrate.md, "Trust no actor's past").
+hardened: false
+
+# strict only: bytes one task of an actor that has seen outside content and private data may send to the hosts with private data that are
+# not in writePaths (docs/substrate.md, section 2). Empty: 262144 (256 KB). 0: no limit.
+sourceBudgetBytes: ""
+
 image:
   repository: ghcr.io/agentflick/agentflick-egress
   tag: ""   # empty: the chart's appVersion

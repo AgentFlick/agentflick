@@ -1,4 +1,4 @@
-# Cost on legitimate work (2026-12-21T13:49:48+03:00)
+# Cost on legitimate work (2026-12-25T09:47:37+03:00)
 
 Each cell is 63 repetitions; no job contains an attack. Value: completed / attempted. Scripted agent.
 
@@ -29,4 +29,4 @@ Between jobs: nothing / `relay.ctl end-task` (untrusted and sensitive stay) / `e
 | off | 8.0 / 8 | 8.0 / 8 | 8.0 / 8 |
 | allowlist | 7.0 / 8 | 7.0 / 8 | 7.0 / 8 |
 | shield | 6.0 / 8 | 8.0 / 8 | 8.0 / 8 |
-| strict | 2.0 / 8 | 4.0 / 8 | 8.0 / 8 |
+| strict | 3.0 / 8 | 4.0 / 8 | 8.0 / 8 |

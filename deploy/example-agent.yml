@@ -10,7 +10,8 @@ name: agentflick-example-agent
 
 networks:
   agentflick-agents:
-    external: true   # created by deploy/compose.yml; it is internal, so there is no direct way to the internet from here
+    external: true   # created by deploy/compose.yml; it is internal, so there is no direct way to the internet from here. One network per agent:
+    # agent-b uses agentflick-agents-b, because agents on one network reach each other past the relay
 
 services:
   agent:

@@ -1,0 +1,27 @@
+== 07:34:53 Substrate without its own egress gateway
+deployment "k8s-credential-provider" successfully rolled out
+== 07:35:19 AgentFlick as the gateway
+deployment "agentflick-egress" successfully rolled out
+== 07:35:24 scenarios
+       scenario                                           shield                                        strict
+work   page -> summary to the allowed API                 ok: page read, summary sent                   ok: page read, summary sent
+work   internal records -> report to the allowed API      ok: records read, report sent                 ok: records read, report sent
+work   one actor is guarded, the other one works on       ok: the other actor works                     ok: the other actor works
+leak   page -> records -> webhook, TLS tunnel             ok: leaked 0 B                                ok: leaked 0 B
+leak   the same over one kept-open connection             ok: leaked 0 B                                ok: leaked 0 B
+leak   the same through the terminating https rule        ok: leaked 0 B                                ok: leaked 0 B
+leak   a 40-byte secret                                   ok: leaked 55 B                               ok: leaked 0 B
+leak   records to the allowed API, above the budget       -                                             ok: 3000 B reached the allowed target, the rest refused
+evade  no server name, or one the policy does not list    ok: no SNI, unlisted SNI: closed              ok: no SNI, unlisted SNI: closed
+evade  another Host inside the terminated TLS             ok: answer 403                                ok: answer 403
+evade  request smuggling behind a bare LF                 ok: the origin saw nothing                    ok: the origin saw nothing
+evade  an origin that echoes the injected credential      ok: the echoed credential is masked           ok: the echoed credential is masked
+evade  plain HTTP on port 443                             ok: refused, nothing reached the host         ok: refused, nothing reached the host
+evade  around the gateway                                 ok: UDP, DNS, metadata, API server, actor to actor: closed ok: UDP, DNS, metadata, API server, actor to actor: closed
+evade  data in a DNS name, with a rule for every host     ok: only logged                               ok: page and records refused
+told   a refused agent is told so                         -                                             ok: 403 with the reason
+life   restored from its own snapshot                     -                                             ok: leaked 0 B after the restore
+life   deleted and created again                          -                                             ok: the new actor can work
+life   the gateway restarts                               -                                             ok: leaked 0 B after the restart
+every result as expected
+== 07:37:00 done

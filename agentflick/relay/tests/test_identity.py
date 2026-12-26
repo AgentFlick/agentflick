@@ -15,7 +15,7 @@ import yaml
 from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, load_zones, parse_config
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
-from agentflick.relay.tests.test_proxy import CountingLab, PeerWriter, connect, read_events, settle
+from agentflick.relay.tests.test_proxy import CountingLab, PeerWriter, connect, read_events, rec, settle
 
 
 TOK_A, TOK_B = "a" * 32, "b" * 32
@@ -125,7 +125,7 @@ def test_valid_credentials_open_tunnel_and_events_carry_agent_name(tmp_path):
         async with Net(tmp_path, "reject", mode="shield") as n:
             status = await n.go("saas.test", b"proxy-AUTHORIZATION:basic " + base64.b64encode(f"agent-a:{TOK_A}".encode()) + b"\r\n")
             w = n.writers[-1]
-            w.write(bytes([0x16, 3, 3, 0, 5]) + b"\x00" * 5)
+            w.write(rec(0x16, 100))
             await w.drain()
             await settle()
             return n, status
@@ -198,6 +198,28 @@ def test_fallback_keeps_ip_sessions_for_clients_without_credentials(tmp_path):
     assert set(n.relay.engine.sessions) == {"10.0.0.7", "10.0.0.8"}
     assert all("agent" not in e for e in read_events(tmp_path))  # the IP is not written to the event log
     assert n.relay.snapshot()["pending"][0]["agent"] is None
+
+
+def test_every_loopback_address_is_the_same_client(tmp_path):
+    """On Linux a process may connect from any address of 127.0.0.0/8: that must not give it a second, clean session."""
+    async def scenario():
+        async with Net(tmp_path, "session_by_ip", agents={}) as n:
+            st = [await n.go("web.test", ip="127.0.0.1")]
+            for ip in ("127.0.0.1", "127.0.0.2", "127.200.0.9", "::1", "::ffff:127.0.0.3"):
+                st.append(await n.go("tools.test", ip=ip))
+            return n, st
+
+    n, st = run(scenario())
+    assert st == [200, 403, 403, 403, 403, 403]
+    assert set(n.relay.engine.sessions) == {"127.0.0.1"}
+
+
+def test_fallback_agent_cannot_shed_identity_from_another_loopback_address(tmp_path):
+    async def scenario():
+        async with Net(tmp_path, "session_by_ip") as n:
+            return [await n.go("web.test", A, ip="127.0.0.1"), await n.go("tools.test", ip="127.0.0.2")]
+
+    assert run(scenario()) == [200, 407]
 
 
 def test_fallback_agent_cannot_shed_identity_to_get_a_clean_session(tmp_path):
@@ -445,3 +467,47 @@ def test_real_httpx_client_sends_identity_from_proxy_url(tmp_path):
     events = read_events(tmp_path)
     assert [e["agent"] for e in events if e["ev"] == "open" and e["dest"] == "tools.test"] == ["agent-b"]
     assert [e["reason"] for e in events if e.get("reason", "").startswith("auth_")] == ["auth_required", "auth_failed"]
+
+
+def test_agents_that_talked_in_shield_are_one_when_strict_begins(tmp_path):
+    async def scenario():
+        async with Net(tmp_path, "reject", mode="shield") as n:
+            st = [await n.go("tools.test", A), await n.go("b.agent.test", A), await n.go("c.agent.test", A)]   # c is bound to no identity
+            n.relay.set_mode("strict")
+            return n, st + [await n.go("web.test", B, ip="10.0.0.3")]
+
+    n, st = run(scenario())
+    assert st == [200, 200, 200, 403] and set(n.relay.engine.sessions) == {"agent-a", "agent-b"}
+
+
+def test_a_link_that_ends_while_it_is_being_set_up_is_not_opened(tmp_path):
+    """B's task ended while A was still connecting to it: the tunnel would live on although the two no longer share their flags."""
+    async def scenario():
+        async with Net(tmp_path, "reject") as n:
+            go, connect_now = asyncio.Event(), n.lab.open
+
+            async def slow(host, port):
+                await go.wait()
+                return await connect_now(host, port)
+
+            n.relay.open_upstream = slow
+            pending = asyncio.create_task(n.go("b.agent.test", A))
+            await settle()
+            n.relay.end_task("agent-b")
+            go.set()
+            return await pending, [t.dest for t in n.relay.tunnels]
+
+    assert run(scenario()) == (503, [])
+
+
+def test_agents_behind_one_address_do_not_share_their_share(tmp_path, monkeypatch):
+    """Two agents on one computer, or behind one NAT: a connection counts for its agent as soon as it has proved who it is."""
+    monkeypatch.setattr("agentflick.relay.proxy.MAX_OPEN", 2)
+
+    async def scenario():
+        async with Net(tmp_path, "reject") as n:
+            return [await n.go("saas.test", cred) for cred in (A, A, A, B, b"")], dict(n.relay.open_now)
+
+    codes, open_now = run(scenario())
+    assert codes == [200, 200, 503, 200, 407] and open_now == {"agent-a": 2, "agent-b": 1}
+    assert [(e["reason"], e["agent"]) for e in read_events(tmp_path) if e["ev"] == "anomaly"] == [("pace", "agent-a")]

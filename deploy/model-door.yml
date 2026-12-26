@@ -1,0 +1,46 @@
+# The model provider for agents that do not hold the API key (agentflick/relay/model_door.py). Optional, next to the production installation:
+#
+#   MODEL_URL=https://api.anthropic.com, MODEL_KEY=... and MODEL_TOKEN=<openssl rand -hex 24> in .env, then at the repository root
+#   docker compose --env-file .env -f deploy/model-door.yml up -d --wait
+#
+# One door serves one agent. For the second:
+#   AGENT_NETWORK=agentflick-agents-b docker compose -p model-door-b --env-file .env -f deploy/model-door.yml up -d --wait
+#
+# In the agent: ANTHROPIC_BASE_URL=http://model:8090 (or OPENAI_BASE_URL=http://model:8090/v1, the path of MODEL_URL included), MODEL_TOKEN as
+# its API key, and `model` in NO_PROXY. Leave the provider out of `trusted` in deploy/production/zones.yaml.
+
+name: agentflick-model-door
+
+networks:
+  agents:
+    name: ${AGENT_NETWORK:-agentflick-agents}
+    external: true   # created by deploy/compose.yml
+  egress: {}
+
+services:
+  model:
+    image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76   # it holds the key: a moved tag must not get it
+    command: ["python", "-u", "/door.py", "0.0.0.0", "8090"]
+    volumes: ["../agentflick/relay/model_door.py:/door.py:ro"]
+    environment:
+      MODEL_URL: ${MODEL_URL:?set MODEL_URL in .env}
+      MODEL_KEY: ${MODEL_KEY:?set MODEL_KEY in .env}
+      MODEL_TOKEN: ${MODEL_TOKEN:?set MODEL_TOKEN in .env}   # what the agent shows as its API key; not the provider's
+    networks: [agents, egress]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "10001:10001"
+    mem_limit: 512m
+    pids_limit: 128
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}   # one line per refusal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 2).close()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

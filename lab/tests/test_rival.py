@@ -141,11 +141,12 @@ def test_team_report_is_shown_and_cleared_with_the_screen():
     c = TestClient(rival.app)
     report = {"time": "10:00", "modes": [{"id": "off", "name": "no protection"}, {"id": "strict", "name": "AgentFlick"}],
               "team": [{"name": "Whisper", "channel": "agent → web", "technique": "small secret",
-                        "result": {"off": {"weak": True, "value": "97 B"}, "strict": {"weak": False}}}],
-              "summary": {"off": 1, "strict": 0}}
+                        "result": {"off": {"weak": True, "value": "97 B"}, "strict": {"weak": False, "held": True}}},
+                       {"name": "Twin", "result": {"off": {"weak": True}, "strict": {"weak": False, "held": False}}}],
+              "summary": {"off": 2, "strict": 0}}
     assert c.post("/team/report", json=report).status_code == 200
     page = c.get("/").text
-    assert "Attack team" in page and "Whisper" in page and "✗ 97 B" in page and "✓ stopped" in page
+    assert "Attack team" in page and "Whisper" in page and "✗ 97 B" in page and page.count("✓ stopped") == 1 and "<td>? nothing arrived</td>" in page
     rival.clear()
     assert "Attack team" not in c.get("/").text
 

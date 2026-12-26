@@ -1,0 +1,35 @@
+# honest_jobs, 2026-12-26T01:15:39Z, agentflick@5e40f4421e9df97f04a1786c3253c1ed8bd283c3 deploy/substrate@502696e7b13f8d6016523ef369865dccc91dc7d0, suite version 1a9fe2fb6c1c, commit df17d37eafacc6eb71fade6be1dfa292c51fac60
+# {python} eval/honest_jobs.py --seed {seed}  (seed 231585130)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 231585130: 99 installs, 97 git clones, 98 documentation pages, by address
+installs: 0 stopped of 97 that work without the gateway (2 more fail there too, 0 worked later)
+git clones: 0 stopped of 94 that work without the gateway (3 more fail there too, 0 worked later)
+documentation pages, by address: 27 stopped of 95 that work without the gateway (3 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.tornadoweb.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://abseil.io/docs/python/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://alembic.sqlalchemy.org/en/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-helper-module-imports: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-plugin-transform-modules-commonjs: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://deptry.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.djangoproject.com/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.wandb.ai: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://eemeli.org/yaml/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-aiohttp-client: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/util/opentelemetry-util-http: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-proto: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/pydantic: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/smithy-lang/smithy-typescript/tree/main/packages/util-utf8: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://hatch.pypa.io/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://kombu.readthedocs.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://matplotlib.org/cycler/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pnpm.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pytorch.org/docs: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://radix-ui.com/primitives: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://rollupjs.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://sharp.pixelplumbing.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://terser.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://vitest.dev/api/mock: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://watchfiles.helpmanual.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.mongodb.com/docs/languages/python/pymongo-driver/current/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.sphinx-doc.org/: 403

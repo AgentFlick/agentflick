@@ -8,6 +8,8 @@ external_sink:
 allowed:
   - api.agentflick-lab.svc
 trusted: []
+model:
+  - model.agentflick-lab.svc
 agent: []
 sensitive_write: []
 shared_store: []
