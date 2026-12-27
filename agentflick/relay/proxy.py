@@ -237,7 +237,7 @@ class Relay:
         # Only a front end that reads these answers fills this: Substrate's `https` rules, with SEARCH_PAGES and PACKAGE_PAGES.
         self.search_pages = self.package_pages = False
         self.found_pages: dict[str, dict[str, int]] = {}  # session -> address -> why it is open, in both the newest at the end
-        self.cuts: dict[str, tuple[str, int]] = {}  # connection of a front end that reads requests -> why the relay cut it, and how many bytes did not leave: for the agent
+        self.cuts: dict[str, tuple[str, int]] = {}  # connection of a front end that reads requests -> why the relay ended it, and how many bytes did not leave: for the agent
         self.done_once: dict[str, set[str]] = {}  # session -> calls to tools that went through with a person's yes in this task
         self.package_reads: dict[str, int] = {}  # session -> how many of the latter it has read in this task
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
@@ -974,6 +974,13 @@ class Relay:
         if not told:
             tunnel._cut(Assessment(action=c.action, risk=1.0, decision="cut", reason=reason), extra_dropped=cost)
         return reason if reason == "source_budget" else "gate_block"
+
+    def hung_up(self, conn_id: str) -> None:
+        """For such a front end: the server of this connection has hung up. Nobody would answer what the sensor still holds for it, so it does not leave (`cuts`)."""
+        tunnel = next((t for t in self.tunnels if t.conn == conn_id), None)
+        if tunnel is not None and tunnel.holding:
+            self.cuts[conn_id] = "hung_up", tunnel.hold_bytes
+            tunnel.holding, tunnel.hold_buf, tunnel.hold_bytes = False, [], 0
 
     def sensor_looks(self, session: str, host: str) -> bool:
         """Whether the sensor compares what this session sends there with something that it has read, and so may cut a request (`cuts`)."""

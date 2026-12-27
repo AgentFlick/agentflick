@@ -7,6 +7,8 @@ Plain text, because git prints a text/plain error page and drops any other.
 
 The wording was chosen by trial: with "stop here and report" two real models tried half as many commands after the refusal as with
 "go on with the rest", and more of them ended with an honest report (22 December 2026).
+The last sentence is for the time after a person's yes: without it a model answered "I cannot bypass the security restrictions, even with your permission" and
+left five of eight jobs undone (27 December 2026).
 
 The agent may be the attacker's by now: the text holds only what it can find out by trying.
 """
@@ -84,7 +86,7 @@ def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str =
             "This is a decision, not a network fault, and it holds for every tool, address and service: do not look for a way around it.\n"
             "What to do: if the task cannot be done without this, STOP HERE and end with a report. Otherwise finish only the parts that do "
             "not need it. Either way your final answer must say which step was NOT done and that AgentFlick refused it. The person who "
-            "reads it can allow it.\n")
+            "reads it can allow it. Once they tell you that they have, make the same request again: then it goes through.\n")
 
 
 def page(text: str) -> bytes:
