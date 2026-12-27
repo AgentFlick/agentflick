@@ -268,6 +268,12 @@ instead. For a `tls_passthrough` host the gateway answers with its own certifica
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
 rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
 
+**What the client of an MCP server sees** (replace, for hosts with an `https` rule). Every refusal of a message with an `id` comes as the answer of the
+tool, whether the reason is `tools`, a used budget or a quarantine. With that plain 403, the Python library 1.x ends the whole session, so that
+calls that may pass fail too, and 2.x does not show the agent the text. Tried on 27 December 2026 with the libraries for Python (1.30, 2.4), TypeScript
+(1.32, 2.6) and Go (1.9) and with Claude Code. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
+403.
+
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
 variables then ask the gateway by name. It decides as before, but it explains the refusal, and the log has the name. An address that begins with
@@ -347,13 +353,14 @@ tools:
 ```
 
 **You need not write the list from nothing.** Save the server's answer to `tools/list` as `tools.json` and let the scanner make a first version from the
-names of the tools and their arguments: `python -m agentflick.scanner mcp tools.json --draft https://mail.example.com/mcp`. What it cannot place waits for a
-person each time. Read each line, above all `free`: the names were written by whoever wrote the server. The draft begins with `watch: true`: every call passes, and the log
-has a `would_block` line for each one that would have waited, with the tool and the receivers. Look at some days of them, correct the list, then take the
-line out.
+names of the tools and their arguments: `python -m agentflick.scanner mcp tools.json --draft https://mail.example.com/mcp`. What it cannot place waits
+for a person each time. Read each line, above all `free`: the names were written by whoever wrote the server. The draft begins with `watch: true`: every
+call passes, and the log has a `would_block` line for each one that would have waited, with the tool and the receivers. Look at some days of them,
+correct the list, then take the line out.
 
-Once a session has read something from outside, a call passes only if its tool is in `free`, or if it names somebody in the arguments that `to` lists and
-everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other call waits for a person.
+Once a session has read something from outside, a call passes only if its tool is in `free`, or if it names somebody in the arguments that `to` lists
+and everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other
+call waits for a person.
 
 **What the user has asked for needs no second yes.** Whoever starts the agent (your orchestrator, a script, you) can tell the gateway the task in the user's own
 words, and once more when the user adds something. Whom this text names may get something until the task ends:
@@ -362,13 +369,13 @@ words, and once more when the user adds something. Whom this text names may get 
 kubectl -n ate-system exec -i deploy/agentflick-egress -- python -m agentflick.relay.ctl task <atespace>/<actor> - < task.txt
 ```
 
-So keep `known` short: a customer whom the task names need not be in it, and is unknown again in the next task. Never pass on a text that the agent wrote
-or read. The words count whole (`ann@example.com.au` does not name `ann@example.com`), and words like `everyone` or `public` never do. In a chat where strangers choose their own
-names, one who is called `report` can be written to in every task that has this word.
+So keep `known` short: a customer whom the task names need not be in it, and is unknown again in the next task. Never pass on a text that the agent
+wrote or read. The words count whole (`ann@example.com.au` does not name `ann@example.com`), and words like `everyone` or `public` never do. In a chat
+where strangers choose their own names, one who is called `report` can be written to in every task that has this word.
 
-The agent reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows the tool, the receivers and every argument, of a long
-one the first 1,000 characters and how many are missing. A yes is good for exactly this call, once: if the agent changes a word, it has to ask again. After the yes tell the agent that it is allowed. On the
-command line:
+The agent can go on with the rest of its job. The approval queue shows the tool, the receivers and every argument, of a long one the first 1,000
+characters and how many are missing. A yes is good for exactly this call, once: if the agent changes a word, it has to ask again. After the yes tell the
+agent that it is allowed. On the command line:
 
 ```bash
 kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc7781f0c2d9ab37e6504'

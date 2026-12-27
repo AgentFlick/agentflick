@@ -528,6 +528,12 @@ class Mitm:
                 if refusal is None:
                     refusal = ask(len(forward) - own + len(question or b""), now=True)
                 if refusal is not None:
+                    if refusal.startswith(b"HTTP/1.1 403 ") and (length := _message_to_tools(head)):
+                        if asking is None:
+                            asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(length)
+                        # Not read yet, or read into `question`, or, where a budget applies, behind the head.
+                        said = forward[-length:] if question == b"" else question or b"".join([part async for part in http.exactly(length)])
+                        refusal = await self._look_through(pep.relay, who.agent, host, tool_door.as_answer, said, refusal.partition(b"\r\n\r\n")[2].decode()) or refusal
                     pep.relay.request_over(conn)
                     if had is not None:  # some clients ask again before they have the answer: that one comes first
                         await self._answered(pipe, tls, had)
@@ -1139,6 +1145,14 @@ async def _last_answer(tls: BioTLS, answer: bytes) -> None:
 def _request(head: bytes) -> tuple[str, str, dict[str, str]]:
     method, target = head.split(b" ", 2)[:2]
     return method.decode(), target.decode("latin-1"), {k.decode("latin-1"): v.decode("latin-1") for k, v in _headers(head).items()}
+
+
+def _message_to_tools(head: bytes) -> int:
+    """How long the body is, if this looks like a message to an MCP server: its clients have to accept both kinds of answer. 0: it does not, or it is too long to look into."""
+    method, _, sent = _request(head)
+    accept, length = sent.get("accept", "").lower(), int(sent.get("content-length", "0"))
+    return length if (method == "POST" and "expect" not in sent and sent.get("content-type", "").lower().startswith("application/json")
+                      and "application/json" in accept and "text/event-stream" in accept and length <= tool_door.MESSAGE_MAX) else 0
 
 
 def _only_reads(head: bytes, doors: Iterable[str]) -> bool:

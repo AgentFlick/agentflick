@@ -156,10 +156,10 @@ def test_a_client_that_asks_first_whether_it_may_send(tmp_path):
 
 
 @pytest.mark.parametrize("raw, status", [
-    (post(call("search_mail", {}), "/api/delete"), "403"), (post(call("search_mail", {}), "/mcp/x"), "403"), (req("PUT", "/mcp", b"{}"), "403"), (req("DELETE", "/mail/1"), "403"),
-    (post(call("search_mail", {}), X_HTTP_Method_Override="DELETE"), "403"), (req("GET", "/mcp", X_HTTP_Method_Override="DELETE"), "403"),
-    (post(call("search_mail", {}), Content_Type="application/x-www-form-urlencoded"), "403"), (post(call("search_mail", {}), Content_Type="application/json; charset=utf-16"), "403"),
-    (post(call("search_mail", {}), Content_Encoding="gzip"), "403"), (post(b"[" + call("search_mail", {}) + b"]"), "403"), (post(call("search_mail", {}), Mcp_Name="send_mail"), "403"),
+    (post(call("search_mail", {}), "/api/delete"), "200"), (post(call("search_mail", {}), "/mcp/x"), "200"), (req("PUT", "/mcp", b"{}"), "403"), (req("DELETE", "/mail/1"), "403"),
+    (post(call("search_mail", {}), X_HTTP_Method_Override="DELETE"), "200"), (req("GET", "/mcp", X_HTTP_Method_Override="DELETE"), "403"),
+    (post(call("search_mail", {}), Content_Type="application/x-www-form-urlencoded"), "403"), (post(call("search_mail", {}), Content_Type="application/json; charset=utf-16"), "200"),
+    (post(call("search_mail", {}), Content_Encoding="gzip"), "200"), (post(b"[" + call("search_mail", {}) + b"]"), "403"), (post(call("search_mail", {}), Mcp_Name="send_mail"), "200"),
     (req("DELETE", "/mcp", Mcp_Session_Id="abc"), "405"), (post(call("x", {}, method="admin/reset")), "200"),
     # A server that looks at no method, and one that takes every address that begins with its own:
     (req("GET", "/mcp", call(*DELETE), Content_Type="application/json"), "403"), (req("GET", "/mcp", Transfer_Encoding="chunked") + b"2\r\n{}\r\n0\r\n\r\n", "403"),
@@ -167,6 +167,7 @@ def test_a_client_that_asks_first_whether_it_may_send(tmp_path):
 def test_nothing_else_is_written_there(tmp_path, raw, status):
     back, got, env = run(tmp_path, raw)
     assert back[0][0] == status and got == [] and not env.relay.pending                                       # and nobody is asked: no yes would help
+    assert status == "405" or b"REFUSED" in back[0][1]
     assert [e["reason"] for e in env.events() if e.get("decision") == "cut"] == ([] if status == "405" else ["tool_message"])
 
 
@@ -175,13 +176,14 @@ def test_a_git_server_beside_the_mcp_server_can_still_be_read(tmp_path):
     assert status == "200"
 
 
-@pytest.mark.parametrize("line, status", [
-    ("Mcp-Name: send_mail", "400"), ("Mcp_Name: send_mail", "403"), ("Content-Type: application/json; charset=utf-7", "403"), ("Content_Type: text/plain", "403"),
-    ("X_HTTP_Method_Override: DELETE", "403"), ("Content_Length: 5", "200")])
-def test_a_second_header_that_another_server_may_go_by(tmp_path, line, status):
+@pytest.mark.parametrize("line, status, passes", [
+    ("Mcp-Name: send_mail", "400", 0), ("Mcp_Name: send_mail", "200", 0), ("Content-Type: application/json; charset=utf-7", "200", 0), ("Content_Type: text/plain", "200", 0),
+    ("X_HTTP_Method_Override: DELETE", "200", 0), ("Content_Length: 5", "200", 1)])
+def test_a_second_header_that_another_server_may_go_by(tmp_path, line, status, passes):
     """Some take the first of two and some the last, and frameworks that hand headers on as variables read `_` as `-`."""
     back, got, _ = run(tmp_path, post(call("search_mail", {}), Mcp_Name="search_mail").replace(b"Content-Type", line.encode() + b"\r\nContent-Type"))
-    assert back[0][0] == status and [b"content_length" in r["headers"] for r in got] == [False] * (status == "200")
+    assert back[0][0] == status and [b"content_length" in r["headers"] for r in got] == [False] * passes
+    assert (b"REFUSED" in back[0][1]) == (status == "200" and not passes)
 
 
 def test_shield_changes_nothing(tmp_path):
@@ -206,3 +208,31 @@ def test_where_the_gateway_cannot_read_nothing_passes(tmp_path):
 def test_a_wrong_setting_stops_the_start():
     with pytest.raises(ConfigError):
         tool_doors('{"https://a.test/mcp": {"fre": []}}')
+
+
+@pytest.mark.parametrize("doors", [DOORS, {}], ids=["named", "not named"])
+def test_every_refusal_reaches_the_agent_in_the_words_of_the_protocol(tmp_path, doors):
+    """Here a budget of 4 KB is too small. With a plain 403 the most used client library ended the session, and calls that may pass failed too."""
+    def outside(relay) -> None:
+        relay.zones, relay.tools = relay.zones.with_host(HOST, "shared_saas"), doors
+    big, small = {"query": "x " * 3000}, post(call("search_mail", {"query": "x"}))
+    text = post(call("search_mail", big), Accept="application/json")                                   # no MCP client says this
+    back, got, _ = run(tmp_path, outside, small, post(call("search_mail", big, "seven")), post(call("", big, method="initialize")), text,
+                       post(call("search_mail", big, None)), post(b"[" + call("search_mail", big) + b"]"), lambda relay: relay.quarantine(SESSION), small)
+    assert [status for status, _ in back] == ["200", "200", "200", "403", "403", "403", "200"] and len(got) == 1
+    assert json.loads(back[1][1])["id"] == "seven" and "REFUSED" in said(back[1]) and "quarantine" in said(back[-1])
+    assert "REFUSED" in json.loads(back[2][1])["error"]["message"]
+
+
+def test_a_refusal_while_the_message_is_in_memory(tmp_path):
+    """The budget goes to another request while this one waits for its server: the message was read already."""
+    def outside(relay) -> None:
+        relay.zones, relay.tools = relay.zones.with_host(HOST, "shared_saas"), {}
+        first, asked = relay.refuse_request, []
+
+        def then_no(*args, **more):
+            asked.append(1)
+            return "REFUSED later" if more.get("now") else first(*args, **more)
+        relay.refuse_request = then_no
+    back, got, _ = run(tmp_path, outside, post(call("search_mail", {"query": "x"}, 8)))
+    assert json.loads(back[0][1])["id"] == 8 and said(back[0]) == "REFUSED later" and not got
