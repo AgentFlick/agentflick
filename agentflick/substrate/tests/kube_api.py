@@ -6,6 +6,7 @@ import itertools
 import json
 import ssl
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,8 @@ class KubeApi(ThreadingHTTPServer):
         self.socket = tls.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
         self.objects: dict[str, dict[str, Any]] = {}
         self.lock, self.versions = threading.Lock(), itertools.count(1)
-        self.down = False
+        self.down, self.names_people = False, True
+        self.kinds: set[str] = set()  # paths that can be listed, although nothing is there
         self.env = {"KUBE_ACCOUNT": str(root), "KUBERNETES_SERVICE_HOST": "localhost", "KUBERNETES_SERVICE_PORT": str(self.server_port)}
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -43,10 +45,17 @@ class KubeApi(ThreadingHTTPServer):
                 path = f"{path}/{body['metadata']['name']}"
                 if path in self.objects:
                     return 409, {"message": "it exists"}
+                body = body | {"metadata": body["metadata"] | {"uid": uuid.uuid4().hex}}
+                if "question" in body and self.names_people:  # deploy/substrate/approvals.yaml
+                    body = body | {"question": body["question"] | {"signed": True}}
+            elif method == "GET" and path in self.kinds:
+                return 200, {"items": [thing for name, thing in self.objects.items() if name.rpartition("/")[0] == path]}
             elif path not in self.objects:
                 return 404, {"message": "not found"}
             if method == "PUT" and body["metadata"].get("resourceVersion") not in (None, self.objects[path]["metadata"]["resourceVersion"]):
                 return 409, {"message": "the object has been modified"}
+            if any(self.objects[path]["metadata"].get(key) != value for key, value in body.get("preconditions", {}).items()):
+                return 409, {"message": "the object is another one by now"}
             if method == "DELETE":
                 return 200, self.objects.pop(path)
             if method == "PATCH":  # shortcut: merges the outermost fields only; more when a caller needs it

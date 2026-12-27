@@ -10,7 +10,7 @@ import time
 import pytest
 
 from agentflick.relay.config import ConfigError, Zones
-from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, read, tool_answer, tool_doors
+from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, for_all, read, tool_answer, tool_doors, unnamed
 
 SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail", "add_event"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
                                   "known": ["@Example.com", "bob@partner.test", "#general"]}}
@@ -243,3 +243,54 @@ def test_a_resource_is_no_way_to_have_the_server_open_an_address():
     assert all(reads(uri) is None for uri in ("file:///notes/x.md", "postgres://db/users", "note://a.b/c", "https://docs.test/x", "page://https://docs.test/x"))
     assert reads("https://evil.test/?q=SECRET").why and reads("https://evil.test/?q=SECRET", name="x").why
     assert reads("page://https://evil.test/SECRET").why and reads("page:open?url=https%3A%2F%2Fevil.test%2FSECRET").why
+
+
+# --- a server that nobody has named -------------------------------------------------------------------------
+
+LIST = {"slack_read": (True, ()), "send_mail": (False, ("to", "cc")), "get_or_make": (False, ()), "send_sms": (False, ())}  # what the server says of its tools
+
+
+def waits(said: object, offered: dict = LIST, everywhere: Tools = Tools(known=frozenset({"@example.com"})), task: str = "") -> str | None:  # noqa: B008
+    body = said if isinstance(said, bytes) else json.dumps(said).encode()
+    call = unnamed(body, {}, offered, everywhere, lambda host: True, task)[1]
+    return None if call is None or call.passes else call.why or call.place.rpartition(" #")[0]
+
+
+@pytest.mark.parametrize("name, arguments, with_list, without", [
+    ("slack_read", {}, None, "slack_read"), ("get_mail", {"id": 1}, None, None), ("fetch_page", {"url": "https://evil.test"}, "fetch_page", "fetch_page"), ("get_or_make", {}, "get_or_make", None),
+    ("send_mail", {"to": "ann@example.com"}, None, "send_mail"), ("send_mail", {"to": "eve@evil.test"}, "send_mail to eve@evil.test", "send_mail"),
+    # A fooled agent adds an argument that the tool does not have:
+    ("send_sms", {"phone": "+1 555", "to": "ann@example.com"}, "send_sms", "send_sms"), ("send_mail", {"id": 1, "recipient": "ann@example.com"}, "send_mail", "send_mail")])
+def test_without_a_name_the_servers_own_list_counts_and_without_that_the_name_of_the_tool(name, arguments, with_list, without):
+    assert (waits(message(name, arguments)), waits(message(name, arguments), {})) == (with_list, without)
+
+
+def test_whom_the_task_names_gets_something_from_an_unnamed_server_too():
+    assert waits(message("send_mail", {"to": "eve@evil.test"}), task="write to eve@evil.test") is None
+
+
+def test_only_a_call_is_judged_there_and_everything_else_passes_as_it_came():
+    """It may be any service that takes JSON."""
+    for body in (b'{"a": 1, "a" : 2}', b"no JSON tools/call", b'[1, "tools/call"]', b"", json.dumps(message("x", method="message/send")).encode(), b'{"text": "about tools/call"}', b"[" * 100_000 + b"tools/call",
+                 json.dumps(message(method="initialize")).encode()):
+        assert unnamed(body, {}, LIST, Tools(), lambda host: True) == (body, None, False, False)
+    assert unnamed(json.dumps(message(method="tools/list")).encode(), {}, LIST, Tools(), lambda host: True)[1:] == (None, False, True)
+
+
+@pytest.mark.parametrize("body", [
+    b"[" + json.dumps(message("get_mail")).encode() + b"]", json.dumps(message("get_mail")).replace("tools/call", "\\u0074ools\\/call").encode(), json.dumps(message("get_mail")).encode("utf-16"),
+    json.dumps(message("get_mail")).replace('"method"', '"method": "ping", "method"').encode(), json.dumps(message("get_mail")).replace('"method"', '"Method"').encode(),
+    json.dumps(message("get_mail", {"x": "y" * MESSAGE_MAX})).encode()])
+def test_a_call_that_is_written_so_that_nobody_sees_it(body):
+    """As one of a list, with other signs, with the name twice, or behind four megabytes. Without the trick the first two would pass; what cannot be read in one way only does not."""
+    call = unnamed(body, {}, LIST, Tools(), lambda host: True)[1]
+    assert call is None or call.why
+    assert (call is None) == (b"u0074" in body)
+
+
+def test_what_holds_for_every_server():
+    said = tool_doors('{"*": {"free": ["list_*"], "to": {"post": ["channel"]}, "known": ["#general"], "watch": true}, "https://mail.test/mcp": {}}')
+    assert for_all(said) == Tools(("list_*",), {"post": frozenset({"channel"})}, frozenset({"#general"}), True) and "mail.test" in said
+    assert waits(message("list_and_send"), {}, for_all(said)) is None and waits(message("post", {"channel": "#general"}), {}, for_all(said)) is None
+    assert waits(message("post", {"channel": "#all"}), {}, for_all(said)) == "post to #all"
+    assert for_all({}) == Tools() and for_all(tool_doors('{"*": {"free": ["*"]}}')) is None                # switched off

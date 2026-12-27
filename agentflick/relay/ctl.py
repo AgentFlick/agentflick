@@ -94,6 +94,7 @@ def request(command: dict[str, Any], path: str | None = None) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AgentFlick relay control")
+    parser.add_argument("--by", help="the person for whom you give this command: the log keeps the name, and nobody checks it")
     sub = parser.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mode")
     m.add_argument("mode", nargs="?", choices=MODES)
@@ -110,8 +111,11 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("host", help="for a call to a tool of an MCP server (TOOLS) the whole entry as `config` shows it under `pending`, in quotes: "
                    "'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc7781f0c2d9ab37e6504'")
     a.add_argument("--minutes", type=float, help="every connection to that host for this long, up to 1 MB in all")
-    a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent, for 5 minutes. Needed for "
-                   "more than 1 MB, and for an upload that the size sensor has cut")
+    a.add_argument("--bytes", type=int, help="every connection to that host until this many bytes were sent, for approval_ttl_seconds (5 minutes; "
+                   "on Substrate an hour). Needed for more than 1 MB, and for an upload that the size sensor has cut")
+    no = sub.add_parser("deny", help="say no to what is `pending`: for approval_ttl_seconds the agent hears that a person said no, and nobody is asked again")
+    no.add_argument("session", help="as for approve")
+    no.add_argument("host", help="as for approve")
     e = sub.add_parser("end-task", help="task done: reset egress and the budget (untrusted/sensitive stay)")
     e.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
     e.add_argument("--clean", action="store_true", help="your word that no text and no program of the task is left: drop all flags")
@@ -123,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
                                      "without a question. Again for what the user adds. Until end-task. Never pass a text that the agent wrote or read")
     tk.add_argument("session", help="<atespace>/<actor>")
     tk.add_argument("text", help="the text, or - to read it from the standard input")
+    sub.add_parser("tools", help="a first list of the tools of each MCP server that nobody has named, from what the servers say: for `tools` in the chart, after you have read it")
     fl = sub.add_parser("flag", help="raise a gate flag on a session: for a host monitor (Falco, Tetragon) that saw the agent open a "
                                      "secret the network cannot show. Nothing lowers a flag this way")
     fl.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
@@ -153,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd = {"cmd": "zone", "host": args.host, "zone": None if args.zone == "none" else args.zone}
     elif args.cmd == "approve":
         cmd = {"cmd": "approve", "session": args.session, "host": args.host, "minutes": args.minutes, "bytes": args.bytes}
+    elif args.cmd == "deny":
+        cmd = {"cmd": "deny", "session": args.session, "host": args.host}
     elif args.cmd == "end-task":
         cmd = {"cmd": "end_task", "session": args.session, "clean": args.clean}
     elif args.cmd == "page":
@@ -170,10 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         cmd = {"cmd": args.cmd}
     try:
-        response = request(cmd)
+        response = request(cmd | ({"by": args.by} if args.by else {}))
     except (OSError, ValueError) as exc:  # ValueError: it stopped before it answered
         response = {"ok": False, "error": f"no answer from the relay: {exc}"}
-    print(json.dumps(response, ensure_ascii=False))
+    print(response["text"].rstrip() if "text" in response else json.dumps(response, ensure_ascii=False))
     return 0 if response.get("ok") else 1
 
 

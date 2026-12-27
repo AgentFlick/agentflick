@@ -1,6 +1,7 @@
 """What this gateway remembers about the actors, for the standby that takes over when it is gone (pair.py).
 
-It goes there as texts: one for each actor, one for the pages that its searches have found (many, and they seldom change), and one, "", for what concerns all. An
+It goes there as texts: one for each actor, one for the pages that its searches have found (many, and they seldom change), one for each MCP server that nobody has named,
+with what it says of its tools, and one, "", for what concerns all. An
 actor whose text cannot be read counts as if it had read everything. One without a text has got nothing through yet (Relay.kept), or is older than the first gateway
 whose knowledge has come down to this one: then nobody knows its past (ActivationTracker).
 Not in them, and so forgotten at a change: the hosts for the panel's discovery list, the statistics, and what the rate alarms have counted.
@@ -20,7 +21,7 @@ from agentflick.substrate.pep import ActivationTracker
 
 log = logging.getLogger("agentflick.substrate")
 
-PAGES = "pages "  # no actor has a space in its name
+PAGES, SERVER = "pages ", "server "  # no actor has a space in its name
 
 
 class Sessions:
@@ -43,6 +44,8 @@ class Sessions:
                                "zones": [relay.default_zones.to_dict(), relay.zones.to_dict()]})
         if key.startswith(PAGES):
             return json.dumps(relay.found_pages.get(key.removeprefix(PAGES), {}))
+        if key.startswith(SERVER):
+            return json.dumps(relay.tools_seen.get(_server(key), {}))
         state = relay.engine.sessions.get(key)
         return json.dumps({"session": state and relay.engine.plain(state), "past": self.activations.past(key),
                            "quarantined": key in relay.quarantined, "cuts": relay.cut_counts.get(key, 0),
@@ -54,7 +57,7 @@ class Sessions:
     def keys(self) -> list[str]:
         relay = self.relay
         actors = {*relay.engine.sessions, *self.activations.actors(), *relay.quarantined, *(who for who, _ in relay.pending), *relay.task_texts, *relay.task_pages}
-        return ["", *sorted(actors), *(PAGES + who for who in relay.found_pages)]
+        return ["", *sorted(actors), *(PAGES + who for who in relay.found_pages), *(f"{SERVER}{host} {path}" for host, path in relay.tools_seen)]
 
     def restore(self, texts: dict[str, str]) -> None:
         for key, text in texts.items():
@@ -64,11 +67,13 @@ class Sessions:
                     self._restore_common(said)
                 elif key.startswith(PAGES):
                     self.relay.found_pages[key.removeprefix(PAGES)] = {str(page): int(why) for page, why in said.items()}
+                elif key.startswith(SERVER):
+                    self.relay.tools_seen[_server(key)] = {name: (bool(harmless), tuple(who)) for name, (harmless, who) in said.items()}
                 else:
                     self._restore_actor(key, said)
             except (ValueError, LookupError, TypeError, AttributeError):
                 log.exception("what the last gateway knew about %s cannot be read", key or "all actors")
-                if key and not key.startswith(PAGES):
+                if key and not key.startswith((PAGES, SERVER)):
                     self.relay.unknown_past(key, open_requests=self.activations.requests_outlive)
 
     def _restore_actor(self, who: str, said: dict[str, Any]) -> None:
@@ -114,6 +119,9 @@ class Sessions:
         if who in self.relay.pages_changed:
             self.relay.pages_changed.discard(who)
             self.pair.put(PAGES + who, self.text(PAGES + who))
+        while self.relay.tools_changed:
+            key = "{}{} {}".format(SERVER, *self.relay.tools_changed.pop())
+            self.pair.put(key, self.text(key))
 
     def note_all(self) -> None:
         for key in {*self.keys(), *self.pair.known()}:
@@ -165,3 +173,8 @@ class Sessions:
             if "/" in who:  # not the address of somebody who has not said yet who they are
                 self.note(who)
         self.note()
+
+
+def _server(key: str) -> tuple[str, str]:
+    host, _, path = key.removeprefix(SERVER).partition(" ")
+    return host, path

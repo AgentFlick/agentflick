@@ -27,6 +27,7 @@ rules:
 - {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [agentflick-extproc], verbs: [get, update]}
 - {apiGroups: [""], resources: [pods], resourceNames: [agentflick-extproc-0, agentflick-extproc-1], verbs: [get]}
 - {apiGroups: [""], resources: [pods/status], resourceNames: [agentflick-extproc-0, agentflick-extproc-1], verbs: [patch]}
+- {apiGroups: [agentflick.dev], resources: [questions], verbs: [list, create, delete]}   # approvals.yaml
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -70,7 +71,7 @@ spec:
         - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}
         - {name: ATEAPI_CA_FILE, value: /run/servicedns.podcert.ate.dev/trust-bundle.pem}
         - {name: ATEAPI_CLIENT_BUNDLE, value: /run/podidentity.podcert.ate.dev/credential-bundle.pem}
-        # `strict` enforces the gate. `shield` has no sensor in this mode: it only logs what strict would have refused (would_block).
+        # `strict` enforces the gate. `shield` is a trial: it only logs what strict would have refused (would_block).
         - {name: RELAY_MODE, value: strict}
         # "true": strict trusts no actor's past (docs/substrate.md).
         - {name: RELAY_HARDENED, value: "false"}

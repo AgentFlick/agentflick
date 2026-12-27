@@ -47,7 +47,7 @@ The script:
 1. Writes `COMPOSE_FILE=deploy/compose.yml` into `.env`. From then on every `docker compose ...` command run at the
    repository root targets the production installation.
 2. Generates the `PANEL_ADMIN_TOKEN` and `AGENT_A_TOKEN` keys and writes `RELAY_AUTH_UNAUTHENTICATED=reject` (a
-   client that presents no identity gets 407).
+   client that presents no identity gets 407) and `RELAY_MODE=strict` (what is not allowed is refused; [a trial first](#5-a-trial-before-strict)).
 3. Copies the zone template to `deploy/production/zones.yaml`. This file is yours; git does not track it.
 
 Then fill in the zones and restart the relay:
@@ -268,12 +268,12 @@ must be pinned with `RELAY_MODE` (production).
 Set `PANEL_WEBHOOK_URL` in `.env` (Slack-compatible) to be told about refusals waiting for approval, cuts and quarantines. Agent and
 host names leave to that service; the address is a secret.
 
-## 5. Moving to `strict`
+## 5. A trial before `strict`
 
-`shield` (the default) watches sizes and misses small, compressed or slow leaks; `strict` adds the gate, and a wrong zone file then
-stops legitimate work. Decide from your own traffic:
+`strict` is the default since 0.0.5: the gate and the sensor. With an address list that lacks your own hosts it also stops legitimate work. `shield` is the
+trial mode: it only watches sizes, so work goes on, and small, compressed or slow leaks pass. Find out from your own traffic what is missing in the list:
 
-1. Run in `shield` for a normal week. The event log is all that is needed; it holds metadata only.
+1. Write `RELAY_MODE=shield` into `.env`, run `docker compose up -d`, and let the agents work for a normal week. The event log is all that is needed; it holds metadata only.
 2. Ask what `strict` would have stopped. The report also suggests a zone for every host that is in none:
 
    ```bash
@@ -284,6 +284,9 @@ stops legitimate work. Decide from your own traffic:
    `--suggested` shows the result as if all of them were accepted; `--config` and `--zones` try other files on the same log.
 4. When the list holds only what you want stopped: `docker compose exec relay python -m agentflick.relay.ctl mode strict`, and
    `RELAY_MODE=strict` in `.env` to keep it. Refusals wait for approval in the panel.
+
+   **Updating from 0.0.4 or older:** there `shield` was the default. If your `.env` does not name a mode, `docker compose` and the installer stop and ask you for one,
+   so that nothing begins to refuse without your word.
 5. An agent that has been running keeps what it did in `shield`: if it read private data and outside content, it is guarded at once. Restart such
    agents with an empty context and with none of their programs left (a new container does both), then tell the relay: `docker compose exec relay python -m agentflick.relay.ctl end-task <agent> --clean`.
 
@@ -306,7 +309,9 @@ docker compose exec -e RELAY_HARDENED=true relay python -m agentflick.relay.repl
 
 - The `.env` file holds the keys; its permissions are 600 and it is outside git. The output of
   `docker compose config` and `docker inspect` also shows the keys; do not paste it anywhere.
-- Changes need the admin key; reading does not: anyone with an account on this machine can open the panel and see agent and host
+- If several people decide, give each one a key: `PANEL_ADMINS=ann:KEY,bob:KEY` in `.env`. The log then says who allowed what ([`by`](event-schema.md)); with the one
+  `PANEL_ADMIN_TOKEN` it only says that it came from the panel.
+- Changes need an admin key; reading does not: anyone with an account on this machine can open the panel and see agent and host
   names. `PANEL_VIEW_AUTH=1` in `.env` asks for the admin key there too (browser: any user name, the key as password).
 - The panel answers only as `127.0.0.1`, `[::1]` or `localhost`. Behind your own TLS proxy or for a Prometheus scrape, list the other names in
   `PANEL_ALLOWED_HOSTS` (comma-separated).

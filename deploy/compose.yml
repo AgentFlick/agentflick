@@ -83,7 +83,7 @@ services:
         condition: service_completed_successfully
     environment:
       RELAY_EVENTS_PATH: /data/events/events.jsonl
-      RELAY_MODE: ${RELAY_MODE:-}   # if empty, the mode in agentflick/relay/config.yaml
+      RELAY_MODE: ${RELAY_MODE:?write RELAY_MODE=strict into .env, or RELAY_MODE=shield for a trial that stops little (docs/install.md, section 5)}
       RELAY_CTL_SOCKET: /run/relay/ctl.sock
       RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
       RELAY_SESSIONS_STATE: /var/lib/relay/sessions.json   # flags and budgets survive a restart
@@ -130,6 +130,7 @@ services:
       PANEL_EVENTS_PATH: /data/events/events.jsonl
       PANEL_CTL_SOCKET: /run/relay/ctl.sock
       PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
+      PANEL_ADMINS: ${PANEL_ADMINS:-}   # ann:KEY,bob:KEY ; the log then says who allowed what
       PANEL_SIM_DIR: ""   # no simulator in production
       PANEL_WEBHOOK_URL: ${PANEL_WEBHOOK_URL:-}   # Slack-compatible; agent and host names leave to that service
       PANEL_OTLP_ENDPOINT: ${PANEL_OTLP_ENDPOINT:-}   # e.g. http://collector:4318 ; the same names leave to it

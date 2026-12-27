@@ -37,6 +37,7 @@ echo "== AgentFlick PEP"
 kubectl -n ate-system create configmap agentflick-zones --from-file=zones.yaml="$here/zones.yaml" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n ate-system delete deployment agentflick-egress --ignore-not-found >/dev/null   # up to version 0.0.4 it was one
+kubectl apply -f "$here/approvals.yaml" >/dev/null
 kubectl apply -f "$here/pep.yaml" >/dev/null
 kubectl -n ate-system set env sts/agentflick-egress RELAY_DENY_PRIVATE_OUTSIDE=false >/dev/null   # the lab's outside world is in the cluster
 kubectl -n "$NS" apply -f "$here/worker-egress.yaml" >/dev/null

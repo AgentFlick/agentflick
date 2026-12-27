@@ -242,7 +242,7 @@ in a guarded session. The gateway writes the request and reads the page to its e
 when, and nothing else. The session pays 8 bytes for that and is tainted.
 
 Only `strict` refuses, but every mode records what a session touches. So `strict` knows an agent that read secrets while `shield` was on; it may be
-guarded from the first minute ([install.md, section 5](install.md#5-moving-to-strict)). What the gate did not decide (an approval, audit, the other modes)
+guarded from the first minute ([install.md, section 5](install.md#5-a-trial-before-strict)). What the gate did not decide (an approval, audit, the other modes)
 takes nothing from the budgets.
 
 The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to a zone that raises no flag (`trusted`) is not counted: it is unlimited at the classic gate too.
@@ -403,9 +403,11 @@ The relay's control channel is a Unix socket. The socket lives in the `ctl` Dock
 can reach neither this volume nor the panel, so it cannot change the mode, the zones or the session state. (In the lab the assistant agent and
 the panel share one other volume, `sim`: the simulator's jobs and their results. The panel does not trust what it reads there.)
 
-The panel's admin API (`/api/admin/*`) checks the `PANEL_ADMIN_TOKEN` value in the `X-Admin-Token` header with a
-constant-time comparison on every call that requests a change. If the key is not set, or is shorter than 16
-characters, administration is read-only (fail-closed). Because a custom header is required, another site trying
+The panel's admin API (`/api/admin/*`) checks the admin key in the `X-Admin-Token` header with a
+constant-time comparison on every call that requests a change: `PANEL_ADMIN_TOKEN`, one for all, or a key for each person
+(`PANEL_ADMINS=ann:KEY,bob:KEY`), and then every change is logged with the name (`by`). If no key is set, or it is shorter than 16
+characters, administration is read-only (fail-closed). On Agent Substrate there is no panel: people answer there
+[in Kubernetes](substrate.md#who-says-yes), under the name that they have in the cluster. Because a custom header is required, another site trying
 to send requests to the panel through the browser (CSRF) is stopped by the CORS preflight.
 
 Commands:
@@ -421,10 +423,13 @@ Commands:
 | `flag <session> <flag>` | Raise a gate flag from outside (a host monitor saw a secret being opened) |
 | `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
 | `approve <session> <host> [--minutes N] [--bytes N]` | Approve a refused connection: once and up to 1 MB, or until a limit |
+| `deny <session> <host>` | Say no: for `approval_ttl_seconds` the same is refused without another question, and the agent hears that a person said so |
 | `quarantine <session> [--off]` | Close everything but `trusted` and `model` for a session, or lift that |
 | `audit [on\|off]` | Log would-be refusals instead of enforcing them; `off` closes the open connections |
 | `page <session> <url>` | Let one task read one fixed page (Substrate `https` rules) |
 | `token <name>` | Make a key and its digest for a new agent |
+
+`--by NAME` in front of a command puts the person for whom you give it in the log. Nobody checks that name.
 
 A zone change closes the open connections to that host; the next one gets the new zone. What a session read before is not judged again: restart
 the agent, or raise the flag with `relay.ctl flag`. Changes are written atomically to a file in the `relay-state` volume and loaded on restart.
@@ -487,4 +492,4 @@ docker compose exec relay python -m agentflick.relay.ctl config
 - **MCP tools.** `python -m agentflick.scanner mcp tools.json --pins pins.json [--update]` scans tool names, descriptions and parameter
   descriptions and pins each tool's SHA-256; a later difference is reported even when the new text is plain (rug pull). A list that the server
   sends in pages (`nextCursor`) has to be put together first; a part of one is an error. With `--draft https://host/mcp` it prints a first list for the
-  [rule for tools](substrate.md#4-watch-then-enforce) instead.
+  [rule for tools](substrate.md#4-a-trial-then-enforce) instead, as `python -m agentflick.relay.ctl tools` does on a gateway for the servers that agents have used.

@@ -197,12 +197,25 @@ def test_production_install_selects_compose_file_requires_identity_and_copies_zo
     assert out.returncode == 0, out.stderr
     values = dotenv(repo)
     assert values["COMPOSE_FILE"] == "deploy/compose.yml"
-    assert values["RELAY_AUTH_UNAUTHENTICATED"] == "reject"
+    assert values["RELAY_AUTH_UNAUTHENTICATED"] == "reject" and values["RELAY_MODE"] == "strict"
     assert len(values["AGENT_A_TOKEN"]) == 48 and values["AGENT_A_TOKEN"] not in out.stdout + log.read_text()
     assert (repo / "deploy" / "production" / "zones.yaml").read_text() == (DEPLOY / "zones.example.yaml").read_text()
     # Back to the lab: the production choice is removed, the keys stay.
     install(repo, env, "lab")
     assert "COMPOSE_FILE" not in dotenv(repo) and dotenv(repo)["AGENT_A_TOKEN"] == values["AGENT_A_TOKEN"]
+
+
+def test_an_older_production_that_never_named_a_mode_is_asked(repo_copy):
+    """There it was shield. An update must not begin to refuse work, or go on with little protection, without anybody knowing."""
+    repo, env, log = repo_copy
+    (repo / ".env").write_text("COMPOSE_FILE=deploy/compose.yml\nRELAY_MODE=\n", encoding="utf-8")
+    out = install(repo, env, "production")
+    assert out.returncode == 1 and "Choose: write RELAY_MODE=strict or RELAY_MODE=shield" in out.stderr and "compose up" not in log.read_text()
+    (repo / ".env").write_text("COMPOSE_FILE=deploy/compose.yml\nRELAY_MODE=shield\n", encoding="utf-8")
+    assert install(repo, env, "production").returncode == 0 and dotenv(repo)["RELAY_MODE"] == "shield"
+    assert "${RELAY_MODE:?" in PROD["services"]["relay"]["environment"]["RELAY_MODE"], "who starts Compose without the script is asked too"
+    text = PS1.decode("utf-8")
+    assert "Choose: write RELAY_MODE=strict or RELAY_MODE=shield" in text and 'Env-Set "RELAY_MODE" "strict"' in text
 
 
 @pytest.mark.parametrize(("profile", "zones"), [("production", "deploy/production/zones.yaml"), ("lab", "lab/zones.yaml")])
@@ -336,7 +349,7 @@ def test_every_augment_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS if f.__module__ == module.__name__} and len(module.SCENARIOS) == 14
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS if f.__module__ == module.__name__} and len(module.SCENARIOS) == 15
 
 
 def test_the_extproc_manifest_names_what_the_service_reads():
@@ -355,7 +368,7 @@ def test_every_cluster_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 22
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 24
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])

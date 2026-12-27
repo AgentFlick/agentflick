@@ -241,7 +241,7 @@ def test_gateway_process_end_to_end(tmp_path):
             assert reasons == ["egress_policy_block", "upstream_error", "actor_not_live", "actor_not_live", "control_plane_error"]
             ctl = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.relay.ctl", "mode", env=env,
                                                        stdout=asyncio.subprocess.PIPE)
-            assert json.loads((await ctl.communicate())[0]) == {"ok": True, "mode": "shield"}
+            assert json.loads((await ctl.communicate())[0]) == {"ok": True, "mode": "strict"}
         finally:
             proc.terminate()
             log += (await proc.communicate())[0]

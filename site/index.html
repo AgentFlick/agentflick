@@ -261,7 +261,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
         <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
         <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner looks for known signs of hidden instructions in downloaded skills and scripts. It is a first filter, not proof.</p></div>
       </div>
-      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (sensor only, the default), <code>strict</code> (gate and sensor).</p>
+      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (a trial: sensor only), <code>strict</code> (gate and sensor, the default).</p>
     </div>
   </section>
 
@@ -327,7 +327,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
       <h2>What it does not do.</h2>
       <div class="limits">
         <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and five open models have a full test of two or three such skills. Multi-turn attacks, other targets and closed models, Claude included, are not measured yet.</p>
-        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 52 do, and 58 of the 97 jobs have to wait. On Agent Substrate the owner can name the tools and who may get something by them: then 21 do, and 39 of the jobs have to ask. In 20 of the 21 the agent only says something to its user, in one it writes to somebody whom the user's task names.</p>
+        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 52 do, and 58 of the 97 jobs have to wait. On Agent Substrate the gateway reads the calls to the tools, and one that does something waits for a person once the agent has read something from outside: then 20 do, and 63 of the jobs have to ask. If the owner says who is known and tells the gateway the task, 48 have to.</p>
         <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP of a production install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>

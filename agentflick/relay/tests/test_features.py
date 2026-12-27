@@ -98,6 +98,26 @@ def test_unused_approval_expires(tmp_path):
     assert status == 403
 
 
+def test_a_no_holds_for_some_time_and_whoever_said_it_can_still_change_their_mind(tmp_path):
+    async def after(relay, port):
+        ask = {"session": "127.0.0.1", "host": "tools.test", "by": "ann"}
+        assert relay.control({"cmd": "deny", **ask, "host": "web.test"})["ok"] is False  # nobody asks for that
+        assert relay.control({"cmd": "deny", **ask})["config"]["pending"] == []
+        r, w, head = await connect(port, "tools.test:443")
+        said = head + await r.read()
+        w.close()
+        assert relay.snapshot()["pending"] == []             # no new question
+        assert relay.control({"cmd": "approve", **ask})["ok"]
+        _, w, status = await connect(port, "tools.test:443")
+        w.close()
+        relay.control({"cmd": "end_task", "session": "127.0.0.1"})
+        return said.decode(), int(status.split()[1])
+
+    _, _, _, (said, status) = asyncio.run(run(tmp_path, ["web.test", "tools.test"], after=after, **gate()))
+    assert "A person was asked about exactly this and said NO" in said and "can allow it" not in said and status == 200
+    assert [(e["reason"], e.get("by")) for e in read_events(tmp_path) if e["ev"] == "admin"] == [("gate_deny", "ann"), ("gate_approve", "ann"), ("end_task", None)]
+
+
 # --- a server that is not there at the moment ------------------------------------------------------------------
 
 async def with_a_server_down(tmp_path, down: str, *acts, meanwhile=None):

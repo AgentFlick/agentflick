@@ -192,8 +192,8 @@ Relay modes (the methods in the evaluation):
 |---|---|---|
 | `off` | B0 | Plain tunnel, no protection |
 | `allowlist` | B1 | Domain allowlist only (`baseline_allowlist` in `config.yaml`) |
-| `shield` | B3 | Sensor only (the default) |
-| `strict` | B4 | Gate (Two-of-Three Rule) + sensor |
+| `shield` | B3 | A trial: sensor only |
+| `strict` | B4 | Gate (Two-of-Three Rule) + sensor (the default) |
 
 Mode and zones can be changed at runtime: from the panel's Admin tab or with commands such as
 `docker compose exec relay python -m agentflick.relay.ctl mode shield`. Zone changes are written atomically to the

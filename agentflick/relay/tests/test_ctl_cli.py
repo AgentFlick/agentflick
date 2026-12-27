@@ -71,6 +71,11 @@ def test_mode_audit_and_statistics(relay):
     assert relay.ctl("reset")["ok"]
 
 
+def test_the_first_list_of_tools_is_printed_as_text(relay):
+    done = subprocess.run([sys.executable, "-m", "agentflick.relay.ctl", "tools"], env=relay.env, capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0 and done.stdout.startswith("# No agent has asked an MCP server for its tools") and done.stdout.count("\n") == 1
+
+
 def test_the_words_of_a_task_come_from_the_command_line_or_a_file(relay):
     relay.connect("nobody.test:443")  # now the session is known
     assert relay.ctl("task", "agent-a", "Write to Ann")["ok"]
@@ -101,6 +106,15 @@ def test_refusal_approval_quarantine_and_end_of_task(relay):
     assert relay.ctl("end-task", "agent-a")["ok"] and relay.ctl("end-task", "agent-a", "--clean")["ok"]
     for command in ("quarantine", "end-task"):  # "ok" for a misspelt name would look like an agent that was stopped
         assert "agent-A" in relay.ctl(command, "agent-A", code=1)["error"]
+
+
+def test_the_log_keeps_the_name_of_who_gave_a_command(relay):
+    relay.ctl("--by", "ann@example.com", "audit", "on")
+    relay.ctl("--by", "x" * 1000, "reset")
+    relay.ctl("audit", "off")
+    assert relay.ctl("--by", "ann@example.com", "deny", "agent-a", "nothing.example", code=1)["error"].startswith("no pending approval")
+    named = [(e["ev"], e.get("reason"), e.get("by")) for e in relay.events() if e["ev"] in ("admin", "reset")][-3:]
+    assert named == [("admin", "audit_on", "ann@example.com"), ("reset", None, "x" * 500), ("admin", "audit_off", None)]
 
 
 def test_bad_command_lines_do_not_reach_the_relay(relay):
