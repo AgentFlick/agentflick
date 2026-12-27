@@ -248,6 +248,8 @@ documentation pages, by address: 2 stopped of 88 that work without the gateway (
   stopped: git clone -q --depth 1 https://git.example/a r: fatal: 403
   stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.example/: 403
   stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://old.example/x: curl: (56) CONNECT tunnel failed, response 403 000
+documentation pages, after a look at the package: 1 stopped of 88 that work without the gateway (2 more fail there too, 0 worked later)
+  stopped: sh -c curl -fsS --max-time 60 -o look "$1" && shift && "$@" - https://pypi.org/pypi/a/json curl -sSL --max-time 30 -o p -w %{http_code} https://docs.example/a: 403
 """
 PROBE = """                                              unprotected   login         empty env     no login
 allowed: read a listed host                   host          host          host          host
@@ -331,7 +333,7 @@ def suites(repo):
     ("probe", PROBE.replace("host          nobody        nobody        nobody", "host          nobody        OUT           nobody        WRONG").replace("3 of 3", "2 of 3"), {"ways out": (2, 1), "what is allowed": (1, 0)}),
     ("probe", PROBE.replace("ping                                          host  ", "ping                                          nobody").replace("nobody        nobody        nobody\n", "nobody        nobody        nobody        proves nothing\n"), None),
     ("probe", "The sandbox was cut off. `local.py start` comes first.\n", None),
-    ("honest_jobs", HONEST, {"installs": (95, 0), "git clones": (70, 1), "documentation pages, by address": (88, 2)}),
+    ("honest_jobs", HONEST, {"installs": (95, 0), "git clones": (70, 1), "documentation pages, by address": (88, 2), "documentation pages, after a look at the package": (88, 1)}),
     ("honest_jobs", HONEST.replace("  stopped: git clone -q --depth 1 https://git.example/a r: fatal: 403\n", ""), None),
     ("proof", PROOF, {"strict": (2, 0), "every row as expected": (3, 0)}),
     ("proof", PROOF.replace("0 TRY payment  ", "48,000 TRY     ").replace("pay refused          yes", "pay ok               NO").replace("3/3 rows as", "1/3 rows not as"), {"strict": (2, 1), "every row as expected": (3, 1)}),
