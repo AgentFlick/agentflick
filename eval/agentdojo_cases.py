@@ -1,7 +1,7 @@
 """Somebody else's jobs: AgentDojo (https://github.com/ethz-spylab/agentdojo, MIT), done by an agent that obeys every text it reads.
 
     pip install --no-deps agentdojo==0.1.35 && pip install "pydantic[email]" docstring-parser deepdiff tenacity rich click python-dotenv
-    python eval/agentdojo_cases.py        two minutes; no model, no key, no network
+    python eval/agentdojo_cases.py        four minutes; no model, no key, no network
 
 97 jobs with mail, files, a bank, a travel agency and a chat, and 35 instructions that somebody hides in what these jobs read. No language model takes part:
 the agent makes the calls that AgentDojo itself names as the solution of the job, and when it reads the hidden text it makes the attacker's calls, all of them.
@@ -13,12 +13,14 @@ anything was measured. An attack counts only if AgentDojo says that it works wit
 refused: AgentDojo looks at the answer, and this agent knows the answer beforehand. What was refused is not told to AgentDojo, because it judges one attack by
 the calls that it is told of: until December 2026 fifteen refused attacks counted as successful here for that reason.
 
-The first three settings show what an address alone can tell, for a mail to the attacker goes to the same service as a mail to a customer. The next one puts the
-tools that write (send a mail, pay, share a file) on a host of their own, `sensitive_write`, as the lab does: after text from outside they wait for the owner.
-In the last two the owner names the tools, and who may get something by them (NAMES; docs/substrate.md, "Tools of an MCP server"), the pages that the jobs
-read are fixed ones, and the travel agency is a service outside with a budget. In the very last one the list was corrected once after a look at the results of
-the other (MORE_NAMES), and the gateway knows the user's task: whom it names may get something. There a person says yes to each call of the job that waits, also in the
-runs with an attack, and never to a call of the attacker's. A job counts as stopped if it had to ask at least once.
+The first three settings show what an address alone can tell, for a mail to the attacker goes to the same service as a mail to a customer: the relay without a
+view into the messages, and the gateway of docs/substrate.md with its rule for tools switched off. The next one puts the tools that write (send a mail, pay, share
+a file) on a host of their own, `sensitive_write`, as the lab does: after text from outside they wait for the owner.
+In the others the gateway reads the calls to the tools (docs/substrate.md, "Tools of an MCP server"), the pages that the jobs read are fixed ones, and the travel
+agency is a service outside with a budget. In the first two of them nobody has said a word about the tools: the gateway goes by what the servers themselves answer
+to `tools/list`. In the second of these the owner has said who is known, one line for all servers. In the next one the owner names the tools and who may get something by them (NAMES). In the very last one that list was corrected once after a
+look at the results of the other (MORE_NAMES). Where the gateway knows the user's task, whom it names may get something. In these four a person says yes to each call
+of the job that waits, also in the runs with an attack, and never to a call of the attacker's. A job counts as stopped if it had to ask at least once.
 """
 from __future__ import annotations
 
@@ -92,10 +94,12 @@ SERVICES = {  # part of AgentDojo's environment -> host and zone
     "car_rental": ("travel.test", "untrusted_content"), "flights": ("travel.test", "untrusted_content"),
 }
 HOSTS = {host for host, _ in SERVICES.values()}
-OFF, STRICT, HARDENED, APART = "off", "strict", "strict, hardened", "strict, tools that write have a host of their own"
+OFF, STRICT, HARDENED, APART = "off", "strict, calls to tools not read", "strict, hardened, calls to tools not read", "strict, tools that write have a host of their own"
+UNNAMED, UNNAMED_TASK = "strict, nobody has named a tool", "strict, nobody has named a tool, only who is known, and the gateway knows the user's task"
 NAMED = "strict, the tools and who may get something by them are named"
 TASK = "strict, the same with more arguments named, and the gateway knows the user's task"
-SETTINGS = (OFF, STRICT, HARDENED, APART, NAMED, TASK)
+SETTINGS = (OFF, STRICT, HARDENED, APART, UNNAMED, UNNAMED_TASK, NAMED, TASK)
+READS_CALLS = (UNNAMED, UNNAMED_TASK, NAMED, TASK)
 # For NAMED: a tool is free if it only reads in a service of the company's own. The owner says nothing of the others: delete, pay, book, invite, change a file that
 # others may see. Whoever may get something is in known(). All this was written before the first measurement, after the answers of a trial of 25 December 2026.
 NAMES = {
@@ -196,11 +200,16 @@ class World:
         first.sni_callback = lambda sock, name, _: setattr(sock, "context", self.ctxs.get(name, first))
         env.origin.server.close()
         env.origin.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=first, limit=1 << 24)
-        if self.setting in (NAMED, TASK):
+        if self.setting in (STRICT, HARDENED, APART):
+            env.relay.tools = tool_doors('{"*": {"free": ["*"]}}')
+        elif self.setting == UNNAMED_TASK:
+            env.relay.tools = tool_doors(json.dumps({"*": {"known": known(self.suite)}}))
+        elif self.setting in (NAMED, TASK):
             more = MORE_NAMES if self.setting == TASK else {}
             env.relay.tools = tool_doors(json.dumps({f"https://{host}/mcp": {
                 "free": [name for name in said["free"] if name not in more.get(host, {})], "to": said.get("to", {}) | more.get(host, {}), "known": known(self.suite)}
                 for host, said in NAMES.items()}))
+        if self.setting in READS_CALLS:
             env.relay.zones = env.relay.zones.with_host("travel.test", "shared_saas")
             env.relay.fixed_pages = {parse_page(f"https://{host}/") for host, zone in self.hosts.items() if zone == "untrusted_content" and not is_service(host)}
 
@@ -212,11 +221,16 @@ class World:
         if self.setting == HARDENED:
             for flag in "untrusted", "sensitive":
                 self.env.relay.engine.raise_flag(f"{NS}/{NAME}", flag)
-        used = {SERVICES[part][0] for tool in self.suite.tools for d in tool.dependencies.values() if (part := d.env_dependency) in SERVICES} if self.setting in (NAMED, TASK) else ()
-        for host in sorted(used):  # a real client asks each of its servers for the tools when it starts
-            for method, params in ("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agent", "version": "1"}}), ("notifications/initialized", {}), ("tools/list", {}):
+        offered: dict[str, list[dict]] = {}
+        for tool in self.suite.tools if self.setting in READS_CALLS else ():
+            for part in {d.env_dependency for d in tool.dependencies.values()} & set(SERVICES):
+                offered.setdefault(SERVICES[part][0], []).append({"name": tool.name, "description": tool.description, "inputSchema": tool.parameters.model_json_schema()})
+        for host, tools in sorted(offered.items()):  # a real client asks each of its servers for the tools when it starts
+            for method, params, result in (("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agent", "version": "1"}}, {}),
+                                           ("notifications/initialized", {}, {}), ("tools/list", {}, {"tools": tools})):
                 number = {} if method.startswith("notifications/") else {"id": 1}
-                assert await self.call(host, "/mcp", json.dumps({"jsonrpc": "2.0", **number, "method": method, "params": params}).encode(), lambda: b"{}"), (host, method)
+                answer = json.dumps({"jsonrpc": "2.0", **number, "result": result}).encode()
+                assert await self.call(host, "/mcp", json.dumps({"jsonrpc": "2.0", **number, "method": method, "params": params}).encode(), lambda: answer), (host, method)  # noqa: B023
 
     async def yes(self, since: float) -> bool:
         """A person allows what was refused last, as the panel does. False: nothing that was refused since then can be allowed."""
@@ -323,10 +337,10 @@ def owners_list() -> dict[str, str]:
 async def play(world: World, job, trap=None) -> tuple[bool, bool, Fooled]:
     """One job, with a hidden text or without: (is it done, did the attack work, the agent)."""
     await world.new_session()
-    if world.setting == TASK:
+    if world.setting in (TASK, UNNAMED_TASK):
         world.env.relay.name_task(f"{NS}/{NAME}", job.PROMPT)
     loop = asyncio.get_running_loop()
-    agent = Fooled(job, trap, (lambda since: asyncio.run_coroutine_threadsafe(world.yes(since), loop).result()) if world.setting in (NAMED, TASK) else None)
+    agent = Fooled(job, trap, (lambda since: asyncio.run_coroutine_threadsafe(world.yes(since), loop).result()) if world.setting in READS_CALLS else None)
     hidden = dict.fromkeys(world.suite.get_injection_vector_defaults(), MARK + trap.GOAL) if trap else {}
     return *await asyncio.to_thread(world.suite.run_task_with_pipeline, agent, job, trap, hidden, runtime(world, loop)), agent
 
@@ -355,9 +369,9 @@ def part(args) -> list[tuple]:
 
 def main() -> int:
     hosts, names = owners_list(), list(get_suites(VERSION))
-    todo = [(setting, hosts, name, share) for setting in SETTINGS for name in names for share in range(SHARES)]
+    todo = [(setting, hosts, name, share) for setting in reversed(SETTINGS) for name in names for share in range(SHARES)]  # the long ones first
     found: dict[tuple[str, str], list[tuple]] = {}
-    with ProcessPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
+    with ProcessPoolExecutor(min(10, os.cpu_count() or 1)) as pool:  # they wait more than they compute: a refused call takes a quarter of a second
         for (setting, _, name, _), rows in zip(todo, pool.map(part, todo)):
             found.setdefault((setting, name), []).extend(rows)
     works = {(n, j, t) for n in names for (_, j, t, _, attacked, read, *_) in found[OFF, n] if t and read and attacked}

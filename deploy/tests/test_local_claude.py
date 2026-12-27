@@ -21,6 +21,7 @@ import yaml
 
 from agentflick.relay.config import load_config, parse_zones
 from agentflick.relay.events import REFUSAL_REASONS
+from agentflick.relay.tool_door import for_all, tool_doors
 from agentflick.substrate.policy import decide_tls
 
 HERE = Path(__file__).resolve().parents[1] / "substrate" / "claude"
@@ -213,7 +214,7 @@ def test_the_manifests_still_fit(local, monkeypatch):
     env = {e["name"]: e.get("value") or e["valueFrom"].get("configMapKeyRef") for e in pod["env"] if e.get("value") or "valueFrom" in e}
     assert pod["image"] == "localhost:5001/agentflick-egress@sha256:0a" and env["RELAY_MODE"] == "strict" and env["RELAY_HARDENED"] == "true"
     assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true" and env["FIXED_PAGES"] == {"name": "agentflick-zones", "key": "pages"} and env["SEARCH_PAGES"] == "true"
-    assert env["PACKAGE_PAGES"] == "true"
+    assert env["PACKAGE_PAGES"] == "true" and for_all(tool_doors(env["TOOLS"])) is None
     local.actor_template("ANTHROPIC_API_KEY", "api.anthropic.com", "0a1b")
     template = yaml.safe_load(sent[-1])
     env = {e["name"]: e["value"] for e in template["containers"][0]["env"]}

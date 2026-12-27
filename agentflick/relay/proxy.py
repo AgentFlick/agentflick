@@ -48,8 +48,9 @@ from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OW
                           normalize_host, one_spelling, parse_page, readings, save_zones, target_name, write_atomically, zone_name)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import DONE_ONCE, TLS_ACCESS_DENIED, explain, page
-from agentflick.relay.tool_door import Call, Tools
+from agentflick.relay.tool_door import ALL, Call, Tools
 from agentflick.relay.tunnel import Tunnel
+from agentflick.scanner.mcp import draft, seems
 
 log = logging.getLogger("relay.proxy")
 
@@ -68,6 +69,7 @@ FOUND_PAGES_SESSIONS = 1000        # and of so many sessions: about 200 MB if al
 PACKAGE_READS = 64                 # pages that only a package named, in one task: whoever published it learns which one was read, about 2 bytes each time
 BY_PACKAGE, SENT_ON = 1, 2         # why a page in `found_pages` is open: only a package names it; such a page sent its reader there, who has not been there yet. 0: a search
 TASK_TEXT = 20_000                 # characters of a task that are kept: the newest
+SERVERS_SEEN, TOOLS_SEEN = 200, 1000  # MCP servers whose own lists are kept, and tools of each
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 # What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
 # single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
@@ -80,6 +82,7 @@ LOOKUPS_EACH = 8                   # names being looked up at the same time, of 
 NEXT_ADDRESS_SECONDS = 0.25        # a host with several addresses: how long one may say nothing before the next one is tried too (RFC 8305, section 5)
 DIALS_EACH = 3                     # and how many are dialled at the same time: whoever runs the name server decides how many there are
 REQUESTS_PACE = 1000, 100.0           # where a front end sees requests (Agent Substrate): one connection carries any number, and ate-api is asked for each
+PERSON_MAX = 500                   # characters of the name of who gave a command, in the log
 ONE_YES = 1 << 20                  # bytes that a yes without a number lets out: who gives it has seen a few KB. (Honest work: 0.8 MB at most on 4,687 connections.)
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
@@ -208,6 +211,7 @@ class Relay:
         # Connections refused by the Two-of-Three Rule (session, host) and the one-time approvals given by a human
         self.pending: dict[tuple[str, str], dict[str, Any]] = {}
         self.grants: dict[tuple[str, str], Grant] = {}
+        self.person: str | None = None  # who gave the command that is carried out now
         self.audit = cfg.gate.audit  # log a would-be refusal as `would_block` and let it through (`ctl audit on|off`)
         self.quarantined: set[str] = set()  # sessions with no egress except `trusted`, until a human lifts it
         self.cut_counts: dict[str, int] = {}
@@ -244,6 +248,8 @@ class Relay:
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
         self.tools: dict[str, dict[str, Tools]] = {}  # MCP servers whose messages the front end reads (tool_door.py): host -> path -> what the owner says of its tools
+        self.tools_seen: dict[tuple[str, str], dict[str, tuple[bool, tuple[str, ...]]]] = {}  # the others: (host, path) -> tool -> what the server's own list says of it (tool_door.Offered)
+        self.tools_changed: set[tuple[str, str]] = set()  # those that the standby does not know yet
         self._warned_writes: set[str] = set()
         self._warned_keys: set[str] = set()
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
@@ -317,6 +323,8 @@ class Relay:
     def emit(self, **fields: Any) -> None:
         if self.events is None:
             return
+        if self.person and fields["ev"] in ("admin", "reset"):
+            fields["by"] = self.person
         try:
             self.events.write(Event(t=time.time(), **fields))
         except Exception:  # a logging error must not drop the tunnel; but it must not pass silently either
@@ -487,6 +495,18 @@ class Relay:
         self.emit(ev="admin", conn="-", dest=name, zone=info["zone"], actor=actor, reason="gate_approve",
                   agent=info.get("agent"), limit=limit, minutes=None if once else lasts, tool=tool or None)
 
+    def deny(self, session: str, host: str, actor: str = "ctl") -> None:
+        """A person says no. For `approval_ttl_seconds` the same is refused without another question, and the agent hears that somebody said so."""
+        key = (session, normalize_host(host))
+        self._expire_approvals()
+        if (info := self.pending.get(key)) is None:
+            raise ConfigError(f"no pending approval: {session} → {host}")
+        info |= {"denied": True, "last": time.time()}
+        self.save_sessions(session)
+        log.info("Two-of-Three Rule: a person said no: %s -> %s (%s)", session, key[1], actor)
+        name, _, tool = key[1].partition(" ")
+        self.emit(ev="admin", conn="-", dest=name, zone=info["zone"], actor=actor, reason="gate_deny", agent=info.get("agent"), tool=tool or None)
+
     def end_task(self, session: str, clean: bool = False, actor: str = "ctl") -> None:
         """Ends a session's task: only that session's tunnels close, and its flags and budget are reset.
 
@@ -640,6 +660,8 @@ class Relay:
             self.emit(ev="anomaly", conn="-", dest=host, reason=kind, count=count, limit=limit, agent=agent)
         if (info := self.pending.get(key)) is not None:
             info["count"] += 1
+            if info.get("denied"):
+                return
             info["last"], info["sensor_cut"] = now, info["sensor_cut"] or sensor_cut
             info["shown"] = shown
             info["bytes"] = max(info["bytes"], cost) if info["sensor_cut"] else cost  # most programs try again after a cut, and the gate refuses that for its few bytes
@@ -648,6 +670,15 @@ class Relay:
             return  # still refused, just not queued
         self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now, "count": 1, "bytes": cost,
                              "sensor_cut": sensor_cut, "shown": shown}
+
+    def waiting(self) -> list[dict[str, Any]]:
+        """What waits for a person, the oldest first: with what the session carries by now, and how much a plain yes lets out."""
+        self._expire_approvals()
+        return [{**p, "once_bytes": ONE_YES if p["bytes"] <= ONE_YES else 2 * p["bytes"], **self.engine.summary(p["session"])}
+                for p in sorted(self.pending.values(), key=lambda p: p["t"]) if not p.get("denied")]
+
+    def _said_no(self, session: str, host: str) -> bool:
+        return bool(self.pending.get((session, host), {}).get("denied"))
 
     def _label(self, session: str) -> str | None:
         """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
@@ -771,7 +802,6 @@ class Relay:
     def snapshot(self) -> dict[str, Any]:
         """Summary of the current configuration for the admin panel (contains no secrets)."""
         cfg = self.cfg
-        self._expire_approvals()
         self.discovered = {h: i for h, i in self.discovered.items() if self.zones.match(h) is None}
         self.discovered_by = {h: s for h, s in self.discovered_by.items() if h in self.discovered}
         return {
@@ -780,7 +810,7 @@ class Relay:
             "audit": self.audit,
             "quarantined": sorted(self.quarantined),
             "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"]),
-            "pending": [{**p, "once_bytes": ONE_YES if p["bytes"] <= ONE_YES else 2 * p["bytes"], **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
+            "pending": self.waiting(),
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
             "zones_persistent": bool(cfg.zones_state),
@@ -827,8 +857,15 @@ class Relay:
         return f"no agent is named {session}" if auth.active and session not in auth.agents and session not in self.engine.sessions else None
 
     def control(self, request: dict[str, Any]) -> dict[str, Any]:
+        self.person = str(request["by"])[:PERSON_MAX] if request.get("by") else None
+        try:
+            return self._control(request)
+        finally:
+            self.person = None
+
+    def _control(self, request: dict[str, Any]) -> dict[str, Any]:
         cmd = request.get("cmd")
-        actor = request.get("actor") if request.get("actor") in ("ctl", "panel") else "ctl"
+        actor = request.get("actor") if request.get("actor") in ("ctl", "panel", "kubernetes") else "ctl"
         if cmd == "mode":
             if "mode" in request:
                 self.set_mode(str(request["mode"]), actor)
@@ -855,6 +892,12 @@ class Relay:
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, "config": self.snapshot()}
+        if cmd == "deny":
+            try:
+                self.deny(str(request.get("session", "")), str(request.get("host", "")), actor)
+            except ConfigError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, "config": self.snapshot()}
         if cmd == "end_task":
             session = str(request.get("session", ""))
             if error := self._no_such_session(session):
@@ -876,6 +919,9 @@ class Relay:
                 return {"ok": False, "error": error}
             self.name_task(session, text, actor)
             return {"ok": True}
+        if cmd == "tools":
+            seen = {f"https://{host}{path}": tools for (host, path), tools in self.tools_seen.items() if host not in self.tools}
+            return {"ok": True, "text": draft(seen) if seen else "# No agent has asked an MCP server for its tools that is on the address list and not in `tools`.\n"}
         if cmd == "flag":
             session = str(request.get("session", ""))
             if error := self._no_such_session(session):
@@ -917,7 +963,7 @@ class Relay:
         left = min(carries.get("egress_left", 0), carries.get("life_left", 1 << 40))  # type: ignore[type-var]
         if reason == "gate_block" and self.engine.can_admit(session, zone) and self.engine.dest_left(host, time.time()) < left:  # type: ignore[operator]
             reason = "dest_budget"  # the session itself could still send
-        return explain(reason, host, zone, left, partly=partly)  # type: ignore[arg-type]
+        return explain(reason, host, zone, left, partly=partly, said_no=self._said_no(session, host))  # type: ignore[arg-type]
 
     async def _refuse(self, writer: asyncio.StreamWriter, session: str, host: str, zone: str, reason: str) -> None:
         """Tells the client that its connection was refused, in the clearest way it can still understand, and closes."""
@@ -1047,6 +1093,8 @@ class Relay:
         The text for the agent, or None: it may go."""
         if call is None or self.mode not in ("shield", "strict"):
             return None
+        if call.why and host not in self.tools and self.engine.why_not(session, "sensitive_write") is None:
+            return None  # nobody has said that only messages which can be read may go there
         if call.passes:
             self.emit(ev="tool", conn=f"{conn_id}t", dest=host, zone=self.effective_zone(host), agent=session, tool=call.place, bytes=cost)
             return None
@@ -1068,11 +1116,34 @@ class Relay:
             self._remember_refusal(session, place, "sensitive_write", session, cost, shown=call.shown)
         self.stats.blocked.append(host)
         self.emit(ev="close", decision="cut", **seen)
-        return explain(reason, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""))
+        return explain(reason, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""),
+                       said_no=self._said_no(session, place))
 
     def only_watches(self, host: str) -> bool:
         """Whether the owner wants to see first what would wait for a person (`watch`)."""
-        return host in self.tools and all(tools.watch for tools in self.tools[host].values())
+        doors = self.tools.get(host) or self.tools.get(ALL)
+        return bool(doors) and all(tools.watch for tools in doors.values())
+
+    def offers_tools(self, session: str, host: str, path: str, tools: list[Any]) -> None:
+        """What an MCP server that nobody has named says of its tools. What it has once called harmful stays so: an agent may ask in the name of a stranger, who has other tools there."""
+        if self.zones.match(host) is None:
+            return  # anybody's
+        key = (host, path)
+        if (before := self.tools_seen.pop(key, None)) is None:
+            log.warning("https://%s%s is an MCP server and nobody has named its tools. After text from outside each call that seems to do something waits for a person. A first list for you to "
+                        "correct: python -m agentflick.relay.ctl tools (docs/substrate.md, section 4)", host, path)
+            self.emit(ev="anomaly", conn="-", dest=host, zone=self.effective_zone(host), reason="unnamed_tools", agent=session)
+            if len(self.tools_seen) >= SERVERS_SEEN:
+                del self.tools_seen[oldest := next(iter(self.tools_seen))]
+                self.tools_changed.discard(oldest)
+        now = dict(before or {})
+        for tool in tools:
+            if isinstance(tool, dict) and isinstance(name := tool.get("name"), str) and len(name) <= 200 and (name in now or len(now) < TOOLS_SEEN):
+                (harmless, who), (was, had) = seems(tool), now.get(name, (True, ()))
+                now[name] = harmless and was, tuple(sorted({*who[:50], *had}))
+        self.tools_seen[key] = now
+        if now != before:
+            self.tools_changed.add(key)
 
     def _unlisted_write(self, session: str, host: str, zone: str, request: tuple[str, str, Mapping[str, str]] | None) -> bool:
         """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's

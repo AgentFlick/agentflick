@@ -29,17 +29,19 @@ def objects(text: str) -> dict[tuple[str, str, str], dict]:
 
 
 @pytest.mark.parametrize("way", ["replace", "augment"])
-@pytest.mark.parametrize("mode", ["shield", "strict"])
+@pytest.mark.parametrize("mode", ["", "shield", "strict"])
 def test_chart_equals_the_plain_manifests(way, mode):
     done = helm("--set", f"way={way},relayMode={mode},image.tag=t", "--set-file", f"zones={ZONES}")
     assert done.returncode == 0, done.stderr
-    got, want = objects(done.stdout), objects(RAW[way].read_text(encoding="utf-8"))
+    got, want = objects(done.stdout), objects(RAW[way].read_text(encoding="utf-8")) | objects((DEPLOY / "substrate" / "approvals.yaml").read_text(encoding="utf-8"))
     zones = got.pop(("ConfigMap", "ate-system", "agentflick-zones"))
     assert zones["data"]["zones.yaml"] == ZONES.read_text(encoding="utf-8")
     deploy, = (d for d in want.values() if d["kind"] == "StatefulSet")
     container = deploy["spec"]["template"]["spec"]["containers"][0]
     container["image"] = "ghcr.io/agentflick/agentflick-egress:t"
-    next(e for e in container["env"] if e["name"] == "RELAY_MODE")["value"] = mode
+    shipped = next(e for e in container["env"] if e["name"] == "RELAY_MODE")
+    assert shipped["value"] == "strict", "protection is what you get if you say nothing"
+    shipped["value"] = mode or "strict"
     assert got == want
 
 
@@ -94,17 +96,18 @@ def test_the_tools_reach_the_container(tmp_path):
 
 def test_an_installation_says_what_is_off(tmp_path):
     """`helm template` leaves the notes out; a trial installation shows them and needs no cluster."""
-    (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": {"https://a.test/mcp": {"free": ["get_*"], "watch": True}}}), encoding="utf-8")
-
-    def notes(*args):
-        done = subprocess.run(["helm", "install", "x", str(CHART), "--dry-run=client", "--set-file", f"zones={ZONES}", *args], capture_output=True, text=True)
+    def notes(*args, **tools):
+        (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": {name.replace("others", "*").replace("mine", "https://a.test/mcp"): said for name, said in tools.items()}}), encoding="utf-8")
+        done = subprocess.run(["helm", "install", "x", str(CHART), "--dry-run=client", "--set-file", f"zones={ZONES}", "-f", str(tmp_path / "v.yaml"), *args], capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
         return done.stdout.partition("\nNOTES:\n")[2]
     plain = notes("--set", "way=replace,relayMode=strict")
-    assert all(switch in plain for switch in ("searchPages=true", "packagePages=true", "--draft"))
-    on = notes("--set", "way=replace,relayMode=strict,searchPages=true,packagePages=true", "-f", str(tmp_path / "v.yaml"))
-    assert "Off:" not in on and "Only watched: the tools of https://a.test/mcp" in on
-    assert "relayMode=strict" in notes("--set", "way=replace,relayMode=shield")
+    assert all(switch in plain for switch in ("searchPages=true", "packagePages=true", "relay.ctl tools"))
+    all_on = "--set", "way=replace,relayMode=strict,searchPages=true,packagePages=true"
+    on = notes(*all_on, mine={"free": ["get_*"], "watch": True})
+    assert "Off" not in on and "Only watched: the tools of https://a.test/mcp" in on and "relay.ctl tools" not in on
+    assert "servers that you have not named" in notes(*all_on, others={"watch": True}) and "Off:" in notes(*all_on, others={"free": ["*"]}, mine={"free": ["get_*"]})
+    assert "relayMode=strict" in notes("--set", "way=replace,relayMode=shield") and "Off in this way" in notes("--set", "way=augment")
 
 
 def test_worker_namespaces_get_the_policy():

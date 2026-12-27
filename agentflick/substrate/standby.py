@@ -18,6 +18,7 @@ from agentflick.substrate.kube import Kube, Lease
 from agentflick.substrate.pair import Pair, World
 from agentflick.substrate.passer import carry_on, join, open_door, split_address
 from agentflick.substrate.pep import ActivationTracker
+from agentflick.substrate.questions import Questions
 from agentflick.substrate.sessions import Sessions
 
 log = logging.getLogger("agentflick.substrate.pair")
@@ -42,6 +43,7 @@ class Standby:
             self.pair = Pair(f"{env['POD_NAME']}/{secrets.token_hex(4)}", address, f"{host}:{port}", Lease(Kube(), env["POD_NAMESPACE"], name),
                              World(address, env["ATEAPI_CLIENT_BUNDLE"], env["PAIR_CA_FILE"]))
         self.health_port = int(env.get("HEALTH_PORT") or 0)
+        self.namespace = env.get("POD_NAMESPACE")
 
     def _go_on(self, work: Any) -> None:
         self.background.add(asyncio.create_task(work))
@@ -52,18 +54,20 @@ class Standby:
             await asyncio.start_server(self._health, None, self.health_port)
         if self.pair is None:
             return None
-        signal.signal(signal.SIGTERM, self._end)  # the first process of a container has to say so itself
+        # The first process of a container has to say so itself. With signal.signal() a process that has stood still can notice it seconds later: then another thread gets it.
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, self._end)
         self.passing = await asyncio.start_server(self._pass_on, None, self.port, reuse_port=True)
         ctl = await serve_ctl(self._ask, self.ctl_socket)
         texts = await asyncio.to_thread(self.pair.wait)
         ctl.close()
         return texts
 
-    def _end(self, *_: Any) -> None:
+    def _end(self) -> None:
         """The pod ends, and it is not this gateway's turn."""
+        assert self.pair is not None
         with contextlib.suppress(OSError):
-            if self.pair is not None and self.pair.door_there:
-                carry_on(open_door(self.port), self.pair.door_there, self.linger)
+            if there := self.pair.door_there:
+                carry_on(open_door(self.port), there, self.linger)
         os._exit(0)
 
     def begin(self, relay: Relay, activations: ActivationTracker, texts: dict[str, str] | None) -> None:
@@ -75,6 +79,8 @@ class Standby:
             self.pair.lead()
             self._go_on(sessions.follow())
             loop.add_signal_handler(signal.SIGTERM, self._leave, sessions)
+        if self.namespace:
+            self._go_on(Questions(relay, Kube(), self.namespace).follow())
 
     def open(self, close: Callable[[], Any]) -> None:
         """This gateway takes connections itself now, also those that have waited here. `close`: so that it takes no more."""

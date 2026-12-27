@@ -78,6 +78,10 @@ Fill-Key "PANEL_ADMIN_TOKEN"
 if ($ProfileName -eq "production") {
   Fill-Key "AGENT_A_TOKEN"
   if (-not (Env-Get "RELAY_AUTH_UNAUTHENTICATED")) { Env-Set "RELAY_AUTH_UNAUTHENTICATED" "reject" }
+  if (-not (Env-Get "RELAY_MODE")) {
+    if (Env-Get "COMPOSE_FILE") { Fail "up to version 0.0.4 the mode was shield if .env did not say otherwise, and now it is strict, which refuses. Choose: write RELAY_MODE=strict or RELAY_MODE=shield into .env (docs/install.md, section 5)" }
+    Env-Set "RELAY_MODE" "strict"
+  }
   Env-Set "COMPOSE_FILE" "deploy/compose.yml"
   New-Item -ItemType Directory -Force (Join-Path $Root "deploy/production") -ErrorAction Stop | Out-Null
   $zones = Join-Path $Root "deploy/production/zones.yaml"

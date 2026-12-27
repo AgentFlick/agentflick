@@ -359,11 +359,11 @@ def gateway() -> None:
     for old, new in {
         "localhost:5001/agentflick-egress:dev": built("agentflick-egress", HERE.parent / "Dockerfile", REPO),
         "replicas: 2 ": "replicas: 1 ",  # there is only one node
-        "{name: RELAY_MODE, value: shield}": "{name: RELAY_MODE, value: strict}",
         '{name: RELAY_HARDENED, value: "false"}': '{name: RELAY_HARDENED, value: "true"}',  # your code came in over SSH: the gateway did not see it
         '{name: FIXED_PAGES, value: ""}': "{name: FIXED_PAGES, valueFrom: {configMapKeyRef: {name: agentflick-zones, key: pages}}}",
         '{name: SEARCH_PAGES, value: "false"}': '{name: SEARCH_PAGES, value: "true"}',
         '{name: PACKAGE_PAGES, value: "false"}': '{name: PACKAGE_PAGES, value: "true"}',
+        '{name: TOOLS, value: ""}': "{name: TOOLS, value: '{\"*\": {\"free\": [\"*\"]}}'}",  # nobody sits at an approval queue here: what an MCP server may do is decided by `allow`
     }.items():
         if text.count(old) != 1:
             raise Failed(f"pep.yaml has changed: no `{old}` in it")

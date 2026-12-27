@@ -59,6 +59,8 @@ class Gateway:
                 said = relay.refuse_call(who, "tools.test", *more, conn_id="x")
             case "found":
                 relay.found_page(who, *more)
+            case "offer":
+                relay.offers_tools(who, "tools.test", *more)
             case "page":
                 said = relay.is_fixed_page(who, *more), relay.takes_page(who, *more)
             case "read" | "send":  # a connection of its own, which ends at once
@@ -84,14 +86,15 @@ class Gateway:
         return {"session": relay.engine.summary(who), "asked": {k: i for k, i in relay.pending.items() if i["last"] > now - 300}, "yes": relay._expire_approvals() or relay.grants,
                 "quarantined": relay.quarantined, "mode": relay.mode, "audit": relay.audit, "zones": relay.zones, "tasks": {k: v for k, v in relay.task_texts.items() if v},
                 "saas": relay.engine.dest_left("saas.test", now), "reads": [(r.dest, r.n, r.m_after) for r in relay.engine._live_reads(session, now)],
-                "taint": (session.tainted_until, session.taint_source), "spent": session.guard, "package_reads": relay.package_reads.get(who, 0)}
+                "taint": (session.tainted_until, session.taint_source), "spent": session.guard, "package_reads": relay.package_reads.get(who, 0),
+                "tools": relay.tools_seen}
 
 
 def something(rng: random.Random, first: Gateway, versions: dict[str, int]) -> tuple[Any, ...]:
     """What an actor or a person does next."""
     who, host, relay = rng.choice(ACTORS), rng.choice(HOSTS), first.relay
     page = f"https://news{rng.randrange(3)}.test/{rng.choice(['', 'a/', 'a/b'])}"
-    match rng.randrange(16):
+    match rng.randrange(17):
         case 0:
             versions[who] += 1  # a new process, or news about the same one
             new = rng.random() < 0.5
@@ -114,10 +117,12 @@ def something(rng: random.Random, first: Gateway, versions: dict[str, int]) -> t
             return "page", who, page.split("/")[2], 443, target
         case 12 | 13 if relay.pending:
             session, asked = rng.choice(sorted(relay.pending))
-            return "ctl", session, {"cmd": "approve", "host": asked, **rng.choice([{}, {"minutes": 5}, {"bytes": 1000}, {"minutes": 2, "bytes": 5000}, {"bytes": 2 * UNDECLARED}])}
+            return "ctl", session, {"cmd": "approve", "host": asked, **rng.choice([{}, {"minutes": 5}, {"bytes": 1000}, {"minutes": 2, "bytes": 5000}, {"bytes": 2 * UNDECLARED}, {"cmd": "deny"}])}
         case 14:
             return "ctl", who, rng.choice([{"cmd": "end_task"}, {"cmd": "end_task", "clean": True}, {"cmd": "quarantine", "on": rng.random() < 0.3}, {"cmd": "flag", "flag": "sensitive"},
                                            {"cmd": "page", "url": page}, {"cmd": "task", "text": f"write to {rng.randrange(3)}"}])
+        case 16:
+            return "offer", who, rng.choice(["/mcp", "/a b"]), [{"name": rng.choice(["get", "send"]), "inputSchema": {"properties": {rng.choice(["to", "x"]): {}}}}]
         case 15 if rng.random() < 0.3:
             return "ctl", who, rng.choice([{"cmd": "mode", "mode": rng.choice(["strict", "strict", "shield"])}, {"cmd": "audit", "on": rng.random() < 0.3}, {"cmd": "zones_reset"}, {"cmd": "reset"},
                                            {"cmd": "zone", "host": "other.test", "zone": rng.choice(["allowed", "canary", "read_only"])}])

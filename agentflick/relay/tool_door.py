@@ -1,6 +1,7 @@
 """What a message to an MCP server does: whether it only reads, and if not, who gets something by it. A gateway that knows only hosts sees no difference
 between a mail to a customer and one to an attacker: both go to the mail server. The owner says which tools and which receivers need nobody's word
-(TOOLS, docs/substrate.md); everything else waits for a person once the session has read something from outside."""
+(TOOLS, docs/substrate.md); everything else waits for a person once the session has read something from outside. Of a server that nobody has named the gateway goes by the
+names of the tools and by what the server's own list says of them."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ import html
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Container, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote
@@ -18,6 +19,7 @@ from urllib.parse import unquote
 from agentflick.relay.config import ConfigError, parse_page
 from agentflick.relay.model_door import MAX_PARTS, once
 from agentflick.relay.refusal import page
+from agentflick.scanner.mcp import seems
 from agentflick.scanner.scan import printable
 
 # What a client says beside its calls. Reading a resource or a prompt is among it: the zone of the host says what may come back.
@@ -45,6 +47,8 @@ AT_HOME = re.compile(r"127(?:\.\d+){1,3}|0\.0\.0\.0|\[::1\]")  # the reader's ow
 QUOTED = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)')""")  # the value of an attribute in HTML
 PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX, DIGITS = 200, 4000, 1000, 32  # with 16 digits an agent finds a harmless call and a harmful one that have the same
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
+ALL = "*"  # in TOOLS, in place of an address: what holds at every server that is not named there
+Offered = Mapping[str, tuple[bool, Collection[str]]]  # what a server's own list says of its tools: name -> (it seems harmless, its arguments that say who gets something), see seems()
 
 
 @dataclass(frozen=True)
@@ -73,7 +77,7 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
     out: dict[str, dict[str, Tools]] = {}
     try:
         for url, said in json.loads(text or "{}", object_pairs_hook=once).items():
-            host, port, target = parse_page(url)
+            host, port, target = (ALL, 443, "") if url == ALL else parse_page(url)
             free, to, known, watch = said.pop("free", []), said.pop("to", {}), said.pop("known", []), said.pop("watch", False)
             if said or port != 443 or "?" in target or not isinstance(watch, bool):
                 raise ConfigError(f"{url}: a whole https address without a port or a query, and below it only `free`, `to`, `known` and `watch` (true or false)")
@@ -90,9 +94,47 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
     return out
 
 
-def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callable[[str], bool], task: str = "") -> tuple[bytes, Call | None]:
+def for_all(doors: Mapping[str, Mapping[str, Tools]]) -> Tools | None:
+    """What holds at a server that is not named, or None: its messages need not be read."""
+    said = doors.get(ALL, {}).get("", Tools())
+    return None if ALL in said.free else said
+
+
+def may_call(body: bytes) -> bool:
+    """Whether it is worth reading: the word is in it, or a sign that can hide it (`\\u0074`, or the zeros of UTF-16)."""
+    return b"tools/" in body or b"\\" in body or b"\0" in body
+
+
+def unnamed(body: bytes, headers: Mapping[str, str], offered: Offered, for_all: Tools, strange: Callable[[str], bool], task: str = "") -> tuple[bytes, Call | None, bool, bool]:
+    """read() for JSON to a host whose tools nobody has named: (the message as the gateway sends it on, what in it needs a person's yes, whether it calls a tool, whether it asks for
+    the list of them). shortcut: who writes requests by hand can write one that a careless server takes for a call and this does not; upgrade by naming the server."""
+    methods: set[str] = set()
+    if len(body) > MESSAGE_MAX:
+        methods = {"tools/call"} if b"tools/call" in body else methods  # read() refuses it
+    elif may_call(body):
+        try:
+            said = json.loads(body, object_pairs_hook=_Pairs)
+        except (ValueError, RecursionError):  # no server takes it
+            said = None
+        for one in [said] if isinstance(said, _Pairs) else said or ():
+            methods |= {str(value) for name, value in one if _plain(name) == "method"} if isinstance(one, _Pairs) else set()
+    if "tools/call" not in methods:
+        return body, None, False, "tools/list" in methods
+
+    def tools(name: str, arguments: dict[str, Any]) -> Tools:
+        # Without the list nobody knows which arguments the tool has, and a fooled agent could add one that names a friend: then no receiver lets a call pass.
+        harmless, who = offered.get(name) or (seems({"name": name, "inputSchema": {"properties": arguments}})[0], ())
+        return Tools((*for_all.free, *[name] * harmless), {**({name: frozenset(map(_plain, who))} if who else {}), **(for_all.to or {})}, for_all.known, for_all.watch)
+    try:
+        return *read(body, headers, tools, strange, task), True, False
+    except ValueError as exc:
+        return body, Call(None, why=str(exc)), True, False
+
+
+def read(body: bytes, headers: Mapping[str, str], tools: Tools | Callable[[str, dict[str, Any]], Tools], strange: Callable[[str], bool], task: str = "") -> tuple[bytes, Call | None]:
     """The message as the gateway sends it on, and what in it needs a person's yes, if anything does. ValueError: it cannot be read, or in more than one way.
-    `strange`: whether a host may belong to a stranger (config.STRANGERS). `task`: what the owner has asked for (Relay.name_task): whom it names needs nobody's word."""
+    `tools`: what the owner says of them, or a function of the call's tool and arguments. `strange`: whether a host may belong to a stranger (config.STRANGERS).
+    `task`: what the owner has asked for (Relay.name_task): whom it names needs nobody's word."""
     if len(body) > MESSAGE_MAX or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         raise ValueError(f"it has more than {MESSAGE_MAX >> 20} MB, or more parts than the gateway looks through")
     try:
@@ -115,6 +157,8 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callabl
     for about in params, m.get("result"):
         if isinstance(about, dict):
             about.pop("_meta", None)  # between the client and the server: a number for the progress, the version of the protocol
+    if not isinstance(tools, Tools):
+        tools = tools(str(named), params.get("arguments") if isinstance(params.get("arguments"), dict) else {})
     if "method" not in m and ("result" in m or "error" in m) or method == "tasks/update":  # the server has asked for something, and here is the answer
         name, said, free, number = "(answer)", {"result": m.get("result", params)}, True, method and number
         fields: Iterable[str] | None = frozenset().union(*(tools.to or {}).values())

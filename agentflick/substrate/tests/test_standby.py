@@ -167,7 +167,8 @@ def test_the_other_gateway_goes_on(tmp_path, module):
 
             await two.start()
             assert one.log().endswith("stands by\n")
-            two.process.send_signal(signal.SIGTERM)  # now it is the standby that ends. What goes through it in this moment breaks
+            for what in signal.SIGSTOP, signal.SIGTERM, signal.SIGCONT:  # now it is the standby that ends. After it has stood still any thread may get the signal.
+                two.process.send_signal(what)                            # What goes through it in this moment breaks
             await asyncio.sleep(0.5)
             assert await asks(two) == before
             assert two.process.poll() is None and await asks(one) == before

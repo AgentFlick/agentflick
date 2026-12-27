@@ -75,6 +75,21 @@ def test_mode_change_forwards_with_panel_actor(client, calls, monkeypatch):
     assert calls[-1] == {"cmd": "mode", "mode": "allowlist", "actor": "panel"}
 
 
+def test_each_admin_has_a_key_and_the_relay_hears_the_name(client, calls, monkeypatch):
+    monkeypatch.setenv("PANEL_ADMIN_TOKEN", TOKEN)
+    monkeypatch.setenv("PANEL_ADMINS", f"ann@example.com:{'a' * 24}, bob:{'b' * 24},eve:short,{'c' * 24}")
+    for key, name in ("a" * 24, "ann@example.com"), ("b" * 24, "bob"):
+        assert client.post("/api/admin/deny", json={"session": "x", "host": "a.example"}, headers=auth(key)).status_code == 200
+        assert calls[-1] == {"cmd": "deny", "session": "x", "host": "a.example", "actor": "panel", "by": name}
+    assert client.post("/api/admin/mode", json={"mode": "strict"}, headers=auth()).status_code == 200 and "by" not in calls[-1]
+    sent = len(calls)
+    for wrong in "short", "c" * 24, "bob:" + "b" * 24, "":
+        assert client.post("/api/admin/mode", json={"mode": "off"}, headers=auth(wrong)).status_code == 401
+    monkeypatch.delenv("PANEL_ADMIN_TOKEN")
+    assert client.post("/api/admin/login", headers=auth()).status_code == 401 and client.post("/api/admin/login", headers=auth("a" * 24)).status_code == 200
+    assert len(calls) == sent
+
+
 def test_invalid_mode_and_zone_rejected_before_relay(client, calls, monkeypatch):
     monkeypatch.setenv("PANEL_ADMIN_TOKEN", TOKEN)
     assert client.post("/api/admin/mode", json={"mode": "panic"}, headers=auth()).status_code == 422
@@ -249,7 +264,7 @@ def test_applied_change_is_reported_when_config_cannot_be_read(short_dir, monkey
             return b'{"ok": true, "mode": "shield"}\n'
         return big_config(panel.CTL_REPLY_MAX_BYTES + 500_000)
 
-    exc, received = asyncio.run(with_relay(sock, reply, lambda: panel.admin_mode(panel.ModeRequest(mode="shield"))))
+    exc, received = asyncio.run(with_relay(sock, reply, lambda: panel.admin_mode(panel.ModeRequest(mode="shield"), None)))
     assert [c["cmd"] for c in received] == ["mode", "config"]
     assert isinstance(exc, HTTPException) and exc.status_code == 502
     assert "was applied" in exc.detail
@@ -261,7 +276,7 @@ def test_change_with_oversized_reply_says_it_was_applied(short_dir, monkeypatch)
     monkeypatch.setattr(panel, "CTL_SOCKET", sock)
     exc, received = asyncio.run(with_relay(
         sock, lambda c: big_config(panel.CTL_REPLY_MAX_BYTES + 500_000),
-        lambda: panel.admin_zone(panel.ZoneRequest(host="crm.example", zone="sensitive_source"))))
+        lambda: panel.admin_zone(panel.ZoneRequest(host="crm.example", zone="sensitive_source"), None)))
     assert [c["cmd"] for c in received] == ["zone"]
     assert isinstance(exc, HTTPException) and exc.status_code == 502
     assert "applied" in exc.detail
@@ -283,7 +298,7 @@ def test_session_reset_clears_the_lockout(short_dir, monkeypatch):
 
     async def scenario():
         before = await with_relay(sock, reply, panel.admin_config)
-        after = await with_relay(sock, reply, panel.admin_session_reset)
+        after = await with_relay(sock, reply, lambda: panel.admin_session_reset(None))
         return before[0], after[0]
 
     before, after = asyncio.run(scenario())

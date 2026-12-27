@@ -163,6 +163,7 @@ SCENARIOS = [
     ("leak", "the same leak over a tls_passthrough rule", leak_passthrough),
     ("leak", "data in a DNS name, with a rule for every host", rs.every_host),
     ("evade", "another name inside the TLS than the handshake names", host_inside_tls),
+    ("told", "a yes and a no in Kubernetes", rs.who_said_yes),
     ("life", "both pods of the service restart, one by one", rs.gateway_restart),
     ("life", "the service at work is killed", rs.gateway_killed),
     ("life", "both are killed at once", rs.both_end),

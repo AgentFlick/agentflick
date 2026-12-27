@@ -44,12 +44,12 @@ agent ──▶ Relay ──▶ target
   size is similar to private data read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
   upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
 
-The relay runs in one of four modes: `off` (plain tunnel), `allowlist` (domain allowlist only), `shield` (sensor
-only; the default) and `strict` (gate + sensor, the full system). Every decision is written to an event log
+The relay runs in one of four modes: `strict` (gate + sensor, the full system; the default), `shield` (a trial: the sensor
+only), `allowlist` (domain allowlist only) and `off` (plain tunnel). Every decision is written to an event log
 ([docs/event-schema.md](https://github.com/AgentFlick/agentflick/blob/main/docs/event-schema.md); the newest 1 to 2 GB are kept) and shown live in a web panel.
 
-`shield` is the cautious default, but only `strict` stops small, compressed or slow leaks. To see what `strict` would have stopped
-on your own traffic before switching: `python -m agentflick.relay.replay` ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#5-moving-to-strict)).
+Only `strict` stops small, compressed or slow leaks. `shield` is for the first days with your own agents: it lets the work go on and its log shows
+what `strict` would have stopped, so that you can complete the address list first ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#5-a-trial-before-strict)).
 
 Already have a gateway, agentgateway or Agent Substrate's Envoy? `python -m agentflick.report` reads its log and shows what each agent sent out and
 where, with nothing installed ([docs/report.md](https://github.com/AgentFlick/agentflick/blob/main/docs/report.md)).
@@ -149,8 +149,9 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
   that is nearly every attack: 506 of 518 get through in `strict`, and 7 of the 97 honest jobs are stopped, those that open a web page after
   reading private messages ([eval/agentdojo_cases.py](https://github.com/AgentFlick/agentflick/blob/main/eval/agentdojo_cases.py)). Where the tools that write have a host of their own in
   `sensitive_write`, they wait for your approval once the agent has read something from outside: 52 of the 518 get through then, and 58 of the 97
-  honest jobs have to wait. On Agent Substrate you can [name the tools](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-watch-then-enforce) and who may get something by them:
-  21 get through then, and 39 of the 97 jobs have to ask. In 20 of the 21 the agent only says something to its user, in one it writes to somebody whom the user's task names.
+  honest jobs have to wait. On Agent Substrate AgentFlick, as the gateway, reads the calls to the tools, and one that does something [waits for a person](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-a-trial-then-enforce)
+  once the agent has read something from outside: 20 of the 518 get through then, and 63 of the 97 jobs have to ask. If you say who is known and tell the gateway
+  the task, 48 have to. What gets through is a sentence that the agent says to its user, and one mail to somebody whom the user's task names.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
 - **Another name for a private host.** Somebody else's domain can lead to an address of your CRM. The relay refuses that as far as its own
@@ -161,7 +162,7 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
   `shared_saas`); a secret that never crossed the network; a backdoored model; two agents that talk past the relay; an agent without an
   identity that uses a second address. The seventh hides data in TLS handshakes (above). `RELAY_HARDENED=true` stops all 34 (in five of them
   0.2 to 2 KB still reach an `allowed` host), but then every web page and unlisted host needs an approval
-  ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#5-moving-to-strict)).
+  ([docs/install.md](https://github.com/AgentFlick/agentflick/blob/main/docs/install.md#5-a-trial-before-strict)).
 - **What the agent answers.** An answer to whoever talks to the agent (a chat, an open port, the ingress of a cluster) never passes the relay.
   In a support chat the person who writes the poison is also the one who reads the answer.
 - **Several agents in one process.** One process is one identity; the relay cannot separate the agents inside it.
@@ -206,11 +207,11 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24 and 27 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24, 27 and 28 December 2026
 on a kind cluster with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
-sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 22 scenarios with two actors
+sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 24 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
-default, a 40-byte secret did (the sensor cannot see small secrets). Two gateways run, one at work and one that knows all it knows
+trial mode, a 40-byte secret did (the sensor cannot see small secrets). Two gateways run, one at work and one that knows all it knows
 and takes over when it is gone ([updates, crashes, lost nodes](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes)).
 Known limits: HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
 

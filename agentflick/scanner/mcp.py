@@ -17,6 +17,7 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -116,27 +117,29 @@ def _words(name: str) -> list[str]:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name).replace("-", " ").replace("_", " ").replace(".", " ").lower().split()
 
 
-def draft(tools: list[dict[str, Any]], address: str) -> str:
-    """The value `tools` for the chart. It rests on names and on what the server says of itself, so nobody may use it unread: what is wrong in `free` lets things out."""
-    free, to, ask = [], {}, []
-    for tool in tools:
-        name, schema, hints = str(tool.get("name", "?")), tool.get("inputSchema"), tool.get("annotations")
-        fields = schema.get("properties") if isinstance(schema, dict) else None
-        who = [str(field) for field in fields if set(_words(str(field))) & RECEIVES and _words(str(field)) not in (["email", "id"], ["mail", "id"])] if isinstance(fields, dict) else []
-        reads = hints.get("readOnlyHint") if isinstance(hints, dict) else None
-        if not any("url" in _words(field) or "uri" in _words(field) for field in who) and (reads is True or reads is None and _words(name)[:1] and _words(name)[0] in READS):
-            free.append(name)
-        elif who and not set(_words(name)[:1]) & UNDOES:
-            to[name] = who
-        else:
-            ask.append(name)
+def seems(tool: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Whether it seems to change nothing and to tell nobody anything, and if not, its arguments that say who gets something by it. From names, and from what the server says of itself."""
+    name, schema, hints = str(tool.get("name", "?")), tool.get("inputSchema"), tool.get("annotations")
+    fields = schema.get("properties") if isinstance(schema, dict) else None
+    who = [str(field) for field in fields if set(_words(str(field))) & RECEIVES and _words(str(field)) not in (["email", "id"], ["mail", "id"])] if isinstance(fields, dict) else []
+    reads = hints.get("readOnlyHint") if isinstance(hints, dict) else None
+    if not any("url" in _words(field) or "uri" in _words(field) for field in who) and (reads is True or reads is None and _words(name)[:1] and _words(name)[0] in READS):
+        return True, []
+    return False, [] if set(_words(name)[:1]) & UNDOES else who
+
+
+def draft(servers: Mapping[str, Mapping[str, tuple[bool, Collection[str]]]]) -> str:
+    """The value `tools` for the chart: address -> tool -> what it seems() to do. Nobody may use it unread: what is wrong in `free` lets things out."""
     write = json.dumps  # a list as JSON writes it is one in YAML too, whatever the names hold
-    lines = ["# A draft, made from the names of the tools and what the server says of them. Read each line: what stands in `free` can never be stopped.", "tools:", f"  {write(address)}:",
-             "    watch: true   # nothing waits yet: the log says what would (`would_block`). Take this line out when the list is right",
-             f"    free: {write(free)}   # these seem to change nothing and to tell nobody anything", "    to:           # who gets something by these: add what is missing, take out what is not that"]
-    lines += [f"      {write(name)}: {write(who)}" for name, who in to.items()] or ["      {}"]
-    lines += ["    known: []     # who may always get something, for example \"@example.com\". Whom the task names (`ctl task`) need not be here"]
-    return "\n".join([*lines, *(f"# asks each time: {printable(write(name))}" for name in ask)]) + "\n"
+    lines = ["# A draft, made from the names of the tools and what the server says of them. As it stands it says what the gateway goes by without a list: each line that you correct",
+             "# saves questions. Read all of them: what stands in `free` can never be stopped.", "tools:"]
+    for address, tools in servers.items():
+        lines += [f"  {write(address)}:", f"    free: {write([name for name, (harmless, _) in tools.items() if harmless])}   # these seem to change nothing and to tell nobody anything",
+                  "    to:           # who gets something by these: add what is missing, take out what is not that"]
+        lines += [f"      {write(name)}: {write(list(who))}" for name, (_, who) in tools.items() if who] or ["      {}"]
+        lines += ["    known: []     # who may always get something, for example \"@example.com\". Whom the task names (`ctl task`) need not be here"]
+        lines += [f"    # asks each time: {printable(write(name))}" for name, (harmless, who) in tools.items() if not harmless and not who]
+    return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -153,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if args.draft:
-        print(draft(tools, args.draft), end="")
+        print(draft({args.draft: {str(tool.get("name", "?")): seems(tool) for tool in tools}}), end="")
         return 0
     result = check_tools(tools, pins)
     if args.update:

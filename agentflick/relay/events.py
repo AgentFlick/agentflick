@@ -55,7 +55,8 @@ class Event:
     dropped: int | None = None                  # on a cut: held bytes that never went to the target
     mode: str | None = None
     reason: str | None = None
-    actor: str | None = None                    # in an admin event: who made the change (ctl, panel)
+    actor: str | None = None                    # in an admin event: the way by which the change came (ctl, panel, kubernetes)
+    by: str | None = None                       # and the person: with `kubernetes` as the API server knows them, with `panel` whose key it was, with `ctl` what was said there
     prev: str | None = None                     # in an admin event: previous value (mode or zone)
     alias_of: str | None = None                 # alias_block, shared_zone_block: the other name that owns the address
     agent: str | None = None                    # name of the authenticated agent (not written for an unauthenticated session)

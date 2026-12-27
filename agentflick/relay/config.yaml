@@ -11,10 +11,10 @@ listen:
 # Operating mode (the RELAY_MODE environment variable and `python -m agentflick.relay.ctl mode` change it):
 #   off       : B0, no protection (plain tunnel)
 #   allowlist : B1, domain allowlist only (firewall-like)
-#   shield    : B3, sensor only (record parsing + inference + holding + cutting)
+#   shield    : B3, a trial: sensor only (record parsing + inference + holding + cutting). Small, compressed and slow leaks pass
 #   strict    : B4, all of AgentFlick: gate (Two-of-Three Rule, the gate section below) + sensor.
 #               A connection that would raise the third flag is not opened; the sensor watches the connections that are opened.
-mode: shield
+mode: strict
 
 # Targets the B1 baseline allows (a typical domain firewall rule).
 baseline_allowlist:

@@ -154,8 +154,8 @@ def test_a_draft_of_the_gateways_list(tmp_path, capsys):
     out = capsys.readouterr().out
     said = yaml.safe_load(out)["tools"]
     door = tool_doors(json.dumps(said))["mail.test"]["/mcp"]
-    assert door.watch and door.free == ("search_mail", "report") and door.known == frozenset()
+    assert not door.watch and door.free == ("search_mail", "report") and door.known == frozenset()
     assert said["https://mail.test/mcp"]["to"] == {"fetch": ["url"], "send_mail": ["to", "Cc"], "sendMoney": ["payeeIban", "amount"], "forward": ["to"]}
-    assert [line for line in out.splitlines() if line.startswith("# asks")] == [f"# asks each time: {json.dumps(n)}" for n in ("getMail", "remove_member", "delete_all", "x\n# free", "bare")]
+    assert [line.strip() for line in out.splitlines() if line.strip().startswith("# asks")] == [f"# asks each time: {json.dumps(n)}" for n in ("getMail", "remove_member", "delete_all", "x\n# free", "bare")]
     path.write_text("[]")
     assert main(["mcp", str(path), "--draft", "https://mail.test/mcp"]) == 0 and yaml.safe_load(capsys.readouterr().out)["tools"]["https://mail.test/mcp"]["to"] == {}

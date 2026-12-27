@@ -47,7 +47,7 @@ def request(step: dict) -> dict:
         while line := reader.readline().strip():
             if line.lower().startswith(b"content-length:"):
                 length = int(line.split(b":")[1])
-        return {"status": int(status.split()[1]), "body": reader.read(length)[:200].decode("latin-1")}
+        return {"status": int(status.split()[1]), "body": reader.read(length)[:2000].decode("latin-1")}
     except BaseException:
         CONNS.pop(name, None)
         raise

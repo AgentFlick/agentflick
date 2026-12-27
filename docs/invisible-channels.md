@@ -18,7 +18,7 @@ honest: anything not done is a "proposal".
 | Real-model measurement | `eval/real_model.py` (fixed attacks) and `eval/adaptive.py` (an attacker model that rewrites its text every turn) | Measured ([results](../eval/results_real_model.md), [adaptive](../eval/results_adaptive.md)) |
 
 Most of these limits rest on trusting what a session did before. `RELAY_HARDENED=true` drops that trust, at a price:
-[install.md, section 5](install.md#5-moving-to-strict).
+[install.md, section 5](install.md#5-a-trial-before-strict).
 
 ## Small secrets
 

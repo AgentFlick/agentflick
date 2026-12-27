@@ -70,11 +70,17 @@ def test_the_list_of_changes_says_how_long_an_approval_lasts():
     assert said.count("One-time approval") == 3
 
 
+def test_the_list_of_changes_says_who_it_was():
+    said = page({"ev": "admin", "conn": "-", "dest": "h.example", "zone": "external_sink", "actor": "panel", "by": "<b>Ann</b>", "reason": "gate_deny", "tool": "send to eve"},
+                {"ev": "admin", "conn": "-", "dest": "h.example", "zone": "external_sink", "actor": "kubernetes", "by": "bob@example.com", "reason": "gate_approve"})["audit"]
+    assert "Kubernetes: bob@example.com" in said and "Panel: &lt;b&gt;Ann&lt;/b&gt;" in said and "No to h.example send to eve" in said
+
+
 def test_the_button_says_how_much_a_click_lets_out():
     """It said "Allow once", and that was any amount."""
     waiting = {"session": "ns/a", "agent": "ns/a", "host": "h.example", "zone": "external_sink", "count": 1, "flags": ["egress", "untrusted"], "bytes": 79}
     said = page({"config": {"pending": [{**waiting, "once_bytes": 2**20}, {**waiting, "once_bytes": 6_000_000}, {**waiting, "bytes": 2**40 + 79, "once_bytes": 2**41 + 158}]}})["pending"]
-    assert [part.split(" ns/a")[0].strip() for part in said.split("Allow once, ")[1:]] == ["at most 1 MB", "at most 5.7 MB", "without a limit"]
+    assert [part.split(" No")[0] for part in said.split("Allow once, ")[1:]] == ["at most 1 MB", "at most 5.7 MB", "without a limit"]
 
 
 def test_whoever_approves_a_call_to_a_tool_sees_what_it_says():
