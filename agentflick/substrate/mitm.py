@@ -65,6 +65,8 @@ DRAIN_TIMEOUT, DRAIN_LIMIT = 2.0, 1 << 20  # after a refusal: how long and how m
 UNREACHABLE = b"The gateway could not reach this host. This is a network fault, not a refusal.\n"
 BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
                % (len(UNREACHABLE), UNREACHABLE))
+HUNG_UP = ("The server of this host closed the connection at the moment when this request came. Nothing was sent. This is a network fault, not a refusal: make the "
+           "same request again.\n")
 OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
 FIXED_REQUEST = (b"GET %s HTTP/1.1\r\nHost: %s\r\n" + OUR_NAME + b"\r\nAccept: */*\r\n"
                  b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
@@ -429,14 +431,18 @@ class Mitm:
             text = pep.relay.refuse_request(who.agent, host, _wire_size(size), agent=who.agent, conn_id=conn, now=now)
             return None if text is None else page(text)
 
-        async def cut_off() -> bool:
-            """Whether the relay has cut the connection to the server. Then the agent gets the reason, if it still waits for an answer: without a word it looks like a
-            network fault, agents try again for minutes, and the client library of an MCP server ends the whole session."""
+        async def cut_off(server_gone: bool = False) -> bool:
+            """Whether the relay has ended the connection to the server. Then the agent gets the reason, if it still waits for an answer: without a word it looks like a
+            network fault, agents try again for minutes, and the client library of an MCP server ends the whole session. Where the server has hung up, other clients
+            know best what to do with a connection that ends: many ask again by themselves."""
             nonlocal cut
+            if server_gone:
+                pep.relay.hung_up(conn)
             if (why := pep.relay.cuts.pop(conn, None)) is not None:
-                cut = True
-                if had == tls.wrote and not piped:
-                    text = pep.relay.explain(who.agent, host, pep.relay.effective_zone(host), why[0], partly=why[1] < size)
+                partly = why[1] < size
+                cut = why[0] != "hung_up" or message is not None and not partly
+                if cut and had == tls.wrote and not piped:
+                    text = HUNG_UP if why[0] == "hung_up" else pep.relay.explain(who.agent, host, pep.relay.effective_zone(host), why[0], partly=partly)
                     await tls.write(page(text) if message is None else tool_door.tool_answer(message, text))
             return cut
 
@@ -542,7 +548,7 @@ class Mitm:
                         refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
                     else:
                         found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
-                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found, packages, cut_off))
+                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found, packages, partial(cut_off, True)))
                 if refusal is None:
                     refusal = ask(len(forward) - own + len(question or b""), now=True)
                 if refusal is not None:
@@ -1038,7 +1044,7 @@ class Mitm:
                         await tls.write(out)
             if len(held) > sent:
                 await tls.write(redact(held, injected, sent, last=True)[0])
-            if said_goodbye(up[1]):
+            if not (cut_off is not None and await cut_off()) and said_goodbye(up[1]):
                 await tls.goodbye()
         finally:
             try:

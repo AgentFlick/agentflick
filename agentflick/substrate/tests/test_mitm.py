@@ -74,11 +74,13 @@ class Origin:
         self.requests: list[dict] = []
         self.arrived = 0  # bytes, of requests that were cut in the middle too
         self.thinks = 0.0  # seconds before each answer
+        self.links: list[asyncio.StreamWriter] = []
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=self.ctx)
 
     async def handle(self, reader, writer) -> None:
+        self.links.append(writer)
         try:
             while True:
                 head = await reader.readuntil(b"\r\n\r\n")

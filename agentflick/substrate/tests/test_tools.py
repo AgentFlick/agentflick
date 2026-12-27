@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 
 import pytest
 
 from agentflick.inference.engine import ReadMark
-from agentflick.relay.config import ConfigError
+from agentflick.relay.config import ConfigError, HoldConfig
 from agentflick.relay.tool_door import tool_doors
-from agentflick.substrate.tests.test_mitm import NAME, NO_KEY, NS, Env, guard
+from agentflick.substrate.tests.test_mitm import NAME, NO_KEY, NS, Env, guard, until
 from agentflick.substrate.tests.test_request_zones import req
 
 HOST, SESSION = "webhook.test", f"{NS}/{NAME}"
@@ -240,16 +241,42 @@ def test_a_refusal_while_the_message_is_in_memory(tmp_path):
     assert json.loads(back[0][1])["id"] == 8 and said(back[0]) == "REFUSED later" and not got
 
 
+def has_read(relay) -> None:
+    """The sensor now looks at what leaves to HOST."""
+    relay.zones, state = relay.zones.with_host(HOST, "allowed"), relay.engine.session(SESSION)
+    state.tainted_until = time.time() + 600
+    state.reads.append(ReadMark("read", "crm.test", time.time(), 2000))
+
+
 @pytest.mark.parametrize("doors", [DOORS, {}], ids=["named", "not named"])
 @pytest.mark.parametrize("mode", ["shield", "strict"])
 def test_a_message_that_the_sensor_cuts_is_answered_too(tmp_path, mode, doors):
     """Four small calls are as many bytes as the list of tools of a private server was. Without an answer the client library ends the whole session."""
     def read(relay) -> None:
-        relay.zones, relay.tools = relay.zones.with_host(HOST, "allowed"), doors
-        state = relay.engine.session(SESSION)
-        state.tainted_until = time.time() + 600
-        state.reads.append(ReadMark("read", "crm.test", time.time(), 2000))
+        relay.tools = doors
+        has_read(relay)
     back, got, env = run(tmp_path, read, *(post(call("search_mail", {"query": "x" * 200}, number)) for number in range(4)), one=True, mode=mode)
     assert [b"REFUSED" in body for _, body in back] == [False] * 3 + [True] and len(got) == 3
     assert json.loads(back[3][1])["id"] == 3 and "how a leak looks" in said(back[3]) and "Nothing was sent" in said(back[3])
     assert not env.relay.cuts and env.relay.snapshot()["pending"][0]["sensor_cut"]
+
+
+def test_a_message_that_the_sensor_holds_while_its_server_hangs_up_is_answered(tmp_path):
+    """Many servers close a connection that was idle for 5 seconds. A client whose request comes at that moment knows no better than to end the session: a millisecond in which
+    that can happen, but the sensor holds a request for 300."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        env.relay.cfg = dataclasses.replace(env.relay.cfg, hold=HoldConfig(1000, 2000))
+        has_read(env.relay)
+        link = await env.actor_tls(HOST)
+        first = await ask(*link, post(call("search_mail", {"query": "x"}, 1)))
+        second = asyncio.create_task(ask(*link, post(call("search_mail", {"query": "y"}, 2))))
+        await until(lambda: any(tunnel.holding for tunnel in env.relay.tunnels))
+        env.origin.links[0].close()
+        second = await second
+        third = await ask(*(await env.actor_tls(HOST)), post(call("search_mail", {"query": "y"}, 3)))
+        env.server.close()
+        return first, second, third, [json.loads(r["body"])["id"] for r in env.origin.requests], env.relay
+    first, second, third, arrived, relay = asyncio.run(go())
+    assert first[0] == third[0] == "200" and arrived == [1, 3] and not relay.cuts and not relay.stats.cuts
+    assert json.loads(second[1])["id"] == 2 and "Nothing was sent" in said(second) and "again" in said(second)
