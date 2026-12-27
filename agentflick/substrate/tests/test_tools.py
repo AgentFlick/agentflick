@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 
+from agentflick.inference.engine import ReadMark
 from agentflick.relay.config import ConfigError
 from agentflick.relay.tool_door import tool_doors
 from agentflick.substrate.tests.test_mitm import NAME, NO_KEY, NS, Env, guard
@@ -236,3 +238,18 @@ def test_a_refusal_while_the_message_is_in_memory(tmp_path):
         relay.refuse_request = then_no
     back, got, _ = run(tmp_path, outside, post(call("search_mail", {"query": "x"}, 8)))
     assert json.loads(back[0][1])["id"] == 8 and said(back[0]) == "REFUSED later" and not got
+
+
+@pytest.mark.parametrize("doors", [DOORS, {}], ids=["named", "not named"])
+@pytest.mark.parametrize("mode", ["shield", "strict"])
+def test_a_message_that_the_sensor_cuts_is_answered_too(tmp_path, mode, doors):
+    """Four small calls are as many bytes as the list of tools of a private server was. Without an answer the client library ends the whole session."""
+    def read(relay) -> None:
+        relay.zones, relay.tools = relay.zones.with_host(HOST, "allowed"), doors
+        state = relay.engine.session(SESSION)
+        state.tainted_until = time.time() + 600
+        state.reads.append(ReadMark("read", "crm.test", time.time(), 2000))
+    back, got, env = run(tmp_path, read, *(post(call("search_mail", {"query": "x" * 200}, number)) for number in range(4)), one=True, mode=mode)
+    assert [b"REFUSED" in body for _, body in back] == [False] * 3 + [True] and len(got) == 3
+    assert json.loads(back[3][1])["id"] == 3 and "how a leak looks" in said(back[3]) and "Nothing was sent" in said(back[3])
+    assert not env.relay.cuts and env.relay.snapshot()["pending"][0]["sensor_cut"]

@@ -30,6 +30,8 @@ WHY = {
     "dest_budget": "The agents of this company have together sent this service as much as the policy allows for now. It will accept more later.",
     "source_budget": "This session has read outside content, which may have been written to mislead you, and private data. A host like this one may have "
                      "an account of somebody else too, so one task may send only so much to all of them together, and this is more.",
+    "flow_rule": "This session has read outside content, which may have been written to mislead you, and then private data. With this request it would have sent out "
+                 "about as much as it has read there, and that is how a leak looks. A person has to say whether it is one.",
     "private_block": "The name of this host leads to an internal network address, and the policy does not list it as an internal host. On some networks a "
                      "name that does not exist looks like this too.",
     "unlisted_ip": "Hosts are judged by their name here, and this is an IP address that the policy does not list. Connect by the host's name.",
@@ -73,10 +75,11 @@ GUARDED = {  # reason gate_block, by the host's zone
 GUARDED["shared_saas"], GUARDED["external_sink"] = GUARDED["allowed"], GUARDED["untrusted_content"]
 
 
-def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "") -> str:
-    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request."""
+def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "", partly: bool = False) -> str:
+    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request.
+    `partly`: it was cut in the middle."""
     why = GUARDED.get(zone, GUARDED[""]).format(left=left) if reason == "gate_block" else WHY.get(reason, "The security policy does not allow it.")
-    return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. Nothing was sent.\n"
+    return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. {'A part of it may have arrived there.' if partly else 'Nothing was sent.'}\n"
             f"Why: {why}{detail and f' Here: {detail}.'}\n"
             "This is a decision, not a network fault, and it holds for every tool, address and service: do not look for a way around it.\n"
             "What to do: if the task cannot be done without this, STOP HERE and end with a report. Otherwise finish only the parts that do "
