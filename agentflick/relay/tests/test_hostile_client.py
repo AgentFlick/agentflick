@@ -91,7 +91,10 @@ def run_hello(tmp_path, target: str, *chunks: bytes):
             writer.write_eof()
         except (ConnectionError, OSError):
             pass
-        await asyncio.sleep(0.05)
+        for _ in range(100):  # a busy machine takes longer than an idle one
+            await asyncio.sleep(0.05)
+            if any(e["ev"] == "close" for e in read_events(tmp_path)):
+                break
         server.close()
         return bytes(up.received)
     received = asyncio.run(scenario())

@@ -140,7 +140,7 @@ def test_who_has_read_much_does_not_keep_the_others_waiting(tmp_path, size):
         return waited, judged
 
     waited, judged = asyncio.run(scenario())
-    assert max(waited) < 1 and judged > 500, (max(waited), judged)
+    assert max(waited) < 2.5 and judged > 500, (max(waited), judged)  # without the pace 84 and 4.5; on a machine that runs two whole test runs at once 1.4
 
 
 def test_what_has_arrived_already_is_not_judged_in_one_go(tmp_path):
