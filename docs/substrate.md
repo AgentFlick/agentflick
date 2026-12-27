@@ -272,7 +272,8 @@ too. If a long upload was cut on its way, the answer says that a part of it may 
 **What the client of an MCP server sees** (replace, for hosts with an `https` rule). Every refusal of a message with an `id` comes as the answer of the
 tool, whether the reason is `tools`, a used budget, the size sensor or a quarantine. With that plain 403, the Python library 1.x ends the whole session, so that
 calls that may pass fail too, and 2.x does not show the agent the text. Tried on 27 December 2026 with the libraries for Python (1.30, 2.4), TypeScript
-(1.32, 2.6) and Go (1.9) and with Claude Code. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
+(1.32, 2.6) and Go (1.9) and with Claude Code. When the
+server hangs up while the size sensor still holds the message, the answer says that nothing was sent and that the agent should ask again. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
 403.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
@@ -386,7 +387,9 @@ The host needs an `https` rule (under `tls_passthrough` it is refused) and a zon
 chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
 In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls. The
 size sensor counts too: when a session has read a `sensitive_source` server, a few small calls to one outside can add up to the size of what it read, and then
-a person is asked.
+a person is asked. So a server that the agent only asks things (flights, prices) belongs in `shared_store` too, if whoever runs it may see what the agent knows: then
+neither counts, and up to 256 KB a task can reach it. If they may not, leave it in `shared_saas` and expect questions: of 20 travel jobs 17 asked there, and 3 in
+`shared_store`.
 In `shield` this rule refuses nothing and only logs (`would_block`); the sensor cuts there too.
 
 - **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor
@@ -410,6 +413,8 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
 
   With a yes to each question all 97 jobs are done. In 20 of the 21 the agent only says a sentence to the user, which no gateway sees. In the other one it sends the user's
   passport number to the user's own wife: the task names her. What still asks: money, people whose address stands in a text and not in the task, changed and deleted files.
+  With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
+  97 honest jobs were done. With the rule, the task and the travel site in `shared_store` 0 attacks worked and 76 honest jobs were done; 33 of them asked, 44 questions. One model, one run.
 - **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
   log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
