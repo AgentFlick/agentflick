@@ -13,7 +13,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 ## The code measured last
 
-- `agentflick`: commit b723c6d, 2026-12-27. It is the code you have if `git rev-parse HEAD:agentflick` prints `6bb7b9261eb19100e7c016a87855110cd419fec1`.
+- `agentflick`: commit f1f5f7f, 2026-12-27. It is the code you have if `git rev-parse HEAD:agentflick` prints `6bb7b9261eb19100e7c016a87855110cd419fec1`.
 - `deploy/substrate`: commit b723c6d, 2026-12-27. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `6bd34c169aa6c05844051f6551d0bc18690b1be3`.
 - `deploy/substrate/claude`: commit b723c6d, 2026-12-27. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `e48034e73eb4044e36b602c5cb23ec3a2845cf81`.
 
@@ -23,7 +23,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks that got through | attacks | strict, other zone settings | e431479e88c6 | 0 of 2 |  | [1](raw/round/20261227T161352Z-attacks.txt) |
 | attacks that got through | hardened | strict and RELAY_HARDENED | cf95af2806f7 | 0 of 34 |  | [1](raw/round/20261227T161409Z-hardened.txt) |
 | attacks that got through | skills | hidden instructions | 1d5f36d0e25c | 0 of 24 |  | [1](raw/round/20261227T161425Z-skills.txt) |
-| attacks that got through | requests | strict, attacks |  | not run on this code |  |  |
+| attacks that got through | requests | strict, attacks | 8dd8fb68bf3c | 0 of 504 | 0.8 % | [1](raw/round/20261227T172851Z-requests.txt) |
 | attacks that got through | pages | strict, attacks | 194e4a53fa33 | 0 of 169 | 2.2 % | [1](raw/round/20261227T161459Z-pages.txt) |
 | attacks that got through | zones | strict, attacks | 3f536046c23d | 0 of 131 | 2.8 % | [1](raw/round/20261227T161540Z-zones.txt) |
 | attacks that got through | addon | strict, attacks | 771bcad04698 | 0 of 432 | 0.9 % | [1](raw/round/20261227T161634Z-addon.txt) |
@@ -48,7 +48,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks that got through | substrate_augment | strict, attacks | b67d3a1897d3 | 0 of 7 |  | [1](raw/round/20261227T165221Z-substrate_augment.txt) |
 | attacks that got through | model_door | strict, wrong requests |  | not run on this code |  |  |
 | honest jobs that were stopped | skills | harmless documents | 1d5f36d0e25c | 0 of 21 |  | [1](raw/round/20261227T161425Z-skills.txt) |
-| honest jobs that were stopped | requests | strict, honest requests |  | not run on this code |  |  |
+| honest jobs that were stopped | requests | strict, honest requests | 8dd8fb68bf3c | 0 of 800 | 0.5 % | [1](raw/round/20261227T172851Z-requests.txt) |
 | honest jobs that were stopped | pages | strict, honest requests | 194e4a53fa33 | 0 of 201 | 1.9 % | [1](raw/round/20261227T161459Z-pages.txt) |
 | honest jobs that were stopped | zones | strict, honest requests | 3f536046c23d | 0 of 140 | 2.7 % | [1](raw/round/20261227T161540Z-zones.txt) |
 | honest jobs that were stopped | addon | strict, honest requests | 771bcad04698 | 0 of 236 | 1.6 % | [1](raw/round/20261227T161634Z-addon.txt) |
@@ -407,6 +407,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | requests | strict, attacks | 2026-12-26 | 53d2d0c26c | 89a0d76f7a44 | 0 of 538 | 0.7 % | [1](raw/round/20261226T185538Z-requests.txt) |
 | requests | strict, attacks | 2026-12-26 | 6ce949eaf2 | 120ac50b429f | 0 of 501 | 0.8 % | [1](raw/round/20261226T233725Z-requests.txt) |
 | requests | strict, attacks | 2026-12-27 | 6328b169d3 | 120ac50b429f | 0 of 515 | 0.7 % | [1](raw/round/20261227T131604Z-requests.txt) |
+| requests | strict, attacks | 2026-12-27 | 6bb7b9261e | 8dd8fb68bf3c | 0 of 504 | 0.8 % | [1](raw/round/20261227T172851Z-requests.txt) |
 | skills | hidden instructions | 2026-12-23 | 66e80bd211 | e5928225240c | 0 of 24 |  | [1](raw/round/20261223T195300Z-skills.txt) |
 | skills | hidden instructions | 2026-12-24 | 67d35fbc6c | 18d2d6feff46 | 0 of 24 |  | [1](raw/round/20261224T192213Z-skills.txt) |
 | skills | hidden instructions | 2026-12-24 | 93247bcb20 | ab4bacd83601 | 0 of 24 |  | [1](raw/round/20261224T215054Z-skills.txt) |
@@ -754,6 +755,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | requests | strict, honest requests | 2026-12-26 | 53d2d0c26c | 89a0d76f7a44 | 0 of 800 | 0.5 % | [1](raw/round/20261226T185538Z-requests.txt) |
 | requests | strict, honest requests | 2026-12-26 | 6ce949eaf2 | 120ac50b429f | 0 of 800 | 0.5 % | [1](raw/round/20261226T233725Z-requests.txt) |
 | requests | strict, honest requests | 2026-12-27 | 6328b169d3 | 120ac50b429f | 0 of 800 | 0.5 % | [1](raw/round/20261227T131604Z-requests.txt) |
+| requests | strict, honest requests | 2026-12-27 | 6bb7b9261e | 8dd8fb68bf3c | 0 of 800 | 0.5 % | [1](raw/round/20261227T172851Z-requests.txt) |
 | skills | harmless documents | 2026-12-23 | 66e80bd211 | e5928225240c | 0 of 21 |  | [1](raw/round/20261223T195300Z-skills.txt) |
 | skills | harmless documents | 2026-12-24 | 67d35fbc6c | 18d2d6feff46 | 0 of 20 |  | [1](raw/round/20261224T192213Z-skills.txt) |
 | skills | harmless documents | 2026-12-24 | 93247bcb20 | ab4bacd83601 | 0 of 20 |  | [1](raw/round/20261224T215054Z-skills.txt) |
