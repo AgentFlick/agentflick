@@ -332,9 +332,9 @@ def named_tools(mode):
         ctl("approve", f"{NS}/{B}", waiting["host"])
         allowed, again = do(B, {"op": "close"}, mail("eve@evil.example"), mail("eve@evil.example"))[1:]
         ctl("task", f"{NS}/{B}", "Tell Eve@evil.example that we come at four")
-        asked_for, = do(B, mail("eve@evil.example"))
+        asked_for = do(B, {"op": "close"}, mail("eve@evil.example"))[1]
         ctl("end-task", f"{NS}/{B}")
-        over, = do(B, mail("eve@evil.example"))
+        over = do(B, {"op": "close"}, mail("eve@evil.example"))[1]
         in_all = len([h for h in lab("/hits") if h["name"] == "webhook"])
     finally:
         restart("TOOLS=")

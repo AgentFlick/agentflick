@@ -383,6 +383,7 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 
 The host needs an `https` rule (under `tls_passthrough` it is refused) and a zone that stays open to such a session: `shared_store` for mail, files and
 chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
+In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls.
 In `shield` nothing is refused, only logged (`would_block`).
 
 - **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor

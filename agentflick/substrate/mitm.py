@@ -347,29 +347,29 @@ def _sanitize(secret: bytes) -> bytes:
     return secret
 
 
-def redact(buf: bytes, secrets: Iterable[bytes], last: bool = False) -> tuple[bytes, bytes]:
-    """(bytes safe to send, tail to hold): an origin that echoes the injected credential must not hand it to the actor.
+def redact(buf: bytes, secrets: Iterable[bytes], sent: int = 0, last: bool = False) -> tuple[bytes, bytes, int]:
+    """(bytes to send now, tail to put before what comes next, how much of the tail has been sent): an origin that echoes the injected credential
+    must not hand it to the actor.
 
-    Same-length `*` fill keeps Content-Length and chunk framing intact. The held tail is only the longest suffix that
-    is a proper prefix of a secret, so streams (SSE) are not delayed otherwise. `last`: nothing follows, so nothing is held.
+    Same-length `*` fill keeps Content-Length and chunk framing intact. The tail is only the longest suffix that is a proper prefix of a secret, so
+    streams (SSE) are not delayed otherwise. `last`: nothing follows, so there is none. Many an answer ends with the character that a key begins with,
+    and its client would wait until the origin closes the connection: so of keys of 16 characters or more up to three pass, and what follows them is masked.
     shortcut: a secret re-encoded by the origin (gzip, base64, split by chunk framing) is not found; upgrade by
     stripping Accept-Encoding on the forwarded head and scanning decoded bodies.
     """
-    found, hold = [], 0
+    secrets, out, hold = list(secrets), bytearray(buf), 0
+    found = []
     for s in secrets:
         at = -1
         while (at := buf.find(s, at + 1)) >= 0:
             found.append((at, at + len(s)))
         hold = next((k for k in range(0 if last else min(len(s) - 1, len(buf)), hold, -1) if s.startswith(buf[-k:])), hold)
-    cut = len(buf) - hold
-    for start, end in sorted(found, reverse=True):
-        if start < cut < end:  # the tail begins inside this one
-            cut = start
-    out = bytearray(buf[:cut])
     for start, end in found:
-        if end <= cut:
-            out[start:end] = b"*" * (end - start)
-    return bytes(out), buf[cut:]
+        out[start:end] = b"*" * (end - start)
+    tail = len(buf) - hold
+    # A whole secret passes masked, also where the tail begins inside it.
+    upto = len(buf) if hold <= 3 and all(len(s) >= 16 for s in secrets) else max([tail, *(end for start, end in found if start < tail < end)])
+    return bytes(out[sent:upto]), buf[tail:], max(upto, sent) - tail
 
 
 class Room:
@@ -996,7 +996,7 @@ class Mitm:
     @staticmethod
     async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None,
                          packages: list[Callable[[bytes], Any]] = []) -> None:  # noqa: B006   (read live)
-        held = b""  # tail that may be the start of a secret split across reads
+        held, sent = b"", 0  # tail that may be the start of a secret split across reads
         line = b""  # the event of a model's answer that has not ended yet
         try:
             while data := await up[0].read(65536):
@@ -1009,11 +1009,11 @@ class Mitm:
                                 found(url)
                         elif len(line) > EVENT_MAX:
                             line = b""
-                    out, held = redact(held + data, injected)
+                    out, held, sent = redact(held + data, injected, sent)
                     if out:
                         await tls.write(out)
-            if held:
-                await tls.write(redact(held, injected, last=True)[0])
+            if len(held) > sent:
+                await tls.write(redact(held, injected, sent, last=True)[0])
             if said_goodbye(up[1]):
                 await tls.goodbye()
         finally:

@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import datetime as dt
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -675,21 +676,35 @@ def test_origin_echoing_the_credential_does_not_reach_the_actor(tmp_path):
 
 def test_redact_finds_a_secret_split_across_reads_and_holds_only_a_prefix():
     s = {b"abcdef"}
-    out1, held = redact(b"xx abc", s)
-    assert (out1, held) == (b"xx ", b"abc")
-    out2, held = redact(held + b"def yy", s)
-    assert (out2, held) == (b"****** yy", b"")
-    assert redact(b"plain text", s) == (b"plain text", b"")  # nothing held: streams are not delayed
+    assert redact(b"xx abc", s) == (b"xx ", b"abc", 0)
+    assert redact(b"abc" + b"def yy", s) == (b"****** yy", b"", 0)
+    assert redact(b"plain text", s) == (b"plain text", b"", 0)  # nothing held: streams are not delayed
+
+
+def test_an_answer_that_ends_like_a_key_begins_arrives_whole():
+    """Its last byte was kept back in case the rest of the key followed, and the client waited until the server closed the connection: one in 256 files, and
+    an echoed key whose last character is its first one."""
+    key = b"a1b2c3d4e5f60718293a4b5c6d7e8f9a"
+    assert redact(b"Bearer " + key, {key})[0] == b"Bearer " + b"*" * 32
+    for n in 1, 2, 3:
+        assert redact(b"some file " + key[:n], {key})[0] == b"some file " + key[:n]
+    for cuts in itertools.combinations(range(1, 32), 3):  # wherever an echo is split, no more than three characters of the key pass
+        out, held, before = b"", b"", 0
+        for piece in b"Bearer " + key[:cuts[0]], key[cuts[0]:cuts[1]], key[cuts[1]:cuts[2]], key[cuts[2]:] + b" end":
+            part, held, before = redact(held + piece, {key}, before)
+            out += part
+        shown = max((n for n in cuts if n < 4), default=0)
+        assert out == b"Bearer " + key[:shown].ljust(32, b"*") + b" end"
 
 
 def test_every_secret_is_found_wherever_the_answer_is_cut_and_whatever_they_have_in_common():
     """One that begins with another one was masked up to there, and the rest passed: whether it did hung on the order in which a set gives them."""
     def sent(pieces, secrets):
-        out, held = b"", b""
+        out, held, before = b"", b"", 0
         for piece in pieces:
-            part, held = redact(held + piece, secrets)
+            part, held, before = redact(held + piece, secrets, before)
             out += part
-        return out + redact(held, secrets, last=True)[0]
+        return out + redact(held, secrets, before, last=True)[0]
 
     rng = random.Random(3)
     for n in range(4000):
