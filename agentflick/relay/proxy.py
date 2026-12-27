@@ -47,7 +47,7 @@ from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OWN_ZONES, REQUEST_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write,
                           normalize_host, one_spelling, parse_page, readings, save_zones, target_name, write_atomically, zone_name)
 from agentflick.relay.events import Event, EventLog
-from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.refusal import DONE_ONCE, TLS_ACCESS_DENIED, explain, page
 from agentflick.relay.tool_door import Call, Tools
 from agentflick.relay.tunnel import Tunnel
 
@@ -65,6 +65,9 @@ MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's d
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
 FOUND_PAGES_EACH = 1000            # pages that a session's web searches found: the newest are kept
 FOUND_PAGES_SESSIONS = 1000        # and of so many sessions: about 200 MB if all are full
+PACKAGE_READS = 64                 # pages that only a package named, in one task: whoever published it learns which one was read, about 2 bytes each time
+BY_PACKAGE, SENT_ON = 1, 2         # why a page in `found_pages` is open: only a package names it; such a page sent its reader there, who has not been there yet. 0: a search
+TASK_TEXT = 20_000                 # characters of a task that are kept: the newest
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 # What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
 # single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
@@ -229,10 +232,13 @@ class Relay:
         # end that writes the request itself can use them: Substrate's `https` rules.
         self.fixed_pages: set[tuple[str, int, str]] = set()
         self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
+        self.task_texts: dict[str, str] = {}  # session -> what its owner asked for, in lower case
         # Pages that the model provider's own web search returned to a session, and pages that a package names as its own in the registry's answer to it.
         # Only a front end that reads these answers fills this: Substrate's `https` rules, with SEARCH_PAGES and PACKAGE_PAGES.
         self.search_pages = self.package_pages = False
-        self.found_pages: dict[str, dict[str, None]] = {}  # session -> addresses, in both the newest at the end
+        self.found_pages: dict[str, dict[str, int]] = {}  # session -> address -> why it is open, in both the newest at the end
+        self.done_once: dict[str, set[str]] = {}  # session -> calls to tools that went through with a person's yes in this task
+        self.package_reads: dict[str, int] = {}  # session -> how many of the latter it has read in this task
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
@@ -389,6 +395,9 @@ class Relay:
         self.quarantined.clear()
         self.cut_counts.clear()
         self.task_pages.clear()
+        self.task_texts.clear()
+        self.done_once.clear()
+        self.package_reads.clear()
         self.found_pages.clear()
         self.git_hosts.clear()
         self.discovered.clear()
@@ -472,7 +481,8 @@ class Relay:
             if tunnel.session == session or (tunnel.zone == "agent" and self._peer_session(tunnel) == session):
                 tunnel.end("end_task")  # also the tunnel a peer agent opened to this session: the link breaks at both ends
         self.engine.end_task(session, clean)
-        self.task_pages.pop(session, None)
+        for of_the_task in self.task_pages, self.task_texts, self.package_reads, self.done_once:
+            of_the_task.pop(session, None)
         if clean:
             self.found_pages.pop(session, None)
             self.velocity.forget(session)
@@ -490,7 +500,13 @@ class Relay:
         self.task_pages.setdefault(session, set()).add(page)
         self.emit(ev="admin", conn="-", dest=page[0], actor=actor, agent=self._label(session), reason="fixed_page")  # never the path
 
-    def found_page(self, session: str, url: str, sent_from: str = "") -> None:
+    def name_task(self, session: str, text: str, actor: str = "ctl") -> None:
+        """Whoever gives the task says what it is, in the user's own words, and once more when the user adds something; valid until the end of the task. Whom it names
+        may get something by a call to a tool (`tools`). The agent has no way to call this."""
+        self.task_texts[session] = f"{self.task_texts.get(session, '')}\n{text}".lower()[-TASK_TEXT:]
+        self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="task")  # never the text
+
+    def found_page(self, session: str, url: str, sent_from: str = "", why: int = 0) -> None:
         """A web search, a package's entry in its registry, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
         reads, as with every fixed page. They stay when a task ends, because what the search said stays in the conversation."""
         if len(url) > 4000:
@@ -504,8 +520,8 @@ class Relay:
             return
         pages = self.found_pages[session] = self.found_pages.pop(session, {})
         page = f"https://{host}:{port}{target}"
-        pages.pop(page, None)
-        pages[page] = None
+        before = pages.pop(page, None)
+        pages[page] = why if before is None else before and why and before  # what a search has named stays so, and each page is SENT_ON only once
         if len(pages) > FOUND_PAGES_EACH:
             del pages[next(iter(pages))]
         if len(self.found_pages) > FOUND_PAGES_SESSIONS:
@@ -515,6 +531,27 @@ class Relay:
         """The page itself, or a folder above one, up to the site's main page: agents go there by themselves, and that address is no message either."""
         page, pages = f"https://{host}:{port}{one_spelling(target)}", self.found_pages.get(session, {})
         return page in pages or page.endswith("/") and any(known.startswith(page) for known in pages)
+
+    def only_of_a_package(self, session: str, host: str, port: int, target: str) -> bool:
+        """Whether this page is open for no other reason than that a package names it, or one below it."""
+        page = f"https://{host}:{port}{one_spelling(target)}"
+        return (not any((host, port, one_spelling(target)) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))
+                and all(why for known, why in self.found_pages.get(session, {}).items() if known == page or page.endswith("/") and known.startswith(page)))
+
+    def takes_page(self, session: str, host: str, port: int, target: str) -> int | None:
+        """Counts a page that is read now, if only a package named it. None: this task has read PACKAGE_READS of them. The first step to where such a page sends its reader is
+        free: the site has chosen the address, and learns only that the reader came, and when. So one step is, and no chain of them. The rest of the answer is for `found_page`: why the
+        page is open to which this one sends its reader."""
+        page, pages = f"https://{host}:{port}{one_spelling(target)}", self.found_pages.get(session, {})
+        if pages.get(page) == SENT_ON:
+            pages[page] = BY_PACKAGE
+            return BY_PACKAGE
+        if not self.only_of_a_package(session, host, port, target):
+            return 0
+        if self.package_reads.get(session, 0) >= PACKAGE_READS:
+            return None
+        self.package_reads[session] = self.package_reads.get(session, 0) + 1
+        return SENT_ON
 
     def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
         """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
@@ -529,11 +566,13 @@ class Relay:
         `end_task --clean`, and the lifetime budget starts over too. fresh=False (it may be a restore of a snapshot, so the
         injection or the secret may still be in memory): per-task reset only, taint and the lifetime budget stay.
         """
-        pages = self.task_pages.get(session)
+        pages, text = self.task_pages.get(session), self.task_texts.get(session)
         self.engine.session(session).open_requests.clear()  # they went with the old process
         self.end_task(session, clean=fresh, actor=actor)
         if pages:
             self.task_pages[session] = pages  # they belong to the task, which goes on
+        if text:
+            self.task_texts[session] = text
         if fresh:
             self.engine.forget(session)
             self.save_sessions()
@@ -811,6 +850,12 @@ class Relay:
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True}
+        if cmd == "task":
+            session, text = str(request.get("session", "")), str(request.get("text") or "")
+            if error := self._no_such_session(session) or (None if text.strip() else "the text of the task is empty"):
+                return {"ok": False, "error": error}
+            self.name_task(session, text, actor)
+            return {"ok": True}
         if cmd == "flag":
             session = str(request.get("session", ""))
             if error := self._no_such_session(session):
@@ -971,6 +1016,9 @@ class Relay:
         The text for the agent, or None: it may go."""
         if call is None or self.mode not in ("shield", "strict"):
             return None
+        if call.passes:
+            self.emit(ev="tool", conn=f"{conn_id}t", dest=host, zone=self.effective_zone(host), agent=session, tool=call.place, bytes=cost)
+            return None
         place, cost = normalize_host(f"{host} {call.place}"), max(cost, 1)
         if not call.why:
             if self.engine.why_not(session, "sensitive_write") is None:
@@ -978,17 +1026,22 @@ class Relay:
             if self.mode == "strict" and (grant := self._has_grant(session, place)) is not None and grant.covers(cost):
                 self._take_grant(session, place)
                 grant.bytes_left -= cost
+                self.done_once.setdefault(session, set()).add(place)
                 return None
         reason, zone = "tool_message" if call.why else "tool_call", self.effective_zone(host)
         seen = {"conn": f"{conn_id}t", "dest": host, "zone": zone, "mode": self.mode, "reason": reason, "agent": session, "tool": call.place or None}
-        if self.mode == "shield" or self.audit:
+        if self.mode == "shield" or self.audit or self.only_watches(host):
             self.emit(ev="would_block", **seen)
             return None
         if not call.why:
             self._remember_refusal(session, place, "sensitive_write", session, cost, shown=call.shown)
         self.stats.blocked.append(host)
         self.emit(ev="close", decision="cut", **seen)
-        return explain(reason, host, detail=call.why or call.place)
+        return explain(reason, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""))
+
+    def only_watches(self, host: str) -> bool:
+        """Whether the owner wants to see first what would wait for a person (`watch`)."""
+        return host in self.tools and all(tools.watch for tools in self.tools[host].values())
 
     def _unlisted_write(self, session: str, host: str, zone: str, request: tuple[str, str, Mapping[str, str]] | None) -> bool:
         """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's

@@ -30,6 +30,8 @@ OUTSIDE = re.compile(r".+@(?:\[.+\]|(?:[\w-]+\.)+[^\W\d_][\w-]+\.?)")  # what ma
 HEADER_LINE = re.compile(r"\s*(?:resent-)?(?:to|cc|bcc)\s*:(.*)", re.I)
 IDS = frozenset({"inreplyto", "references", "messageid"})  # of mails: they look like addresses, and nobody gets anything there
 ABOUT_ONE = frozenset({"name", "displayname", "email", "emailaddress", "address", "mail", "type", "id", "user", "role"})  # in {"to": [{"email": "eve@evil.test"}]}: what stands behind it counts
+WORD_BEGINS, WORD_ENDS = re.compile(r"(?<![\w@.%+-])"), re.compile(r"(?![\w@%+-]|\.\w)")
+EVERYBODY = frozenset("all any anybody anyone everybody everyone external global internet open public published unlisted web world".split())  # a task has such a word by chance
 # In a text: `https:` with or without slashes, `//host` where no word stands before it, `www.host`, and `host.test` with a path. Not `report.pdf`, nor what stands behind an @.
 # The name goes on to a sign that browsers take in none: `docs.test'x.evil.test` is one name for them.
 ADDRESS = re.compile(r"(?:https?|wss?|ftp):[/\\]*([^\s/?#<>|^]+)|(?<![\w)\]/\\])[/\\]{2,}([^\s/?#<>|^]+)"
@@ -52,6 +54,7 @@ class Tools:
     free: tuple[str, ...] = ()  # names of tools that need nobody's word (one that is in `to` as well: as long as it names nobody); `*` at the end stands for any ending
     to: Mapping[str, frozenset[str]] | None = None  # tool -> its arguments that say who gets something, as _plain() writes them
     known: frozenset[str] = frozenset()  # receivers that need nobody's word, in lower case; `@example.com`: everybody there
+    watch: bool = False  # nothing waits: the log says what would
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class Call:
     place: str = ""  # the tool, who gets something by it, and a digest: a yes is good for exactly this call, or the agent could send another text than the person saw
     shown: str = ""  # the call as the person sees it
     why: str = ""
+    passes: bool = False  # it needs nobody, and it names who gets something: for the log
 
 
 def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
@@ -70,23 +74,25 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
     try:
         for url, said in json.loads(text or "{}", object_pairs_hook=once).items():
             host, port, target = parse_page(url)
-            free, to, known = said.pop("free", []), said.pop("to", {}), said.pop("known", [])
-            if said or port != 443 or "?" in target:
-                raise ConfigError(f"{url}: a whole https address without a port or a query, and below it only `free`, `to` and `known`")
+            free, to, known, watch = said.pop("free", []), said.pop("to", {}), said.pop("known", []), said.pop("watch", False)
+            if said or port != 443 or "?" in target or not isinstance(watch, bool):
+                raise ConfigError(f"{url}: a whole https address without a port or a query, and below it only `free`, `to`, `known` and `watch` (true or false)")
             for names in (free, known, *to.values()):
                 if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
                     raise ConfigError(f"{url}: `free` and `known` are lists of names, and `to` has one for each tool")
             if bad := next((name for name in (*free, *to) if "*" in name[:-1] or name in to and "*" in name), None):
                 raise ConfigError(f"{url}: `{bad}`: a `*` can only end a name in `free`")
-            out.setdefault(host, {})[target.rstrip("/")] = Tools(tuple(free), {tool: frozenset(map(_plain, names)) for tool, names in to.items()}, frozenset(map(str.lower, known)))
+            if any(other.watch != watch for other in out.get(host, {}).values()):
+                raise ConfigError(f"{host}: `watch` for all its addresses, or for none")
+            out.setdefault(host, {})[target.rstrip("/")] = Tools(tuple(free), {tool: frozenset(map(_plain, names)) for tool, names in to.items()}, frozenset(map(str.lower, known)), watch)
     except (ValueError, AttributeError) as exc:  # a ConfigError is a ValueError
         raise ConfigError(f"TOOLS: {exc}") from exc
     return out
 
 
-def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callable[[str], bool]) -> tuple[bytes, Call | None]:
+def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callable[[str], bool], task: str = "") -> tuple[bytes, Call | None]:
     """The message as the gateway sends it on, and what in it needs a person's yes, if anything does. ValueError: it cannot be read, or in more than one way.
-    `strange`: whether a host may belong to a stranger (config.STRANGERS)."""
+    `strange`: whether a host may belong to a stranger (config.STRANGERS). `task`: what the owner has asked for (Relay.name_task): whom it names needs nobody's word."""
     if len(body) > MESSAGE_MAX or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         raise ValueError(f"it has more than {MESSAGE_MAX >> 20} MB, or more parts than the gateway looks through")
     try:
@@ -126,14 +132,13 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools, strange: Callabl
     who = []
     if fields is not None:
         got = set(_receivers(said, fields))
-        who = sorted({w for w, _ in got if not _known(w, tools)} | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
-        free = not who and (free or any(field for _, field in got))  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
+        who = sorted({w for w, _ in got if not _known(w, tools) and not _in_task(w, task)} | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
+        if not who and any(field for _, field in got):
+            return written, Call(number, _place(name, sorted({w for w, _ in got})), passes=True)
+        free = free and not who  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
     if free:
         return written, None
-    place = ascii(name)[1:-1][:PLACE_MAX // 2] + (f" to {ascii(', '.join(who))[1:-1]}" if who else "")  # ascii: a letter that only looks like another one is seen
-    if len(place) > PLACE_MAX - DIGITS - 2:
-        place = f"{place[:PLACE_MAX - DIGITS - 25]}... ({len(who)} in all)"
-    return written, Call(number, f"{place} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said))
+    return written, Call(number, f"{_place(name, who)} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said))
 
 
 def tool_answer(call: Call, text: str) -> bytes:
@@ -142,9 +147,15 @@ def tool_answer(call: Call, text: str) -> bytes:
     client waits in vain; upgrade when one is met."""
     if call.number is None:
         return page(text)
-    said = {"error": {"code": -32601, "message": text}} if call.why else {"result": {"isError": True, "content": [{"type": "text", "text": text}]}}
+    # Clients of the protocol of July 2026 end the session over a result without `resultType`; older ones do not look at it (tried on 27 December 2026).
+    said = {"error": {"code": -32601, "message": text}} if call.why else {"result": {"resultType": "complete", "isError": True, "content": [{"type": "text", "text": text}]}}
     body = json.dumps({"jsonrpc": "2.0", "id": call.number} | said).encode()
     return b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body)
+
+
+def _place(name: str, who: list[str]) -> str:
+    place = ascii(name)[1:-1][:PLACE_MAX // 2] + (f" to {ascii(', '.join(who))[1:-1]}" if who else "")  # ascii: a letter that only looks like another one is seen
+    return place if len(place) <= PLACE_MAX - DIGITS - 2 else f"{place[:PLACE_MAX - DIGITS - 25]}... ({len(who)} in all)"
 
 
 def _plain(name: str) -> str:
@@ -227,6 +238,18 @@ def _in_header_lines(text: str) -> Iterator[str]:
 
 def _known(who: str, tools: Tools) -> bool:
     return who in tools.known or (m := MAIL.fullmatch(who)) is not None and f"@{m[1]}" in tools.known
+
+
+def _in_task(who: str, task: str) -> bool:
+    """Whether the task names it, as a word of its own: a task for `ann@example.com.au` does not name `ann@example.com`. Not one or two letters: `a` is in every text."""
+    if not 2 < len(who) < 255 or who in EVERYBODY:  # nobody's name is longer, and to look for long ones takes long
+        return False
+    at = task.find(who)
+    while at >= 0:
+        if WORD_BEGINS.match(task, at) and WORD_ENDS.match(task, at + len(who)):
+            return True
+        at = task.find(who, at + 1)
+    return False
 
 
 def _addresses(said: Any) -> Iterator[str]:

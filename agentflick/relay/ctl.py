@@ -60,7 +60,7 @@ async def serve_ctl(relay: Relay, path: str) -> asyncio.AbstractServer:
         finally:
             writer.close()
 
-    server = await asyncio.start_unix_server(handle, path=str(sock_path))
+    server = await asyncio.start_unix_server(handle, path=str(sock_path), limit=1 << 20)  # a task's text is one line
     os.chmod(sock_path, 0o600)
     return server
 
@@ -109,6 +109,10 @@ def main(argv: list[str] | None = None) -> int:
                                      "sends the request itself. Until end-task. Never pass an address the agent wrote")
     pg.add_argument("session", help="<atespace>/<actor>")
     pg.add_argument("url", help="the whole address, e.g. https://status.example.com/today")
+    tk = sub.add_parser("task", help="what this task is, in the user's own words: whom it names may get something by a call to a tool of an MCP server (TOOLS) "
+                                     "without a question. Again for what the user adds. Until end-task. Never pass a text that the agent wrote or read")
+    tk.add_argument("session", help="<atespace>/<actor>")
+    tk.add_argument("text", help="the text, or - to read it from the standard input")
     fl = sub.add_parser("flag", help="raise a gate flag on a session: for a host monitor (Falco, Tetragon) that saw the agent open a "
                                      "secret the network cannot show. Nothing lowers a flag this way")
     fl.add_argument("session", help="agent name (authenticated session) or source IP (unauthenticated session)")
@@ -143,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd = {"cmd": "end_task", "session": args.session, "clean": args.clean}
     elif args.cmd == "page":
         cmd = {"cmd": "page", "session": args.session, "url": args.url}
+    elif args.cmd == "task":
+        cmd = {"cmd": "task", "session": args.session, "text": sys.stdin.read() if args.text == "-" else args.text}
     elif args.cmd == "flag":
         cmd = {"cmd": "flag", "session": args.session, "flag": args.flag}
     elif args.cmd == "audit":

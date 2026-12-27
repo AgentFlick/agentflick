@@ -71,6 +71,17 @@ def test_mode_audit_and_statistics(relay):
     assert relay.ctl("reset")["ok"]
 
 
+def test_the_words_of_a_task_come_from_the_command_line_or_a_file(relay):
+    relay.connect("nobody.test:443")  # now the session is known
+    assert relay.ctl("task", "agent-a", "Write to Ann")["ok"]
+    long = "Ä mail to ann@example.com.\n" * 20_000
+    done = subprocess.run([sys.executable, "-m", "agentflick.relay.ctl", "task", "agent-a", "-"], env=relay.env, input=long, capture_output=True, text=True, timeout=20)
+    assert json.loads(done.stdout)["ok"], done.stdout + done.stderr
+    assert relay.ctl("task", "agent-a", " ", code=1)["ok"] is False
+    said = [e for e in relay.events() if e.get("reason") == "task"]
+    assert len(said) == 2 and "ann" not in json.dumps(said).lower()  # that it was said, never what
+
+
 def test_zone_changes_are_saved_and_reverted(relay):
     config = relay.ctl("zone", "crm.example", "sensitive_source")["config"]
     assert "crm.example" in config["zones"]["sensitive_source"] and "crm.example" in (relay.tmp / "zones.yaml").read_text()

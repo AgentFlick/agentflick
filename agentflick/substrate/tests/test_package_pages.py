@@ -10,10 +10,11 @@ import ssl
 import pytest
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
+from agentflick.relay.proxy import BY_PACKAGE
 from agentflick.substrate import mitm
 from agentflick.substrate.mitm import named_pages, unchunked
 from agentflick.substrate.tests.simulator import _pem
-from agentflick.substrate.tests.test_mitm import Env, guard
+from agentflick.substrate.tests.test_mitm import NAME, NS, Env, guard
 from agentflick.substrate.tests.test_request_zones import req
 
 PYPI, NPM, HUB, RAW = "pypi.org", "registry.npmjs.org", "github.com", "raw.githubusercontent.com"
@@ -255,3 +256,37 @@ async def nobody_there(host, port):
 def test_where_the_gateway_cannot_look_the_usual_name_is_told(tmp_path, how):
     (told,), got, *_ = run(tmp_path, {}, look(HUB, "/o/r/tree/main/docs"), **how)
     assert f"\r\nLocation: https://{RAW}/o/r/main/docs/README.md\r\n".encode() in told and got == []
+
+
+def test_a_task_reads_only_so_many_pages_that_only_a_package_names(tmp_path, monkeypatch):
+    """Whoever published the package learns which of its pages was read: with 512 of them in a task that was a kilobyte."""
+    monkeypatch.setattr("agentflick.relay.proxy.PACKAGE_READS", 2)
+
+    def found_by_a_search(env) -> None:
+        env.relay.found_page(f"{NS}/{NAME}", f"https://{SITE}/found")
+    asked = [look(PYPI, "/pypi/one/json"), *[look(SITE, path) for path in ("/one", "/found", "/en/latest/", "/one", "/found")]]
+    back, _, env, session = run(tmp_path, {(PYPI, "/pypi/one/json"): answer(ONE)}, *asked, before=found_by_a_search)
+    assert status(back) == ["200", "200", "200", "200", "403", "200"] and b"Search the web" in back[4]
+    assert [e["reason"] for e in env.events() if e.get("decision") == "cut"] == ["package_pages"]
+    env.relay.end_task(session)
+    assert env.relay.takes_page(session, SITE, 443, "/one") is not None and not env.relay.only_of_a_package(session, SITE, 443, "/found")
+    env.relay.found_page(session, f"https://{SITE}/found", why=BY_PACKAGE)                            # the search has named it too, and still does
+    env.relay.found_page(session, f"https://{SITE}/one")
+    assert not any(env.relay.only_of_a_package(session, SITE, 443, path) for path in ("/found", "/one"))
+
+
+def test_where_a_package_page_sends_its_reader_costs_one_read_and_not_two(tmp_path, monkeypatch):
+    """Most documentation begins with a redirect. The first step is free, the next visits are not: which of its pages an agent goes back to would be a message again."""
+    monkeypatch.setattr("agentflick.relay.proxy.PACKAGE_READS", 2)
+    sent = {(SITE, "/one"): b"HTTP/1.1 302 Found\r\nLocation: /en/\r\nContent-Length: 0\r\n\r\n", (PYPI, "/pypi/one/json"): answer(ONE)}
+    back, _, env, session = run(tmp_path, sent, look(PYPI, "/pypi/one/json"), *[look(SITE, path) for path in ("/one", "/en/", "/one", "/en/")])
+    assert status(back) == ["200", "302", "200", "302", "403"] and env.relay.package_reads == {session: 2}
+
+
+def test_a_chain_of_redirects_is_not_free(tmp_path, monkeypatch):
+    """Each step tells the site when the reader came, so an endless chain of free ones would be a message without an end."""
+    monkeypatch.setattr("agentflick.relay.proxy.PACKAGE_READS", 2)
+    steps = [f"/{n}" for n in range(1, 6)]
+    sent = {(SITE, path): b"HTTP/1.1 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n\r\n" % on.encode() for path, on in zip(["/one", *steps], steps)}
+    back, *_ = run(tmp_path, sent | {(PYPI, "/pypi/one/json"): answer(ONE)}, look(PYPI, "/pypi/one/json"), *[look(SITE, path) for path in ("/one", *steps)])
+    assert status(back) == ["200", "302", "302", "302", "302", "403", "403"]

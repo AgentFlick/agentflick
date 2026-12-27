@@ -798,6 +798,7 @@ const REFUSED = {
   open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
   source_budget: "A fooled session has sent hosts with private data as much as one task may: strangers may have accounts there. Approve, or raise gate.source_budget_bytes",
   plain_http: "An http:// address: only https passes the relay",
+  package_pages: "This task has read 64 pages that only a package names; what a web search finds can still be read",
   state_unsaved: "The relay cannot save what the sessions have read: is its disk full? Until it can, only trusted hosts are reached",
   shared_zone_block: "Address check: the address is shared with a name in another zone; the zone could be evaded via the Host header",
   auth_required: "No identity presented (407)",
@@ -1559,6 +1560,7 @@ function describeAdmin(e) {
     case "audit_off": return "Gate audit off: refusals are enforced";
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
+    case "task": return `The task of ${e.agent ?? "a session"} was named: whom it names may get something by a tool`;
     case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `${e.actor === "gateway" ? `Asked ${e.dest} for something stored there` : "Agent reported"} flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
     case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest}${e.tool ? ` ${e.tool}` : ""} (${zoneName(e.zone)})`;
     default: return e.reason ?? "change";

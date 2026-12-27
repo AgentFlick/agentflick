@@ -21,8 +21,9 @@ The relay processes network metadata only:
 - Content bytes, URL paths, query parameters and HTTP headers are neither seen nor recorded.
 - **Exception: Agent Substrate.** For a host with an `https` rule the gateway ends TLS, puts in the key and reads the whole request and
   answer. Next to Substrate's own gateway (augment) it gets the headers of every request. The event log still holds none of it.
-  Only where you name the tools of an MCP server (`TOOLS`) does it hold, for a call that waits for a person, the tool and who would get something by it,
-  often a mail address; the person who decides also sees each argument, up to 1,000 characters of it, which are in memory until then.
+  Only where you name the tools of an MCP server (`TOOLS`) does it hold, for each call that names a receiver, the tool and who gets something by it,
+  often a mail address. The text of a task that you tell the gateway (`ctl task`) is in its memory until the task ends, and in no log. The person who decides
+  about a call also sees each argument, up to 1,000 characters of it, which are in memory until then.
 - The incident report contains metadata only. It shows *how much* someone tried to exfiltrate and *where to*,
   not *what*.
 
