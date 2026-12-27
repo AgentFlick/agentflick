@@ -153,16 +153,16 @@ def tool_answer(call: Call, text: str) -> bytes:
     return b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body)
 
 
-def as_answer(body: bytes, text: str) -> bytes | None:
-    """The text as the server's answer to this message, for a refusal that has nothing to do with tools: a used budget, a host that is closed now. None: nobody waits for an answer, or
+def asked(body: bytes) -> Call | None:
+    """What the answer to this message has to have of it, for a refusal that has nothing to do with tools: a used budget, a host that is closed now. None: nobody waits for an answer, or
     this is no message. A plain 403 ends the whole session in the Python library 1.x and in the one for Go, and the Python library 2.x does not show the text (tried on 27 December 2026)."""
     try:
         said = json.loads(body)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(said, dict) or type(said.get("id")) not in (int, str):
+    if not isinstance(said, dict) or type(said.get("id")) not in (int, str) or len(str(said["id"])) > ARGUMENT_MAX:  # it is kept until the answer comes
         return None
-    return tool_answer(Call(said["id"], why="" if said.get("method") == "tools/call" else "no call"), text)
+    return Call(said["id"], why="" if said.get("method") == "tools/call" else "no call")
 
 
 def _place(name: str, who: list[str]) -> str:

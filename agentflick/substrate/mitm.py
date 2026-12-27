@@ -30,7 +30,7 @@ import weakref
 import zlib
 from functools import partial
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Iterable, Protocol
+from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Protocol
 from urllib.parse import urlencode, urlsplit
 
 from cryptography import x509
@@ -421,11 +421,24 @@ class Mitm:
         asking: Callable[[], None] | None = None  # gives back the room of the question in memory
         had: int | None = None  # how much the agent had got when its last request was sent
         packages: list[Callable[[bytes], Any]] = []  # what the response pipe does with the next answer, if that is about a package
+        message: tool_door.Call | None = None  # the last request, if it was one to an MCP server and the sensor may cut it
+        size, piped, cut = 0.0, False, False  # how much was written at once for it, whether the one before it had no answer yet, and whether the relay has cut the connection
 
         def ask(size: int, now: bool = False) -> bytes | None:
             """The refusal, if the session may not send so much there: before anything leaves, and again when it is written."""
             text = pep.relay.refuse_request(who.agent, host, _wire_size(size), agent=who.agent, conn_id=conn, now=now)
             return None if text is None else page(text)
+
+        async def cut_off() -> bool:
+            """Whether the relay has cut the connection to the server. Then the agent gets the reason, if it still waits for an answer: without a word it looks like a
+            network fault, agents try again for minutes, and the client library of an MCP server ends the whole session."""
+            nonlocal cut
+            if (why := pep.relay.cuts.pop(conn, None)) is not None:
+                cut = True
+                if had == tls.wrote and not piped:
+                    text = pep.relay.explain(who.agent, host, pep.relay.effective_zone(host), why[0], partly=why[1] < size)
+                    await tls.write(page(text) if message is None else tool_door.tool_answer(message, text))
+            return cut
 
         async def told(head: bytes) -> bytes:
             """The head of a request whose body has to be here before any of it leaves. A client that waits for the word to send it gets it."""
@@ -437,7 +450,7 @@ class Mitm:
             return b"\r\n".join(line for line in head.split(b"\r\n") if not line.lower().startswith(b"expect:"))
 
         try:
-            while (head := await http.head()) is not None:
+            while (head := await http.head()) is not None and not cut:
                 await pep.relay.request_turn(who.agent, host)
                 changed = pep.relay.changes_from_now(who.agent, host)
                 question = None
@@ -495,11 +508,14 @@ class Mitm:
                     own = 0 if zone in REQUEST_ZONES else sum(map(len, keys))  # in it; the agent does not pay for them
                     declared = int(headers.get(b"content-length", b"0"))
                     bodies = self._body(http, forward, trailers_pass=not _sets(rule))  # a key of the agent's could be in one
+                    message, watched = None, _message_to_tools(head) if pep.relay.sensor_looks(who.agent, host) else 0
                 while refusal is None:  # once, or once more when the server is there: by then an approval may be used up, or the session know a secret
                     if question is None or upstream is None:
                         refusal = ask(len(forward) - own + declared)
-                    if refusal is None and question is None and conn in pep.relay.engine.holds:
-                        # A budget applies: all of the request is here before any of it leaves. In pieces it could be cut in the middle, when others
+                    if refusal is None and question is None and (watched or conn in pep.relay.engine.holds):
+                        if watched and asking is None:
+                            asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(watched)
+                        # A budget applies, or the sensor may cut a message that has to be answered: all of the request is here before any of it leaves. In pieces it could be cut in the middle, when others
                         # have used up the rest, and each piece would have 22 bytes more around it.
                         forward = await told(forward)
                         whole, question = bytearray(forward), b""
@@ -512,6 +528,8 @@ class Mitm:
                                         question = None
                                         break
                         forward, declared = bytes(whole), 0
+                    if refusal is None and watched and question is not None and message is None:
+                        message = await self._look_through(pep.relay, who.agent, host, tool_door.asked, question or forward[-watched:])
                     # While the body came the task may have ended, or the host have another zone now, or another rule, or none.
                     if refusal is None and (why := await self._policy_now(pep, who, host, port, rule)):
                         refusal = self._refused(pep, who, host, conn, *why)
@@ -524,7 +542,7 @@ class Mitm:
                         refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
                     else:
                         found = partial(pep.relay.found_page, who.agent) if zone == "model" and pep.relay.search_pages else None
-                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found, packages))
+                        pipe = asyncio.create_task(self._pipe_back(upstream, tls, injected, found, packages, cut_off))
                 if refusal is None:
                     refusal = ask(len(forward) - own + len(question or b""), now=True)
                 if refusal is not None:
@@ -533,13 +551,14 @@ class Mitm:
                             asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(length)
                         # Not read yet, or read into `question`, or, where a budget applies, behind the head.
                         said = forward[-length:] if question == b"" else question or b"".join([part async for part in http.exactly(length)])
-                        refusal = await self._look_through(pep.relay, who.agent, host, tool_door.as_answer, said, refusal.partition(b"\r\n\r\n")[2].decode()) or refusal
+                        if (call := await self._look_through(pep.relay, who.agent, host, tool_door.asked, said)) is not None:
+                            refusal = tool_door.tool_answer(call, refusal.partition(b"\r\n\r\n")[2].decode())
                     pep.relay.request_over(conn)
                     if had is not None:  # some clients ask again before they have the answer: that one comes first
                         await self._answered(pipe, tls, had)
                     await _last_answer(tls, refusal)
                     return
-                up_w, had = upstream[1], tls.wrote
+                up_w, piped, had, size = upstream[1], had == tls.wrote, tls.wrote, len(forward) + len(question or b"")
                 if package:
                     packages.append(partial(self._package, pep.relay, who.agent, host, upstream[0]))
                 up_w.write(forward)
@@ -547,8 +566,11 @@ class Mitm:
                     up_w.write(question)
                 for body in bodies if question is None else ():
                     async for part in body:
-                        if pep.relay.leaves(conn, _wire_size(len(part))):
-                            return  # a budget applies since it began to send, and this is more
+                        size = math.inf  # in pieces: nobody can tell any more whether all of it was dropped
+                        if pep.relay.leaves(conn, _wire_size(len(part))):  # a budget applies since it began to send, and this is more
+                            await cut_off()
+                            await _last_answer(tls, b"")
+                            return
                         up_w.write(part)
                         await up_w.drain()
                 await up_w.drain()
@@ -559,7 +581,7 @@ class Mitm:
         except (ValueError, OSError) as exc:
             log.info("%s %s MITM stream ended: %s", conn, host, exc)
             with contextlib.suppress(OSError):
-                await tls.write(BAD_REQUEST)
+                await (_last_answer(tls, b"") if await cut_off() else tls.write(BAD_REQUEST))
         finally:
             pep.relay.request_over(conn)
             if asking is not None:
@@ -573,6 +595,7 @@ class Mitm:
                 upstream[1].close()
             if admit is not None:
                 await asyncio.gather(admit, return_exceptions=True)
+            pep.relay.cuts.pop(conn, None)
             writer.close()
 
     async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, head: bytes, target: str, source: str, conn: str, tls: BioTLS) -> None:
@@ -995,7 +1018,8 @@ class Mitm:
 
     @staticmethod
     async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None,
-                         packages: list[Callable[[bytes], Any]] = []) -> None:  # noqa: B006   (read live)
+                         packages: list[Callable[[bytes], Any]] = [],  # noqa: B006   (read live)
+                         cut_off: Callable[[], Awaitable[bool]] | None = None) -> None:
         held, sent = b"", 0  # tail that may be the start of a secret split across reads
         line = b""  # the event of a model's answer that has not ended yet
         try:
@@ -1017,7 +1041,11 @@ class Mitm:
             if said_goodbye(up[1]):
                 await tls.goodbye()
         finally:
-            tls.w.close()  # origin closed (or was cut): end the actor's connection too
+            try:
+                if cut_off is not None and await cut_off():
+                    await asyncio.sleep(DRAIN_TIMEOUT)  # the agent has the answer, and closes; serve() reads what it still sends
+            finally:
+                tls.w.close()  # origin closed (or was cut): end the actor's connection too
 
 
 def said_goodbye(w: asyncio.StreamWriter) -> bool:

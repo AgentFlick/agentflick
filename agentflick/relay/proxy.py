@@ -237,6 +237,7 @@ class Relay:
         # Only a front end that reads these answers fills this: Substrate's `https` rules, with SEARCH_PAGES and PACKAGE_PAGES.
         self.search_pages = self.package_pages = False
         self.found_pages: dict[str, dict[str, int]] = {}  # session -> address -> why it is open, in both the newest at the end
+        self.cuts: dict[str, tuple[str, int]] = {}  # connection of a front end that reads requests -> why the relay cut it, and how many bytes did not leave: for the agent
         self.done_once: dict[str, set[str]] = {}  # session -> calls to tools that went through with a person's yes in this task
         self.package_reads: dict[str, int] = {}  # session -> how many of the latter it has read in this task
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
@@ -891,13 +892,13 @@ class Relay:
         log.info("%s %s Two-of-Three Rule: connection refused (%s)", conn_id, host, reason)
         await self._refuse(writer, session, host, zone, reason)
 
-    def explain(self, session: str, host: str, zone: str, reason: str) -> str:
+    def explain(self, session: str, host: str, zone: str, reason: str, partly: bool = False) -> str:
         """The text a refused agent gets."""
         carries = self.engine.summary(session)
         left = min(carries.get("egress_left", 0), carries.get("life_left", 1 << 40))  # type: ignore[type-var]
         if reason == "gate_block" and self.engine.can_admit(session, zone) and self.engine.dest_left(host, time.time()) < left:  # type: ignore[operator]
             reason = "dest_budget"  # the session itself could still send
-        return explain(reason, host, zone, left)  # type: ignore[arg-type]
+        return explain(reason, host, zone, left, partly=partly)  # type: ignore[arg-type]
 
     async def _refuse(self, writer: asyncio.StreamWriter, session: str, host: str, zone: str, reason: str) -> None:
         """Tells the client that its connection was refused, in the clearest way it can still understand, and closes."""
@@ -973,6 +974,10 @@ class Relay:
         if not told:
             tunnel._cut(Assessment(action=c.action, risk=1.0, decision="cut", reason=reason), extra_dropped=cost)
         return reason if reason == "source_budget" else "gate_block"
+
+    def sensor_looks(self, session: str, host: str) -> bool:
+        """Whether the sensor compares what this session sends there with something that it has read, and so may cut a request (`cuts`)."""
+        return self.mode in ("shield", "strict") and self.effective_zone(host) in self.cfg.risk.sink_scores and bool(self.engine.session(session).reads)
 
     def changes_from_now(self, session: str, host: str) -> Callable[[], str | None]:
         """For a front end that waits between its decision about a request and the step in which it writes it: asked there, says what has changed in

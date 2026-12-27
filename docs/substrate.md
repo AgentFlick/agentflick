@@ -266,10 +266,11 @@ hosts and internal writes are always refused (fixed pages, write paths and appro
 **What a refused agent sees.** An HTTP 403 that says that AgentFlick refused the request, that nothing was sent, why, and what to do
 instead. For a `tls_passthrough` host the gateway answers with its own certificate from the egress MITM CA; the host is not decrypted.
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
-rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
+rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle. What the size sensor cuts there is explained
+too. If a long upload was cut on its way, the answer says that a part of it may have arrived.
 
 **What the client of an MCP server sees** (replace, for hosts with an `https` rule). Every refusal of a message with an `id` comes as the answer of the
-tool, whether the reason is `tools`, a used budget or a quarantine. With that plain 403, the Python library 1.x ends the whole session, so that
+tool, whether the reason is `tools`, a used budget, the size sensor or a quarantine. With that plain 403, the Python library 1.x ends the whole session, so that
 calls that may pass fail too, and 2.x does not show the agent the text. Tried on 27 December 2026 with the libraries for Python (1.30, 2.4), TypeScript
 (1.32, 2.6) and Go (1.9) and with Claude Code. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
 403.
@@ -383,8 +384,10 @@ kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.rela
 
 The host needs an `https` rule (under `tls_passthrough` it is refused) and a zone that stays open to such a session: `shared_store` for mail, files and
 chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
-In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls.
-In `shield` nothing is refused, only logged (`would_block`).
+In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls. The
+size sensor counts too: when a session has read a `sensitive_source` server, a few small calls to one outside can add up to the size of what it read, and then
+a person is asked.
+In `shield` this rule refuses nothing and only logs (`would_block`); the sensor cuts there too.
 
 - **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor
   of a calendar that strangers can read. If the server is not yours, name each tool and use no `*`. In `to`, name every argument that can say who gets

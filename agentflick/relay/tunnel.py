@@ -392,6 +392,8 @@ class Tunnel:
         task = self._hold_task
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
+        if self.ours:
+            self.relay.cuts[self.conn] = "flow_rule" if a.reason is None else a.reason if a.reason == "source_budget" else "gate_block", dropped
         self._abort("cut")
         if a.reason is None or a.reason in LIMIT_REASONS:  # a human may let it go, as when it is refused at the start
             self.relay._remember_refusal(self.session, self.dest, self.zone, self.agent, self.forwarded["out"] + dropped, sensor_cut=a.reason is None)

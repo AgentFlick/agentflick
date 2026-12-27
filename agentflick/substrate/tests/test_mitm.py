@@ -556,7 +556,7 @@ def test_exfiltration_through_mitm_is_cut_by_the_sensor(tmp_path, piece):
         return env, resp
 
     env, resp = asyncio.run(go())
-    assert not resp.startswith(b"HTTP/1.1 200")
+    assert resp.startswith(b"HTTP/1.1 403") and b"A part of it may have arrived there" in resp and b"how a leak looks" in resp
     assert all(q["n"] < 6600 for q in env.origin.requests)  # the body never reached the origin
     cuts = [e for e in env.events() if e["ev"] == "decision" and e.get("decision") == "cut"]
     assert cuts and cuts[0]["dest"] == "webhook.test"
@@ -1461,7 +1461,7 @@ def test_an_upload_as_big_as_what_was_read_can_be_approved(tmp_path, mode):
         return env, got
 
     env, got = asyncio.run(go())
-    assert got[1] == "200" and "200" not in (got[0], got[2]) and [q["n"] for q in env.origin.requests] == [3000]
+    assert got == ["403", "200", "403"] and [q["n"] for q in env.origin.requests] == [3000]
     assert next(e["reason"] for e in env.events() if e["ev"] == "decision" and e["decision"] == "cut") == "flow_rule"
 
 
@@ -1562,7 +1562,7 @@ def test_a_body_in_chunks_is_whole_before_any_of_it_leaves(tmp_path):
 
 
 def test_a_body_on_its_way_when_the_session_has_read_both_is_cut_at_the_budget(tmp_path):
-    """The start of it has left already, so there is no answer in words."""
+    """The start of it has left already, and the answer says so."""
     async def go():
         env = await Env(tmp_path, NO_KEY).start()
         env.relay.zones = env.relay.zones.with_host("webhook.test", "allowed")
@@ -1584,7 +1584,7 @@ def test_a_body_on_its_way_when_the_session_has_read_both_is_cut_at_the_budget(t
         return env, got, env.origin.arrived - before
 
     env, got, after = asyncio.run(go())
-    assert got == "broken" and 0 < after <= env.relay.engine.gate.egress_budget_bytes and env.origin.requests == []
+    assert got == "403" and 0 < after <= env.relay.engine.gate.egress_budget_bytes and env.origin.requests == []
     assert [e["reason"] for e in env.events() if e["ev"] == "decision" and e["decision"] == "cut"] == ["egress_budget"]
 
 
