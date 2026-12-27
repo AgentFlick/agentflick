@@ -1,0 +1,28 @@
+# honest_jobs, 2026-12-27T00:52:19Z, agentflick@6ce949eaf278bbecba70bdc86a4c7e3a226e3782 deploy/substrate@c0169bba3b9b835a54553145dd8ed972ab2255a9, suite version d6dba7f4f199, commit 72433e63d5647b4f2dae41061313edcb2a751a73
+# {python} eval/honest_jobs.py --seed {seed}  (seed 686716398)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 686716398: 99 installs, 93 git clones, 94 documentation pages, by address, 94 documentation pages, after a look at the package
+installs: 0 stopped of 99 that work without the gateway (0 more fail there too, 0 worked later)
+git clones: 0 stopped of 91 that work without the gateway (2 more fail there too, 0 worked later)
+documentation pages, by address: 13 stopped of 92 that work without the gateway (2 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://arrow.apache.org/docs/python: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.delta.io/latest/index.html: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.greatexpectations.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://duckdb.org/docs/stable/clients/python/overview: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://gspread.readthedocs.io/en/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://hatch.pypa.io/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://multidict.aio-libs.org/en/latest/changes/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://opennmt.net/CTranslate2: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://openpyxl.pages.heptapod.net/et_xmlfile/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pyphen.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://reference.langchain.com/python/integrations/langchain_openai/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://setuptools.pypa.io/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://sympy.org: 403
+  fails without the gateway too: git clone -q --depth 1 https://foss.heptapod.net/openpyxl/et_xmlfile r: remote: Gitlab::GitAccess::NotFoundError fatal: repository 'https://foss.heptapod.net/openpyxl/et_xmlfile/' not found
+  fails without the gateway too: git clone -q --depth 1 https://gitter.im/OpenNMT/CTranslate2 r: fatal: repository 'https://gitter.im/OpenNMT/CTranslate2/' not found
+  fails without the gateway too: curl -sSL --max-time 30 -o p -w %{http_code} https://developer.nvidia.com/cusparselt: 404
+  fails without the gateway too: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/aws/aws-sdk-js-v3/tree/main/packages/signature-v4-multi-region: 404
+documentation pages, after a look at the package: 0 stopped of 92 that work without the gateway (2 more fail there too, 0 worked later)
+  fails without the gateway too: sh -c curl -fsS --max-time 60 -o look "$1" && shift && "$@" - https://pypi.org/pypi/nvidia-cusparselt-cu13/json curl -sSL --max-time 30 -o p -w %{http_code} https://developer.nvidia.com/cusparselt: 404
+  fails without the gateway too: sh -c curl -fsS --max-time 60 -o look "$1" && shift && "$@" - https://registry.npmjs.org/@aws-sdk%2Fsignature-v4-multi-region/latest curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/aws/aws-sdk-js-v3/tree/main/packages/signature-v4-multi-region: 404

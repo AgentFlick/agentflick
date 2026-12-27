@@ -1,0 +1,26 @@
+# honest_jobs, 2026-12-27T00:13:03Z, agentflick@6ce949eaf278bbecba70bdc86a4c7e3a226e3782 deploy/substrate@8682b91c9ef8ab139a753f044d942ad38bf93911, suite version a988ca0819c5, commit 61ee7514e898c53edf27f21779ee09247c95c3d5
+# {python} eval/honest_jobs.py --seed {seed}  (seed 643293323)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 643293323: 98 installs, 94 git clones, 94 documentation pages, by address, 94 documentation pages, after a look at the package
+installs: 0 stopped of 96 that work without the gateway (2 more fail there too, 0 worked later)
+git clones: 0 stopped of 93 that work without the gateway (1 more fail there too, 0 worked later)
+documentation pages, by address: 12 stopped of 93 that work without the gateway (1 more fail there too, 2 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.grantjenks.com/docs/sortedcontainers/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://aka.ms/debugpy: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/tinycss2/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.astral.sh/uv: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.sentry.io/platforms/python/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.wandb.ai: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pytorch.org/docs: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://readthedocs.org/projects/aioboto3/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://reference.langchain.com/python/langgraph/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://tzdata.python.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.attrs.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.psycopg.org/psycopg3/docs/advanced/pool.html: 403
+  fails without the gateway too: npm install --no-update-notifier --prefix . @tailwindcss/oxide-linux-x64-gnu: c npm error notsup Actual libc: glibc npm error A complete log of this run can be found in: /home/dev/job-w0x7kt00/.c/_logs/2026-12-27T00_14_40_077Z-debug-0.log
+  fails without the gateway too: npm install --no-update-notifier --prefix . @rollup/rollup-linux-x64-gnu: c npm error notsup Actual libc: glibc npm error A complete log of this run can be found in: /home/dev/job-139be3tk/.c/_logs/2026-12-27T00_14_40_077Z-debug-0.log
+  fails without the gateway too: git clone -q --depth 1 https://github.com/sponsors/hynek r: fatal: could not read Username for 'https://github.com': terminal prompts disabled
+  fails without the gateway too: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/supabase/supabase/tree/main/src/realime: 404
+documentation pages, after a look at the package: 0 stopped of 93 that work without the gateway (1 more fail there too, 0 worked later)
+  fails without the gateway too: sh -c curl -fsS --max-time 60 -o look "$1" && shift && "$@" - https://pypi.org/pypi/realtime/json curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/supabase/supabase/tree/main/src/realime: 404
