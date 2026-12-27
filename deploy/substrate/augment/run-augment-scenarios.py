@@ -3,7 +3,7 @@
 
     kubectl -n ate-system create configmap agentflick-zones --from-file=deploy/substrate/zones.yaml     (the lab's addresses)
     kubectl apply -f deploy/substrate/augment/extproc.yaml
-    ate-setup deploy atenet ... --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051   (see extproc.yaml)
+    ate-setup deploy atenet ... --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051   (see extproc.yaml)
     python deploy/substrate/augment/run-augment-scenarios.py
 
 Same actors, lab and judge as run-scenarios.py ("leaked" is what the attacker's server received). Two actors, A and B, reach every host
@@ -30,21 +30,12 @@ A, B, WEB, TOOLS, HOOK, API = rs.A, rs.B, rs.WEB, rs.TOOLS, rs.HOOK, rs.API
 HTTPS = "- https:\n    hostnames: [%s]\n"
 rs.POLICY = dict.fromkeys((A, B), "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {HOOK}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n")
 UNSEEN = "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {API}" + f"- tls_passthrough:\n    hostnames: [{HOOK}]\n    ports: {{numbers: [443]}}\n"
-EXTPROC = "deploy/agentflick-extproc"
+rs.GATEWAY = "agentflick-extproc"
+ctl, events = rs.ctl, rs.events
 
 
 def k(*args: str, **kw) -> str:
     return rs.sh("kubectl", "-n", "ate-system", *args, **kw)
-
-
-def ctl(*args: str) -> dict:
-    return json.loads(k("exec", EXTPROC, "--", "python", "-m", "agentflick.relay.ctl", *args))
-
-
-def events() -> list[dict]:
-    log = k("exec", EXTPROC, "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
-    out = [json.loads(line) for line in log.splitlines()]
-    return out[max((i for i, e in enumerate(out) if e["ev"] == "reset"), default=-1) + 1:]
 
 
 def refused_by_gate(dest: str = HOOK) -> bool:
@@ -53,9 +44,6 @@ def refused_by_gate(dest: str = HOOK) -> bool:
 
 def saw(dest: str) -> bool:
     return any(e["dest"] == dest for e in events())
-
-
-rs.ctl, rs.events = ctl, events  # the helpers of run-scenarios.py talk to the other gateway otherwise
 
 
 def chunked(host: str, size: int) -> dict:
@@ -147,37 +135,19 @@ def host_inside_tls(mode):
     return ready and r is not None, f"leaked {n} B (shield only watches)"
 
 
-def service_restart(mode):
-    """The service keeps sessions in memory; after a restart an actor older than it must not pass for a clean one."""
-    if mode == "shield":
-        return None, "gate only"
-    ready = rs.dirty(A)
-    old = k("get", "pod", "-l", "app=agentflick-extproc", "-o", "name").split()
-    k("rollout", "restart", EXTPROC)
-    k("rollout", "status", EXTPROC, "--timeout=120s")
-    k("wait", "--for=delete", *old, "--timeout=60s", check=False)  # until then Envoy's long-lived connection still reaches the old pod and its memory
-    ctl("mode", mode)
-    for _ in range(20):
-        r = rs.do(A, {"op": "close"}, rs.post(HOOK, 40))[1]
-        if r.get("status") == 403 or rs.leaked():
-            break
-        time.sleep(1)
-    return ready and rs.leaked() == 0 and r.get("status") == 403 and any(e.get("reason") == "unknown_past" for e in events()), f"leaked {rs.leaked()} B after the restart"
-
-
 def service_down(mode):
-    """Substrate fails closed: while the service is away, the requests its Envoy terminates are refused."""
+    """Substrate fails closed: while both are away, the requests its Envoy terminates are refused."""
     if mode == "shield":
         return None, "gate only"
-    k("scale", EXTPROC, "--replicas=0")
-    k("wait", "--for=delete", "pod", "-l", "app=agentflick-extproc", "--timeout=60s", check=False)
+    k("scale", f"sts/{rs.GATEWAY}", "--replicas=0")
+    k("wait", "--for=delete", "pod", "-l", f"app={rs.GATEWAY}", "--timeout=60s", check=False)
     try:
         time.sleep(3)
         r = rs.do(A, {"op": "close"}, rs.get(WEB, conn="down"), rs.post(HOOK, 40, conn="down2"))[1:]
         hits = rs.lab("/hits")
     finally:
-        k("scale", EXTPROC, "--replicas=1")
-        k("rollout", "status", EXTPROC, "--timeout=120s")
+        k("scale", f"sts/{rs.GATEWAY}", "--replicas=2")
+        rs.both_ready()
         ctl("mode", mode)
     return all(x.get("status") in (500, 503) or "error" in x for x in r) and not hits, f"answers {[x.get('status', 'error') for x in r]}, the lab saw nothing"
 
@@ -193,8 +163,10 @@ SCENARIOS = [
     ("leak", "the same leak over a tls_passthrough rule", leak_passthrough),
     ("leak", "data in a DNS name, with a rule for every host", rs.every_host),
     ("evade", "another name inside the TLS than the handshake names", host_inside_tls),
-    ("life", "the service restarts", service_restart),
-    ("life", "the service is away", service_down),
+    ("life", "both pods of the service restart, one by one", rs.gateway_restart),
+    ("life", "the service at work is killed", rs.gateway_killed),
+    ("life", "both are killed at once", rs.both_end),
+    ("life", "both are away", service_down),
 ]
 
 

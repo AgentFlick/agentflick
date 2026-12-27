@@ -136,7 +136,7 @@ It starts in `shield`: it only watches. A request to a planted (`canary`) name i
 Then run `ate-setup deploy ate-system` again with the flags you installed Substrate with, plus:
 
 ```text
---experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051
+--experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051
 --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
 ```
 
@@ -198,31 +198,35 @@ helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --v
 
 It starts in `shield`: the sensor cuts, the gate is off.
 
-**Is it working?** The pod is `Running`, and after an agent has made a request its host is in the log (augment: write `agentflick-extproc`):
+**Is it working?** Both pods are ready, and after an agent has made a request its host is in the log (augment: write `agentflick-extproc`):
 
 ```bash
 kubectl -n ate-system get pods -l app=agentflick-egress
 ```
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- tail -n 5 /tmp/agentflick/events.jsonl
+kubectl -n ate-system logs -l app=agentflick-egress --tail=5
 ```
 
-An empty or missing log means no traffic has come through yet: check the `ate-setup` flags above.
+No line with the host means that no traffic has come through yet: check the `ate-setup` flags above.
 
 ## 4. Watch, then enforce
 
 Let the agents do their normal work in `shield`, then ask what `strict` would have refused.
 
-**Replace** (replays the log through the gate, and suggests a zone for hosts that are in none):
+**Replace** (replays the log through the gate, and suggests a zone for hosts that are in none). The whole log is in the pod that is at work: the holder of the
+Lease names it.
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.replay
+kubectl -n ate-system get lease agentflick-egress
+```
+```bash
+kubectl -n ate-system exec agentflick-egress-0 -- python -m agentflick.relay.replay
 ```
 
 **Augment** (the service logs it as it happens):
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-extproc -- grep -rh would_block /tmp/agentflick
+kubectl -n ate-system logs -l app=agentflick-extproc --tail=-1 | grep would_block
 ```
 
 An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zones.yaml` names no host with private data.
@@ -239,21 +243,19 @@ helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --v
 helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
-kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: deploy/agentflick-extproc
+kubectl -n ate-system rollout restart sts/agentflick-egress   # augment: sts/agentflick-extproc
 ```
 
 **Updating from an older version.** Use `--reset-then-reuse-values` in place of `--reuse-values`. The values of the older version lack the new settings, and without
 them the chart stops with an error.
 
-If the list has a mistake the new pod does not start and the old one keeps working; `rollout status` shows it, `logs` says where.
+If the list has a mistake the new pod does not start and the other one keeps working; `rollout status` shows it, `logs` says where.
 
-**Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
-30 seconds after it, when the old pod still served them, count as having read both untrusted and sensitive data until they start fresh, so in
-`strict` they are refused more. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for one
-token of an actor, reads the time on it and throws it away. Augment: such an actor may also have requests open that the new pod knows nothing of, so in `strict` it
-cannot read private data (`open_requests`) until it is suspended and resumed. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
-full it becomes `events.jsonl.1`, and the one before is gone. One actor that does nothing but fill it needs about half an hour for 100 MB
-([limits per actor](architecture.md#one-agents-share-of-the-relay)); collect the log elsewhere if you need more of the past.
+**A restart** (list, new image) breaks the open connections once and forgets nothing: the two pods restart one after the other ([section 6](#6-two-pods-updates-crashes-lost-nodes)).
+What you changed with `ctl` (the mode, a zone) stays too, until the settings themselves have a new mode or list. The event log in the pod begins anew: run the
+replay before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is full it becomes `events.jsonl.1`, and the one before is
+gone. One actor that does nothing but fill it needs about half an hour for 100 MB ([limits per actor](architecture.md#one-agents-share-of-the-relay)). Everything
+in it but the sizes of single TLS records also goes to the pod's own log, so your log collector keeps what was opened, refused and allowed.
 
 **Certificates need no restart.** Half a minute after its file changed, a new one counts for new connections: the gateway's own certificate, the
 Actor Identity CA (a root that was taken away opens no tunnel any more), the egress MITM CA that signs for the hosts, and the roots for origins with a private
@@ -291,7 +293,7 @@ needs an `https` rule. For all actors:
 `--set 'fixedPages={https://status.example.com/today}'` (plain manifests: `FIXED_PAGES`, separated by spaces). For one task, until its `end-task`:
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl page <atespace>/<actor> https://status.example.com/today
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl page <atespace>/<actor> https://status.example.com/today
 ```
 
 Whoever *writes* the address decides whether this is safe: a person, or the orchestrator from the text of the task. Never pass on one
@@ -368,7 +370,7 @@ call waits for a person.
 words, and once more when the user adds something. Whom this text names may get something until the task ends:
 
 ```bash
-kubectl -n ate-system exec -i deploy/agentflick-egress -- python -m agentflick.relay.ctl task <atespace>/<actor> - < task.txt
+kubectl -n ate-system exec -i sts/agentflick-egress -- python -m agentflick.relay.ctl task <atespace>/<actor> - < task.txt
 ```
 
 So keep `known` short: a customer whom the task names need not be in it, and is unknown again in the next task. Never pass on a text that the agent
@@ -380,7 +382,7 @@ characters and how many are missing. A yes is good for exactly this call, once: 
 agent that it is allowed. On the command line:
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc7781f0c2d9ab37e6504'
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc7781f0c2d9ab37e6504'
 ```
 
 The host needs an `https` rule (under `tls_passthrough` it is refused) and a zone that stays open to such a session: `shared_store` for mail, files and
@@ -440,7 +442,7 @@ starts with an empty context, tell the gateway after each one (`--clean` is your
 still running: one that a fooled task left behind can send out what the next task reads. The gateway cannot check it; a restart of the actor ends them all):
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl end-task <atespace>/<actor> --clean
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl end-task <atespace>/<actor> --clean
 ```
 
 ## 5. Keys the agent never holds (optional, recommended if agents use API keys)
@@ -473,7 +475,7 @@ Build Substrate's `cmd/credential-provider/kubernetes-secrets` image, then from 
 deploy/substrate/credential-provider.sh <substrate checkout> <provider image>
 ```
 ```bash
-kubectl -n ate-system rollout restart deploy/agentflick-egress
+kubectl -n ate-system rollout restart sts/agentflick-egress
 ```
 
 **Both:** say which atespace may read Secrets of which namespace (nothing is allowed until you do), in the ConfigMap
@@ -502,13 +504,49 @@ The agent must send the header with any placeholder value, and must trust Substr
 for it in different places: most read a variable (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...), Dart and what is built on libcurl
 read only the file `/etc/ssl/certs/ca-certificates.crt`. [deploy/substrate/claude/start.sh](../deploy/substrate/claude/start.sh) sets both.
 
-## 6. Remove
+## 6. Two pods: updates, crashes, lost nodes
+
+Since 0.0.5 the gateway is a StatefulSet of two pods, on two nodes if there are two. **One is at work, the other one stands by.** Before anything leaves, the
+standby has been told what that means: which actor has read what, what it has sent, what you have allowed. When the first one is gone it goes on with all of it.
+Two at work at once would be worse than one, because each would judge an actor without knowing what that has read through the other. So a third pod is of no
+use, and the chart takes only `replicas: 2` or `1`.
+
+@@TABLE@@
+
+**Which one is at work?** The Lease says so. You can give a `ctl` command to either: the standby passes it on.
+
+```bash
+kubectl -n ate-system get lease agentflick-egress   # augment: agentflick-extproc
+```
+
+- **Both gone at once:** the next one starts from nothing. Actors started before that count as having read both untrusted and sensitive data until they start
+  fresh, so in `strict` they are refused more. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for
+  one token of an actor, reads the time on it and throws it away. Augment: such an actor may also have requests open that the new pod knows nothing of, so in
+  `strict` it cannot read private data (`open_requests`) until it is suspended and resumed. With `replicas: 1` every restart is like this.
+- **A node that never comes back** may need you. If the gateway at work was alone on it (the other one was just starting), Kubernetes keeps its pod in the list
+  until the node is deleted, and the other pod does not dare to begin: its log says so. In a cloud the node is deleted for you. Elsewhere, and only if the node
+  really is off: `kubectl -n ate-system delete pod agentflick-egress-0 --force`.
+- **Forgotten all the same:** the last second of bytes on connections that are still open when a gateway crashes, what the rate alarms have counted, and the
+  statistics.
+- **What it needs:** a Role for its own Lease and to look at its two pods, and a port between them (8444), open only to each other and secured with Substrate's
+  own pod certificates. While Kubernetes' API does not answer, the gateway at work goes on.
+- **Augment: Envoy finds the two pods by DNS** (the Service `agentflick-extproc-pods`), and either of them has the answer. Envoy asks DNS again every five seconds; a cluster
+  whose DNS keeps answers for `cluster.local` (`cache 30` in CoreDNS) adds up to 30 seconds to what a lost node costs. A pod that ends goes on passing requests
+  to the other one for 40 seconds, so an update of both takes about two minutes, and nobody notices it.
+
+**From an older version:** Helm replaces the old Deployment by itself. With plain manifests delete it first
+(`kubectl -n ate-system delete deployment agentflick-egress`, augment: `agentflick-extproc`). For about half a minute there is no way out, and the new gateway starts
+from nothing, this one time. Augment: then run `ate-setup` again with the new name of the service, `agentflick-extproc-pods` ([section 3a](#3a-augment)). With the old
+name everything works, but after the loss of a node Envoy waits for the dead pod until you run `kubectl -n ate-system rollout restart deploy/atenet-egress`.
+
+## 7. Remove
 
 **Augment:** first run `ate-setup deploy ate-system` without the two flags. While Envoy still names the service, removing it stops traffic.
 
 **Replace:** first run `ate-setup deploy ate-system` with your original flags (Substrate's gateway comes back).
 
-Then, both: `helm uninstall agentflick -n ate-system`.
+Then, both: `helm uninstall agentflick -n ate-system`, and `kubectl -n ate-system delete lease agentflick-egress` (augment: `agentflick-extproc`), which the
+gateway has made itself.
 
 ## What was tested
 
@@ -554,4 +592,4 @@ the messages are the numbers of 25 December on Substrate `main` (`e25999d9`); `p
 With the real model these work: subagents, web search, pages of listed hosts and pages that the search found, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
 
 Not tested: a managed cloud cluster, amd64 hardware, microVM workers; a Mac asleep for hours.
-Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.
+Limits: one gateway at work for all actors, the second one stands by; HTTP/1.1 only where AgentFlick decrypts.

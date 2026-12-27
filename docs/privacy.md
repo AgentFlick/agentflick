@@ -22,7 +22,7 @@ The relay processes network metadata only:
 - **Exception: Agent Substrate.** For a host with an `https` rule the gateway ends TLS, puts in the key and reads the whole request and
   answer. Next to Substrate's own gateway (augment) it gets the headers of every request. The event log still holds none of it.
   Only where you name the tools of an MCP server (`TOOLS`) does it hold, for each call that names a receiver, the tool and who gets something by it,
-  often a mail address. The text of a task that you tell the gateway (`ctl task`) is in its memory until the task ends, and in no log. The person who decides
+  often a mail address. The text of a task that you tell the gateway (`ctl task`) is in its memory, and in that of the second gateway, until the task ends, and in no log. The person who decides
   about a call also sees each argument, up to 1,000 characters of it, which are in memory until then.
 - The incident report contains metadata only. It shows *how much* someone tried to exfiltrate and *where to*,
   not *what*.
@@ -38,7 +38,8 @@ The relay processes network metadata only:
 ## What leaves the machine
 
 Nothing, unless you turn it on: `PANEL_WEBHOOK_URL` sends agent and host names to a chat service, `PANEL_OTLP_ENDPOINT` the whole event log to
-a collector.
+a collector. On Agent Substrate the pod's own log has the events too (all but `record`), and goes wherever your cluster sends its logs; `RELAY_EVENTS_STDOUT` in the
+manifest switches that off.
 
 ## Data minimisation and retention
 

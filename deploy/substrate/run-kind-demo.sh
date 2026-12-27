@@ -36,12 +36,13 @@ echo "== AgentFlick PEP"
 ( cd "$SUB" && go run ./cmd/ate-setup create egress-mitm-ca-pool )
 kubectl -n ate-system create configmap agentflick-zones --from-file=zones.yaml="$here/zones.yaml" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n ate-system delete deployment agentflick-egress --ignore-not-found >/dev/null   # up to version 0.0.4 it was one
 kubectl apply -f "$here/pep.yaml" >/dev/null
-kubectl -n ate-system set env deploy/agentflick-egress RELAY_DENY_PRIVATE_OUTSIDE=false >/dev/null   # the lab's outside world is in the cluster
+kubectl -n ate-system set env sts/agentflick-egress RELAY_DENY_PRIVATE_OUTSIDE=false >/dev/null   # the lab's outside world is in the cluster
 kubectl -n "$NS" apply -f "$here/worker-egress.yaml" >/dev/null
-kubectl -n ate-system rollout restart deploy/agentflick-egress >/dev/null
-kubectl -n ate-system rollout status deploy/agentflick-egress --timeout=180s
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl reset >/dev/null
+kubectl -n ate-system rollout restart sts/agentflick-egress >/dev/null
+kubectl -n ate-system rollout status sts/agentflick-egress --timeout=180s
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl reset >/dev/null
 
 echo "== probe actor (Substrate's e2e probe: can send a placeholder header, trusts the egress trust bundle)"
 mkdir -p "$tmp/img/ko-app"
@@ -103,7 +104,8 @@ echo "== 5 ~7 KB upload through the MITM to the webhook: must be cut by the sens
 fetch "https://webhook.agentflick-lab.svc/?d=$(head -c 5200 /dev/urandom | base64 | tr -d '\n=+/' | head -c 6700)" bundle | show
 
 echo "== PEP events (metadata only)"
-kubectl -n ate-system exec deploy/agentflick-egress -- python -c '
+at_work=$(kubectl -n ate-system get lease agentflick-egress -o jsonpath='{.spec.holderIdentity}')   # the log is there
+kubectl -n ate-system exec "${at_work%%/*}" -- python -c '
 import json
 for line in open("/tmp/agentflick/events.jsonl"):
     e = json.loads(line)

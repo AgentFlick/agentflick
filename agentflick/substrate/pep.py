@@ -196,9 +196,24 @@ class ActivationTracker:
         self.clean_tags = tuple(clean_tags)  # "atespace/tag" patterns whose content the operator vouches for
         self.requests_outlive = requests_outlive  # another process carries them (Substrate's Envoy): they do not end with this one
         self._start = time.time()
+        self.since: float | None = None  # when this gateway began, by the clock of ate-api
+        self.taken_over: float | None = None  # when the first of those began whose knowledge has come down to this one (sessions.py)
         # shortcut: about 1 KB per actor (here and in the engine) stays until a restart; when a pod sees a million actors, drop those ate-api no
         # longer knows.
         self._actors: dict[str, _Past] = {}
+
+    def actors(self) -> list[str]:
+        return list(self._actors)
+
+    def past(self, agent: str) -> list[Any] | None:
+        """What is known of this actor, as plain data."""
+        past = self._actors.get(agent)
+        return None if past is None else [list(past.activations), past.starting, *past.newest]
+
+    def restore(self, agent: str, past: list[Any] | None) -> None:
+        if past is not None:
+            ids, starting, created, version = past
+            self._actors[agent] = _Past(dict.fromkeys(ids), bool(starting), (created, version))
 
     def track(self, agent: str, status: ActorStatus) -> None:
         """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session.
@@ -211,7 +226,8 @@ class ActivationTracker:
         past = self._actors.get(agent)
         if past is None:
             past = self._actors[agent] = _Past({})
-            since = (self._start if status.since is None else status.since) + OVERLAP  # what is older has a past this gateway did not see
+            self.since = self._start if status.since is None else status.since
+            since = (self.since if self.taken_over is None else self.taken_over) + OVERLAP  # what is older has a past this gateway did not see
             # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
             # ate-api reports the activation's own start time.
             if inherited or not (status.created > since or (fresh and status.instance and status.changed > since)):

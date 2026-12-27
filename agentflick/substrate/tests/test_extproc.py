@@ -59,16 +59,8 @@ class Service:
         creds = grpc.ssl_channel_credentials(Path(self.ca_file).read_bytes(), key, chain)
         return grpc.aio.secure_channel(f"localhost:{self.port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
 
-    async def ask(self, host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
-                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None, path: str = "/") -> pb.ProcessingResponse:
-        headers = {":method": method, ":authority": host, ":path": path, **({"content-length": str(length)} if length is not None else {}),
-                   **(extra or {})}
-        request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
-            headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
-            end_of_stream=(length is None and method == "GET") if end is None else end))
-        if who:
-            request.attributes["envoy.filters.http.ext_proc"].CopyFrom(
-                struct_pb2.Struct(fields={extproc.IDENTITY_ATTRIBUTE: struct_pb2.Value(string_value=who)}))
+    async def ask(self, host: str, *more, channel: grpc.aio.Channel | None = None, **named) -> pb.ProcessingResponse:
+        request = headers_request(host, *more, **named)
         own = channel or self.channel()
         try:
             async def one():
@@ -81,6 +73,20 @@ class Service:
 
     def events(self) -> list[dict]:
         return [json.loads(x) for x in (self.tmp / "events.jsonl").read_text().splitlines()]
+
+
+def headers_request(host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
+                    extra: dict[str, str] | None = None, path: str = "/") -> pb.ProcessingRequest:
+    """What Envoy sends about a request."""
+    headers = {":method": method, ":authority": host, ":path": path, **({"content-length": str(length)} if length is not None else {}),
+               **(extra or {})}
+    request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
+        headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
+        end_of_stream=(length is None and method == "GET") if end is None else end))
+    if who:
+        request.attributes["envoy.filters.http.ext_proc"].CopyFrom(
+            struct_pb2.Struct(fields={extproc.IDENTITY_ATTRIBUTE: struct_pb2.Value(string_value=who)}))
+    return request
 
 
 def bundle_parts(path: str) -> tuple[bytes, bytes]:

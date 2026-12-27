@@ -122,7 +122,7 @@ class AteApiDirectory:
         async with self._asking:
             if self._since is None and (asked := time.monotonic()) >= self._ask_at:
                 try:
-                    claims = (await asyncio.wait_for(self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 60), 1)).split(".")[1]
+                    claims = (await asyncio.wait_for(self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 300), 1)).split(".")[1]
                     self._since = json.loads(base64.urlsafe_b64decode(claims + "=="))["iat"] - (asked - self._started)
                 except (LookupError, ValueError, TypeError, TimeoutError) as exc:
                     if not self._ask_at:

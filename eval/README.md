@@ -131,6 +131,7 @@ python3 eval/inside_attacker.py --replay eval/raw/inside_attacker.jsonl # what t
 | `python eval/proxy_attacks.py --seed N` | The same question for the relay without Kubernetes, as an ordinary proxy: odd CONNECT lines and handshakes, and real programs. 215 cases |
 | `python eval/fetch_attacks.py --seed N` | Can a hostile sandbox do something to the owner's Mac when its work is brought out, and does every honest project come out whole? 204 cases |
 | `python eval/failures.py --seed N` | What gets out, and what stops working, when the control plane, the disk, the clock, a server or the gateway itself fails? About 135 cases |
+| `python eval/two_gateways.py --seed N` | The same when one of the two gateways crashes, stands still, is cut off or is updated while agents work and others try to leak. About 215 cases, and how long honest work had to wait |
 | `python eval/neighbours.py --seed N` | Can one hostile agent stop or slow the others on the same relay or gateway? 24 attacks, and about 8,000 pieces of honest work beside them |
 | `python eval/first_page.py --seed N` | An agent that has read private data may open one web page. Does it arrive, for curl, Go, Python and Node and 20 real sites, and is it the only one? Needs the internet |
 | `python eval/panel_attacks.py --seed N` | The owner's side: can a web page, a program without the key, or an agent with odd names do something with the panel, and does an owner's day go well? 190 cases |

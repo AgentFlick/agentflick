@@ -270,28 +270,31 @@ class Engine:
         if s is not None:
             s.me, s.life = uuid.uuid4().hex, Counter()
 
-    def dump(self) -> dict[str, dict[str, object]]:
-        """The sessions as plain data, to survive a restart of the relay. Linked agents share objects, so those get a number.
+    @staticmethod
+    def plain(s: SessionState) -> dict[str, Any]:
+        """A session as plain data. What is still held back does not count as sent: it ends with this process."""
+        return {"flags": sorted(s.flags), "sources": s.sources, "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": dict(s.life),
+                "me": s.me, "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "taint_source": s.taint_source,
+                "reads": [[r.conn, r.dest, r.t, r.n, r.m_after - sum(r.held.values())] for r in s.reads], "open_requests": s.open_requests}
 
-        shortcut: reads are not kept, so the size sensor forgets the last `window_seconds`; the gate's flags and budgets are.
-        """
-        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": dict(s.life), "me": s.me,
-                      "shared": [id(s.flags), id(s.guard), id(s.life)],
-                      "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "open_requests": s.open_requests}
-                for key, s in self.sessions.items()}
+    def dump(self) -> dict[str, dict[str, Any]]:
+        """The sessions as plain data, to survive a restart of the relay. Linked agents share objects, so those get a number."""
+        return {key: self.plain(s) | {"shared": [id(s.flags), id(s.guard), id(s.life)]} for key, s in self.sessions.items()}
 
     def load(self, data: dict[str, dict[str, Any]]) -> None:
-        shared: dict[tuple[int, int], Any] = {}
+        shared: dict[tuple[int, Any], Any] = {}
         for key, d in data.items():
-            flags, guard, life = d["shared"]
+            flags, guard, life = d.get("shared") or (key, key, key)
             me = str(d.get("me") or uuid.uuid4().hex)
             sent = d["life"] if isinstance(d["life"], dict) else {me: d["life"]}  # a number: written before 0.0.3
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
-                sources=shared.setdefault((3, flags), {}),
-                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]), 
+                sources=shared.setdefault((3, flags), {str(f): [str(h) for h in hosts] for f, hosts in d.get("sources", {}).items()}),
+                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]),
                 life=shared.setdefault((2, life), Counter({str(k): int(n) for k, n in sent.items()})), me=me,
-                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]),
+                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]), taint_source=d.get("taint_source"),
+                # Their connections are gone, and new ones will have the same names.
+                reads=[ReadMark(f"{conn}'", str(dest), float(t), int(n), int(m)) for conn, dest, t, n, m in d.get("reads", ())],
                 open_requests={str(k): int(n) for k, n in d.get("open_requests", {}).items()})
 
     def session(self, key: str) -> SessionState:

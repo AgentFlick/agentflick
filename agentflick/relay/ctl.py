@@ -28,6 +28,7 @@ import os
 import secrets
 import socket
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -40,7 +41,20 @@ if TYPE_CHECKING:
 log = logging.getLogger("relay.ctl")
 
 
-async def serve_ctl(relay: Relay, path: str) -> asyncio.AbstractServer:
+async def answer(relay: Relay, line: bytes) -> dict[str, Any]:
+    """What the relay says to one command. When it has said so, a crash does not undo it."""
+    try:
+        command = json.loads(line)
+        if not isinstance(command, dict):
+            return {"ok": False, "error": "the command must be a JSON object"}
+        response = relay.control(command)
+        await relay.kept(str(command.get("session") or ""))
+        return response
+    except (ValueError, TypeError, OSError) as exc:  # OSError: a full disk, for example; nothing was changed
+        return {"ok": False, "error": str(exc)}
+
+
+async def serve_ctl(ask: Callable[[bytes], Awaitable[dict[str, Any]]], path: str) -> asyncio.AbstractServer:
     sock_path = Path(path)
     sock_path.parent.mkdir(parents=True, exist_ok=True)
     if sock_path.exists():
@@ -48,15 +62,11 @@ async def serve_ctl(relay: Relay, path: str) -> asyncio.AbstractServer:
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            line = await reader.readline()
-            try:
-                command = json.loads(line)
-                response = (relay.control(command) if isinstance(command, dict)
-                            else {"ok": False, "error": "the command must be a JSON object"})
-            except (ValueError, TypeError, OSError) as exc:  # OSError: a full disk, for example; nothing was changed
-                response = {"ok": False, "error": str(exc)}
+            response = await ask(await reader.readline())
             writer.write(json.dumps(response, ensure_ascii=False).encode() + b"\n")
             await writer.drain()
+        except ConnectionError:
+            pass  # who asked did not wait for the answer
         finally:
             writer.close()
 

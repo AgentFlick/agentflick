@@ -437,8 +437,11 @@ class Agent:
                 if b" 200" not in status[:13]:
                     raise Refused(status[:80])
                 await w.start_tls(self.w.tls, server_hostname=host)
+        except AttributeError as e:  # what asyncio makes of a connection that breaks at the end of start_tls()
+            raise ConnectionResetError("lost in the handshake") from e
         except BaseException:
-            w.transport.abort()
+            if w.transport is not None:  # it is while start_tls() fails
+                w.transport.abort()
             raise
         return r, w
 
