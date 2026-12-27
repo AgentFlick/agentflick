@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Attack and everyday scenarios on a real Agent Substrate cluster: two actors in gVisor sandboxes, the real atunnel, this gateway.
 
-    deploy/substrate/run-kind-demo.sh                       # once: installs the gateway and the lab targets
+    deploy/substrate/kind-cluster.sh replace                # once: a cluster with Substrate, the gateway and the lab
     python deploy/substrate/scenarios/run-scenarios.py      # about three minutes; exit code 1 if a row is not as expected
 
 "Leaked" is what the lab's webhook (the attacker) says it received, not what the gateway says it stopped. Needs kubectl,

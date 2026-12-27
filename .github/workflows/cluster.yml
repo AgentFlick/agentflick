@@ -1,0 +1,61 @@
+# Installs this checkout with its chart into a new cluster with a released Agent Substrate, as docs/substrate.md says, and tries it there: first the check that
+# every company can run, then the scenarios. On a machine of GitHub's, so on Linux and amd64.
+name: cluster
+
+on:
+  pull_request:
+    paths: [agentflick/**, deploy/**, .github/workflows/cluster.yml]
+  push:
+    branches: [main]
+    paths: [agentflick/**, deploy/**, .github/workflows/cluster.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: cluster-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  substrate:
+    name: Agent Substrate (${{ matrix.way }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {way: replace, scenarios: scenarios/run-scenarios.py}
+          - {way: augment, scenarios: augment/run-augment-scenarios.py}
+    env:
+      SUBSTRATE: ${{ github.workspace }}/substrate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {repository: agent-substrate/substrate, ref: v1.1.0, path: substrate}
+      - name: Substrate is the one that the gateway's stubs were made from
+        run: test "$(git -C substrate rev-parse HEAD)" = "$(cat agentflick/substrate/gen/SUBSTRATE_COMMIT)"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: {go-version-file: substrate/go.mod, cache-dependency-path: substrate/go.sum}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements-dev.txt}
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Cluster, Substrate, AgentFlick and the lab
+        run: |
+          deploy/substrate/kind-cluster.sh ${{ matrix.way }}
+          echo "$SUBSTRATE/bin" >> "$GITHUB_PATH"
+      - name: The check for every installation
+        run: python deploy/substrate/check.py --failover
+      - name: Scenarios
+        run: python deploy/substrate/${{ matrix.scenarios }}
+      - name: What the cluster says (on failure)
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n ate-system get events --sort-by=.lastTimestamp | tail -40
+          kubectl -n ate-system logs -l 'app in (agentflick-egress, agentflick-extproc)' --tail=200 --prefix

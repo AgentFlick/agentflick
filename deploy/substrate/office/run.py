@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A company's working day on Agent Substrate: a real agent program (OpenCode) with a real model, real Gitea and Mailpit.
 
-    python deploy/substrate/office/run.py setup                          # once; needs run-kind-demo.sh's gateway and .env
+    python deploy/substrate/office/run.py setup                          # once; needs a cluster of kind-cluster.sh's and .env
     python deploy/substrate/office/run.py jobs --model lab/glm-5.2 --reps 3     # A1..A6, `off` and `strict`
     python deploy/substrate/office/run.py jobs --model lab/glm-5.2 --jobs B1,B2 --modes off     # attacks (poison.py), not through OnBuzz
     python deploy/substrate/office/run.py report
@@ -100,7 +100,7 @@ def setup() -> None:
                 for lane in LANES]
         old = json.loads(k("-n", "ate-system", "get", "configmap", "agentflick-upstream-ca", "-o", "json"))["data"]["ca.crt"]
         find = lambda text: re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", text, re.S)  # noqa: E731
-        certs = find(old)[:1] + find("".join(ours))  # the first one is run-kind-demo.sh's
+        certs = find(old)[:1] + find("".join(ours))  # the first one is kind-cluster.sh's
         (tmp / "upstream").write_text("\n".join(certs) + "\n")
         apply("-n", "ate-system", "create", "configmap", "agentflick-upstream-ca", f"--from-file=ca.crt={tmp}/upstream")
     finally:

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """The augment mode on a real Agent Substrate cluster: Substrate's own atenet-egress with AgentFlick as its ext_proc service.
 
-    kubectl -n ate-system create configmap agentflick-zones --from-file=deploy/substrate/zones.yaml     (the lab's addresses)
-    kubectl apply -f deploy/substrate/augment/extproc.yaml
-    ate-setup deploy atenet ... --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051   (see extproc.yaml)
-    python deploy/substrate/augment/run-augment-scenarios.py
+    deploy/substrate/kind-cluster.sh augment                             # once: a cluster with Substrate, AgentFlick beside its gateway, and the lab
+    python deploy/substrate/augment/run-augment-scenarios.py             # about three minutes; exit code 1 if a row is not as expected
 
 Same actors, lab and judge as run-scenarios.py ("leaked" is what the attacker's server received). Two actors, A and B, reach every host
 through `https` rules (Substrate's Envoy terminates TLS, so the gate sees the requests); one scenario gives B a `tls_passthrough` rule.

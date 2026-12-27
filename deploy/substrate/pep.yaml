@@ -4,7 +4,7 @@
 #     --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-egress \
 #     --credential-provider='{"enabled":false}' \
 #     --ingress-allowed-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/atenet-client
-# (the last flag lets `kubectl ate proxy` reach actors; run-kind-demo.sh needs it)
+# (the last flag lets `kubectl ate proxy` reach actors; the scenarios need it)
 # The extra SPIFFE ID gives this service account ateapi's egress_gateway role (read actors and their egress
 # policies). Before applying, create the address list (ConfigMap agentflick-zones): docs/substrate.md. Workers still only reach `app: atenet-egress` by default: worker-egress.yaml adds this pod
 # in each atespace namespace.
@@ -168,7 +168,9 @@ metadata: {name: agentflick-egress, namespace: ate-system}
 spec:
   selector: {app: agentflick-egress, agentflick.dev/pair: "true"}   # the second label: not the pod of a version that was a Deployment
   ports:
-  - {name: https, port: 443, targetPort: https, protocol: TCP}
+  - {name: https, port: 443, targetPort: 8443, protocol: TCP}
+  # For Amazon EKS, whose network policies want one number on both sides: there Substrate's flag names agentflick-egress.ate-system.svc:8443.
+  - {name: same-port, port: 8443, targetPort: 8443, protocol: TCP}
 ---
 # Whoever empties nodes takes one at a time, and waits until the other one knows everything.
 apiVersion: policy/v1
@@ -190,10 +192,10 @@ spec:
     - namespaceSelector: {}
       podSelector:
         matchExpressions: [{key: ate.dev/worker-pool, operator: Exists}]
-    ports: [{protocol: TCP, port: https}]
+    ports: [{protocol: TCP, port: 8443}]
   - from:
     - podSelector: {matchLabels: {app: agentflick-egress}}
-    ports: [{protocol: TCP, port: https}, {protocol: TCP, port: pair}]
+    ports: [{protocol: TCP, port: 8443}, {protocol: TCP, port: 8444}]
 ---
 # ate-api-server only admits its own components: add the PEP (additive to the stock policy).
 apiVersion: networking.k8s.io/v1

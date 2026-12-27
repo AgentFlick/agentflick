@@ -1,6 +1,6 @@
 # Actor template for the MITM demo: Substrate's e2e probe (internal/e2e/fixtures/probe), which can send a
 # placeholder header (?header=) and trusts the projected egress trust bundle (?roots=bundle).
-# run-kind-demo.sh builds the image and fills in IMAGE.
+# run-scenarios.py builds the image and fills in IMAGE.
 metadata:
   atespace: ate-demo-egress
   name: agentflick-probe

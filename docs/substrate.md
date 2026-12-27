@@ -202,16 +202,30 @@ helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --v
 It enforces from the first request on (`strict`). If agents are at work already, begin with a trial, in which only the sensor cuts: add `--set relayMode=shield`
 ([section 4](#4-a-trial-then-enforce)).
 
-**Is it working?** Both pods are ready, and after an agent has made a request its host is in the log (augment: write `agentflick-extproc`):
+**Amazon EKS** with the network policies of its VPC CNI: write `agentflick-egress.ate-system.svc:8443` in the flag above. There
+[a Service must have the same port as its pods](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html), and this one has both. Not tried on EKS.
+
+## 3c. Does it hold?
+
+This starts a throwaway agent in your cluster and lets it try what an attacker would: other names, addresses without a name, another DNS server, the cloud's
+metadata service, and, once it has read a page and something private, to send 20 bytes out. Then it says yes and no to the question that comes of it, and looks
+whether the log has your name. About 40 seconds; the agents at work notice nothing, and everything it has made is removed:
 
 ```bash
-kubectl -n ate-system get pods -l app=agentflick-egress
+curl -fsSLO https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/substrate/check.py
 ```
+```bash
+python3 check.py
+```
+
+Each line says `ok` or `FAILED` and what to look at. With `--failover` it also kills the gateway at work and sees the other one take over, which breaks open
+connections once: do this before agents are at work. Run it again after every update of Kubernetes, Substrate or AgentFlick, and when you change the network.
+
+That your own agents come through here you see in the gateway's log: it has the host of every request (augment: `agentflick-extproc`).
+
 ```bash
 kubectl -n ate-system logs -l app=agentflick-egress --tail=5
 ```
-
-No line with the host means that no traffic has come through yet: check the `ate-setup` flags above.
 
 ## 4. A trial, then enforce
 
@@ -620,6 +634,11 @@ kubectl -n ate-system get lease agentflick-egress   # augment: agentflick-extpro
 (`kubectl -n ate-system delete deployment agentflick-egress`, augment: `agentflick-extproc`). For about half a minute there is no way out, and the new gateway starts
 from nothing, this one time. Augment: then run `ate-setup` again with the new name of the service, `agentflick-extproc-pods` ([section 3a](#3a-augment)). With the old
 name everything works, but after the loss of a node Envoy waits for the dead pod until you run `kubectl -n ate-system rollout restart deploy/atenet-egress`.
+
+- **Agents that are at work during this one update** are older than the new gateway, so it takes them for ones that have read everything: in `strict` they get a
+  403 for every web page from then on. Suspending and resuming does not change that. So update when they are idle, and start new ones, or say for each that its
+  work is over and its memory gone: `ctl end-task <atespace>/<actor> --clean`.
+- **Back again:** `helm rollback agentflick <revision> -n ate-system` (`helm history` lists them). Tried from this version to 0.0.3 and forward again.
 
 ## 7. Remove
 

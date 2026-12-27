@@ -208,8 +208,8 @@ What hooks in where, according to the code:
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
 Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24, 27 and 28 December 2026
-on a kind cluster with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
-sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 24 scenarios with two actors
+on a kind cluster (`deploy/substrate/kind-cluster.sh`) with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`),
+its real `atunnel` and gVisor sandboxes: 24 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 trial mode, a 40-byte secret did (the sensor cannot see small secrets). Two gateways run, one at work and one that knows all it knows
 and takes over when it is gone ([updates, crashes, lost nodes](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes)).
