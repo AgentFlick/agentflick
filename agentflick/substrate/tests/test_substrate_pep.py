@@ -546,11 +546,12 @@ def test_pep_resolver_never_returns_loopback_or_link_local():
 
     async def fake(host, port):
         return {"ok.test": ["203.0.113.5"], "meta.test": ["169.254.169.254"], "lo.test": ["203.0.113.5", "::1"],
-                "mapped.test": ["::ffff:127.0.0.1"], "nat64.test": ["64:ff9b::a9fe:a9fe"]}[host]
+                "mapped.test": ["::ffff:127.0.0.1"], "nat64.test": ["64:ff9b::a9fe:a9fe"], "aws6.test": ["fd00:ec2::254"], "gcp6.test": ["fd20:ce::254"],
+                "zero.test": ["0.1.2.3"], "own6.test": ["fd00:db8::1"]}[host]
 
     resolve = pep_resolver(fake)
-    assert asyncio.run(resolve("ok.test", 443)) == ["203.0.113.5"]
-    for host in ("meta.test", "lo.test", "mapped.test", "nat64.test"):
+    assert asyncio.run(resolve("ok.test", 443)) == ["203.0.113.5"] and asyncio.run(resolve("own6.test", 443)) == ["fd00:db8::1"]
+    for host in ("meta.test", "lo.test", "mapped.test", "nat64.test", "aws6.test", "gcp6.test", "zero.test"):
         with pytest.raises(OSError):
             asyncio.run(resolve(host, 443))
 

@@ -116,13 +116,17 @@ class StaticDirectory:
         return f"actor-jwt:{atespace}/{name}:{','.join(audiences)}"
 
 
+# As in Substrate's own gateway. The last two are where Amazon's and Google's machines give out their keys over IPv6; over IPv4 that is a link-local address.
+NEVER = [ipaddress.ip_network(net) for net in ("0.0.0.0/8", "fd00:ec2::/32", "fd20:ce::/32")]
+
+
 def never_dialled(addr: str) -> bool:
-    """Substrate PEP contract: loopback, link-local (incl. cloud metadata) and unspecified are never dialled."""
+    """Substrate PEP contract: loopback, link-local, a cloud's metadata server and unspecified are never dialled."""
     try:
         ip = ipaddress.ip_address(canonical(addr))
     except ValueError:
         return True
-    return ip.is_loopback or ip.is_link_local or ip.is_unspecified
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified or any(ip in net for net in NEVER)
 
 
 def pep_resolver(resolve: Resolver) -> Resolver:

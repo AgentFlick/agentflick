@@ -396,7 +396,7 @@ def test_an_install_checks_the_addresses_of_outside_names():
     assert PROD["services"]["relay"]["environment"]["RELAY_DENY_PRIVATE_OUTSIDE"] == "${RELAY_DENY_PRIVATE_OUTSIDE:-true}"
     env = {e["name"]: e.get("value") for e in container("pep.yaml")[1]["env"]}
     assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true"
-    assert "RELAY_DENY_PRIVATE_OUTSIDE=false" in (DEPLOY / "substrate" / "run-kind-demo.sh").read_text(encoding="utf-8")
+    assert "denyPrivateOutside=false" in (DEPLOY / "substrate" / "kind-cluster.sh").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
