@@ -206,9 +206,9 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24 and 27 December 2026
 on a kind cluster with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
-sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 19 scenarios with two actors
+sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 20 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 default, a 40-byte secret did (the sensor cannot see small secrets). Known limits: one replica only (session state is in
 memory; after a restart, actors older than the gateway are treated as tainted), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.

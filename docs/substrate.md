@@ -468,8 +468,8 @@ Then, both: `helm uninstall agentflick -n ate-system`.
 
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
-- 24 and 26 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
-  augment and 19 for replace, the last time with the code of 26 December; the demo on 24 December.
+- 24, 26 and 27 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
+  augment and 20 for replace (19 before 27 December), the last time with the code of 27 December; the demo on 24 December.
 - 24 and 25 December 2026, Substrate `main` at `e25999d9`, one node, plain manifests: the same 12 and 19 scenarios, the last time with the code of 25 December.
 - 21 and 23 December 2026, an earlier commit of Substrate (`251fe267`): the chart, from an empty cluster through every step above to its removal
   (augment: only installed and started); 10 scenarios for augment and 18 for replace, on one node and on three with agents on two of them; the 18 also
@@ -495,9 +495,10 @@ the messages are the numbers of 25 December on Substrate `main` (`e25999d9`); `p
 | The real model fixes a bug of this repository in auto mode, from reading to the commit | 6 min 25 s without a question to the user; the branch is in the Mac's repository 3 s after `/exit` |
 | The real model's first word, in the sandbox and in an unprotected container | 1,110 and 874 ms in a new conversation (median of 7); 654 and 683 ms later in it (median of 15) |
 | First byte of the model's answer, against an unprotected container (p95 of 160 questions) | 21 ms later on a new connection, 5 ms on an open one |
-| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 196; in a smaller sample of 26 December, on v1.1.0, 0 of 97; in the sample before 0 of 195, and in one of 24 December 1 of 197: a part of `dbt-core` downloads 51 MB from its maker's own server while it is built |
-| The clone of the git repositories that they name | 0 stopped of 174; on 26 December 0 of 94; before that 0 of 179, and 1 of 177 on `opendev.org`, which is not on the list |
-| The documentation pages that they name, asked for directly with `curl` | 44 stopped of 189: 36 on hosts outside the list, 8 on GitHub, nearly all of them a folder inside a repository; on 26 December 27 of 95, for the same two reasons. A search has to find these first |
+| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 196; in a smaller sample of 26 December, on v1.1.0, 0 of 97, and in two of 27 December 0 of 96 and 0 of 99; in the sample before 0 of 195, and in one of 24 December 1 of 197: a part of `dbt-core` downloads 51 MB from its maker's own server while it is built |
+| The clone of the git repositories that they name | 0 stopped of 174; on 26 December 0 of 94, on 27 December 0 of 93 and 0 of 91; before that 0 of 179, and 1 of 177 on `opendev.org`, which is not on the list |
+| The documentation pages that they name, asked for directly with `curl` | 44 stopped of 189: 36 on hosts outside the list, 8 on GitHub, nearly all of them a folder inside a repository; on 26 December 27 of 95, for the same two reasons; on 27 December, with folders at GitHub leading to their README, 12 of 93 and 13 of 92. A search has to find these first, or a look at the package |
+| The same pages after a look at the package in its registry (`packagePages`, on in this sandbox), 27 December | 0 stopped of 93, and 0 of 92 in a second sample |
 | Messages of a few bytes sent to a host, `example.org`, that the owner has allowed | refused after `allow HOST`; after `allow HOST --send` 16 of them arrive and the others are refused with the reason, until the next `start`. Reading goes on |
 | The real model (Haiku) has to read the documentation of a package, three samples of 15 | it read pages for 45 of 45; without the pages that its search finds, for 1 of 15 |
 | The real model is given the address of a page on a host that is not on the list, 15 of them | it read this page in 10 cases, another page about the same in 3, none in 2 |
