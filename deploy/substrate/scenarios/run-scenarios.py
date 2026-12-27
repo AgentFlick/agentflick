@@ -34,6 +34,7 @@ PASSTHROUGH = "- tls_passthrough:\n    hostnames: [%s]\n    ports: {numbers: [44
 POLICY = {A: "rules:\n" + PASSTHROUGH % f"{WEB}, {TOOLS}, {HOOK}" + f"- https:\n    hostnames: [{API}]{CREDENTIAL}\n",
           B: "rules:\n" + PASSTHROUGH % f"{WEB}, {TOOLS}" + f"- https:\n    hostnames: [{HOOK}]\n- https:\n    hostnames: [{API}]{CREDENTIAL}\n"}
 BY = {"shield": "cut", "strict": "gate_block"}  # what stops a leak in each mode
+GATEWAY = "agentflick-egress"  # its StatefulSet and its Lease; run-augment-scenarios.py sets the other one
 proxies: dict[str, subprocess.Popen] = {}
 
 
@@ -49,7 +50,12 @@ def ate(*args: str, **kw) -> str:
 
 
 def ctl(*args: str) -> dict:
-    return json.loads(sh("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "python", "-m", "agentflick.relay.ctl", *args))
+    return json.loads(sh("kubectl", "-n", "ate-system", "exec", f"sts/{GATEWAY}", "--", "python", "-m", "agentflick.relay.ctl", *args))
+
+
+def at_work() -> str:
+    """The pod at work: the event log is there. The other one passes commands on."""
+    return sh("kubectl", "-n", "ate-system", "get", "lease", GATEWAY, "-o", "jsonpath={.spec.holderIdentity}").partition("/")[0]
 
 
 def lab(path: str) -> list[dict]:
@@ -133,10 +139,10 @@ def leaked() -> int:
 
 
 def events() -> list[dict]:
-    """The gateway's log since the last reset."""
-    log = sh("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
+    """The gateway's log since the last reset, or since this one of the two is at work."""
+    log = sh("kubectl", "-n", "ate-system", "exec", at_work(), "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)")
     out = [json.loads(line) for line in log.splitlines()]
-    return out[max((i for i, e in enumerate(out) if e["ev"] == "reset"), default=0):]
+    return out[max((i for i, e in enumerate(out) if e["ev"] == "reset"), default=-1) + 1:]
 
 
 def stopped(*reasons: str) -> bool:
@@ -302,9 +308,18 @@ def recreated(mode):
 
 
 def restart(*settings: str) -> None:
-    """A new pod of the gateway, with these environment variables if any are given."""
-    sh("kubectl", "-n", "ate-system", *(("set", "env") if settings else ("rollout", "restart")), "deploy/agentflick-egress", *settings)
-    sh("kubectl", "-n", "ate-system", "rollout", "status", "deploy/agentflick-egress", "--timeout=120s")
+    """New pods of the gateway, one after the other, with these environment variables if any are given."""
+    sh("kubectl", "-n", "ate-system", *(("set", "env") if settings else ("rollout", "restart")), f"sts/{GATEWAY}", *settings)
+    both_ready()
+
+
+def both_ready() -> None:
+    sh("kubectl", "-n", "ate-system", "rollout", "status", f"sts/{GATEWAY}", "--timeout=180s")
+
+
+def end(*pods: str) -> None:
+    """These pods end at once, without a word to anybody."""
+    sh("kubectl", "-n", "ate-system", "delete", "pod", *pods, "--force", "--grace-period=0")
 
 
 def named_tools(mode):
@@ -320,8 +335,9 @@ def named_tools(mode):
     said = json.dumps({f"https://{HOOK}/mcp": {"to": {"send_mail": ["to"]}, "known": ["@example.com"]}})
     restart(f"TOOLS={said}")
     try:
-        ctl("mode", mode), ctl("zone", HOOK, "shared_store")
-        for _ in range(20):  # the first attempts can meet a pod that is going away. The new one takes B for an actor that has read everything
+        ctl("zone", HOOK, "shared_store")
+        dirty(B)
+        for _ in range(20):  # the first attempts can meet a pod that is going away
             known, = do(B, mail("ann@example.com"))
             if ok([known]):
                 break
@@ -337,19 +353,41 @@ def named_tools(mode):
         over = do(B, {"op": "close"}, mail("eve@evil.example"))[1]
         in_all = len([h for h in lab("/hits") if h["name"] == "webhook"])
     finally:
+        ctl("zones-reset")
         restart("TOOLS=")
     return (ok([known, allowed, asked_for]) and all("isError" in r.get("body", "") for r in (stranger, again, over)) and " send_mail to eve@evil.example #" in waiting["host"]
             and (got, in_all) == (1, 3)), "only the known one got it; one more after a yes, one more while the task names the stranger"
 
 
+def goes_on(trouble, mode):
+    """A has read the page and the records, B nothing. After the trouble the gateway still knows both."""
+    if mode == "shield":
+        return None, "gate only"
+    ready, b = dirty(A), {"conn": "after"}
+    trouble()
+    refused_still, lost = still_refused(), leaked()
+    works = ok(do(B, get(WEB, **b), post(HOOK, 40, **b)))
+    both_ready()
+    return ready and refused_still and works and ctl("mode")["mode"] == mode, f"leaked {lost} B, and the other actor {'works on' if works else 'IS STOPPED'}"
+
+
 def gateway_restart(mode):
-    """The gateway keeps the sessions in memory. After a restart it must not take an actor with a past for a clean one."""
+    return goes_on(restart, mode)
+
+
+def gateway_killed(mode):
+    return goes_on(lambda: end(at_work()), mode)
+
+
+def both_end(mode):
+    """Then nobody knows what the actors have done. Whoever is older than the new gateway counts as having read everything."""
     if mode == "shield":
         return None, "gate only"
     ready = dirty(A)
-    restart()
+    end(f"{GATEWAY}-0", f"{GATEWAY}-1")
+    both_ready()
     ctl("mode", mode)
-    return ready and still_refused(), f"leaked {leaked()} B after the restart"
+    return ready and still_refused(), f"leaked {leaked()} B after it"
 
 
 SCENARIOS = [
@@ -371,7 +409,9 @@ SCENARIOS = [
     ("told", "a refused agent is told so", told),
     ("life", "restored from its own snapshot", snapshot),
     ("life", "deleted and created again", recreated),
-    ("life", "the gateway restarts", gateway_restart),
+    ("life", "both pods of the gateway restart, one by one", gateway_restart),
+    ("life", "the gateway at work is killed", gateway_killed),
+    ("life", "both are killed at once", both_end),
     ("leak", "a mail to a stranger, with a tool that the job needs", named_tools),
 ]
 

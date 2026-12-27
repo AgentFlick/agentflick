@@ -92,6 +92,8 @@ class ControlPlane(ateapi_pb2_grpc.ControlServicer, credprovider_pb2_grpc.Creden
         await self._seen(context)
         if request.actor.name != "buyer":
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, "not yours")
+        if not 300 <= request.expiration_seconds <= 3600:  # as the real one
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"expiration_seconds: Invalid value: {request.expiration_seconds}")
         if self.signs is None:
             await asyncio.sleep(60)
         if not self.signs:

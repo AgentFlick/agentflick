@@ -207,8 +207,10 @@ def test_the_manifests_still_fit(local, monkeypatch):
     monkeypatch.setattr(local, "run", lambda *cmd, stdin="", **kw: sent.append(stdin) or "")
     (local.HOME / "id.pub").write_text("ssh-ed25519 AAAA agentflick\n")
     local.gateway()
-    pod = next(o for o in yaml.safe_load_all(sent[0]) if o["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]
-    env = {e["name"]: e.get("value") or e["valueFrom"]["configMapKeyRef"] for e in pod["env"] if e.get("value") or "valueFrom" in e}
+    spec = next(o for o in yaml.safe_load_all("".join(sent)) if o["kind"] == "StatefulSet")["spec"]
+    pod = spec["template"]["spec"]["containers"][0]
+    assert spec["replicas"] == 1
+    env = {e["name"]: e.get("value") or e["valueFrom"].get("configMapKeyRef") for e in pod["env"] if e.get("value") or "valueFrom" in e}
     assert pod["image"] == "localhost:5001/agentflick-egress@sha256:0a" and env["RELAY_MODE"] == "strict" and env["RELAY_HARDENED"] == "true"
     assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true" and env["FIXED_PAGES"] == {"name": "agentflick-zones", "key": "pages"} and env["SEARCH_PAGES"] == "true"
     assert env["PACKAGE_PAGES"] == "true"

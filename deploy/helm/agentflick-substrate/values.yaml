@@ -6,8 +6,12 @@ way: ""   # required
 # Your address list, the content of my-zones.yaml. Required: --set-file zones=my-zones.yaml
 zones: ""
 
-# shield (watch) or strict (enforce). Every change restarts the pod, and sessions are in memory.
+# shield (watch) or strict (enforce).
 relayMode: shield
+
+# One is at work, and the other one takes over with all that it knows, also when you update. 1: every restart forgets the sessions, and an actor that is
+# older than the gateway then counts as having read everything (docs/substrate.md, section 6).
+replicas: 2
 
 # Actors started from a tag (Actor.source_tag, e.g. a prepared workspace) count as having read untrusted and private data. List the tags
 # whose content you know: ["team-a/base-image", "team-b/*"]

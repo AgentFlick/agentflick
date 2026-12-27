@@ -536,6 +536,8 @@ class Mitm:
                         forward, declared = bytes(whole), 0
                     if refusal is None and watched and question is not None and message is None:
                         message = await self._look_through(pep.relay, who.agent, host, tool_door.asked, question or forward[-watched:])
+                    if refusal is None:  # what the request means for the session, or the approval that it has used up
+                        await pep.relay.kept(who.agent)
                     # While the body came the task may have ended, or the host have another zone now, or another rule, or none.
                     if refusal is None and (why := await self._policy_now(pep, who, host, port, rule)):
                         refusal = self._refused(pep, who, host, conn, *why)

@@ -154,6 +154,10 @@ class Tunnel:
                 if not data:
                     await self._on_eof(direction, writer)
                     return
+                if (standby := self.relay.standby) is not None and not standby.works():
+                    await standby.at_work()  # another gateway may decide for this session by now
+                    if self.closed:
+                        return
                 t0 = time.perf_counter()
                 self.received[direction] += len(data)
                 if parser is None:
@@ -346,6 +350,8 @@ class Tunnel:
 
     async def _finalize_hold(self) -> None:
         """End of hold: depending on the current risk, either cut or forward the buffer to the target."""
+        if self.relay.standby is not None:
+            await self.relay.standby.at_work()
         if not self.holding or self.closed:
             return
         a = self._let_go(self.relay.engine.assess(self.conn, time.time()), self.hold_bytes)

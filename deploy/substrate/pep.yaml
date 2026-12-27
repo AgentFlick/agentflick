@@ -13,22 +13,46 @@ kind: ServiceAccount
 metadata: {name: agentflick-egress, namespace: ate-system}
 automountServiceAccountToken: false
 ---
+# The Lease says which of the two is at work. `pods`: whether the other one is still there, and when it is gone with its node, to take it out of the Service.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: agentflick-egress, namespace: ate-system}
+rules:
+- {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [agentflick-egress], verbs: [get, update]}
+- {apiGroups: [""], resources: [pods], resourceNames: [agentflick-egress-0, agentflick-egress-1], verbs: [get]}
+- {apiGroups: [""], resources: [pods/status], resourceNames: [agentflick-egress-0, agentflick-egress-1], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: agentflick-egress, namespace: ate-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: agentflick-egress}
+subjects: [{kind: ServiceAccount, name: agentflick-egress, namespace: ate-system}]
+---
+# A StatefulSet, because it never runs two pods of one name: so a gateway can know that its predecessor has ended.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: agentflick-egress
   namespace: ate-system
 spec:
-  replicas: 1
+  serviceName: agentflick-egress
+  replicas: 2   # or 1. More are of no use
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {app: agentflick-egress}
   template:
     metadata:
-      labels: {app: agentflick-egress}
+      labels: {app: agentflick-egress, agentflick.dev/pair: "true"}
     spec:
       serviceAccountName: agentflick-egress
-      automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 5
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 20
+      affinity:
+        podAntiAffinity:   # on two nodes, if there are two
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: agentflick-egress}}}
       containers:
       - name: pep
         image: localhost:5001/agentflick-egress:dev
@@ -68,12 +92,28 @@ spec:
         - {name: CREDPROVIDER_ADDRESS, value: "k8s-credential-provider.ate-system.svc:50051"}
         - {name: CREDPROVIDER_SERVER_NAME, value: k8s-credential-provider.ate-system.svc}
         - {name: UPSTREAM_CA_FILE, value: /run/upstream-ca/ca.crt}
+        - {name: RELAY_EVENTS_STDOUT, value: "true"}   # the pod's log keeps what was opened, refused and allowed; the file in the pod ends with it
+        # One of the two pods is at work. The other one knows all that it knows, and takes over (docs/substrate.md, section 6).
+        - {name: PAIR_LEASE, value: agentflick-egress}
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+        - {name: PAIR_CA_FILE, value: /run/podidentity.podcert.ate.dev/trust-bundle.pem}
+        - {name: HEALTH_PORT, value: "8081"}
         ports:
         - {name: https, containerPort: 8443}
+        - {name: pair, containerPort: 8444}
+        - {name: health, containerPort: 8081}
         resources:
           requests: {cpu: 100m, memory: 256Mi}   # the sessions are in memory: without a request a full node throws this pod out first
-        readinessProbe:
-          tcpSocket: {port: https}
+        readinessProbe:   # at work, or ready to take over
+          httpGet: {path: /ready, port: health}
+          periodSeconds: 2
+          timeoutSeconds: 2
+          failureThreshold: 2
+        livenessProbe:
+          httpGet: {path: /alive, port: health}
+          timeoutSeconds: 5
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -105,6 +145,10 @@ spec:
         projected:
           sources:
           - podCertificate: {signerName: podidentity.podcert.ate.dev/identity, keyType: ECDSAP256, credentialBundlePath: credential-bundle.pem}
+          - clusterTrustBundle:
+              signerName: podidentity.podcert.ate.dev/identity
+              labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
+              path: trust-bundle.pem
       - name: actor-id-ca-certs
         secret: {secretName: actor-id-ca-certs}
       - name: ca-state  # optional: without the pool, https rules are forwarded as passthrough
@@ -119,11 +163,19 @@ apiVersion: v1
 kind: Service
 metadata: {name: agentflick-egress, namespace: ate-system}
 spec:
-  selector: {app: agentflick-egress}
+  selector: {app: agentflick-egress, agentflick.dev/pair: "true"}   # the second label: not the pod of a version that was a Deployment
   ports:
   - {name: https, port: 443, targetPort: https, protocol: TCP}
 ---
-# ate-system denies ingress by default: let workers (any namespace) reach the PEP.
+# Whoever empties nodes takes one at a time, and waits until the other one knows everything.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: agentflick-egress, namespace: ate-system}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: agentflick-egress}}
+---
+# ate-system denies ingress by default: let workers (any namespace) reach the PEP, and the two pods each other.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: agentflick-egress, namespace: ate-system}
@@ -136,6 +188,9 @@ spec:
       podSelector:
         matchExpressions: [{key: ate.dev/worker-pool, operator: Exists}]
     ports: [{protocol: TCP, port: https}]
+  - from:
+    - podSelector: {matchLabels: {app: agentflick-egress}}
+    ports: [{protocol: TCP, port: https}, {protocol: TCP, port: pair}]
 ---
 # ate-api-server only admits its own components: add the PEP (additive to the stock policy).
 apiVersion: networking.k8s.io/v1

@@ -253,6 +253,8 @@ class Relay:
         self.request_pace = Pace(*REQUESTS_PACE)
         self._once_a_minute = Pace(1, 1 / 60)
         self._saved, self._unsaved = "", False
+        self.standby: Any = None  # Substrate: another gateway that knows what this one knows (agentflick/substrate/sessions.py)
+        self.pages_changed: set[str] = set()  # sessions whose found_pages that one does not know yet
         if cfg.sessions_state:
             self._load_sessions(Path(cfg.sessions_state))
         if zones.nothing_sensitive(cfg.gate):  # here, not in main.py: the Substrate front ends build a Relay too
@@ -280,8 +282,18 @@ class Relay:
                               "every session clean") from exc
         log.info("%d sessions restored from %s", len(self.engine.sessions), path)
 
-    def save_sessions(self) -> bool:
+    async def kept(self, session: str = "") -> bool:
+        """Before the first byte of what a crash must not forget: save_sessions(), and the standby, if there is one, knows it too. Returns only while this gateway is the
+        one at work."""
+        saved = self.save_sessions()
+        if self.standby is not None:
+            await self.standby.kept(session)
+        return saved
+
+    def save_sessions(self, session: str = "") -> bool:
         """Called when a flag may have changed, and every second for the byte counters (main.py). False: a restart would now forget something."""
+        if self.standby is not None:
+            self.standby.note(session)
         if not self.cfg.sessions_state:
             return True
         body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
@@ -374,6 +386,8 @@ class Relay:
             self.open_now[who] -= 1
             if not self.open_now[who]:
                 del self.open_now[who]
+            if self.standby is not None:
+                self.standby.note(who)  # with what the connection did at its end: a refusal that somebody may answer, for example
 
     def _new_epoch(self, reason: str) -> None:
         """Cuts open tunnels (held data is not forwarded) and invalidates connections being set up."""
@@ -406,6 +420,8 @@ class Relay:
         self.velocity = Velocity(self.cfg.anomaly)
         self.ip_authed.clear()
         self.stats = EpochStats(self.mode)
+        if self.standby is not None:
+            self.standby.note_all()
         self.save_sessions()
         self.emit(ev="reset", conn="-", dest="-", mode=self.mode)
         return previous
@@ -486,11 +502,12 @@ class Relay:
             of_the_task.pop(session, None)
         if clean:
             self.found_pages.pop(session, None)
+            self.pages_changed.add(session)
             self.velocity.forget(session)
         for key in [k for k in self.pending if k[0] == session]:
             del self.pending[key]
         self.grants = {k: g for k, g in self.grants.items() if k[0] != session}
-        self.save_sessions()
+        self.save_sessions(session)
         log.info("end of task: %s (clean=%s, %s)", session, clean, actor)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
                   reason="end_task_clean" if clean else "end_task")
@@ -520,6 +537,7 @@ class Relay:
         if len(target) > 2000:
             return
         pages = self.found_pages[session] = self.found_pages.pop(session, {})
+        self.pages_changed.add(session)
         page = f"https://{host}:{port}{target}"
         before = pages.pop(page, None)
         pages[page] = why if before is None else before and why and before  # what a search has named stays so, and each page is SENT_ON only once
@@ -546,6 +564,7 @@ class Relay:
         page, pages = f"https://{host}:{port}{one_spelling(target)}", self.found_pages.get(session, {})
         if pages.get(page) == SENT_ON:
             pages[page] = BY_PACKAGE
+            self.pages_changed.add(session)
             return BY_PACKAGE
         if not self.only_of_a_package(session, host, port, target):
             return 0
@@ -576,14 +595,14 @@ class Relay:
             self.task_texts[session] = text
         if fresh:
             self.engine.forget(session)
-            self.save_sessions()
+            self.save_sessions(session)
 
     def unknown_past(self, session: str, actor: str = "substrate", open_requests: bool = False) -> None:
         """The session may have a past this relay did not see: it is older than the relay, which keeps sessions in memory, or it was
         started from another actor's snapshot. It would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it.
         `open_requests`: it may also have requests open that were let through before this relay started; any new activation lifts that."""
         self.engine.assume_the_worst(session, time.time(), open_requests)
-        self.save_sessions()
+        self.save_sessions(session)
         log.warning("%s has a past this relay did not see: treated as tainted and as having read sensitive data", session)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="unknown_past")
 
@@ -646,7 +665,7 @@ class Relay:
         else:
             self.quarantined.discard(session)
             self.cut_counts.pop(session, None)
-        self.save_sessions()
+        self.save_sessions(session)
         log.warning("quarantine %s: %s (%s)", "on" if on else "off", session, actor)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
                   reason="quarantine" if on else "quarantine_lift")
@@ -862,7 +881,7 @@ class Relay:
             if error := self._no_such_session(session):
                 return {"ok": False, "error": error}
             self.engine.raise_flag(session, str(request.get("flag")))
-            self.save_sessions()
+            self.save_sessions(session)
             self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason=f"signal_{request['flag']}")
             return {"ok": True}
         if cmd == "audit":
@@ -1087,7 +1106,7 @@ class Relay:
     def read_private(self, session: str, host: str, field: str) -> None:
         """A question to the model names something stored at the provider: private data of another session may come back."""
         if self.engine.raise_flag(session, "sensitive", host):
-            self.save_sessions()
+            self.save_sessions(session)
             log.info("%s: `%s` names something stored at %s: it counts as private data", session, field, host)
             self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason="signal_sensitive")
 
@@ -1573,7 +1592,7 @@ class Relay:
                 peer_by_ip = not by_name  # identity not in use: old behaviour, with the target's IP below
 
         # Before the first byte: a crash from here on must not forget what this connection means. For OWN_ZONES it means nothing.
-        if not self.save_sessions() and mode != "off" and gate_zone not in OWN_ZONES:
+        if not await self.kept(session) and mode != "off" and gate_zone not in OWN_ZONES:
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason="state_unsaved", agent=agent)
             await self._refuse(writer, session, host, zone, "state_unsaved")

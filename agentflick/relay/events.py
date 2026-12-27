@@ -104,6 +104,7 @@ class EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh: TextIO = self.path.open("a", encoding="utf-8")
         self._lock = threading.Lock()
+        self.echo = False  # to the standard output too, all but the records: there is one for each piece of TLS
 
     def write(self, event: Event) -> None:
         line = event.to_json() + "\n"
@@ -115,6 +116,8 @@ class EventLog:
                     self.path.replace(f"{self.path}.1")
                 full, self._fh = self._fh, self.path.open("a", encoding="utf-8")
                 full.close()
+        if self.echo and event.ev != "record":
+            print(line, end="", flush=True)
 
     def close(self) -> None:
         with self._lock:

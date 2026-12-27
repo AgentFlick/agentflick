@@ -36,7 +36,7 @@ def test_chart_equals_the_plain_manifests(way, mode):
     got, want = objects(done.stdout), objects(RAW[way].read_text(encoding="utf-8"))
     zones = got.pop(("ConfigMap", "ate-system", "agentflick-zones"))
     assert zones["data"]["zones.yaml"] == ZONES.read_text(encoding="utf-8")
-    deploy, = (d for d in want.values() if d["kind"] == "Deployment")
+    deploy, = (d for d in want.values() if d["kind"] == "StatefulSet")
     container = deploy["spec"]["template"]["spec"]["containers"][0]
     container["image"] = "ghcr.io/agentflick/agentflick-egress:t"
     next(e for e in container["env"] if e["name"] == "RELAY_MODE")["value"] = mode
@@ -44,16 +44,24 @@ def test_chart_equals_the_plain_manifests(way, mode):
 
 
 @pytest.mark.parametrize("way", ["replace", "augment"])
+def test_one_gateway_or_two(way):
+    for args, want in (([], 2), (["--set", "replicas=1"], 1)):
+        pods, = (d for d in objects(helm("--set", f"way={way}", "--set-file", f"zones={ZONES}", *args).stdout).values() if d["kind"] == "StatefulSet")
+        assert pods["spec"]["replicas"] == want
+    assert "only one gateway can be at work" in helm("--set", f"way={way},replicas=3", "--set-file", f"zones={ZONES}").stderr
+
+
+@pytest.mark.parametrize("way", ["replace", "augment"])
 def test_clean_source_tags_reach_the_container(way):
     done = helm("--set", f"way={way}", "--set", "cleanSourceTags={a/base,b/*}", "--set-file", f"zones={ZONES}")
-    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
     env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["CLEAN_SOURCE_TAGS"] == "a/base,b/*"
 
 
 def test_fixed_pages_reach_the_container():
     done = helm("--set", "way=replace", "--set", "fixedPages={https://a.test/x?y=1,https://b.test/}", "--set-file", f"zones={ZONES}")
-    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
     env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["FIXED_PAGES"] == "https://a.test/x?y=1 https://b.test/"
 
@@ -62,7 +70,7 @@ def test_fixed_pages_reach_the_container():
 def test_the_switches_for_found_pages_reach_the_container(switch, name):
     for args, value in (([], "false"), (["--set", f"{switch}=true"], "true")):
         done = helm("--set", "way=replace", "--set-file", f"zones={ZONES}", *args)
-        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
         env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
         assert env[name] == value
 
@@ -70,7 +78,7 @@ def test_the_switches_for_found_pages_reach_the_container(switch, name):
 @pytest.mark.parametrize("way", ["replace", "augment"])
 def test_write_paths_reach_the_container(way):
     done = helm("--set", f"way={way}", "--set", "writePaths={https://a.test/x.git,https://b.test/y}", "--set-file", f"zones={ZONES}")
-    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
     env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["WRITE_PATHS"] == "https://a.test/x.git https://b.test/y"
 
@@ -79,7 +87,7 @@ def test_the_tools_reach_the_container(tmp_path):
     said = {"https://a.test/mcp": {"free": ["get_*"], "to": {"send": ["to", "cc"]}, "known": ["@example.com", "Zoë \"Z\" <z@b.test>"]}}
     (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": said}), encoding="utf-8")
     done = helm("--set", "way=replace", "-f", str(tmp_path / "v.yaml"), "--set-file", f"zones={ZONES}")
-    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
     env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert json.loads(env["TOOLS"]) == said and tool_doors(env["TOOLS"])["a.test"]["/mcp"].free == ("get_*",)
 
@@ -126,7 +134,7 @@ def test_incomplete_values_are_refused(args):
 
 def test_private_addresses_of_outside_names_can_be_allowed():
     done = helm("--set", "way=replace,denyPrivateOutside=false", "--set-file", f"zones={ZONES}")
-    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+    deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
     env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "false"
 
@@ -135,7 +143,7 @@ def test_private_addresses_of_outside_names_can_be_allowed():
 def test_hardened_reaches_the_pod(way):
     for args, value in (([], "false"), (["--set", "hardened=true"], "true")):
         done = helm("--set", f"way={way}", "--set-file", f"zones={ZONES}", *args)
-        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
         env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
         assert env["RELAY_HARDENED"] == value
 
@@ -145,7 +153,7 @@ def test_the_source_budget_reaches_the_pod(way, tmp_path):
     (tmp_path / "v.yaml").write_text("sourceBudgetBytes: 10485760\n")          # Helm reads it as 1.048576e+07
     for args, value in (([], ""), (["--set", "sourceBudgetBytes=0"], "0"), (["-f", str(tmp_path / "v.yaml")], "10485760")):
         done = helm("--set", f"way={way}", "--set-file", f"zones={ZONES}", *args)
-        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "Deployment")
+        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
         env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
         assert env["RELAY_GATE_SOURCE_BUDGET"] == value
     assert helm("--set", f"way={way},sourceBudgetBytes=1MB", "--set-file", f"zones={ZONES}").returncode != 0

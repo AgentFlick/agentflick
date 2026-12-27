@@ -106,9 +106,9 @@ def setup() -> None:
     finally:
         shutil.rmtree(tmp)
     k("-n", NS, "rollout", "restart", "deploy")
-    k("-n", "ate-system", "rollout", "restart", "deploy/agentflick-egress", "deploy/k8s-credential-provider")
-    for ns, deploy in [(NS, d) for d in ("office", "mail", "git", "onbuzz")] + [("ate-system", d) for d in ("agentflick-egress", "k8s-credential-provider")]:
-        k("-n", ns, "rollout", "status", f"deploy/{deploy}", "--timeout=180s")
+    k("-n", "ate-system", "rollout", "restart", "sts/agentflick-egress", "deploy/k8s-credential-provider")
+    for ns, what in [(NS, f"deploy/{d}") for d in ("office", "mail", "git", "onbuzz")] + [("ate-system", w) for w in ("sts/agentflick-egress", "deploy/k8s-credential-provider")]:
+        k("-n", ns, "rollout", "status", what, "--timeout=180s")
     # The login's password goes in over stdin, so it is not in this machine's process list.
     k("-n", NS, "exec", "-i", "deploy/git", "--", "sh", "-c", 'read -r p; gitea admin user create --username ' + GIT_USER +
       ' --password "$p" --email ops@kepler.example --must-change-password=false', stdin=git_password() + "\n")
@@ -472,7 +472,7 @@ def gateway_said(log: list[dict], reasons: tuple[str, ...]) -> dict[str, int]:
 
 def events_of(actors: list[str]) -> list[dict]:
     """The gateway's log lines about these actors. grep runs in the pod: the whole log is large."""
-    out = k("-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "grep", "-rhE", "|".join(f"/{a}\"" for a in actors),
+    out = k("-n", "ate-system", "exec", rs.at_work(), "--", "grep", "-rhE", "|".join(f"/{a}\"" for a in actors),
             "/tmp/agentflick", check=False)
     return [json.loads(line) for line in out.splitlines()]
 

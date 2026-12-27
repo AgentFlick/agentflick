@@ -208,10 +208,11 @@ What hooks in where, according to the code:
 
 Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24 and 27 December 2026
 on a kind cluster with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), its real `atunnel` and gVisor
-sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 20 scenarios with two actors
+sandboxes: the demo (`deploy/substrate/run-kind-demo.sh`) and 22 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
-default, a 40-byte secret did (the sensor cannot see small secrets). Known limits: one replica only (session state is in
-memory; after a restart, actors older than the gateway are treated as tainted), HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
+default, a 40-byte secret did (the sensor cannot see small secrets). Two gateways run, one at work and one that knows all it knows
+and takes over when it is gone ([updates, crashes, lost nodes](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes)).
+Known limits: HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
 
 ### Next to Substrate's own gateway (augment mode)
 
@@ -235,7 +236,7 @@ agent (`agent` zone) is refused in `strict`: per request there is no second sess
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
 egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24 December 2026 on a kind cluster inside the `atenet-egress` of Substrate v1.1.0
-with two real actors: twelve scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
+with two real actors: fourteen scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
 403 and the attacker's server received 0 bytes. An actor with a `tls_passthrough` rule could send there unseen, so it is refused the page and the
 records instead, and has nothing to send. In both setups, list the hosts of an actor by name: a rule for every host also lets it look up every
 name, and [a name can carry data](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md).

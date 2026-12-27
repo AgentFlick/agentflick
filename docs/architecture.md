@@ -281,21 +281,37 @@ and resets nothing. If the actor has no snapshot
 and no external volume nothing can have been carried over: the same as `end-task --clean`, lifetime budget included.
 Otherwise it may be a snapshot restore, so only the per-task reset happens (taint and lifetime budget stay).
 
-**When the gateway itself restarts**, its sessions are gone, but the actors still know what they read. The Substrate PEP
-compares the actor's creation and activation times with its own start: an actor with a past it did not see gets the
+**When the gateway itself restarts**, a second pod goes on with its sessions (Agent Substrate, [below](#two-gateways-on-agent-substrate)). Without one they are
+gone, but the actors still know what they read. The Substrate PEP then compares the actor's creation and activation times with its own start: an actor with a past it did not see gets the
 `untrusted` and `sensitive` flags and counts as tainted (`admin` event `unknown_past`). It can go on reading and can use its
 budget for `allowed` targets; a fresh activation or `ctl end-task <session> --clean` lifts it. How much of the lifetime budget
 was used before is not known and starts over. The Docker relay has no such source of times. It keeps its sessions in a file instead
 (`sessions_state` or `RELAY_SESSIONS_STATE`; on in `deploy/compose.yml`, off in the lab): flags, budgets, links between agents and
 quarantines are written before a connection opens, byte counters every second. A file it cannot read stops the relay rather than
-starting it with clean sessions. Not kept: the reads of the last minute (sensor), approvals and the mode. The file names sessions, so
+starting it with clean sessions. Not kept: approvals and the mode. The file names sessions, so
 for agents without an identity it holds their IP addresses; events still never do.
 
 **Several relays.** Session state belongs to one process: two relays behind a load balancer would each see half of an agent's flags.
 To scale, split the agents, not the traffic: every relay gets its own part of `auth.agents` with `unauthenticated: reject`, and each
 agent's `HTTPS_PROXY` names its relay (an agent on the wrong relay gets 407). Agents that talk to each other belong on the same one.
-There is no hot standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
+The Docker relay has no standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
 600 MiB/s with record parsing and 3,200 new connections per second.
+
+## Two gateways on Agent Substrate
+
+One is at work and the other one stands by ([substrate.md, section 6](substrate.md#6-two-pods-updates-crashes-lost-nodes)). A Lease object of Kubernetes says who is at
+work and whether the other one knows everything; only who has seen its last state can write in it. Four rules (`agentflick/substrate/pair.py`):
+
+1. Before the gateway at work lets something leave, the standby has answered that it knows what that means for the actor.
+2. The gateway at work stops 3 seconds after the last message that the standby has answered. To go on without a standby it first takes that one out of the Lease.
+3. The standby takes over 5 seconds after its last answer, and only while the Lease names it.
+4. A gateway that knows nothing begins only where nobody can still run: the Lease is empty, or names pods that are no more. For it, every older actor has a past
+   that nobody knows.
+
+So a gateway that stood still for a while (a frozen node, a cut network) has stopped by itself before another one begins, without comparing the clocks of two
+machines. And nothing has to be renewed: while Kubernetes' API is down, the gateway at work goes on. What is told is the state of each actor (flags, budgets, sums,
+reads, allowed hosts, quarantine, the task), never content that passed. `agentflick/substrate/tests/test_pair.py` tries the rules in simulated networks with late, lost and
+repeated messages, `eval/two_gateways.py` with two real processes, real connections and an agent that tries to leak while one of them ends.
 
 ## One agent's share of the relay
 

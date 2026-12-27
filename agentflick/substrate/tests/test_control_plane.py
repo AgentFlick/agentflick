@@ -52,9 +52,9 @@ def test_directory_reads_actors_policies_and_tokens(tmp_path):
         rules = await d.egress_policy("team-a", "buyer")
         assert rules == [{"tls_passthrough": {"hostnames": ["saas.test", "localhost"], "ports": {"numbers": [443]}}}]
         assert await d.egress_policy("team-a", "nobody") is None
-        assert (await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 60)).startswith("jwt-for-a+b.")
+        assert (await d.mint_actor_jwt("team-a", "buyer", ["a", "b"], 300)).startswith("jwt-for-a+b.")
         with pytest.raises(LookupError, match="PERMISSION_DENIED"):
-            await d.mint_actor_jwt("team-a", "nobody", [], 60)
+            await d.mint_actor_jwt("team-a", "nobody", [], 300)
     run(tmp_path, scenario)
 
 

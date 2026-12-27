@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -131,11 +132,14 @@ class SigmaEventLog(EventLog):
 
 
 def open_event_log(cfg: Any) -> EventLog:
-    """The relay's event log; with `sigma_dir` set it also raises alerts. Falls back to a plain log, loudly, on any problem."""
-    if not cfg.sigma_dir:
-        return EventLog(cfg.events_path, cfg.events_max_bytes)
-    try:
-        return SigmaEventLog(cfg.events_path, Detector(cfg.sigma_dir), cfg.events_max_bytes)
-    except Exception as exc:
-        log.error("Sigma detection is OFF: %s", exc)
-        return EventLog(cfg.events_path, cfg.events_max_bytes)
+    """The relay's event log; with `sigma_dir` set it also raises alerts. Falls back to a plain log, loudly, on any problem.
+    RELAY_EVENTS_STDOUT=true: the events also go where the container's log goes."""
+    events = None
+    if cfg.sigma_dir:
+        try:
+            events = SigmaEventLog(cfg.events_path, Detector(cfg.sigma_dir), cfg.events_max_bytes)
+        except Exception as exc:
+            log.error("Sigma detection is OFF: %s", exc)
+    events = events or EventLog(cfg.events_path, cfg.events_max_bytes)
+    events.echo = os.environ.get("RELAY_EVENTS_STDOUT") == "true"
+    return events
