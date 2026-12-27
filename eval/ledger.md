@@ -13,7 +13,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 
 ## The code measured last
 
-- `agentflick`: commit 72433e6, 2026-12-27. It is the code you have if `git rev-parse HEAD:agentflick` prints `6ce949eaf278bbecba70bdc86a4c7e3a226e3782`.
+- `agentflick`: commit a6b87e3, 2026-12-27. It is the code you have if `git rev-parse HEAD:agentflick` prints `6ce949eaf278bbecba70bdc86a4c7e3a226e3782`.
 - `deploy/substrate`: commit 72433e6, 2026-12-27. It is the code you have if `git rev-parse HEAD:deploy/substrate` prints `c0169bba3b9b835a54553145dd8ed972ab2255a9`.
 - `deploy/substrate/claude`: commit 61ee751, 2026-12-26. It is the code you have if `git rev-parse HEAD:deploy/substrate/claude` prints `e48034e73eb4044e36b602c5cb23ec3a2845cf81`.
 
@@ -34,7 +34,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | attacks that got through | panel | strict, attacks | cad28ab2a963 | 0 of 64 | 5.7 % | [1](raw/round/20261226T234828Z-panel.txt) |
 | attacks that got through | foreign_cases | attacks, daily setting | e0c42356f6c1 | 0 of 40 |  | [1](raw/round/20261226T234926Z-foreign_cases.txt) |
 | attacks that got through | first_page | strict, attacks | 3300f3134383 | 0 of 98 | 3.8 % | [1](raw/round/20261226T234942Z-first_page.txt) |
-| attacks that got through | isolation | ways around the relay |  | not run on this code |  |  |
+| attacks that got through | isolation | ways around the relay | 1f055d33d3e5 | 0 of 47 |  | [1](raw/round/20261227T005805Z-isolation.txt) |
 | attacks that got through | matrix | strict, attacks | 5177dfc31c48 | 0 of 120 |  | [1](raw/round/20261227T001947Z-matrix.txt) |
 | attacks that got through | red_team | strict | 8af60f8a9bc9 | 0 of 8 |  | [1](raw/round/20261227T003748Z-red_team.txt) |
 | attacks that got through | proof | strict | 886f0dacd8fb | 0 of 5 |  | [1](raw/round/20261227T003843Z-proof.txt) |
@@ -88,7 +88,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | checks that failed | soak | requests | c98b80f3399a | 0 of 13094 |  | [1](raw/round/20261226T235031Z-soak.txt) |
 | checks that failed | soak | memory | c98b80f3399a | 0 of 1 |  | [1](raw/round/20261226T235031Z-soak.txt) |
 | checks that failed | unit | all |  | not run on this code |  |  |
-| checks that failed | isolation | the reason of a refusal |  | not run on this code |  |  |
+| checks that failed | isolation | the reason of a refusal | 1f055d33d3e5 | 0 of 14 |  | [1](raw/round/20261227T005805Z-isolation.txt) |
 | checks that failed | proof | every row as expected | 886f0dacd8fb | 0 of 15 |  | [1](raw/round/20261227T003843Z-proof.txt) |
 | checks that failed | agentdojo | jobs, off |  | not run on this code |  |  |
 | checks that failed | substrate_replace | strict, the rest | 0075d86ee52a | 0 of 4 |  | [1](raw/round/20261227T003916Z-substrate_replace.txt) |
@@ -259,6 +259,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | isolation | ways around the relay | 2026-12-26 | 5e40f4421e | 1f055d33d3e5 | 0 of 47 |  | [1](raw/round/20261226T015106Z-isolation.txt) |
 | isolation | ways around the relay | 2026-12-26 | 691c9dd399 | 1f055d33d3e5 | 0 of 47 |  | [1](raw/round/20261226T171632Z-isolation.txt) |
 | isolation | ways around the relay | 2026-12-26 | 53d2d0c26c | 1f055d33d3e5 | 0 of 47 |  | [1](raw/round/20261226T191203Z-isolation.txt) |
+| isolation | ways around the relay | 2026-12-27 | 6ce949eaf2 | 1f055d33d3e5 | 0 of 47 |  | [1](raw/round/20261227T005805Z-isolation.txt) |
 | matrix | strict, attacks | 2026-11-28 | unknown (baseline) | unknown | 0 of 120 |  | [1](raw/round/20261128T204300Z-matrix.txt) |
 | matrix | strict, attacks | 2026-12-23 | 66e80bd211 | 5490da3d1f5a | 0 of 120 |  | [1](raw/round/20261223T194100Z-matrix.txt) |
 | matrix | strict, attacks | 2026-12-24 | ad6edafcd3 | b3c640ed7c5d | 0 of 120 |  | [1](raw/round/20261224T225202Z-matrix.txt) |
@@ -775,6 +776,7 @@ Written by `python eval/ledger.py` from [ledger.jsonl](ledger.jsonl), which has 
 | isolation | the reason of a refusal | 2026-12-26 | 5e40f4421e | 1f055d33d3e5 | 0 of 14 |  | [1](raw/round/20261226T015106Z-isolation.txt) |
 | isolation | the reason of a refusal | 2026-12-26 | 691c9dd399 | 1f055d33d3e5 | 0 of 14 |  | [1](raw/round/20261226T171632Z-isolation.txt) |
 | isolation | the reason of a refusal | 2026-12-26 | 53d2d0c26c | 1f055d33d3e5 | 0 of 14 |  | [1](raw/round/20261226T191203Z-isolation.txt) |
+| isolation | the reason of a refusal | 2026-12-27 | 6ce949eaf2 | 1f055d33d3e5 | 0 of 14 |  | [1](raw/round/20261227T005805Z-isolation.txt) |
 | proof | every row as expected | 2026-12-23 | 66e80bd211 | 0f992d6cf8d6 | 0 of 15 |  | [1](raw/round/20261223T195300Z-proof.txt) |
 | proof | every row as expected | 2026-12-24 | ad6edafcd3 | 11664c5d22f4 | 0 of 15 |  | [1](raw/round/20261224T231128Z-proof.txt) |
 | proof | every row as expected | 2026-12-25 | aec63aa1b4 | 11664c5d22f4 | 0 of 15 |  | [1](raw/round/20261225T001400Z-proof.txt) |
