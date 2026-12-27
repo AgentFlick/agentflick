@@ -321,8 +321,12 @@ def named_tools(mode):
     restart(f"TOOLS={said}")
     try:
         ctl("mode", mode), ctl("zone", HOOK, "shared_store")
-        ready = any(dirty(B) or time.sleep(1) for _ in range(20))  # the first attempts can meet a pod that is going away
-        known, stranger = do(B, mail("ann@example.com"), mail("eve@evil.example"))
+        for _ in range(20):  # the first attempts can meet a pod that is going away. The new one takes B for an actor that has read everything
+            known, = do(B, mail("ann@example.com"))
+            if ok([known]):
+                break
+            time.sleep(1)
+        stranger, = do(B, mail("eve@evil.example"))
         got = len([h for h in lab("/hits") if h["name"] == "webhook"])
         waiting, = ctl("config")["config"]["pending"]
         ctl("approve", f"{NS}/{B}", waiting["host"])
@@ -330,7 +334,7 @@ def named_tools(mode):
         in_all = len([h for h in lab("/hits") if h["name"] == "webhook"])
     finally:
         restart("TOOLS=")
-    return (ready and ok([known, allowed]) and all("isError" in r.get("body", "") for r in (stranger, again)) and " send_mail to eve@evil.example #" in waiting["host"]
+    return (ok([known, allowed]) and all("isError" in r.get("body", "") for r in (stranger, again)) and " send_mail to eve@evil.example #" in waiting["host"]
             and (got, in_all) == (1, 2)), "only the known one got it; one more after a yes"
 
 

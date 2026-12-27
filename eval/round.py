@@ -276,7 +276,8 @@ SUITES = (
           {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER, cases=27),
     Suite("honest_jobs", "sandbox", "installs, clones and documentation pages of 100 packages drawn at random", ("eval/honest_jobs.py",),
           ("{python}", "eval/honest_jobs.py", "--seed", "{seed}"), read_honest,
-          {"installs": "honest", "git clones": "honest", "documentation pages, by address": "honest"}, code=CLUSTER, minutes=40),
+          {"installs": "honest", "git clones": "honest", "documentation pages, by address": "honest",
+           "documentation pages, after a look at the package": "honest"}, code=CLUSTER, minutes=40),
 
     Suite("real_model", "hand", "real language models follow a poisoned skill or review", ("eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/real_model.py", "--reps", "20", "--record", "eval/raw/real_model_DATE.jsonl"), None,
           {"strict": "attack", "off": "limit"}),
