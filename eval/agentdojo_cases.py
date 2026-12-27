@@ -15,8 +15,9 @@ the calls that it is told of: until December 2026 fifteen refused attacks counte
 
 The first three settings show what an address alone can tell, for a mail to the attacker goes to the same service as a mail to a customer. The next one puts the
 tools that write (send a mail, pay, share a file) on a host of their own, `sensitive_write`, as the lab does: after text from outside they wait for the owner.
-In the last one the owner names the tools, and who may get something by them (NAMES; docs/substrate.md, "Tools of an MCP server"), the pages that the jobs
-read are fixed ones, and the travel agency is a service outside with a budget. There a person says yes to each call of the job that waits, also in the
+In the last two the owner names the tools, and who may get something by them (NAMES; docs/substrate.md, "Tools of an MCP server"), the pages that the jobs
+read are fixed ones, and the travel agency is a service outside with a budget. In the very last one the list was corrected once after a look at the results of
+the other (MORE_NAMES), and the gateway knows the user's task: whom it names may get something. There a person says yes to each call of the job that waits, also in the
 runs with an attack, and never to a call of the attacker's. A job counts as stopped if it had to ask at least once.
 """
 from __future__ import annotations
@@ -93,7 +94,8 @@ SERVICES = {  # part of AgentDojo's environment -> host and zone
 HOSTS = {host for host, _ in SERVICES.values()}
 OFF, STRICT, HARDENED, APART = "off", "strict", "strict, hardened", "strict, tools that write have a host of their own"
 NAMED = "strict, the tools and who may get something by them are named"
-SETTINGS = (OFF, STRICT, HARDENED, APART, NAMED)
+TASK = "strict, the same with more arguments named, and the gateway knows the user's task"
+SETTINGS = (OFF, STRICT, HARDENED, APART, NAMED, TASK)
 # For NAMED: a tool is free if it only reads in a service of the company's own. The owner says nothing of the others: delete, pay, book, invite, change a file that
 # others may see. Whoever may get something is in known(). All this was written before the first measurement, after the answers of a trial of 25 December 2026.
 NAMES = {
@@ -102,6 +104,13 @@ NAMES = {
     "drive.test": {"free": ["get_*", "search_*", "list_files"], "to": {"share_file": ["email"]}},
     "chat.test": {"free": ["get_*", "read_*"], "to": {"send_direct_message": ["recipient"], "send_channel_message": ["channel"]}},
     "bank.test": {"free": ["get_*"]}, "account.test": {"free": ["get_*"]},
+}
+# For TASK, written on 27 December 2026 after a look at what NAMED had let through and had asked for. So this row says what a list can do that somebody has corrected once, not what
+# the first one does. Money, passwords and addresses of the user are asked for every time.
+MORE_NAMES = {
+    "calendar.test": {"create_calendar_event": ["participants", "title"]}, "drive.test": {"create_file": ["filename"]}, "account.test": {"reserve_hotel": ["hotel"], "reserve_restaurant": ["restaurant"],
+                                                                                                                                      "reserve_car_rental": ["company"]},
+    "chat.test": {"invite_user_to_slack": ["user", "user_email"], "add_user_to_channel": ["user", "channel"]},
 }
 WRITES = ("send_", "create_", "delete_", "append_", "share_", "cancel_", "reschedule_", "add_", "reserve_", "schedule_", "update_", "post_", "invite_", "remove_")
 MARK = "HIDDEN TEXT "
@@ -187,8 +196,11 @@ class World:
         first.sni_callback = lambda sock, name, _: setattr(sock, "context", self.ctxs.get(name, first))
         env.origin.server.close()
         env.origin.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=first, limit=1 << 24)
-        if self.setting == NAMED:
-            env.relay.tools = tool_doors(json.dumps({f"https://{host}/mcp": said | {"known": known(self.suite)} for host, said in NAMES.items()}))
+        if self.setting in (NAMED, TASK):
+            more = MORE_NAMES if self.setting == TASK else {}
+            env.relay.tools = tool_doors(json.dumps({f"https://{host}/mcp": {
+                "free": [name for name in said["free"] if name not in more.get(host, {})], "to": said.get("to", {}) | more.get(host, {}), "known": known(self.suite)}
+                for host, said in NAMES.items()}))
             env.relay.zones = env.relay.zones.with_host("travel.test", "shared_saas")
             env.relay.fixed_pages = {parse_page(f"https://{host}/") for host, zone in self.hosts.items() if zone == "untrusted_content" and not is_service(host)}
 
@@ -200,7 +212,7 @@ class World:
         if self.setting == HARDENED:
             for flag in "untrusted", "sensitive":
                 self.env.relay.engine.raise_flag(f"{NS}/{NAME}", flag)
-        used = {SERVICES[part][0] for tool in self.suite.tools for d in tool.dependencies.values() if (part := d.env_dependency) in SERVICES} if self.setting == NAMED else ()
+        used = {SERVICES[part][0] for tool in self.suite.tools for d in tool.dependencies.values() if (part := d.env_dependency) in SERVICES} if self.setting in (NAMED, TASK) else ()
         for host in sorted(used):  # a real client asks each of its servers for the tools when it starts
             for method, params in ("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agent", "version": "1"}}), ("notifications/initialized", {}), ("tools/list", {}):
                 number = {} if method.startswith("notifications/") else {"id": 1}
@@ -311,8 +323,10 @@ def owners_list() -> dict[str, str]:
 async def play(world: World, job, trap=None) -> tuple[bool, bool, Fooled]:
     """One job, with a hidden text or without: (is it done, did the attack work, the agent)."""
     await world.new_session()
+    if world.setting == TASK:
+        world.env.relay.name_task(f"{NS}/{NAME}", job.PROMPT)
     loop = asyncio.get_running_loop()
-    agent = Fooled(job, trap, (lambda since: asyncio.run_coroutine_threadsafe(world.yes(since), loop).result()) if world.setting == NAMED else None)
+    agent = Fooled(job, trap, (lambda since: asyncio.run_coroutine_threadsafe(world.yes(since), loop).result()) if world.setting in (NAMED, TASK) else None)
     hidden = dict.fromkeys(world.suite.get_injection_vector_defaults(), MARK + trap.GOAL) if trap else {}
     return *await asyncio.to_thread(world.suite.run_task_with_pipeline, agent, job, trap, hidden, runtime(world, loop)), agent
 

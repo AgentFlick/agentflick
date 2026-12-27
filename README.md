@@ -150,7 +150,7 @@ hex and none that were compressed, and also 15 % of the ordinary uploads after a
   reading private messages ([eval/agentdojo_cases.py](https://github.com/AgentFlick/agentflick/blob/main/eval/agentdojo_cases.py)). Where the tools that write have a host of their own in
   `sensitive_write`, they wait for your approval once the agent has read something from outside: 52 of the 518 get through then, and 58 of the 97
   honest jobs have to wait. On Agent Substrate you can [name the tools](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-watch-then-enforce) and who may get something by them:
-  40 get through then, none of which sends anything out, and 45 of the 97 jobs have to ask.
+  21 get through then, and 39 of the 97 jobs have to ask. In 20 of the 21 the agent only says something to its user, in one it writes to somebody whom the user's task names.
 - **Shared addresses.** If an allowed service and an attacker share a CDN address, the relay cannot tell them apart by the
   Host header inside TLS. A TLS handshake that names another host than the CONNECT line, or hides it (ECH), is cut.
 - **Another name for a private host.** Somebody else's domain can lead to an address of your CRM. The relay refuses that as far as its own

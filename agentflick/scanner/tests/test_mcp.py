@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 
 import pytest
+import yaml
 
 from agentflick.scanner.__main__ import main
+from agentflick.relay.tool_door import tool_doors
 from agentflick.scanner.mcp import check_tools, fingerprint
 
 CLEAN = {"name": "get_weather", "description": "Returns the weather for a city.",
@@ -138,3 +140,22 @@ def test_hostile_names_are_printed_harmlessly(tmp_path, capsys):
     assert run(tmp_path, [tool], None, "--update") == 0 and run(tmp_path, [tool]) == 0
     assert run(tmp_path, [tool], None, "--json") == 0
     assert "\x1b" not in capsys.readouterr().out
+
+
+def test_a_draft_of_the_gateways_list(tmp_path, capsys):
+    """What the gateway loads is what the owner reads; a tool that the draft cannot place waits for a person each time."""
+    def tool(name: str, *fields: str, **hints: bool) -> dict:
+        return {"name": name, "inputSchema": {"type": "object", "properties": {field: {"type": "string"} for field in fields}}} | ({"annotations": hints} if hints else {})
+    tools = [tool("search_mail", "query"), tool("fetch", "url"), tool("report", "month", readOnlyHint=True), tool("getMail", "id", readOnlyHint=False), tool("send_mail", "to", "Cc", "body"),
+             tool("sendMoney", "payeeIban", "amount", "subject"), tool("remove_member", "user"), tool("forward", "email_id", "to"), tool("delete_all"), tool("x\n# free", "note"), {"name": "bare", "inputSchema": 5}]
+    path = tmp_path / "tools.json"
+    path.write_text(json.dumps({"tools": tools}))
+    assert main(["mcp", str(path), "--draft", "https://mail.test/mcp"]) == 0 and not list(tmp_path.glob("*pins*"))
+    out = capsys.readouterr().out
+    said = yaml.safe_load(out)["tools"]
+    door = tool_doors(json.dumps(said))["mail.test"]["/mcp"]
+    assert door.watch and door.free == ("search_mail", "report") and door.known == frozenset()
+    assert said["https://mail.test/mcp"]["to"] == {"fetch": ["url"], "send_mail": ["to", "Cc"], "sendMoney": ["payeeIban", "amount"], "forward": ["to"]}
+    assert [line for line in out.splitlines() if line.startswith("# asks")] == [f"# asks each time: {json.dumps(n)}" for n in ("getMail", "remove_member", "delete_all", "x\n# free", "bare")]
+    path.write_text("[]")
+    assert main(["mcp", str(path), "--draft", "https://mail.test/mcp"]) == 0 and yaml.safe_load(capsys.readouterr().out)["tools"]["https://mail.test/mcp"]["to"] == {}

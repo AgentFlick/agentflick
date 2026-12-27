@@ -84,6 +84,21 @@ def test_the_tools_reach_the_container(tmp_path):
     assert json.loads(env["TOOLS"]) == said and tool_doors(env["TOOLS"])["a.test"]["/mcp"].free == ("get_*",)
 
 
+def test_an_installation_says_what_is_off(tmp_path):
+    """`helm template` leaves the notes out; a trial installation shows them and needs no cluster."""
+    (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": {"https://a.test/mcp": {"free": ["get_*"], "watch": True}}}), encoding="utf-8")
+
+    def notes(*args):
+        done = subprocess.run(["helm", "install", "x", str(CHART), "--dry-run=client", "--set-file", f"zones={ZONES}", *args], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.partition("\nNOTES:\n")[2]
+    plain = notes("--set", "way=replace,relayMode=strict")
+    assert all(switch in plain for switch in ("searchPages=true", "packagePages=true", "--draft"))
+    on = notes("--set", "way=replace,relayMode=strict,searchPages=true,packagePages=true", "-f", str(tmp_path / "v.yaml"))
+    assert "Off:" not in on and "Only watched: the tools of https://a.test/mcp" in on
+    assert "relayMode=strict" in notes("--set", "way=replace,relayMode=shield")
+
+
 def test_worker_namespaces_get_the_policy():
     done = helm("--set", "way=replace,workerNamespaces={a,b}", "--set-file", f"zones={ZONES}")
     got = objects(done.stdout)

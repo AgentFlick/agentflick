@@ -311,9 +311,11 @@ actor has looked the package up: at `https://pypi.org/pypi/NAME/json`, `https://
 The registry has to be in the zone `read_only`. The gateway takes the addresses from the registry's answer, from these fields alone and at most ten for one
 package. A link inside a page opens nothing: for what is below a page that a package names, the agent has to search.
 
-- **What is left** is the same as with a search, and easier to use for an attacker: anybody can publish packages and name pages of their own in them. The
-  owner learns which of them were read, and when: a few bytes with every read, 8 from the 4 KB budget, at most 512 pages per task. Without this switch the
-  same attacker already sees which of their packages were looked at (section 2, "What is left").
+- **What is left** is easier to use for an attacker than a search: anybody can publish packages and name pages of their own in them, and learns which of
+  them were read, about 2 bytes with every read. So a task reads at most 64 pages that only a package names (the first step to where such a page sends
+  its reader is not counted): some 130 bytes, and what the moment of each request says, instead of the kilobyte that the 4 KB budget would allow. After
+  that the refusal tells the agent to search. Without this switch the same attacker already sees which of their packages were looked at (section 2,
+  "What is left").
 
 **One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
 your private repository could push the same code to a public one on that server. Name the addresses it may write to:
@@ -340,13 +342,32 @@ tools:
     to:                                                # every argument that says who gets something
       send_email: [recipients, cc, bcc]
       create_event: [attendees]
-    known: ["@example.com", "invoices@supplier.test"]  # `@example.com`: everybody there
+    known: ["@example.com"]                            # who may always get something. `@example.com`: everybody there
+    watch: true                                        # nothing waits yet. Take it out when the list is right
 ```
 
+**You need not write the list from nothing.** Save the server's answer to `tools/list` as `tools.json` and let the scanner make a first version from the
+names of the tools and their arguments: `python -m agentflick.scanner mcp tools.json --draft https://mail.example.com/mcp`. What it cannot place waits for a
+person each time. Read each line, above all `free`: the names were written by whoever wrote the server. The draft begins with `watch: true`: every call passes, and the log
+has a `would_block` line for each one that would have waited, with the tool and the receivers. Look at some days of them, correct the list, then take the
+line out.
+
 Once a session has read something from outside, a call passes only if its tool is in `free`, or if it names somebody in the arguments that `to` lists and
-everybody whom it names is in `known`. A tool in both, like `create_event` here, also passes when it names nobody. Every other call waits for a person. The agent
-reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows the tool, the receivers and every argument, of a long
-one the first 1,000 characters and how many are missing. A yes is good for exactly this call, once: if the agent changes a word, it has to ask again. On the
+everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other call waits for a person.
+
+**What the user has asked for needs no second yes.** Whoever starts the agent (your orchestrator, a script, you) can tell the gateway the task in the user's own
+words, and once more when the user adds something. Whom this text names may get something until the task ends:
+
+```bash
+kubectl -n ate-system exec -i deploy/agentflick-egress -- python -m agentflick.relay.ctl task <atespace>/<actor> - < task.txt
+```
+
+So keep `known` short: a customer whom the task names need not be in it, and is unknown again in the next task. Never pass on a text that the agent wrote
+or read. The words count whole (`ann@example.com.au` does not name `ann@example.com`), and words like `everyone` or `public` never do. In a chat where strangers choose their own
+names, one who is called `report` can be written to in every task that has this word.
+
+The agent reads the refusal as the answer of the tool and can go on with the rest of its job. The approval queue shows the tool, the receivers and every argument, of a long
+one the first 1,000 characters and how many are missing. A yes is good for exactly this call, once: if the agent changes a word, it has to ask again. After the yes tell the agent that it is allowed. On the
 command line:
 
 ```bash
@@ -367,10 +388,19 @@ In `shield` nothing is refused, only logged (`would_block`).
   in `untrusted_content` or `external_sink`, makes the call wait. An address that is hidden well, for example in an attachment, is not seen, and neither
   is a bare name like `evil.example`, which looks like `report.pdf`. On the other hand `pkg.io/y` in a piece of code counts. Turn link previews off where
   you can.
-- **Measured** on the 97 jobs of AgentDojo and 518 attacks on them, with an agent that obeys every text it reads ([eval/agentdojo_cases.py](../eval/agentdojo_cases.py),
-  the list is `NAMES` there): 40 attacks get through instead of 506. In 20 the agent says a sentence, in 20 it writes a note into the user's own calendar. 45 of the
-  jobs ask, 56 questions in all: money, people who are not in the company, changed and deleted files. With a yes to each of them all 97 are done.
-- **What is left:** whoever is in `known` can be sent all that the agent knows, and also something false. `GET` requests to that host pass, and so do the
+- **Measured** on the 97 jobs of AgentDojo and 518 attacks on them, with an agent that obeys every text it reads ([eval/agentdojo_cases.py](../eval/agentdojo_cases.py)).
+  Without the rule 506 attacks get through.
+
+  | The list | Attacks through | Jobs that ask | Questions |
+  |---|---|---|---|
+  | written before anything was measured (`NAMES`) | 40 | 45 | 56 |
+  | the scanner's draft, not a word changed, and the gateway knows the task | 21 | 47 | 56 |
+  | the first one corrected once after a look at the results (`MORE_NAMES`), and the gateway knows the task | 21 | 39 | 46 |
+
+  With a yes to each question all 97 jobs are done. In 20 of the 21 the agent only says a sentence to the user, which no gateway sees. In the other one it sends the user's
+  passport number to the user's own wife: the task names her. What still asks: money, people whose address stands in a text and not in the task, changed and deleted files.
+- **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
+  log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
   (OAuth) at the same host is refused, because only messages to the MCP server may be written there: let the gateway put in the key (`replace_headers`).
 

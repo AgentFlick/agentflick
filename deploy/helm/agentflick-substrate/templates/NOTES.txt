@@ -1,0 +1,21 @@
+AgentFlick runs in the mode `{{ .Values.relayMode }}` ({{ .Values.way }}).
+{{- if eq .Values.relayMode "shield" }}
+It only watches: nothing is refused. Look at the log first, then set relayMode=strict (docs/substrate.md, section 4).
+{{- else if eq .Values.way "replace" }}
+{{- if ne (toString .Values.searchPages) "true" }}
+Off: pages that a web search found. An agent that researches is refused at every host you did not list. On: --set searchPages=true
+{{- end }}
+{{- if ne (toString .Values.packagePages) "true" }}
+Off: pages that a package names, such as its documentation. On: --set packagePages=true
+{{- end }}
+{{- if not .Values.tools }}
+Off: the rule for tools of MCP servers. A mail to a stranger passes like one to a customer. A first list for your server, which only watches:
+  python -m agentflick.scanner mcp tools.json --draft https://mail.example.com/mcp
+{{- end }}
+{{- end }}
+{{- range $url, $said := .Values.tools }}
+{{- if and $said $said.watch }}
+Only watched: the tools of {{ $url }}. No call to them waits for a person until you take `watch` out.
+{{- end }}
+{{- end }}
+What each of these opens or stops, and what is left: docs/substrate.md, section 4.

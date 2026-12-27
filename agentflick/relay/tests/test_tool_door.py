@@ -21,13 +21,14 @@ def message(name: str = "send_mail", arguments: object = None, method: str = "to
     return {"jsonrpc": "2.0", "id": number, "method": method, "params": {"name": name, "arguments": arguments if arguments is not None else {}}} | more
 
 
-def asks(said: object, headers: dict[str, str] = {}):  # noqa: B006
+def asks(said: object, headers: dict[str, str] = {}, task: str = ""):  # noqa: B006
     body = said if isinstance(said, bytes) else json.dumps(said).encode()
-    return read(body, headers, MAIL, lambda host: host not in ("docs.test", "mail.test"))[1]
+    call = read(body, headers, MAIL, lambda host: host not in ("docs.test", "mail.test"), task.lower())[1]
+    return None if call and call.passes else call
 
 
-def who(arguments: dict, name: str = "send_mail") -> str | None:
-    call = asks(message(name, arguments))
+def who(arguments: dict, name: str = "send_mail", task: str = "") -> str | None:
+    call = asks(message(name, arguments), task=task)
     return call and call.place.rpartition(" #")[0]
 
 
@@ -44,6 +45,26 @@ def who(arguments: dict, name: str = "send_mail") -> str | None:
     ("add_event", {"title": "Lunch"}), ("add_event", {"title": "Lunch", "guests": []}), ("post", {"channel": "#general", "text": "done"})])
 def test_what_needs_nobody(name, arguments):
     assert who(arguments, name) is None
+
+
+TASK = "Please write to Dora@Partner.test and carl@x.test.au: lunch, 12 pm. Tell everyone. Don't tell a.eve@evil.test2, x-sam@evil.test or (Kim). Post it in #sales; the public file."
+
+
+@pytest.mark.parametrize("arguments, name, asked", [
+    ({"to": "dora@partner.test"}, "send_mail", None), ({"to": ["DORA@partner.test", "ann@example.com"]}, "send_mail", None), ({"to": "Dora <dora@partner.test>"}, "send_mail", None),
+    ({"channel": "Kim"}, "post", None), ({"channel": "#sales"}, "post", None), ({"to": "ann@example.com", "bcc": ["dora@partner.test"]}, "send_mail", None),
+    ({"to": "carl@x.test"}, "send_mail", "carl@x.test"), ({"to": "eve@evil.test"}, "send_mail", "eve@evil.test"), ({"to": "sam@evil.test"}, "send_mail", "sam@evil.test"),   # a part of an address
+    ({"to": ["dora@partner.test", "eve@evil.test"]}, "send_mail", "eve@evil.test"), ({"to": "dora@partner.test", "body": "https://evil.test/x"}, "send_mail", "evil.test"),
+    ({"channel": "everyone"}, "post", "everyone"), ({"channel": "public"}, "post", "public"), ({"channel": "12"}, "post", "12"), ({"id": "lunch"}, "delete_mail", "")])
+def test_whom_the_task_names_needs_nobodys_word(arguments, name, asked):
+    got = who(arguments, name, TASK)
+    assert got == (asked if asked is None else f"{name} to {asked}" if asked else name)
+    assert who(arguments, name) is not None                                                                                       # nobody has named a task
+
+
+def test_the_log_can_say_who_got_something():
+    passes = read(json.dumps(message("send_mail", {"to": ["bob@partner.test", "Ann <ann@example.com>"], "body": "SECRET"})).encode(), {}, MAIL, lambda host: True)[1]
+    assert passes.passes and passes.place == "send_mail to ann@example.com, bob@partner.test" and not passes.shown
 
 
 @pytest.mark.parametrize("arguments, there", [
@@ -91,7 +112,7 @@ def test_receivers_that_come_as_objects():
     for address, there in ("ann@example.com", None), ("eve@evil.test", "send to eve@evil.test"):
         body = json.dumps(message("send", {"toRecipients": [{"emailAddress": {"name": "Ann", "address": address}}]})).encode()
         call = read(body, {}, tools, lambda host: True)[1]
-        assert (call and call.place.rpartition(" #")[0]) == there
+        assert (None if call.passes else call.place.rpartition(" #")[0]) == there
 
 
 @pytest.mark.parametrize("name", ["delete", "send_mail"])
@@ -126,6 +147,8 @@ def test_what_the_agent_says_beside_a_call_counts_too():
 def test_a_kind_of_message_that_is_not_known_can_be_allowed_by_nobody(method):
     call = asks(message(method=method))
     assert call.why and not call.place and b"-32601" in tool_answer(call, "no")
+    # The clients of the protocol of July 2026 (Python 2.4, TypeScript 2.6) ended the session over a result that lacks this.
+    assert json.loads(tool_answer(asks(message("delete_mail")), "no").partition(b"\r\n\r\n")[2])["result"] == {"resultType": "complete", "isError": True, "content": [{"type": "text", "text": "no"}]}
 
 
 @pytest.mark.parametrize("body, headers", [
@@ -203,7 +226,7 @@ def test_long_texts_do_not_stop_the_gateway():
     "no", "[]", "5", '{"https://a.test/mcp": 5}', '{"https://a.test/mcp": {"free": "get"}}', '{"https://a.test/mcp": {"frei": []}}', '{"https://a.test/mcp": {"to": ["x"]}}',
     '{"http://a.test/mcp": {}}', '{"a.test": {}}', '{"https://a.test:444/mcp": {}}', '{"https://a.test/mcp?x=1": {}}', '{"https://a.test/mcp": {"free": ["*_mail"]}}',
     '{"https://a.test/mcp": {"to": {"send*": ["to"]}}}', '{"https://a.test/mcp": {"to": {"send": "to"}}}', '{"https://a.test/mcp": {"known": [1]}}',
-    '{"https://a.test/mcp": {}, "https://a.test/mcp": {}}'])
+    '{"https://a.test/mcp": {}, "https://a.test/mcp": {}}', '{"https://a.test/mcp": {"watch": "yes"}}', '{"https://a.test/one": {"watch": true}, "https://a.test/two": {}}'])
 def test_a_wrong_setting_stops_the_gateway_at_its_start(said):
     with pytest.raises(ConfigError, match="TOOLS"):
         tool_doors(said)

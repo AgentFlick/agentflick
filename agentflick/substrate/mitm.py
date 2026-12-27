@@ -42,6 +42,7 @@ from agentflick.relay import tool_door
 from agentflick.relay.config import METHOD_OVERRIDE, REQUEST_ZONES, STRANGERS, as_variables, may_write, one_spelling, readings
 from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, MAX_PARTS, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
+from agentflick.relay.proxy import BY_PACKAGE
 from agentflick.relay.refusal import moved, page
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import OTHER_KEY, agents_keys, decide_request, normalize_hostname
@@ -578,6 +579,8 @@ class Mitm:
             up, admit = (await self._judge(pep, who, host, port, head, [], {}, conn))[1], None  # again: while it waited, the policy may have changed
             if up is None and not pep.relay.is_fixed_page(who.agent, host, port, target):      # or the task ended
                 up = self._refused(pep, who, host, conn, "egress_policy_block")
+            if up is None and (sends_on := pep.relay.takes_page(who.agent, host, port, target)) is None:
+                up = self._refused(pep, who, host, conn, "package_pages")
             if up is None:
                 up, admit = await self._open(pep, who, host, port, source, f"{conn}p", fixed_page=True)
             if admit is None:
@@ -596,7 +599,7 @@ class Mitm:
                         pieces = _one_answer(up[0])
                         data = await asyncio.wait_for(anext(pieces), FIXED_PAGE_IDLE)
                         if (pep.relay.search_pages or pep.relay.package_pages) and (moved := MOVED.match(data)):
-                            pep.relay.found_page(who.agent, moved[1].decode(errors="replace"), f"https://{host}:{port}{target}")
+                            pep.relay.found_page(who.agent, moved[1].decode(errors="replace"), f"https://{host}:{port}{target}", sends_on)
                         while data and left > 0:
                             came.put_nowait(data)
                             left -= len(data)
@@ -631,7 +634,7 @@ class Mitm:
             while not _is_whole(answer) and len(answer) < FIXED_PAGE_MAX and (data := await up.read(65536)):
                 answer += data
             for url in await self._look_through(relay, agent, host, named_pages, answer):
-                relay.found_page(agent, url)
+                relay.found_page(agent, url, why=BY_PACKAGE)
             yield answer
 
     async def _readme(self, pep: Any, who: Any, folder: str, source: str, conn: str) -> str | None:
@@ -713,7 +716,7 @@ class Mitm:
         this protocol pass, and only at the address that the owner named: the server may have others that do something."""
         method, target, sent = _request(head)
         sent = as_variables(sent)
-        tools, body, enforcing = doors.get(one_spelling(target.partition("?")[0]).rstrip("/")), None, relay.mode == "strict" and not relay.audit
+        tools, body, enforcing = doors.get(one_spelling(target.partition("?")[0]).rstrip("/")), None, relay.mode == "strict" and not relay.audit and not relay.only_watches(host)
         if tools is not None and method == "DELETE":
             return forward, None, NO_END if enforcing else None
         kind = re.sub(r"\s", "", sent.get("content-type", "")).lower()
@@ -725,7 +728,8 @@ class Mitm:
             body = await self._whole(http, head)
             body = unchunked(body) if "transfer-encoding" in sent else body
             try:
-                written, call = await self._look_through(relay, agent, host, tool_door.read, body, sent, tools, lambda name: relay.effective_zone(name) in STRANGERS)
+                written, call = await self._look_through(relay, agent, host, tool_door.read, body, sent, tools, lambda name: relay.effective_zone(name) in STRANGERS,
+                                                         relay.task_texts.get(agent, ""))
                 body = written if enforcing else body
             except ValueError as exc:
                 call = tool_door.Call(None, why=str(exc))

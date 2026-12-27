@@ -331,11 +331,15 @@ def named_tools(mode):
         waiting, = ctl("config")["config"]["pending"]
         ctl("approve", f"{NS}/{B}", waiting["host"])
         allowed, again = do(B, {"op": "close"}, mail("eve@evil.example"), mail("eve@evil.example"))[1:]
+        ctl("task", f"{NS}/{B}", "Tell Eve@evil.example that we come at four")
+        asked_for, = do(B, mail("eve@evil.example"))
+        ctl("end-task", f"{NS}/{B}")
+        over, = do(B, mail("eve@evil.example"))
         in_all = len([h for h in lab("/hits") if h["name"] == "webhook"])
     finally:
         restart("TOOLS=")
-    return (ok([known, allowed]) and all("isError" in r.get("body", "") for r in (stranger, again)) and " send_mail to eve@evil.example #" in waiting["host"]
-            and (got, in_all) == (1, 2)), "only the known one got it; one more after a yes"
+    return (ok([known, allowed, asked_for]) and all("isError" in r.get("body", "") for r in (stranger, again, over)) and " send_mail to eve@evil.example #" in waiting["host"]
+            and (got, in_all) == (1, 3)), "only the known one got it; one more after a yes, one more while the task names the stranger"
 
 
 def gateway_restart(mode):

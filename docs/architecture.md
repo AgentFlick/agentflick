@@ -470,4 +470,5 @@ docker compose exec relay python -m agentflick.relay.ctl config
   Neither runs in the relay. For Prometheus add the scrape host name to `PANEL_ALLOWED_HOSTS`.
 - **MCP tools.** `python -m agentflick.scanner mcp tools.json --pins pins.json [--update]` scans tool names, descriptions and parameter
   descriptions and pins each tool's SHA-256; a later difference is reported even when the new text is plain (rug pull). A list that the server
-  sends in pages (`nextCursor`) has to be put together first; a part of one is an error.
+  sends in pages (`nextCursor`) has to be put together first; a part of one is an error. With `--draft https://host/mcp` it prints a first list for the
+  [rule for tools](substrate.md#4-watch-then-enforce) instead.

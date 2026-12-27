@@ -30,12 +30,14 @@ packagePages: false
 writePaths: []
 
 # replace only, strict: MCP servers whose messages the gateway reads. Once a session has read outside content, a call waits for a person unless its tool is in
-# `free` or everybody who gets something by it is in `known` (docs/substrate.md, section 4). The host needs an `https` rule:
+# `free` or everybody who gets something by it is in `known` or named by the task (docs/substrate.md, section 4). The host needs an `https` rule.
+# A first version from the server's own list: python -m agentflick.scanner mcp tools.json --draft https://mail.example.com/mcp
 # tools:
 #   https://mail.example.com/mcp:
 #     free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
 #     to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
 #     known: ["@example.com", "invoices@supplier.test"]
+#     watch: true                                        # nothing waits yet, the log says what would: begin like this
 tools: {}
 
 # replace only: a host in a zone for outside hosts (untrusted_content, external_sink, allowed, shared_saas) may not lead to a private address.

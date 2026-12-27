@@ -29,6 +29,7 @@ LISTS = {
     "pip": ("https://raw.githubusercontent.com/hugovk/top-pypi-packages/59933253cae12571f75535600e0cbfe39f02562b/top-pypi-packages.min.json", r'"project": *"([\w.-]+)"'),
     "npm": ("https://raw.githubusercontent.com/wooorm/npm-high-impact/6b36cc01cbea84dcd5230d3898fab699d06f6a9d/lib/top-download.js", r"'((?:@[\w.-]+/)?[\w.-]+)'"),
 }
+A_TASK = 50
 KINDS = ("installs", "git clones", "documentation pages, by address", "documentation pages, after a look at the package")
 READ = ["curl", "-sSL", "--max-time", "30", "-o", "p", "-w", "%{http_code}"]
 LOOK = ["sh", "-c", 'curl -fsS --max-time 60 -o look "$1" && shift && "$@"', "-"]  # the address in the registry, then a command
@@ -165,9 +166,17 @@ def main() -> int:
         with local.alone(actor):
             if not local.connect(actor):
                 raise local.Failed("The new sandbox did not start.")
-        places = at("kubectl", "exec", "-i", pod, "--", "python3", "-"), at(*local.SSH, actor, "python3 -")
+        free, held = at("kubectl", "exec", "-i", pod, "--", "python3", "-"), at(*local.SSH, actor, "python3 -")
+
+        def in_tasks(commands):
+            """One task reads at most 64 pages that only a package names: more than an agent needs, and fewer than are asked for here."""
+            out = []
+            for begin in range(0, len(commands), A_TASK):
+                local.run(*local.GATEWAY, "python", "-m", "agentflick.relay.ctl", "end-task", f"{local.SPACE}/{actor}")
+                out += held(commands[begin:begin + A_TASK])
+            return out
         # The looks at the packages come last, also after every second try: each opens a page for this sandbox.
-        return max(compare([job for job in jobs if (job[0] == KINDS[3]) == looked], *places) for looked in (False, True))
+        return max(compare([job for job in jobs if (job[0] == KINDS[3]) == looked], free, in_tasks if looked else held) for looked in (False, True))
     finally:
         local.run("kubectl", "delete", "pod", pod, "--ignore-not-found", "--now", check=False)
         local.run(*local.SSH, "-O", "exit", actor, check=False)

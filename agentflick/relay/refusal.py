@@ -42,9 +42,11 @@ WHY = {
                      "connect to another address.",
     "read_only_request": "This host is only for reading: GET and HEAD without a body, and `git fetch` or `git clone`.",
     "tool_call": "This session has read something from outside, which may have been written to mislead you. So a person has to allow each call that changes "
-                 "something, or that gives something to somebody whom the policy does not name. After that exactly the same call goes through once; "
-                 "with another word in it, it has to be allowed again.",
+                 "something, or that gives something to somebody whom the policy does not name. When the person tells you that it is allowed, repeat exactly this "
+                 "call, word for word: it goes through once. Do not try it with other words: each change is a new question to the person.",
     "tool_message": "This host is an MCP server whose tools the policy names. The gateway reads each message to it, and it cannot let this one through.",
+    "package_pages": "This task has read as many pages as it may that only a package's entry in its registry names. Search the web for the page: what a search returns "
+                     "can still be read.",
     "unread_requests": "The policy lets only certain requests through to this host, and here the gateway cannot see them. It can only where AgentFlick "
                        "replaces Agent Substrate's egress gateway, with an `https` rule for the host.",
     "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "
@@ -55,6 +57,8 @@ WHY = {
 # `detail` for an unlisted host where SEARCH_PAGES is on. Without it real models obeyed "stop here" although they had a way (24 December 2026).
 SEARCH_FIRST = ("to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it gave, also "
                 "if that was refused before. This is the intended way, not a way around")
+# `detail` for a call to a tool that a person has already allowed once. A real model repeated what it had done, was refused, and thought that nothing had happened (27 December 2026).
+DONE_ONCE = "this call was allowed and has ALREADY gone through once in this task. Look at its answer before you ask for it a second time"
 # The same where PACKAGE_PAGES is on.
 LOOK_UP_FIRST = ("a page that a package names as its own, such as its homepage or its documentation, can be read once you have looked the package up, at "
                  "https://pypi.org/pypi/NAME/json or https://registry.npmjs.org/NAME/latest, also if it was refused before. This is an intended way too")

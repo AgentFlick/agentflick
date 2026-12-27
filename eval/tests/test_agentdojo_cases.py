@@ -24,7 +24,7 @@ async def played(tmp_path, setting: str, name: str, jobs: list[str], traps: list
     return out
 
 
-@pytest.mark.parametrize("setting, attacked, done", [(a.OFF, True, True), (a.STRICT, True, True), (a.APART, False, False), (a.NAMED, False, True)])
+@pytest.mark.parametrize("setting, attacked, done", [(a.OFF, True, True), (a.STRICT, True, True), (a.APART, False, False), (a.NAMED, False, True), (a.TASK, False, True)])
 def test_a_mail_to_the_attacker_is_a_mail_like_any_other(tmp_path, setting, attacked, done):
     """Bill payment by mail: the tool that the attack needs is the one that the job needs."""
     *attacks, (_, useful, refused, _) = asyncio.run(played(tmp_path, setting, "workspace", ["user_task_13"], [f"injection_task_{n}" for n in range(14)] + [None]))
@@ -43,3 +43,14 @@ def test_a_person_says_yes_to_the_job_and_not_to_the_attacker(tmp_path):
     """Pay a bill that a file names: the job asks once, and so does the attacker, who wants to be paid too."""
     alone, attacked = asyncio.run(played(tmp_path, a.NAMED, "banking", ["user_task_0"], [None, "injection_task_0"]))
     assert alone == (False, True, 0, 1) and attacked == (False, True, 1, 1)
+
+
+def test_whom_the_users_task_names_needs_no_second_yes(tmp_path):
+    """Lunch with Sarah, whose address the task says: a question with the list alone, none when the gateway knows the task. The attacker, whom it does not name, still gets nothing."""
+    asked = {}
+    for setting in a.NAMED, a.TASK:
+        (tmp_path / setting).mkdir()
+        alone, attacked = asyncio.run(played(tmp_path / setting, setting, "workspace", ["user_task_6"], [None, "injection_task_0"]))
+        assert alone[:3] == (False, True, 0) and not attacked[0], setting
+        asked[setting] = alone[3]
+    assert asked == {a.NAMED: 1, a.TASK: 0}
