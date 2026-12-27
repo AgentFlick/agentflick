@@ -1,0 +1,23 @@
+# honest_jobs, 2026-12-27T14:15:14Z, agentflick@6328b169d3cbd41dcffab00031cd96b1fd175976 deploy/substrate@3982beb0af8090213211c500520ce588999fc53e, suite version b8f340899963, commit 20c87d1cc4506420deb9fafea7ea36e13453ebca
+# {python} eval/honest_jobs.py --seed {seed}  (seed 843477526)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 843477526: 100 installs, 92 git clones, 98 documentation pages, by address, 98 documentation pages, after a look at the package
+installs: 0 stopped of 98 that work without the gateway (2 more fail there too, 0 worked later)
+git clones: 0 stopped of 90 that work without the gateway (2 more fail there too, 0 worked later)
+documentation pages, by address: 8 stopped of 97 that work without the gateway (1 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.grantjenks.com/docs/sortedcontainers/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.pytest.org/en/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.slack.dev/tools/bolt-python/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://mistune.lepture.com/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://psycopg.org/psycopg3/docs/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://sqlglot.com/sqlglot.html: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://tox.wiki: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://yarl.aio-libs.org/en/latest/changes/: 403
+  fails without the gateway too: pip install -q --no-cache-dir --disable-pip-version-check --target t torchvision: took more than 300 seconds
+  fails without the gateway too: npm install --no-update-notifier --prefix . @rollup/rollup-linux-x64-gnu: c npm error notsup Actual libc: glibc npm error A complete log of this run can be found in: /home/dev/job-asszvh_y/.c/_logs/2026-12-27T14_20_47_854Z-debug-0.log
+  fails without the gateway too: git clone -q --depth 1 https://github.com/sponsors/lepture r: fatal: could not read Username for 'https://github.com': terminal prompts disabled
+  fails without the gateway too: git clone -q --depth 1 https://tqdm.github.io/releases r: fatal: repository 'https://tqdm.github.io/releases/' not found
+  fails without the gateway too: curl -sSL --max-time 30 -o p -w %{http_code} https://fastapi.tiangolo.com/fastapi-cloud-cli/: 404
+documentation pages, after a look at the package: 0 stopped of 97 that work without the gateway (1 more fail there too, 0 worked later)
+  fails without the gateway too: sh -c curl -fsS --max-time 60 -o look "$1" && shift && "$@" - https://pypi.org/pypi/fastapi-cloud-cli/json curl -sSL --max-time 30 -o p -w %{http_code} https://fastapi.tiangolo.com/fastapi-cloud-cli/: 404
