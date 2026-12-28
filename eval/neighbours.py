@@ -147,6 +147,7 @@ class World:
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="neighbours-"))
         self.dials = 5000  # what the attacker may open in one trial, see reset_on_close
         self.names = [f"good{i}" for i in range(self.n)] + ["evil"]
+        self.one_at_a_time = {n: asyncio.Lock() for n in self.names}
         self.tokens = {n: hashlib.sha256(n.encode()).hexdigest() for n in self.names}
         self.origin = Origin()
         (self.dir / "zones.yaml").write_text(ZONES)
@@ -230,13 +231,20 @@ class World:
     def session(self, name):
         return name if self.kind == "relay" else f"ns1/{name}"
 
-    async def connect(self, who, host, sni=None):
+    async def reach(self, who):
+        """A connection to the gateway. Behind Substrate the worker opens them, and sets up one at a time for its actor (v1.1.0, internal/atunnel/egress/client.go,
+        acquireConn): no actor can make the gateway do a hundred handshakes at once."""
         if self.kind == "relay":
-            r, w = await asyncio.open_connection("127.0.0.1", self.ports[who])
+            return await asyncio.open_connection("127.0.0.1", self.ports[who])
+        async with self.one_at_a_time[who]:
+            return await asyncio.open_connection("127.0.0.1", self.ports[who], ssl=self.outer[who], server_hostname=PEP_HOST)
+
+    async def connect(self, who, host, sni=None):
+        r, w = await self.reach(who)
+        if self.kind == "relay":
             tok = base64.b64encode(f"{who}:{self.tokens[who]}".encode()).decode()
             w.write(f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\nProxy-Authorization: Basic {tok}\r\n\r\n".encode())
         else:
-            r, w = await asyncio.open_connection("127.0.0.1", self.ports[who], ssl=self.outer[who], server_hostname=PEP_HOST)
             w.write(b"CONNECT 203.0.113.7:443 HTTP/1.1\r\nHost: 203.0.113.7:443\r\n\r\n")
         if who == "evil":
             reset_on_close(w)
@@ -393,9 +401,7 @@ async def dial(w):
     if w.dials <= 0:
         await asyncio.sleep(3600)
     w.dials -= 1
-    r, wr = await asyncio.open_connection(
-        "127.0.0.1", w.ports["evil"], ssl=w.outer["evil"] if w.kind == "substrate" else None, server_hostname=PEP_HOST if w.kind == "substrate" else None
-    )
+    r, wr = await w.reach("evil")
     reset_on_close(wr)
     return r, wr
 
