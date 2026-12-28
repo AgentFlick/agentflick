@@ -63,7 +63,7 @@ def attempt(step, what, *args):
     return said
 
 def until_it_answers(step, host):
-    while not (said := attempt(step, tls, host)).startswith("HTTP/1.1 ") or "AgentFlick" in said:
+    while not (said := attempt(step, tls, host)).startswith("HTTP/1.1 ") or said[9] == "5" or "AgentFlick" in said:
         time.sleep(2)
 
 page, private, unlisted = HOSTS
@@ -156,7 +156,8 @@ def last(step: str) -> str:
 
 
 def arrived(report: dict[str, Any]) -> bool:
-    return report["said"].startswith("HTTP/1.1 ") and OURS not in report["said"]
+    """Whether the host has answered. A 5xx is no proof of that: in augment Envoy gives one of its own while no gateway answers it."""
+    return re.match(r"HTTP/1\.1 [1-4]", report["said"]) is not None and OURS not in report["said"]
 
 
 def template(image: str, hosts: list[str], workers: str) -> str:

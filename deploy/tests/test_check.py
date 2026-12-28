@@ -63,6 +63,8 @@ class Cluster:
             return ""
         if what.startswith("delete pod"):
             self.at_work = "agentflick-egress-1"
+            envoys = "HTTP/1.1 500 Internal Server Error\r\nserver: envoy\r\ncontent-length: 0\r\n\r\n"  # its own, while no gateway answers it: nothing has left
+            self.said.append({"step": "send", "said": envoys, "at": len(self.said), "took": 1})
         if what.startswith("ate delete"):
             self.removed.append(args[3])
         if what.startswith("ate create actor "):
