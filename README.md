@@ -192,6 +192,7 @@ Details: [docs/invisible-channels.md](https://github.com/AgentFlick/agentflick/b
 `agentflick/substrate/` runs AgentFlick as the egress gateway (the
 policy enforcement point) of Agent Substrate, a Kubernetes runtime for agents in which each actor's outbound traffic
 is tunnelled by `atunnel` to one egress gateway over mTLS. **How to choose and install: [docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md).**
+In a company, begin with [docs/company.md](https://github.com/AgentFlick/agentflick/blob/main/docs/company.md): the steps in order, who does what, and what nobody has tried yet.
 What hooks in where, according to the code:
 
 1. Substrate is set up with its own egress gateway disabled and the AgentFlick service as the default egress gateway
@@ -213,7 +214,7 @@ its real `atunnel` and gVisor sandboxes: 24 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 trial mode, a 40-byte secret did (the sensor cannot see small secrets). Two gateways run, one at work and one that knows all it knows
 and takes over when it is gone ([updates, crashes, lost nodes](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes)).
-Known limits: HTTP/1.1 only for MITM, no HTTP/2 CONNECT.
+Agents that speak HTTP/2 only, as gRPC's libraries do, are served too ([what to know](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#http2-and-grpc)).
 
 ### Next to Substrate's own gateway (augment mode)
 

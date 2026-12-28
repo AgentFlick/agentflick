@@ -1,8 +1,8 @@
 # AgentFlick on Agent Substrate
 
-Choose one of two ways, install it, try it for some days if agents are at work already, then enforce. You need a working Agent Substrate, `kubectl`, `kubectl-ate`, a Substrate
-checkout (for `ate-setup`), and Helm 3. The image and the chart are published for amd64 and arm64; to build the image yourself, see the end
-of section 2.
+Choose one of two ways, install it, try it for some days if agents are at work already, then enforce. You need a working Agent Substrate on Kubernetes 1.36
+or newer, `kubectl`, `kubectl-ate`, a Substrate checkout (for `ate-setup`), and Helm 3. The image and the chart are published for amd64 and arm64; to build the
+image yourself, see the end of section 2. In a company begin with [company.md](company.md): it puts the steps in order and says what has not been tried.
 
 ## 1. Choose
 
@@ -26,7 +26,7 @@ of section 2.
 | A rule for every host (`*`) | **opens DNS, which nobody sees**: in `strict` such an actor reaches only its model ([why](#list-the-hosts-by-name)) | the same |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
 | [Calls to the tools of an MCP server](#4-a-trial-then-enforce) that do something, once the session has read text from outside | wait for a person | not seen: a mail to a stranger passes like one to a customer |
-| HTTP/2 and gRPC under an `https` rule | not yet | yes |
+| HTTP/2 and gRPC under an `https` rule | yes, since 0.0.5 ([what to know](#http2-and-grpc)) | yes |
 | `shield`, the trial mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
 
 Do not install both.
@@ -339,6 +339,18 @@ calls that may pass fail too, and 2.x does not show the agent the text. Tried on
 (1.32, 2.6) and Go (1.9) and with Claude Code. When the
 server hangs up while the size sensor still holds the message, the answer says that nothing was sent and that the agent should ask again. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
 403.
+
+<a id="http2-and-grpc"></a>**HTTP/2 and gRPC** (replace, for hosts with an `https` rule, since 0.0.5). A client that speaks nothing but HTTP/2, as every gRPC library, gets HTTP/2, and one
+that speaks both gets HTTP/1.1. Each request is judged as it would be in HTTP/1.1, and the server is asked in the version that it chooses. A refusal reaches a gRPC
+program as the status `PERMISSION_DENIED` with the reason as its text. All four kinds of calls pass, also conversations in both directions. What to know:
+
+- **The rule for tools and the zone `model` read JSON, not the messages of gRPC.** A host in the zone `model` or `read_only` takes no gRPC call. In every other zone
+  a call passes or not by its host and its size, whatever it does there.
+- **In a session that has read outside content and private data** each message of a conversation costs its length and some 33 bytes of the 4 KB, and the first one
+  waits for half a second. The message that no longer fits ends the call, and the status says so.
+- **Every request under way has its own connection to the server**, which later ones use again. An actor has at most 256 requests and connections open, and one that asks
+  for answers and does not read them can fill about 250 MB of the gateway's memory.
+- **Refused:** WebSocket over HTTP/2 and any other `CONNECT`, and gRPC without TLS.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
@@ -693,4 +705,4 @@ the messages are the numbers of 25 December on Substrate `main` (`e25999d9`); `p
 With the real model these work: subagents, web search, pages of listed hosts and pages that the search found, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
 
 Not tested: a managed cloud cluster, amd64 hardware, microVM workers; a Mac asleep for hours.
-Limits: one gateway at work for all actors, the second one stands by; HTTP/1.1 only where AgentFlick decrypts.
+Limits: one gateway at work for all actors, the second one stands by.

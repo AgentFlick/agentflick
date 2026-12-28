@@ -39,12 +39,13 @@ async def main() -> None:
     if Path(pool := env.get("MITM_CA_POOL", "/run/ca-state/mitm-pool.json")).exists():
         extra = env.get("UPSTREAM_CA_FILE", "")  # private origins (like --egress-upstream-ca-bundle-configmap)
         ca, upstream = Fresh(lambda: MitmCA(pool), pool), Fresh(lambda: upstream_context(extra), extra)
-        followed += [ca, upstream]
+        upstream_h2 = Fresh(lambda: upstream_context(extra, ("h2", "http/1.1")), extra)
+        followed += [ca, upstream, upstream_h2]
         creds = None
         if address := env.get("CREDPROVIDER_ADDRESS"):
             creds = CredentialProviderClient(address, env["CREDPROVIDER_SERVER_NAME"], env["ATEAPI_CA_FILE"],
                                              env["ATEAPI_CLIENT_BUNDLE"])
-        mitm = Mitm(ca, upstream, creds)
+        mitm = Mitm(ca, upstream, creds, upstream_h2=upstream_h2)
     port, clean = int(env.get("PEP_PORT", "8443")), clean_source_tags(env)
     standby = Standby(env, port, cfg.ctl_socket)
     texts = await standby.turn()  # up to here every mistake in the settings has shown itself, and from here on this gateway sees what the actors do

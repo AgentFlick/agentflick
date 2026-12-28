@@ -343,7 +343,7 @@ class Relay:
         if wait:
             self.slowed(who, "records", dest)
             for tunnel in self.tunnels:  # no pause of the sender's: the sensor would judge the part of an upload that it has, and let it go
-                if tunnel.conn == conn:
+                if conn in (tunnel.conn, tunnel.conn.partition("h")[0]):  # also those of all the lines of a connection in HTTP/2 (substrate/http2.py)
                     tunnel.hold_last, tunnel.hold_started = tunnel.hold_last + wait, tunnel.hold_started + wait
         return wait or 0.0
 
