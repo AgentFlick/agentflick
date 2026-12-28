@@ -395,7 +395,7 @@ def test_a_flood_of_frames_has_to_wait_like_one_of_records(tmp_path, what):
             first = raw.head(1, fields(), end=False)
             many = {"ping": lambda i: frame(PING, payload=b"12345678"), "settings": lambda i: frame(SETTINGS), "empty data": lambda i: frame(DATA, 0, 1),
                     "unknown": lambda i: frame(99, 0, 0, b"x"), "many settings": lambda i: frame(SETTINGS, payload=b"\0\x99abcd" * 2730),
-                    "long fields": lambda i: raw.head(3 + 2 * i, fields(b"GET", b"/", b"webhook.test", (b"a", b"b" * 8000))) + frame(RST, 0, 3 + 2 * i, bytes(4)), "reset": lambda i: raw.head(3 + 2 * i, fields()) + frame(RST, 0, 3 + 2 * i, bytes(4)),
+                    "long fields": lambda i: raw.head(3 + 2 * i, fields(b"GET", b"/", b"webhook.test", (b"a", b"b" * 6000))) + frame(RST, 0, 3 + 2 * i, bytes(4)), "reset": lambda i: raw.head(3 + 2 * i, fields()) + frame(RST, 0, 3 + 2 * i, bytes(4)),
                     "fields": lambda i: raw.head(3 + 2 * i, fields(b"GET", b"/", b"webhook.test", *[(b"a", b"b")] * 100)) + frame(RST, 0, 3 + 2 * i, bytes(4))}[what]
             env.relay.record_pace, env.relay.connection_pace = Pace(200, 1000), Pace(10_000, 10_000)
             t = asyncio.get_running_loop().time()
@@ -404,8 +404,9 @@ def test_a_flood_of_frames_has_to_wait_like_one_of_records(tmp_path, what):
             raw.w.close()
             return asyncio.get_running_loop().time() - t, {e["reason"] for e in env.events() if e["ev"] == "anomaly"}
 
-    # A request costs as much as 20 frames, one of 100 fields as much as 70, one of 6 KB in Huffman's code as much as 170, and 2,730 settings as much as 60.
-    n = {"reset": 40, "fields": 15, "long fields": 5, "many settings": 15}.get(what, 1000)
+    # A request costs as much as 20 frames, one of 100 fields as much as 70, one of 4.5 KB in Huffman's code as much as 130, and 2,730 settings as much as 60.
+    # One of them, with its answer, has to stay well below the 200 of record_pace here: what comes back in the meantime depends on how fast the machine is.
+    n = {"reset": 40, "fields": 15, "long fields": 6, "many settings": 15}.get(what, 1000)
     (short, none), (long, slowed) = asyncio.run(go(5 if n == 1000 else 1)), asyncio.run(go(n))
     assert short < 0.4 and not none and 0.45 < long < 4 and slowed == {"pace"}
 
