@@ -270,7 +270,7 @@ host names leave to that service; the address is a secret.
 
 ## 5. A trial before `strict`
 
-`strict` is the default since 0.0.5: the gate and the sensor. With an address list that lacks your own hosts it also stops legitimate work. `shield` is the
+`strict` is the default since 0.0.4: the gate and the sensor. With an address list that lacks your own hosts it also stops legitimate work. `shield` is the
 trial mode: it only watches sizes, so work goes on, and small, compressed or slow leaks pass. Find out from your own traffic what is missing in the list:
 
 1. Write `RELAY_MODE=shield` into `.env`, run `docker compose up -d`, and let the agents work for a normal week. The event log is all that is needed; it holds metadata only.
@@ -285,7 +285,7 @@ trial mode: it only watches sizes, so work goes on, and small, compressed or slo
 4. When the list holds only what you want stopped: `docker compose exec relay python -m agentflick.relay.ctl mode strict`, and
    `RELAY_MODE=strict` in `.env` to keep it. Refusals wait for approval in the panel.
 
-   **Updating from 0.0.4 or older:** there `shield` was the default. If your `.env` does not name a mode, `docker compose` and the installer stop and ask you for one,
+   **Updating from 0.0.3 or older:** there `shield` was the default. If your `.env` does not name a mode, `docker compose` and the installer stop and ask you for one,
    so that nothing begins to refuse without your word.
 5. An agent that has been running keeps what it did in `shield`: if it read private data and outside content, it is guarded at once. Restart such
    agents with an empty context and with none of their programs left (a new container does both), then tell the relay: `docker compose exec relay python -m agentflick.relay.ctl end-task <agent> --clean`.

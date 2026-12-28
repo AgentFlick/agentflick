@@ -27,8 +27,8 @@ image yourself, see the end of section 2. In a company begin with [company.md](c
 | A rule for every host (`*`) | **opens DNS, which nobody sees**: in `strict` such an actor reaches only its model ([why](#list-the-hosts-by-name)) | the same |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
 | [Calls to the tools of an MCP server](#4-a-trial-then-enforce) that do something, once the session has read text from outside | wait for a person | not seen: a mail to a stranger passes like one to a customer |
-| HTTP/2 under an `https` rule | yes, since 0.0.5 ([what to know](#http2-and-grpc)) | yes |
-| gRPC under an `https` rule | yes, since 0.0.5, and each message is counted | a call never says how long it is, so it [counts as longer than any limit](#grpc-in-augment) |
+| HTTP/2 under an `https` rule | yes, since 0.0.4 ([what to know](#http2-and-grpc)) | yes |
+| gRPC under an `https` rule | yes, since 0.0.4, and each message is counted | a call never says how long it is, so it [counts as longer than any limit](#grpc-in-augment) |
 | `shield`, the trial mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
 
 Do not install both.
@@ -284,7 +284,7 @@ kubectl -n ate-system rollout restart sts/agentflick-egress   # augment: sts/age
 ```
 
 **Updating from an older version.** Use `--reset-then-reuse-values` in place of `--reuse-values`. The values of the older version lack the new settings, and without
-them the chart stops with an error. Up to 0.0.4 the mode was `shield` if you had not named one, and now it is `strict`. So that nobody's work stops by surprise the chart
+them the chart stops with an error. Up to 0.0.3 the mode was `shield` if you had not named one, and now it is `strict`. So that nobody's work stops by surprise the chart
 asks: add `--set relayMode=strict`, or `--set relayMode=shield` to go on with the trial. In plain manifests look at `RELAY_MODE` before you apply them.
 
 If the list has a mistake the new pod does not start and the other one keeps working; `rollout status` shows it, `logs` says where.
@@ -357,7 +357,7 @@ calls that may pass fail too, and 2.x does not show the agent the text. Tried on
 server hangs up while the size sensor still holds the message, the answer says that nothing was sent and that the agent should ask again. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
 403.
 
-<a id="http2-and-grpc"></a>**HTTP/2 and gRPC** (replace, for hosts with an `https` rule, since 0.0.5). A client that speaks nothing but HTTP/2, as every gRPC library, gets HTTP/2, and one
+<a id="http2-and-grpc"></a>**HTTP/2 and gRPC** (replace, for hosts with an `https` rule, since 0.0.4). A client that speaks nothing but HTTP/2, as every gRPC library, gets HTTP/2, and one
 that speaks both gets HTTP/1.1. Each request is judged as it would be in HTTP/1.1, and the server is asked in the version that it chooses. A refusal reaches a gRPC
 program as the status `PERMISSION_DENIED` with the reason as its text. All four kinds of calls pass, also conversations in both directions. What to know:
 
@@ -418,7 +418,7 @@ Clients write some addresses differently (`ö`, `'`, `{`): each way opens the pa
   the agent chose. That is a few bytes with every read, and each read takes 8 from the 4 KB budget: at most 512 pages per task. How fast and how far
   the agent reads stays in the gateway, which reads every page to its end, up to 20 MB.
 
-**Pages that a package names** (replace only, `strict`, since 0.0.5, off until you set `--set packagePages=true`; plain manifests: `PACKAGE_PAGES`). The
+**Pages that a package names** (replace only, `strict`, since 0.0.4, off until you set `--set packagePages=true`; plain manifests: `PACKAGE_PAGES`). The
 documentation of a package is often on a host nobody listed, and its address stands in the package's entry in the registry. With this switch the pages
 that the entry names (homepage, documentation, source, changelog) open like those that a search found, by the same rules and at the same price, once the
 actor has looked the package up: at `https://pypi.org/pypi/NAME/json`, `https://registry.npmjs.org/NAME/latest` or `https://registry.npmjs.org/NAME`.
@@ -445,7 +445,7 @@ not write to one in `sensitive_source` or `shared_store` (reason `write_paths_un
 private host: there it only sends that event, and **the write goes through**. The same holds for a server that has only been written to in ways other
 services share (GraphQL, a web form). So name your git server in `WRITE_PATHS`; the rest is a safety net.
 
-**Tools of an MCP server** (replace only, `strict`, on since 0.0.5). A mail to an attacker goes to the same address as a mail to a customer, so the address
+**Tools of an MCP server** (replace only, `strict`, on since 0.0.4). A mail to an attacker goes to the same address as a mail to a customer, so the address
 list alone cannot stop a harmful act with a tool that the job needs. So the gateway reads the calls to the MCP servers on your address list. Once a session
 has read something from outside, a call that does something waits for a person.
 
@@ -626,7 +626,7 @@ read only the file `/etc/ssl/certs/ca-certificates.crt`. [deploy/substrate/claud
 
 ## 6. Two pods: updates, crashes, lost nodes
 
-Since 0.0.5 the gateway is a StatefulSet of two pods, on two nodes if there are two. **One is at work, the other one stands by.** Before anything leaves, the
+Since 0.0.4 the gateway is a StatefulSet of two pods, on two nodes if there are two. **One is at work, the other one stands by.** Before anything leaves, the
 standby has been told what that means: which actor has read what, what it has sent, what you have allowed. When the first one is gone it goes on with all of it.
 Two at work at once would be worse than one, because each would judge an actor without knowing what that has read through the other. So a third pod is of no
 use, and the chart takes only `replicas: 2` or `1`.

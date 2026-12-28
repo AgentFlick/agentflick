@@ -150,7 +150,7 @@ spec:
   selector: {app: agentflick-extproc, agentflick.dev/pair: "true"}   # the second label: not the pod of a version that was a Deployment
   ports: [{name: grpc, port: 50051, targetPort: grpc, protocol: TCP}]
 ---
-# The name that Substrate was given up to version 0.0.4. It works, but when a node is lost, requests are refused until atenet-egress is restarted.
+# The name that Substrate was given up to version 0.0.3. It works, but when a node is lost, requests are refused until atenet-egress is restarted.
 apiVersion: v1
 kind: Service
 metadata: {name: agentflick-extproc, namespace: ate-system}
