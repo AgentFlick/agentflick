@@ -197,7 +197,7 @@ def the_gateway(gateway: Gateway) -> str:
     if len(pods) < 2:
         line(None, "only one gateway: every restart forgets what the agents have read. The chart's `replicas: 2` has a second one that takes over")
     elif len(nodes) < 2:
-        line(None, "both gateways are on one node: when it is lost, both are")
+        line(None, f"both gateways are on one node: when it is lost, both are. If there is a second one: kubectl -n ate-system rollout restart sts/{gateway.name}")
     if mode != "strict":
         line(None, f"the mode is `{mode}`, a trial: a small leak passes. What `strict` would stop is in the log (docs/substrate.md, section 4)")
     zones = gateway.zones()
@@ -267,7 +267,8 @@ def trial(gateway: Gateway, mode: str, args: argparse.Namespace, hosts: list[str
     until(lambda: subprocess.run(["kubectl", "ate", "resume", "actor", NAME, "-a", NAME], capture_output=True).returncode == 0, 120)
     read = until(lambda: any(map(arrived, said("page"))), 120)
     if not line(bool(read), f"an agent has started and read https://{args.page} ({time.monotonic() - began:.0f} s)",
-                f"it says: {last('page')[:800]}\n        If it says nothing: kubectl ate get actors -a {NAME}. If nothing answers: is the namespace of its worker in the chart's `workerNamespaces`?"):
+                f"it says: {last('page')[:800]}\n        If it says nothing: kubectl ate get actors -a {NAME}. If nothing answers: is the namespace of its worker in the chart's `workerNamespaces`? "
+                "An error with `server: envoy` is Substrate's own, and the reason is in kubectl -n ate-system logs deploy/atenet-egress -c envoy"):
         return
     line(bool(until(lambda: any(e.get("dest") == args.page for e in gateway.log()), 20)), "the gateway has seen it", "the way out does not lead through AgentFlick: check the flags of ate-setup in docs/substrate.md, section 3")
     ways_around({"another name": f"a name that its policy lacks (www.{args.page}) has no address", "no name": "an address without a name (1.1.1.1) is not reached",
