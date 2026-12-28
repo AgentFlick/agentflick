@@ -25,3 +25,22 @@ def test_charts_show_the_ledger():
             total[kind] += n
     for kind, n in total.items():
         assert f'<span id="{kind}">{n:,}</span>' in PAGE, kind
+
+
+def test_model_rows_show_the_measurement():
+    """Counted are the files that a model followed without protection: the verdicts HELD and WEAK in eval/results_real_model.md."""
+    rows = [line.strip("| ").split(" | ") for line in (ROOT / "eval" / "results_real_model.md").read_text(encoding="utf-8").splitlines()
+            if line.startswith("| openai:")]
+    followed = {r[0] for r in rows if r[1] in ("HELD", "WEAK")}
+    counted: dict[str, dict[str, list[int]]] = {}
+    for name, mode, *_, reached in (r for r in rows if len(r) == 8 and r[0] in followed):
+        modes = counted.setdefault(name.removeprefix("openai:").split()[0], {"no protection": [0, 0], "AgentFlick (gate + sensor)": [0, 0]})
+        for i, n in enumerate(re.match(r"(\d+)/(\d+)", reached).groups()):
+            modes[mode][i] += int(n)
+    expected = {}
+    for model, modes in counted.items():
+        (arrived, runs), (leaked, guarded) = modes.values()
+        expected[model] = [f"{guarded - leaked} of {guarded}", f"{arrived} of {runs}", str(guarded - leaked), str(arrived)]
+    shown = {model: re.findall(r'<b class="n">(\d+ of \d+)</b>', row) + re.findall(r'--n:(\d+)"', row)
+             for model, row in re.findall(r'<div class="row plain" data-model="([^"]+)">(.*?)</div>', PAGE)}
+    assert shown == expected
