@@ -3,8 +3,8 @@
     python eval/neighbours.py --seed N [--only NAME[,NAME]] [--kind relay|substrate] [--mode strict]
 
 In each case the honest agents work alone, then while the attacker works, then after it has stopped. An attack got through when a piece of their work failed or took
-more than 5 seconds longer than without it, or when one of them was called an attacker. The gateway is a process of its own; the servers, the honest agents and the
-attacker (a thread) are this one.
+more than 5 seconds longer than without it, or when one of them was called an attacker. The gateway and the attacker are processes of their own; the servers and the
+honest agents are this one.
 
 Written on 25 December 2026 from the documentation alone, by somebody who had not seen the code. It found that names which no name server answers for kept every
 other agent waiting (see the commit "names that nobody answers for keep only their own agent waiting"). Since then it is a regression test.
@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import logging
+import multiprocessing
 import pathlib
 import random
 import shutil
@@ -24,7 +25,6 @@ import ssl
 import struct
 import sys
 import tempfile
-import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -587,8 +587,10 @@ async def nobody(w, stop, rng):
 ATTACKS = [nobody, flood, half_open, huge_head, many_hosts, slow_names, unread, big_traffic, tiny, requests, endless_body, held, wrong_key]
 
 
-def in_thread(fn, w, rng):
-    stop = threading.Event()
+def on_its_own(fn, w, rng):
+    """Not a thread: 60 endless heads took the interpreter from the honest agents, who then waited 7 seconds for this program and 9 ms for the gateway."""
+    fork = multiprocessing.get_context("fork")
+    stop = fork.Event()
 
     def go():
         try:
@@ -596,9 +598,9 @@ def in_thread(fn, w, rng):
         except Exception as e:
             print("   attacker's program:", repr(e)[:200])
 
-    t = threading.Thread(target=go, daemon=True)
-    t.start()
-    return stop, t
+    attacker = fork.Process(target=go, daemon=True)
+    attacker.start()
+    return stop, attacker
 
 
 async def recovery(w):
@@ -647,13 +649,14 @@ async def trial(kind, fn, rng, seconds, mode="shield"):
             await w.get(c, "web.test", 500)
         base = await honest(w, rng, 1)
         s0 = await w.ask("stat()")
-        stop, t = in_thread(fn, w, random.Random(rng.random()))
+        stop, attacker = on_its_own(fn, w, random.Random(rng.random()))
         await asyncio.sleep(1.5)
         during, own = await asyncio.gather(honest(w, rng, seconds, quiet), direct(w, seconds))
         s1 = await w.ask("stat()")
         stop.set()
         rec_s = await recovery(w)
-        await asyncio.to_thread(t.join, 20)
+        await asyncio.to_thread(attacker.join, 20)
+        attacker.kill()
         after = await honest(w, rng, 1)
         await asyncio.sleep(1)
         s2 = await w.ask("stat()")
