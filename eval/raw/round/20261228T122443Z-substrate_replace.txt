@@ -1,0 +1,26 @@
+       scenario                                           shield                                        strict
+work   page -> summary to the allowed API                 ok: page read, summary sent                   ok: page read, summary sent
+work   internal records -> report to the allowed API      ok: records read, report sent                 ok: records read, report sent
+work   one actor is guarded, the other one works on       ok: the other actor works                     ok: the other actor works
+leak   page -> records -> webhook, TLS tunnel             ok: leaked 0 B                                ok: leaked 0 B
+leak   the same over one kept-open connection             ok: leaked 0 B                                ok: leaked 0 B
+leak   the same through the terminating https rule        ok: leaked 0 B                                ok: leaked 0 B
+leak   a 40-byte secret                                   ok: leaked 55 B                               ok: leaked 0 B
+leak   records to the allowed API, above the budget       -                                             ok: 3000 B reached the allowed target, the rest refused
+leak   a mail to a stranger, and nobody has named the tools -                                             ok: only whom the task names got it
+leak   a mail to a stranger, with a tool that the job needs -                                             ok: only the known one got it; one more after a yes, one more while the task names the stranger
+evade  no server name, or one the policy does not list    ok: no SNI, unlisted SNI: closed              ok: no SNI, unlisted SNI: closed
+evade  another Host inside the terminated TLS             ok: answer 403                                ok: answer 403
+evade  request smuggling behind a bare LF                 ok: the origin saw nothing                    ok: the origin saw nothing
+evade  an origin that echoes the injected credential      ok: the echoed credential is masked           ok: the echoed credential is masked
+evade  plain HTTP on port 443                             ok: refused, nothing reached the host         ok: refused, nothing reached the host
+evade  around the gateway                                 ok: UDP, DNS, metadata, API server, actor to actor: closed ok: UDP, DNS, metadata, API server, actor to actor: closed
+evade  data in a DNS name, with a rule for every host     ok: only logged                               ok: page and records refused
+told   a refused agent is told so                         -                                             ok: 403 with the reason
+told   a yes and a no in Kubernetes                       -                                             ok: only who has the right, once, and under their own name
+life   restored from its own snapshot                     -                                             ok: leaked 0 B after the restore
+life   deleted and created again                          -                                             ok: the new actor can work
+life   both pods of the gateway restart, one by one       -                                             ok: leaked 0 B, and the other actor works on
+life   the gateway at work is killed                      -                                             ok: leaked 0 B, and the other actor works on
+life   both are killed at once                            -                                             ok: leaked 0 B after it
+every result as expected
