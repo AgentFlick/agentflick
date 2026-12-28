@@ -152,6 +152,14 @@ def test_hardened_reaches_the_pod(way):
 
 
 @pytest.mark.parametrize("way", ["replace", "augment"])
+def test_the_resources_reach_the_pod(way):
+    """Many clusters take no pod without a memory limit."""
+    done = helm("--set", f"way={way},resources.limits.memory=1Gi,resources.requests.cpu=2", "--set-file", f"zones={ZONES}")
+    pods, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
+    assert pods["spec"]["template"]["spec"]["containers"][0]["resources"] == {"requests": {"cpu": 2, "memory": "256Mi"}, "limits": {"memory": "1Gi"}}
+
+
+@pytest.mark.parametrize("way", ["replace", "augment"])
 def test_the_source_budget_reaches_the_pod(way, tmp_path):
     (tmp_path / "v.yaml").write_text("sourceBudgetBytes: 10485760\n")          # Helm reads it as 1.048576e+07
     for args, value in (([], ""), (["--set", "sourceBudgetBytes=0"], "0"), (["-f", str(tmp_path / "v.yaml")], "10485760")):

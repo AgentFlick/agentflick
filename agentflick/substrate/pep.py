@@ -21,11 +21,12 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any, Protocol
 
 from agentflick.relay.addr import Resolver, canonical
 from agentflick.relay.config import OWN_ZONES
-from agentflick.relay.proxy import Relay
+from agentflick.relay.proxy import MAX_OPEN, ROOMY, Relay
 from agentflick.relay.refusal import LOOK_UP_FIRST, SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
 from agentflick.relay.sni import client_hello_sni
 from agentflick.relay.tool_door import Call
@@ -304,6 +305,15 @@ class UnseenPaths:
         return enforcing
 
 
+def places(limit: Path = Path("/sys/fs/cgroup/memory.max")) -> int:
+    """How many connections and requests an actor may have open at the same time. One whose long answer is not read takes up to 2.5 MB, with what the system holds for it, and one
+    actor alone should not be able to take more than a third of what this container may have: at the limit the kernel ends the gateway, and with it the work of all."""
+    try:
+        return min(MAX_OPEN, max(ROOMY, int(limit.read_text()) // 3 // 2_500_000))
+    except (OSError, ValueError):  # no limit: "max"
+        return MAX_OPEN
+
+
 def clean_source_tags(env: Mapping[str, str]) -> list[str]:
     """CLEAN_SOURCE_TAGS: comma-separated "atespace/tag" patterns (`*` allowed). One without "/" could never match: refused."""
     tags = [t.strip() for t in env.get("CLEAN_SOURCE_TAGS", "").split(",") if t.strip()]
@@ -468,7 +478,8 @@ class SubstratePEP:
 
         async def tell(text: str) -> None:
             if self.mitm is not None and host:
-                await self.mitm.refuse(reader, writer, who.agent, host, bytes(received), text, lambda count: self.relay.small_records(who.agent, count, host, conn=conn))
+                await self.mitm.refuse(reader, writer, who.agent, host, bytes(received), text, lambda count: self.relay.small_records(who.agent, count, host, conn=conn),
+                                       lambda: self.relay.place(who.agent))
                 return
             writer.write(TLS_ACCESS_DENIED)
             writer.close()

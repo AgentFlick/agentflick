@@ -24,7 +24,7 @@ agentflick() { helm install agentflick "$here/../helm/agentflick-substrate" -n a
   --set image.repository="$REG/agentflick-egress" --set image.tag=dev --wait --timeout 300s "$@"; }
 
 echo "== a cluster"
-(cd "$SUB" && go build -o bin/ ./cmd/ate-setup ./cmd/kubectl-ate && bash hack/create-kind-cluster.sh)
+(cd "$SUB" && CGO_ENABLED=0 go build -o bin/ ./cmd/ate-setup ./cmd/kubectl-ate && bash hack/create-kind-cluster.sh)   # without cgo no C compiler is needed
 docker build -q -f "$here/Dockerfile" -t "$REG/agentflick-egress:dev" "$here/../.."
 docker push -q "$REG/agentflick-egress:dev"
 

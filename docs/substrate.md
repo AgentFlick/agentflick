@@ -348,8 +348,8 @@ program as the status `PERMISSION_DENIED` with the reason as its text. All four 
   a call passes or not by its host and its size, whatever it does there.
 - **In a session that has read outside content and private data** each message of a conversation costs its length and some 33 bytes of the 4 KB, and the first one
   waits for half a second. The message that no longer fits ends the call, and the status says so.
-- **Every request under way has its own connection to the server**, which later ones use again. An actor has at most 256 requests and connections open, and one that asks
-  for answers and does not read them can fill about 250 MB of the gateway's memory.
+- **Every request under way has its own connection to the server**, which later ones use again. An actor has at most 256 requests and connections open
+  ([fewer in a small container](architecture.md#one-agents-share-of-the-relay)).
 - **Refused:** WebSocket over HTTP/2 and any other `CONNECT`, and gRPC without TLS.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
@@ -620,6 +620,9 @@ lost its clean state. An ordinary page took 90 ms.
 
 A page that failed ended with an error or a closed connection, as after any short network fault, and a second try works. In replace a new connection waits
 for the other gateway instead; in augment Envoy answers with an error at once.
+
+What the second gateway costs a request was too little to measure. With one and with two, a page took 40.6 and 40.6 ms over an open connection and 57.8 and 57.3 ms
+over a new one, and where the gateway decrypts and sets a key 43.9 and 43.8 ms, and 60.5 and 60.6 ms (medians of ten rounds, replace, 28 December 2026).
 
 **Which one is at work?** The Lease says so. You can give a `ctl` command to either: the standby passes it on.
 

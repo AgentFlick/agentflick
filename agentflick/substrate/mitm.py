@@ -31,7 +31,7 @@ import ssl
 import time
 import weakref
 import zlib
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Protocol
 from urllib.parse import urlencode, urlsplit
@@ -122,6 +122,7 @@ FIXED_PAGE_IDLE, FIXED_PAGE_TIME = 30.0, 120.0
 FIXED_PAGE_MAX = 20_000_000  # bytes that may have to wait in memory for the agent, of each of the four pages that it may read at a time
 MOVED = re.compile(rb"HTTP/1\.[01] 30[12378] [^\r]*\r\n(?:[^\r]+\r\n)*?location:[ \t]*([\x21-\x7e\x80-\xff]+)[ \t]*\r\n", re.I)
 BETWEEN_CHUNKS = re.compile(rb"\r\n[0-9A-Fa-f]+\r\n")  # of a body; an event in it has no CR
+BETWEEN = re.compile(rb"\r(?:\n[0-9A-Fa-f]{1,16}[ \t]*(?:;[^\r\n]{0,100})?\r\n|(?:\n(?:[0-9A-Fa-f]{1,16}[ \t]*(?:;[^\r\n]{0,100})?\r?)?)?\Z)")  # the same, with all that a server may write there, also when only a part of it has come
 EVENT_END = re.compile(rb"(?<!\r)\n")
 EVENT_MAX = 2_000_000  # bytes of one event of a model's answer; whole connections with several searches brought 150 KB at most
 BAD_REQUEST = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -372,27 +373,42 @@ def _sanitize(secret: bytes) -> bytes:
 
 def redact(buf: bytes, secrets: Iterable[bytes], sent: int = 0, last: bool = False) -> tuple[bytes, bytes, int]:
     """(bytes to send now, tail to put before what comes next, how much of the tail has been sent): an origin that echoes the injected credential
-    must not hand it to the actor.
+    must not hand it to the actor. It may be cut up by the framing of chunks, as an agent can choose what stands before it in the answer.
 
-    Same-length `*` fill keeps Content-Length and chunk framing intact. The tail is only the longest suffix that is a proper prefix of a secret, so
+    Same-length `*` fill keeps Content-Length and chunk framing intact. The tail is only what may be the begin of a secret, so
     streams (SSE) are not delayed otherwise. `last`: nothing follows, so there is none. Many an answer ends with the character that a key begins with,
     and its client would wait until the origin closes the connection: so of keys of 16 characters or more up to three pass, and what follows them is masked.
-    shortcut: a secret re-encoded by the origin (gzip, base64, split by chunk framing) is not found; upgrade by
+    shortcut: a secret re-encoded by the origin (gzip, base64) is not found; upgrade by
     stripping Accept-Encoding on the forwarded head and scanning decoded bodies.
     """
-    secrets, out, hold = list(secrets), bytearray(buf), 0
+    secrets, out, tail, hold = list(secrets), bytearray(buf), len(buf), 0
     found = []
     for s in secrets:
-        at = -1
-        while (at := buf.find(s, at + 1)) >= 0:
-            found.append((at, at + len(s)))
-        hold = next((k for k in range(0 if last else min(len(s) - 1, len(buf)), hold, -1) if s.startswith(buf[-k:])), hold)
-    for start, end in found:
+        for start in _begins(s[:32]).finditer(buf):
+            at, left, pieces = start.start(), s, []
+            while left and (piece := buf[at:at + len(left)].partition(b"\r")[0]) and left.startswith(piece):
+                pieces.append((at, at + len(piece)))
+                at, left = at + len(piece), left[len(piece):]
+                if left and (between := BETWEEN.match(buf, at)):
+                    at = between.end()
+            if not left:
+                found.append(pieces)
+            elif at == len(buf) and not last:
+                tail, hold = min(tail, start.start()), max(hold, len(s) - len(left))
+    for start, end in itertools.chain(*found):
         out[start:end] = b"*" * (end - start)
-    tail = len(buf) - hold
     # A whole secret passes masked, also where the tail begins inside it.
-    upto = len(buf) if hold <= 3 and all(len(s) >= 16 for s in secrets) else max([tail, *(end for start, end in found if start < tail < end)])
+    upto = len(buf) if hold <= 3 and all(len(s) >= 16 for s in secrets) else max([tail, *(p[-1][1] for p in found if p[0][0] < tail < p[-1][1])])
     return bytes(out[sent:upto]), buf[tail:], max(upto, sent) - tail
+
+
+@lru_cache(maxsize=1000)
+def _begins(first: bytes) -> re.Pattern[bytes]:
+    """Where a secret with these first bytes may begin: they are there, or as many of them as come before the end of a chunk, or of what has come so far."""
+    then = b""
+    for n in range(len(first) - 1, 0, -1):
+        then = b"(?:%s%s|\\r|\\Z)" % (re.escape(first[n:n + 1]), then)
+    return re.compile(b"%s(?=%s)" % (re.escape(first[:1]), then))
 
 
 class Room:
@@ -442,14 +458,9 @@ class Mitm:
         if tls.obj.selected_alpn_protocol() != "h2":
             await requests(tls, conn=conn)
             return
-
-        async def line(tls: Line, number: int) -> None:
-            async with pep.relay.turn(who.agent, tls.w) as mine:
-                if mine:
-                    await requests(tls, conn=f"{conn}h{number}")
-
         try:
-            await Front(tls, line, lambda count: pep.relay.small_records(who.agent, count, host, conn=conn)).run()
+            await Front(tls, lambda line, number: requests(line, conn=f"{conn}h{number}"), lambda count: pep.relay.small_records(who.agent, count, host, conn=conn),
+                        lambda: pep.relay.place(who.agent)).run()
         except OSError as exc:
             log.info("%s %s HTTP/2 connection ended: %s", conn, host, exc)
         finally:
@@ -1079,7 +1090,7 @@ class Mitm:
         return up, admit
 
     async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, who: str, host: str, prefix: bytes, text: str,
-                     small_records: Callable[[int], float] = lambda count: 0.0) -> None:
+                     small_records: Callable[[int], float], place: Callable[[], contextlib.AbstractAsyncContextManager[bool]]) -> None:
         """Answers a refused connection with a page that says so, instead of dropping it.
 
         Also for `tls_passthrough` hosts: the actor sees the gateway's certificate, never the host's. Its request is read, thrown away
@@ -1097,7 +1108,7 @@ class Mitm:
             async with asyncio.timeout(UPSTREAM_TIMEOUT):
                 tls = BioTLS(self.ca.context(who, host), reader, writer, prefix)
                 await tls.handshake()
-                await (Front(tls, say, small_records).run() if tls.obj.selected_alpn_protocol() == "h2" else say(tls))
+                await (Front(tls, say, small_records, place).run() if tls.obj.selected_alpn_protocol() == "h2" else say(tls))
         except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
             if not told:  # a connection in HTTP/2 goes on after an answer
                 log.info("%s the refusal could not be explained: %s", host, exc)
