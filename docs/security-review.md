@@ -84,7 +84,10 @@ Without a cluster, in seconds: `pytest agentflick/substrate/tests agentflick/rel
 ## What we know to be weak
 
 - **One process of Python carries all agents.** Each one has a share ([how much](architecture.md#one-agents-share-of-the-relay)), but some ten hostile ones together can
-  take all of its time or some GB of memory.
+  take all of its time or some GB of memory. Measured with the gateway for Agent Substrate: while ten opened connections without a pause, another agent waited 0.24 seconds
+  for a page instead of 0.01, and 4.5 for 3 MB instead of 0.02. While one did, it was 0.014 and 0.07.
+- **The pace of TLS handshakes is Substrate's.** Its client (v1.1.0) sets up one connection at a time for an actor, and the gateway's own limit counts only from there on. A
+  hundred at once, which that client never does, made the page take 0.65 seconds and a download up to 6.5.
 - **Whoever takes over the gateway has everything:** the keys that it puts in, and the CA for all hosts. It runs without rights and without a writable disk; nothing else stands
   behind that.
 - **A TLS handshake carries some bytes that nobody counts:** to the TLS server of a host in `allowed` about 16 KB per task.
