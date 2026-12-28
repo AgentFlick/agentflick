@@ -24,6 +24,7 @@ import asyncio
 import itertools
 import logging
 import os
+import time
 from collections.abc import Iterable
 from functools import partial
 from pathlib import Path
@@ -37,7 +38,7 @@ from envoy.type.v3 import http_status_pb2
 from agentflick.relay.config import load_config, load_zones, write_paths
 from agentflick.relay.ctl import answer, serve_ctl
 from agentflick.relay.proxy import UNDECLARED, Relay
-from agentflick.relay.refusal import explain
+from agentflick.relay.refusal import NO_LENGTH, explain
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
@@ -54,6 +55,8 @@ LONGEST_WAIT = 1.5
 
 
 def refusal(reason: str, text: str, status: int = http_status_pb2.Forbidden) -> pb.ProcessingResponse:
+    if reason == "control_plane_error":  # it passes by itself, and many clients ask again after a 503
+        status = http_status_pb2.ServiceUnavailable
     return pb.ProcessingResponse(immediate_response=pb.ImmediateResponse(
         status=http_status_pb2.HttpStatus(code=status), body=text.encode(),
         details=f"agentflick_{reason}"))
@@ -181,7 +184,8 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
         reason = relay.judge(session, host, sent + late, agent=session, conn_id=conn, late=late)
         await relay.kept(session)
         if reason:
-            return refusal(reason, relay.explain(session, host, zone, reason))
+            unsaid = late == UNDECLARED and reason in ("gate_block", "source_budget") and relay.engine.can_admit(session, zone, sent, host, time.time())
+            return refusal(reason, relay.explain(session, host, zone, reason, detail=NO_LENGTH if unsaid else ""))
         return pb.ProcessingResponse(request_headers=pb.HeadersResponse(response=pb.CommonResponse(
             header_mutation=pb.HeaderMutation(remove_headers=dropped))))
 

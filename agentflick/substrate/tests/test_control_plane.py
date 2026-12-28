@@ -18,6 +18,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+from agentflick.substrate import ateapi_client
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
 from agentflick.substrate.pep import ActivationTracker
 from agentflick.substrate.tests.control_plane import UID, ControlPlane, write_bundle
@@ -177,6 +178,38 @@ def test_a_call_outlives_an_address_that_died(tmp_path):
             silent.close()
             await api.server.stop(None)
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("client", ["ate-api", "credential provider"])
+def test_a_server_that_is_gone_with_its_node_costs_one_call(tmp_path, monkeypatch, client):
+    """Nothing says that this connection is dead, and the kernel gives up only after some 15 minutes. Until then every call of every actor waited in vain."""
+    monkeypatch.setattr(ateapi_client, "RPC_TIMEOUT", 1.0)
+
+    async def scenario(api):
+        lines, lost = [], set()
+
+        async def carry(reader, writer, line):
+            while data := await reader.read(65536):
+                if line not in lost:
+                    writer.write(data)
+
+        async def node(reader, writer):
+            lines.append(line := len(lines))
+            up_reader, up_writer = await asyncio.open_connection("localhost", api.port)
+            await asyncio.gather(carry(reader, up_writer, line), carry(up_reader, writer, line))
+
+        port = (await asyncio.start_server(node, "localhost", 0)).sockets[0].getsockname()[1]
+        d = AteApiDirectory(f"localhost:{port}", api.ca_file, api.bundle, timeout=1.0)
+        creds = CredentialProviderClient(f"localhost:{port}", "localhost", api.ca_file, api.bundle)
+
+        async def ask():
+            return (await d.status("team-a", "buyer")).uid == UID if client == "ate-api" else await creds.fetch("ate-secret://x", "spiffe://a") == b"s3cret"
+        assert await ask() and await ask() and lines == [0]     # one connection for all of them
+        lost.add(0)
+        calls = await asyncio.gather(*(ask() for _ in range(5)), return_exceptions=True)
+        assert all(isinstance(c, (grpc.aio.AioRpcError, LookupError)) for c in calls)
+        assert await ask() and await ask() and lines == [0, 1]
+    run(tmp_path, scenario)
 
 
 def test_both_clients_pick_up_a_rotated_certificate(tmp_path):

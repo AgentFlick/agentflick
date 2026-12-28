@@ -18,7 +18,7 @@ it may send and to whom has a limit then, and where no rule can tell, a person i
 | What does it see of our data? | Names of hosts, sizes and times. For hosts with an `https` rule also the content; of that it writes down which tool was called and who gets something by it ([privacy.md](privacy.md)) |
 | How many agents can it carry? | One process does the work for all actors of a cluster. On a laptop (M2) 20 agents asked 63,152 times in five minutes, without a wrong answer |
 | How much memory? | Each of the two pods asks for 256 MiB and has no limit. If your cluster wants one: `--set resources.limits.memory=2Gi`. With less an agent may have fewer connections open at the same time, so that one alone cannot use it up ([how much](architecture.md#one-agents-share-of-the-relay)) |
-| Which protocols? | HTTP/1.1, HTTP/2 and gRPC, always over TLS |
+| Which protocols? | HTTP/1.1, HTTP/2 and gRPC, always over TLS. For gRPC with private data take the way that is called replace ([why](substrate.md#grpc-in-augment)) |
 | Has it run in a managed cloud? | **No.** All trials were on kind clusters of one and three nodes, the amd64 image only under emulation. What is known to be different on Amazon's network is taken care of but not tried. Step 1 below shows in a minute whether it holds in yours |
 | Has a security team from outside looked at it? | **No.** What they need is in [security-review.md](security-review.md) |
 | Who helps? | The [issues](https://github.com/AgentFlick/agentflick/issues) of the repository. This is a young open-source project without a support contract, and only the newest version gets security fixes ([SECURITY.md](../SECURITY.md)) |
@@ -77,7 +77,8 @@ After every update of Kubernetes, Substrate, the network or AgentFlick: `check.p
   If the answer says that the gateway did not see how the agent began, start the agent afresh: it was there before the gateway, or came in its first half minute.
 - **Work stands still and nobody knows why.** Back to the trial: the `helm upgrade` of [section 4](substrate.md#4-a-trial-then-enforce) with `--set relayMode=shield`. Work goes on,
   and hardly anything is protected until you go back.
-- **Nothing gets out at all.** Then neither of the two pods is at work: `kubectl -n ate-system get pods,lease` and their log. That is on purpose, there is no way around the gateway.
+- **Nothing gets out at all.** Then neither of the two pods is at work, or Substrate's API server does not answer them (`control_plane_error` in the log):
+  `kubectl -n ate-system get pods,lease` and their log. That is on purpose, there is no way around the gateway.
 - **An update was a mistake.** `helm rollback agentflick <revision> -n ate-system`.
 - **You have found a hole in it.** [SECURITY.md](../SECURITY.md), please not in an issue.
 

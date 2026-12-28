@@ -225,7 +225,7 @@ Two-of-Three Rule and the egress budget, per actor. What it cannot do is decided
 
 | | Replace the gateway | Augment it |
 |---|---|---|
-| Two-of-Three Rule, budget, approvals, quarantine | yes | yes, with the size a request declares (`Content-Length`); a body of unknown length counts as unbounded |
+| Two-of-Three Rule, budget, approvals, quarantine | yes | yes, with the size a request declares (`Content-Length`); a body of unknown length, and so every gRPC call, counts as unbounded |
 | A request that is open before private data is read | cut | cannot be cut, so the private data [stays closed](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#requests-that-may-still-be-open) if that request could carry it out |
 | Size and timing sensor (the leak that looks like what was just read) | **yes** | **no**: it sees headers only, no bodies and no responses |
 | Hosts reached through `tls_passthrough` | yes | **no**: Substrate's Envoy forwards those without any filter. In `strict` an actor with such a rule reaches only its model through AgentFlick |
@@ -237,8 +237,8 @@ agent (`agent` zone) is refused in `strict`: per request there is no second sess
 
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
-egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24 December 2026 on a kind cluster inside the `atenet-egress` of Substrate v1.1.0
-with two real actors: fourteen scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
+egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24 and 28 December 2026 on kind clusters inside the `atenet-egress` of Substrate v1.1.0
+with two real actors: fifteen scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
 403 and the attacker's server received 0 bytes. An actor with a `tls_passthrough` rule could send there unseen, so it is refused the page and the
 records instead, and has nothing to send. In both setups, list the hosts of an actor by name: a rule for every host also lets it look up every
 name, and [a name can carry data](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md).

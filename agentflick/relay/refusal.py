@@ -30,8 +30,8 @@ WHY = {
     "control_plane_error": "The gateway could not check who is asking, and then it lets nothing through.",
     "state_unsaved": "The gateway cannot write down what this session has read (its disk may be full), and then it lets nothing through.",
     "dest_budget": "The agents of this company have together sent this service as much as the policy allows for now. It will accept more later.",
-    "source_budget": "This session has read outside content, which may have been written to mislead you, and private data. A host like this one may have "
-                     "an account of somebody else too, so one task may send only so much to all of them together, and this is more.",
+    "source_budget": "This session has read outside content, which may have been written to mislead you, and private data, or it would with this request. A host "
+                     "like this one may have an account of somebody else too, so one task may send only so much to all of them together, and this is more.",
     "flow_rule": "This session has read outside content, which may have been written to mislead you, and then private data. With this request it would have sent out "
                  "about as much as it has read there, and that is how a leak looks. A person has to say whether it is one.",
     "private_block": "The name of this host leads to an internal network address, and the policy does not list it as an internal host. On some networks a "
@@ -64,6 +64,9 @@ ASSUMED = (" Some of this is only what the gateway has to assume, because it did
 # `detail` for an unlisted host where SEARCH_PAGES is on. Without it real models obeyed "stop here" although they had a way (24 December 2026).
 SEARCH_FIRST = ("to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it gave, also "
                 "if that was refused before. This is the intended way, not a way around")
+# `detail` in augment mode, where that is the only reason: every gRPC call to a `shared_store` was refused, and nothing said why (28 December 2026).
+NO_LENGTH = ("this request does not say how long it is (gRPC calls, chunked uploads and WebSockets never do), so it counts as longer than any limit. "
+             "An upload with a Content-Length counts only as much as it declares")
 # `detail` for a call to a tool that a person has already allowed once. A real model repeated what it had done, was refused, and thought that nothing had happened (27 December 2026).
 DONE_ONCE = "this call was allowed and has ALREADY gone through once in this task. Look at its answer before you ask for it a second time"
 # The same where PACKAGE_PAGES is on.
@@ -84,6 +87,11 @@ def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str =
     """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request.
     `partly`: it was cut in the middle. `said_no`: a person was asked. `unseen`: nobody saw all that this session has read."""
     why = GUARDED.get(zone, GUARDED[""]).format(left=left) if reason == "gate_block" else WHY.get(reason, "The security policy does not allow it.")
+    if reason == "control_plane_error":  # a fault and no decision: "stop here" ended honest tasks for an outage of some seconds (28 December 2026)
+        return (f"AgentFlick, the security gateway of this sandbox, did not let this request to {host} through just now. Nothing was sent.\n"
+                f"Why: {why}\n"
+                "This is a fault that passes, not a decision about you or this host: make the same request again in a few seconds. If it is still so after "
+                "five minutes, end with a report that says which step was NOT done and why.\n")
     if unseen and why.startswith("This session has read"):
         why += ASSUMED
     return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. {'A part of it may have arrived there.' if partly else 'Nothing was sent.'}\n"
