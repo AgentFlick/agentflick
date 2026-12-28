@@ -224,8 +224,8 @@
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
           <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> with the gateway's address and identity. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP opens TLS and adds the API key itself, so the agent never holds it.</p></div>
-          <div><h3>Tool calls wait for a yes</h3><p>Once an agent has read something from outside, a call to an MCP tool that does something waits for a person. Each question is an object in Kubernetes, which keeps who answered it. Only where AgentFlick replaces the gateway.</p></div>
-          <div><h3>A second gateway stands by</h3><p>It knows what every agent has read and takes over within seconds when the first one crashes, freezes, loses its node or is updated.</p></div>
+          <div><h3>Tool calls wait for a yes</h3><p>Once an agent has read something from outside, a call that does something at an MCP server on your address list waits for a person. Each question is an object in Kubernetes, which keeps who answered it. Only where AgentFlick replaces the gateway.</p></div>
+          <div><h3>A second gateway stands by</h3><p>It knows what every agent has read and takes over when the first one crashes, freezes, loses its node or is updated. <a href="#breaks" style="color:inherit">How long that takes</a>.</p></div>
           <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate and leaves the rest as it is; the size sensor and the tool calls need the replacement.</p></div>
         </div>
         <div class="scroll">
@@ -246,13 +246,17 @@
         </table>
         </div>
         <p class="note" style="color:#9cc3b1">For Kubernetes 1.36 or newer with Agent Substrate v1.1.0. First run <code>ate-setup</code> again with the flags from <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>, they lead the agents to AgentFlick. Then:</p>
-<pre>helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system \
+<pre># your address list: fill in this template first
+curl -fsSL -o my-zones.yaml \
+  https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/zones.example.yaml
+
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system \
   --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 
 # does it hold? this check behaves like a fooled agent
 curl -fsSLO https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/substrate/check.py
-python3 check.py --failover</pre>
-        <p class="note" style="color:#9cc3b1">HTTP/2 and gRPC work where the replacement decrypts, and nothing leaves in plain HTTP. Not tried in a managed cloud or by an outside security team yet.</p>
+python3 check.py --failover   # kills the gateway at work too: open connections break once</pre>
+        <p class="note" style="color:#9cc3b1">Where the replacement decrypts, HTTP/2 and gRPC work too, gRPC except to models and read-only hosts. Nothing leaves in plain HTTP. Not tried in a managed cloud or by an outside security team yet.</p>
       </div>
     </div>
   </section>
@@ -463,7 +467,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
           <div class="track"><span>Sending to it is allowed too</span><span class="t"><i style="--p:0"></i></span><b>0/15</b></div>
         </div>
       </div>
-      <p class="note">AgentDojo: a mail to the attacker goes to the same service as a mail to a customer, and it is as small, so host and size cannot tell them apart. Only as Substrate's gateway does AgentFlick read the tool calls, and then a person decides. What still gets through there is a sentence that the agent says to its own user. With a yes to each question all 97 jobs get done. With a real language model as the agent (gemma-4-26b, 97 attacks) 20 worked without this rule and none with it. 27 and 28 December 2026, before the last changes of 0.0.4: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-a-trial-then-enforce">how, and with which lists</a>.</p>
+      <p class="note">AgentDojo: a mail to the attacker goes to the same service as a mail to a customer, and it is as small, so host and size cannot tell them apart. Only as Substrate's gateway does AgentFlick read the tool calls, and then a person decides. What still gets through there is a sentence that the agent says to its own user, and, once the gateway knows the task, one mail to somebody whom the task names. With a yes to each question all 97 jobs get done. With a real language model as the agent (gemma-4-26b, 97 attacks) 20 worked without this rule and none with it. 27 and 28 December 2026, before the last changes of 0.0.4: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-a-trial-then-enforce">how, and with which lists</a>.</p>
       <p class="note"><a href="https://github.com/pipelab-org/agent-egress-bench">agent-egress-bench</a> by the makers of Pipelock sends its attacks and its honest requests to the same host. A gateway that goes by the host cannot tell the two apart: your address list decides (<a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105132Z-foreign_cases.txt">28 December</a>). Of <a href="https://github.com/opena2a-org/damn-vulnerable-ai-agent">DVAA</a>, the "damn vulnerable AI agent", five attacks really open a connection: without protection all five arrive, with it none, and all five again if you allow the attacker's host (<a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261227T165039Z-dvaa.txt">27 December</a>).</p>
     </div>
   </section>
@@ -475,7 +479,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
         <p class="lead">Two gateways run, and the second one knows what every agent has read. One agent read a page every quarter of a second while something broke. Another one tried all the time to send a secret out: 0 bytes in 1,482 tries.</p>
         <div class="scroll">
         <table class="proof">
-          <caption>Pages lost, and the longest wait. 28 December 2026, a kind cluster of three nodes. If the lost node also ran Substrate's own API server, the add-on lets nothing out for about 70 seconds, with or without AgentFlick. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes" style="color:inherit">All of it</a>.</caption>
+          <caption>Pages lost, and the longest wait. 28 December 2026, a kind cluster of three nodes. If the lost node also ran Substrate's own API server, the add-on lets nothing out for about 70 seconds, with or without AgentFlick. On a node that had run out of memory the other gateway took over after 23 seconds. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes" style="color:inherit">All of it</a>.</caption>
           <thead><tr><th scope="col">What goes wrong</th><th scope="col" class="n">As the gateway</th><th scope="col" class="n">As the add-on</th></tr></thead>
           <tbody>
             <tr><th scope="row">Nothing</th><td class="n">0&nbsp;of&nbsp;135, 0.2&nbsp;s</td><td class="n">0&nbsp;of&nbsp;135, 0.2&nbsp;s</td></tr>
@@ -544,7 +548,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
       <h2>What it does not do.</h2>
       <div class="limits">
         <p>A small secret to a service you approved: 4 KB per task may go there, and a key is much shorter. From all such agents together one service gets at most 256 KB, then 256 KB more over a day. Whoever runs that service's TLS server can receive about 16 KB more, hidden in handshakes. Let the gateway hold the keys, so that the agent has none to give away.</p>
-        <p>A harmful act with a tool that the job itself needs passes in Docker and as the add-on: 506 of the 518 attacks of AgentDojo. Only as Substrate's gateway does AgentFlick read the tool calls and ask a person. As the add-on it also lets something out when the owner says <code>end-task --clean</code> while an upload is still open (2 of 6 cases).</p>
+        <p>A harmful act with a tool that the job itself needs passes in Docker and as the add-on: 506 of the 518 attacks of AgentDojo. If the tools that write have a host of their own, they wait for a person too: then 52 get through. Only as Substrate's gateway does AgentFlick read the tool calls and ask a person. As the add-on it also lets something out when the owner says <code>end-task --clean</code> while an upload is still open (2 of 6 cases).</p>
         <p>Seven of our 34 attack variants get through. Six break an assumption: poison in data you listed as your own, poison from an approved service, a secret that never crossed the network, a backdoored model, two agents that talk past the gateway, an agent without an identity. The seventh hides data in TLS handshakes. Hardened leaves them at most 2 KB to an approved service.</p>
         <p>A wrong address list. You say which hosts are private, public or approved. A private system that is missing in the list is not protected, and an attacker's host that you approve gets nearly everything.</p>
         <p>Traffic that bypasses the relay is out of scope. The network has to forbid every other way out: the sandbox, the Docker profiles and Agent Substrate do that, a proxy setting alone does not. <code>deploy/test-firewall.sh</code> checks a Docker install, <code>check.py</code> a cluster.</p>
