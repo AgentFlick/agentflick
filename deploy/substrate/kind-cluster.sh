@@ -36,6 +36,13 @@ kubectl apply -f "$here/lab.yaml"
 kubectl -n "$LAB" create secret tls lab-tls --cert="$tmp/tls.crt" --key="$tmp/tls.key"
 kubectl -n "$LAB" create configmap lab-server --from-file="$here/lab_server.py"
 kubectl -n "$LAB" create secret generic demo-api --from-file=token="$tmp/token"
+# Substrate's DNS asks the cluster's for exactly the name in the EgressPolicy, and the cluster's knows a Service only by its whole name. Without this the lab
+# works only where some resolver outside answers any name, as many a home router does.
+corefile="$(kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')"; nl=$'\n'
+rule="    rewrite name suffix .$LAB.svc. .$LAB.svc.cluster.local. answer auto"
+kubectl -n kube-system create configmap coredns --from-literal=Corefile="${corefile/    kubernetes /$rule$nl    kubernetes }" --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n kube-system rollout restart deploy/coredns
+kubectl -n kube-system rollout status deploy/coredns --timeout=120s
 kubectl create namespace ate-system
 kubectl -n ate-system create configmap agentflick-upstream-ca --from-file=ca.crt="$tmp/lab-ca.pem"
 if [ "$way" = replace ]; then
