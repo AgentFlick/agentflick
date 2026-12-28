@@ -157,6 +157,9 @@ def test_the_resources_reach_the_pod(way):
     done = helm("--set", f"way={way},resources.limits.memory=1Gi,resources.requests.cpu=2", "--set-file", f"zones={ZONES}")
     pods, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
     assert pods["spec"]["template"]["spec"]["containers"][0]["resources"] == {"requests": {"cpu": 2, "memory": "256Mi"}, "limits": {"memory": "1Gi"}}
+    done = helm("--set", f"way={way},resources=null", "--set-file", f"zones={ZONES}")
+    pods, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
+    assert pods["spec"]["template"]["spec"]["containers"][0]["resources"] == {"requests": {"cpu": "100m", "memory": "256Mi"}}, "an update with --reuse-values from a version without it"
 
 
 @pytest.mark.parametrize("way", ["replace", "augment"])

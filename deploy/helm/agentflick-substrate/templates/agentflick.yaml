@@ -25,6 +25,7 @@
 {{- if kindIs "float64" $bytes }}{{ $bytes = printf "%.0f" $bytes }}{{ end }}
 {{- if not (regexMatch "^[0-9]*$" (toString $bytes)) }}{{ fail "sourceBudgetBytes must be a whole number of bytes" }}{{ end }}
 {{- $sources := printf "{name: RELAY_GATE_SOURCE_BUDGET, value: %q}" (toString $bytes) }}
+{{- $resources := .Values.resources | default (dict "requests" (dict "cpu" "100m" "memory" "256Mi")) }}{{- /* an update with --reuse-values knows none */}}
 {{- $tags := printf "{name: CLEAN_SOURCE_TAGS, value: %s}" (join "," .Values.cleanSourceTags | quote) }}
 apiVersion: v1
 kind: ConfigMap
@@ -32,7 +33,7 @@ metadata: {name: agentflick-zones, namespace: ate-system}
 data:
   zones.yaml: {{ required "pass your address list: --set-file zones=my-zones.yaml" .Values.zones | quote }}
 ---
-{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: FIXED_PAGES, value: \"\"}" $pages | replace "{name: SEARCH_PAGES, value: \"false\"}" $search | replace "{name: PACKAGE_PAGES, value: \"false\"}" $packages | replace "{name: WRITE_PATHS, value: \"\"}" $writes | replace "{name: TOOLS, value: \"\"}" $tools | replace "{name: CLEAN_SOURCE_TAGS, value: \"\"}" $tags | replace "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: \"true\"}" $outside | replace "{name: RELAY_HARDENED, value: \"false\"}" $hardened | replace "{name: RELAY_GATE_SOURCE_BUDGET, value: \"\"}" $sources | replace "{name: RELAY_MODE, value: strict}" $mode | replace "resources: {requests: {cpu: 100m, memory: 256Mi}}" (printf "resources: %s" (toJson .Values.resources)) | replace "replicas: 2 " (printf "replicas: %s " (toString .Values.replicas)) }}
+{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: FIXED_PAGES, value: \"\"}" $pages | replace "{name: SEARCH_PAGES, value: \"false\"}" $search | replace "{name: PACKAGE_PAGES, value: \"false\"}" $packages | replace "{name: WRITE_PATHS, value: \"\"}" $writes | replace "{name: TOOLS, value: \"\"}" $tools | replace "{name: CLEAN_SOURCE_TAGS, value: \"\"}" $tags | replace "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: \"true\"}" $outside | replace "{name: RELAY_HARDENED, value: \"false\"}" $hardened | replace "{name: RELAY_GATE_SOURCE_BUDGET, value: \"\"}" $sources | replace "{name: RELAY_MODE, value: strict}" $mode | replace "resources: {requests: {cpu: 100m, memory: 256Mi}}" (printf "resources: %s" (toJson $resources)) | replace "replicas: 2 " (printf "replicas: %s " (toString .Values.replicas)) }}
 
 ---
 {{ .Files.Get "files/approvals.yaml" }}
