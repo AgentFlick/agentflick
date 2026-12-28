@@ -95,12 +95,16 @@ def test_the_tools_reach_the_container(tmp_path):
 
 
 def test_an_installation_says_what_is_off(tmp_path):
-    """`helm template` leaves the notes out; a trial installation shows them and needs no cluster."""
+    """`helm template` leaves the notes out, and Helm 3 wants a cluster even for a trial installation: here they are a value in a template of a copy."""
+    chart = shutil.copytree(CHART, tmp_path / "chart")
+    text = (chart / "templates" / "NOTES.txt").read_text(encoding="utf-8")
+    (chart / "templates" / "notes.yaml").write_text('{{ define "notes" }}' + text + '{{ end }}notes: {{ include "notes" . | toJson }}\n', encoding="utf-8")
+
     def notes(*args, **tools):
         (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": {name.replace("others", "*").replace("mine", "https://a.test/mcp"): said for name, said in tools.items()}}), encoding="utf-8")
-        done = subprocess.run(["helm", "install", "x", str(CHART), "--dry-run=client", "--set-file", f"zones={ZONES}", "-f", str(tmp_path / "v.yaml"), *args], capture_output=True, text=True)
+        done = subprocess.run(["helm", "template", "x", str(chart), "--show-only", "templates/notes.yaml", "--set-file", f"zones={ZONES}", "-f", str(tmp_path / "v.yaml"), *args], capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
-        return done.stdout.partition("\nNOTES:\n")[2]
+        return yaml.safe_load(done.stdout)["notes"]
     plain = notes("--set", "way=replace,relayMode=strict")
     assert all(switch in plain for switch in ("searchPages=true", "packagePages=true", "relay.ctl tools"))
     all_on = "--set", "way=replace,relayMode=strict,searchPages=true,packagePages=true"
