@@ -58,6 +58,9 @@ WHY = {
     "credential": "The gateway adds the credential for this host itself and could not get it.",
     "other_key": "The gateway adds the credential for this host itself, and the address of this request has another one in it. Send it without.",
 }
+# After "This session has read ...", where the gateway did not see it. An agent that had read nothing was told that it had, and nobody knew what to do (28 December 2026).
+ASSUMED = (" Some of this is only what the gateway has to assume, because it did not see how this agent began: the agent may be older than the gateway. That ends when "
+           "the agent is started afresh, with nothing carried over.")
 # `detail` for an unlisted host where SEARCH_PAGES is on. Without it real models obeyed "stop here" although they had a way (24 December 2026).
 SEARCH_FIRST = ("to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it gave, also "
                 "if that was refused before. This is the intended way, not a way around")
@@ -77,10 +80,12 @@ GUARDED = {  # reason gate_block, by the host's zone
 GUARDED["shared_saas"], GUARDED["external_sink"] = GUARDED["allowed"], GUARDED["untrusted_content"]
 
 
-def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "", partly: bool = False, said_no: bool = False) -> str:
+def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "", partly: bool = False, said_no: bool = False, unseen: bool = False) -> str:
     """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request.
-    `partly`: it was cut in the middle. `said_no`: a person was asked."""
+    `partly`: it was cut in the middle. `said_no`: a person was asked. `unseen`: nobody saw all that this session has read."""
     why = GUARDED.get(zone, GUARDED[""]).format(left=left) if reason == "gate_block" else WHY.get(reason, "The security policy does not allow it.")
+    if unseen and why.startswith("This session has read"):
+        why += ASSUMED
     return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. {'A part of it may have arrived there.' if partly else 'Nothing was sent.'}\n"
             f"Why: {why}{detail and f' Here: {detail}.'}\n"
             "This is a decision, not a network fault, and it holds for every tool, address and service: do not look for a way around it.\n"

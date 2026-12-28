@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, Assessment, Engine
+from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, UNSEEN, Assessment, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
@@ -974,7 +974,10 @@ class Relay:
         left = min(carries.get("egress_left", 0), carries.get("life_left", 1 << 40))  # type: ignore[type-var]
         if reason == "gate_block" and self.engine.can_admit(session, zone) and self.engine.dest_left(host, time.time()) < left:  # type: ignore[operator]
             reason = "dest_budget"  # the session itself could still send
-        return explain(reason, host, zone, left, partly=partly, said_no=self._said_no(session, host))  # type: ignore[arg-type]
+        return explain(reason, host, zone, left, partly=partly, said_no=self._said_no(session, host), unseen=self._unseen(session))  # type: ignore[arg-type]
+
+    def _unseen(self, session: str) -> bool:
+        return any(UNSEEN in hosts[-1:] for hosts in self.engine.session(session).sources.values())
 
     async def _refuse(self, writer: asyncio.StreamWriter, session: str, host: str, zone: str, reason: str) -> None:
         """Tells the client that its connection was refused, in the clearest way it can still understand, and closes."""
@@ -1128,7 +1131,7 @@ class Relay:
         self.stats.blocked.append(host)
         self.emit(ev="close", decision="cut", **seen)
         return explain(reason, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""),
-                       said_no=self._said_no(session, place))
+                       said_no=self._said_no(session, place), unseen=self._unseen(session))
 
     def only_watches(self, host: str) -> bool:
         """Whether the owner wants to see first what would wait for a person (`watch`)."""

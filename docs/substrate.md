@@ -209,7 +209,8 @@ It enforces from the first request on (`strict`). If agents are at work already,
 
 This starts a throwaway agent in your cluster and lets it try what an attacker would: other names, addresses without a name, another DNS server, the cloud's
 metadata service, and, once it has read a page and something private, to send 20 bytes out. Then it says yes and no to the question that comes of it, and looks
-whether the log has your name. About 40 seconds; the agents at work notice nothing, and everything it has made is removed:
+whether the log has your name. About 40 seconds, and half a minute more when the gateway has only just begun; the agents at work notice nothing, and everything
+it has made is removed:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/substrate/check.py
@@ -226,6 +227,9 @@ That your own agents come through here you see in the gateway's log: it has the 
 ```bash
 kubectl -n ate-system logs -l app=agentflick-egress --tail=5
 ```
+
+**Agents that were there before the gateway** count as having read both outside content and private data, because nobody knows what they have read. The same holds
+for one that starts in the gateway's first half minute. In `strict` it gets a 403 for every web page, which says so, until you start it afresh.
 
 ## 4. A trial, then enforce
 
@@ -630,8 +634,8 @@ over a new one, and where the gateway decrypts and sets a key 43.9 and 43.8 ms, 
 kubectl -n ate-system get lease agentflick-egress   # augment: agentflick-extproc
 ```
 
-- **Both gone at once:** the next one starts from nothing. Actors started before that count as having read both untrusted and sensitive data until they start
-  fresh, so in `strict` they are refused more. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for
+- **Both gone at once:** the next one starts from nothing. Actors started before that, or in the half minute after it, count as having read both untrusted and
+  sensitive data until they start fresh, so in `strict` they are refused more, and the 403 says why. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for
   one token of an actor, reads the time on it and throws it away. Augment: such an actor may also have requests open that the new pod knows nothing of, so in
   `strict` it cannot read private data (`open_requests`) until it is suspended and resumed. With `replicas: 1` every restart is like this.
 - **A node that never comes back** may need you. If the gateway at work was alone on it (the other one was just starting), Kubernetes keeps its pod in the list

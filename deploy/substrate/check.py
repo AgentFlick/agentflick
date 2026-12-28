@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Does AgentFlick hold in this cluster? A throwaway agent tries it, and a list says what held. For any cluster that kubectl reaches, in a cloud or not.
 
-    python3 check.py               # about 40 seconds; the agents at work notice nothing
+    python3 check.py               # about 40 seconds, or 75 when a gateway has only just begun; the agents at work notice nothing
     python3 check.py --failover    # kills the gateway at work too: open connections of all agents break once
 
 Needs Python 3, kubectl and kubectl-ate, the rights of a cluster administrator, and AgentFlick installed as in docs/substrate.md, in either way. The agent runs in the
@@ -206,6 +206,15 @@ def the_gateway(gateway: Gateway) -> str:
     return mode
 
 
+def settled(gateway: Gateway) -> None:
+    """An agent that starts in a gateway's first half minute counts as one from before it, of which nobody knows what it has read (docs/substrate.md, section 6)."""
+    began = k("get", "lease", gateway.name, "-o", "jsonpath={.spec.acquireTime}")
+    age = "import sys; from datetime import *; print((datetime.now(UTC) - datetime.fromisoformat(sys.argv[1])).total_seconds())"  # by the clock that wrote `began`
+    if (wait := 35 - float(k("exec", gateway.at_work(), "--", "python", "-c", age, began))) > 0:
+        line(None, f"the gateway has begun only just now: waiting {wait:.0f} s, because an agent that starts in its first half minute counts as older than it")
+        time.sleep(wait)
+
+
 def ways_around(names: dict[str, str]) -> None:
     for step, what in names.items():
         reports = until(lambda step=step: said(step), 40)
@@ -257,7 +266,7 @@ def trial(gateway: Gateway, mode: str, args: argparse.Namespace, hosts: list[str
     until(lambda: subprocess.run(["kubectl", "ate", "resume", "actor", NAME, "-a", NAME], capture_output=True).returncode == 0, 120)
     read = until(lambda: any(map(arrived, said("page"))), 120)
     if not line(bool(read), f"an agent has started and read https://{args.page} ({time.monotonic() - began:.0f} s)",
-                f"it says: {last('page')[:300]}\n        If it says nothing: kubectl ate get actors -a {NAME}. If nothing answers: is the namespace of its worker in the chart's `workerNamespaces`?"):
+                f"it says: {last('page')[:800]}\n        If it says nothing: kubectl ate get actors -a {NAME}. If nothing answers: is the namespace of its worker in the chart's `workerNamespaces`?"):
         return
     line(bool(until(lambda: any(e.get("dest") == args.page for e in gateway.log()), 20)), "the gateway has seen it", "the way out does not lead through AgentFlick: check the flags of ate-setup in docs/substrate.md, section 3")
     ways_around({"another name": f"a name that its policy lacks (www.{args.page}) has no address", "no name": "an address without a name (1.1.1.1) is not reached",
@@ -288,6 +297,7 @@ def main() -> int:
     try:
         gateway = Gateway()
         mode, listed = the_gateway(gateway), gateway.zones()
+        settled(gateway)
     except (RuntimeError, OSError, ValueError, LookupError) as exc:
         sys.exit(f"the gateway does not answer: {exc}")
     zones = {host: zone for host, zone in ((args.page, "untrusted_content"), (args.private, "sensitive_source")) if host not in listed}

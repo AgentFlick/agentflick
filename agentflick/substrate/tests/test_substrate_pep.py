@@ -748,6 +748,23 @@ def test_an_actor_with_an_unknown_past_is_not_taken_for_a_clean_one(tmp_path, cr
     assert reasons == ([] if known else ["unknown_past"])
 
 
+def test_an_agent_from_before_the_gateway_is_told_that_nobody_saw_what_it_read():
+    """It was told "This session has read private data" when it had read nothing, and neither it nor a person could know what to do (28 December 2026)."""
+    relay = Relay(load_config(), load_zones())
+    tracker, now = ActivationTracker(relay), time.time()
+    said = {}
+    for step, status in (("old", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-1", True, now - 600, now - 600, version=1)),
+                         ("suspended and resumed", starting("RUNNING", "act-2", 2, fresh=False)), ("new", starting("RUNNING", "act-3", 3))):
+        tracker.track("ns/a", status)
+        if step == "new":
+            relay.engine.raise_flag("ns/a", "sensitive", "tools.test")
+        said[step] = [relay.explain("ns/a", host, zone, reason) for host, zone, reason in
+                      (("web.test", "untrusted_content", "gate_block"), ("10.0.0.1", "", "unlisted_ip"))]
+    assert [["did not see how this agent began" in text for text in texts] for texts in said.values()] == [[True, False], [True, False], [False, False]]
+    relay.unknown_past("ns/b")
+    assert relay.engine.summary("ns/b")["sources"] == {"sensitive": "not seen by the gateway", "untrusted": "not seen by the gateway"}  # for the person who is asked
+
+
 # --- actors started from a tag -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("source", "clean_tags", "clean"), [
