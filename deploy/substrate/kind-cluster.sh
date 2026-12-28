@@ -49,11 +49,15 @@ if [ "$way" = replace ]; then
   agentflick --set "workerNamespaces={$NS}" --set denyPrivateOutside=false   # the lab's outside world is in the cluster
 else
   echo "== Substrate, AgentFlick beside its egress gateway, and Substrate again: now it asks"
-  own=('--credential-provider={"name":"k8s.io"}' --egress-upstream-ca-bundle-configmap=agentflick-upstream-ca)
-  deploy "${own[@]}"
+  provider='--credential-provider={"name":"k8s.io"}'
+  deploy "$provider"
+  # Substrate takes this bundle in place of the public roots, and check.py opens real pages.
+  { kubectl -n ate-system exec deploy/atenet-egress -c envoy -- cat /etc/ssl/certs/ca-certificates.crt; cat "$tmp/lab-ca.pem"; } > "$tmp/roots.pem"
+  kubectl -n ate-system create configmap egress-roots --from-file=ca.crt="$tmp/roots.pem"
   kubectl -n ate-system create configmap k8s-credential-provider-namespace-policy --from-file=namespace-policy.yaml="$tmp/nspolicy.yaml" --dry-run=client -o yaml | kubectl apply -f -
   agentflick
-  deploy "${own[@]}" --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051 --egress-gateway-extra-spiffe-ids="$ID/agentflick-extproc"
+  deploy "$provider" --egress-upstream-ca-bundle-configmap=egress-roots --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051 \
+    --egress-gateway-extra-spiffe-ids="$ID/agentflick-extproc"
 fi
 
 echo "== two workers for the agents"
