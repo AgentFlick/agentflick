@@ -10,15 +10,18 @@ import os
 import random
 import socket
 import ssl
+import time
 
 import grpc
 import pytest
 from cryptography.hazmat.primitives import serialization
 from hpack import Decoder, Encoder
 
+from agentflick.relay import proxy
 from agentflick.relay.addr import AddressBook
 from agentflick.relay.anomaly import Pace
-from agentflick.substrate.mitm import upstream_context
+from agentflick.substrate.http2 import SERVERS_WINDOW, STREAMS, TABLE, Side
+from agentflick.substrate.mitm import BioTLS, upstream_context
 from agentflick.substrate.tests.simulator import atunnel
 from agentflick.substrate.tests.test_mitm import NO_KEY, RULES, SECRET, Env, strict_env, until
 
@@ -238,6 +241,7 @@ class Raw:
         self.ends: dict[int, int | None] = {}  # None: complete, else the code of its reset
         self.goaway = None
         self.gave: list[int] = []  # up
+        self.room: dict[int, int] = {}  # what the other side has added to the window of a stream
 
     @classmethod
     async def to(cls, env, host="webhook.test"):
@@ -276,6 +280,8 @@ class Raw:
             self.ends.setdefault(sid, int.from_bytes(payload))
         elif kind == GOAWAY:
             self.goaway = int.from_bytes(payload[4:8])
+        elif kind == WINDOW_UPDATE:
+            self.room[sid] = self.room.get(sid, 0) + int.from_bytes(payload)
         if kind in (HEADERS, DATA) and flags & END_STREAM:
             self.ends[sid] = None
         return True
@@ -372,7 +378,7 @@ def test_what_is_no_request_or_not_one_never_arrives(tmp_path, what, body, comes
     assert [q["target"] for q in requests] == ([b"/a"] if comes == b"200" else []) and (arrived > 0) == (comes == b"200")
 
 
-@pytest.mark.parametrize("what", ["ping", "settings", "empty data", "reset", "fields", "unknown"])
+@pytest.mark.parametrize("what", ["ping", "settings", "many settings", "empty data", "reset", "fields", "long fields", "unknown"])
 def test_a_flood_of_frames_has_to_wait_like_one_of_records(tmp_path, what):
     """Hundreds of frames fit in one record, and each is work for the only process of the gateway."""
     async def go(n: int):
@@ -382,7 +388,8 @@ def test_a_flood_of_frames_has_to_wait_like_one_of_records(tmp_path, what):
             raw = await Raw.to(env)
             first = raw.head(1, fields(), end=False)
             many = {"ping": lambda i: frame(PING, payload=b"12345678"), "settings": lambda i: frame(SETTINGS), "empty data": lambda i: frame(DATA, 0, 1),
-                    "unknown": lambda i: frame(99, 0, 0, b"x"), "reset": lambda i: raw.head(3 + 2 * i, fields()) + frame(RST, 0, 3 + 2 * i, bytes(4)),
+                    "unknown": lambda i: frame(99, 0, 0, b"x"), "many settings": lambda i: frame(SETTINGS, payload=b"\0\x99abcd" * 2730),
+                    "long fields": lambda i: raw.head(3 + 2 * i, fields(b"GET", b"/", b"webhook.test", (b"a", b"b" * 8000))) + frame(RST, 0, 3 + 2 * i, bytes(4)), "reset": lambda i: raw.head(3 + 2 * i, fields()) + frame(RST, 0, 3 + 2 * i, bytes(4)),
                     "fields": lambda i: raw.head(3 + 2 * i, fields(b"GET", b"/", b"webhook.test", *[(b"a", b"b")] * 100)) + frame(RST, 0, 3 + 2 * i, bytes(4))}[what]
             env.relay.record_pace, env.relay.connection_pace = Pace(200, 1000), Pace(10_000, 10_000)
             t = asyncio.get_running_loop().time()
@@ -391,18 +398,50 @@ def test_a_flood_of_frames_has_to_wait_like_one_of_records(tmp_path, what):
             raw.w.close()
             return asyncio.get_running_loop().time() - t, {e["reason"] for e in env.events() if e["ev"] == "anomaly"}
 
-    n = {"reset": 40, "fields": 15}.get(what, 1000)  # a request costs as much as 20 frames, and one of 100 fields as much as 70
+    # A request costs as much as 20 frames, one of 100 fields as much as 70, one of 6 KB in Huffman's code as much as 170, and 2,730 settings as much as 60.
+    n = {"reset": 40, "fields": 15, "long fields": 5, "many settings": 15}.get(what, 1000)
     (short, none), (long, slowed) = asyncio.run(go(5 if n == 1000 else 1)), asyncio.run(go(n))
     assert short < 0.4 and not none and 0.45 < long < 4 and slowed == {"pace"}
 
 
-@pytest.mark.parametrize("what, code", [("continuations", 11), ("a bomb", 11), ("a long frame", 6), ("no preface", 6), ("a stream of ours", 1), ("a window that overflows", 3)])
-def test_who_breaks_the_rules_is_told_and_sent_away(tmp_path, what, code):
+def test_what_one_connection_has_cost_holds_up_the_agents_other_ones(tmp_path):
+    """Each can bring a hundred requests at the same moment. With 250 connections, all of them were looked at before the first one had to wait."""
+    async def go():
+        async with plain(tmp_path) as env:
+            raws = [await Raw.to(env) for _ in range(2)]
+            env.relay.record_pace = Pace(200, 1000)
+            raws[0].w.write(frame(PING, payload=b"12345678") * 1000)
+            await until(lambda: env.relay.record_pace.wait("team-a/buyer", time.monotonic(), turns=0) > 0.5)
+            raws[1].w.write(b"".join(raws[1].head(sid, fields(b"GET", b"/")) for sid in range(1, 41, 2)))
+            await asyncio.sleep(0.2)
+            begun = sum(task.get_coro().__qualname__ == "Front._stream" for task in asyncio.all_tasks())
+            env.relay.record_pace = Pace(200, 1000)  # so that the rest does not take long
+            await raws[1].until(*range(1, 41, 2))
+            for raw in raws:
+                raw.w.close()
+            return begun, set(raws[1].ends.values())
+    assert asyncio.run(go()) == (0, {None})
+
+
+@pytest.mark.parametrize("what, code", [("sizes of the table", 1), ("a ping in a head", 1), ("a goaway in a head", 1), ("continuations", 11), ("a bomb", 11), ("a long frame", 6), ("no preface", 6), ("a stream of ours", 1), ("a window that overflows", 3)])
+def test_who_breaks_the_rules_is_told_and_sent_away(tmp_path, monkeypatch, what, code):
+    byes, goodbye = [], BioTLS.goodbye
+
+    async def bye(tls):  # in the agent's own TLS: the end of the connection around it can take half a minute to reach its client
+        byes.append(tls)
+        await goodbye(tls)
+    monkeypatch.setattr(BioTLS, "goodbye", bye)
+
     async def go():
         async with plain(tmp_path) as env:
             raw = await Raw.to(env)
             if what == "continuations":
                 raw.w.write(frame(HEADERS, 0, 1, b"") + frame(CONTINUATION, 0, 1, b"\x00\x01a\x01b" * 1000) * 100)
+            elif what == "sizes of the table":
+                raw.w.write(frame(HEADERS, END_HEADERS | END_STREAM, 1, b"\x20\x3f\xe1\x1f" * 4000 + raw.table.encode(fields())))
+            elif what.endswith("in a head"):  # with it the count of a head's bytes began anew
+                said = raw.table.encode(fields())
+                raw.w.write(frame(HEADERS, END_STREAM, 1, said[:5]) + (frame(PING, payload=bytes(8)) if "ping" in what else frame(GOAWAY, payload=bytes(8))) + frame(CONTINUATION, END_HEADERS, 1, said[5:]))
             elif what == "a bomb":  # one long field in the table, named again with one byte each time
                 raw.w.write(raw.head(1, fields(b"GET", b"/", b"webhook.test", *[(b"x", b"y" * 3000)] * 100)))
             elif what == "a long frame":
@@ -423,7 +462,7 @@ def test_who_breaks_the_rules_is_told_and_sent_away(tmp_path, what, code):
             raw.w.close()
             return goaway, env.origin.arrived
 
-    assert asyncio.run(go()) == (code, 0)
+    assert asyncio.run(go()) == (code, 0) and byes
 
 
 def test_one_agent_has_as_many_requests_open_as_it_could_have_connections(tmp_path):
@@ -443,6 +482,49 @@ def test_one_agent_has_as_many_requests_open_as_it_could_have_connections(tmp_pa
     assert got.count(b"200") == 256 - 3 and got.count(b"503") == 300 - 253
 
 
+def test_requests_to_a_refused_host_count_as_open_ones_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(proxy, "MAX_OPEN", 5)
+
+    async def go():
+        async with plain(tmp_path) as env:
+            raw = await Raw.to(env, "elsewhere.test")
+            raw.w.write(b"".join(raw.head(sid, fields(b"GET", b"/", b"elsewhere.test", *[(b"content-type", b"application/grpc")] * (sid > 49))) for sid in range(1, 100, 2)))
+            await raw.until(*range(1, 100, 2))
+            raw.w.close()
+            return raw
+    raw = asyncio.run(go())
+    plainly, grpc_ = ([raw.heads[sid][0] for sid in part] for part in (range(1, 50, 2), range(51, 100, 2)))
+    assert {head[b":status"] for head in plainly} == {b"403", b"503"} and [head[b":status"] for head in plainly].count(b"403") == 4
+    assert {head[b"grpc-status"] for head in grpc_} == {b"14"} and all(b"at the same time" in head[b"grpc-message"] for head in grpc_)
+
+
+def test_answers_that_nobody_takes_are_not_made_without_end(tmp_path, monkeypatch):
+    """A stream whose answer is a head only has ended for the library as soon as that is written, so the agent may open the next one, although it has taken none of them."""
+    monkeypatch.setattr(proxy, "MAX_OPEN", 2)  # the connection and one request, whose answer it does not read; the others are told that there is no place
+
+    async def says(peer, _):
+        await peer.until(1)
+        peer.w.write(peer.head(1, OK, end=False))
+        while True:
+            peer.w.write(frame(DATA, 0, 1, bytes(16_000)))
+            await peer.w.drain()
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says):
+            raw, most = await Raw.to(env), 0
+            raw.w.write(frame(SETTINGS, payload=b"\0\4" + (2**31 - 1).to_bytes(4)))
+            raw.r._transport.pause_reading()
+            raw.ask(1, fields(b"GET", b"/"))
+            await asyncio.sleep(0.5)
+            for sid in range(3, 3003, 20):
+                raw.w.write(b"".join(raw.head(one, fields(b"HEAD", b"/")) for one in range(sid, sid + 20, 2)))
+                await asyncio.sleep(0.005)
+                most = max(most, sum(task.get_coro().__qualname__ == "Front._stream" for task in asyncio.all_tasks()))
+            raw.w.transport.abort()
+            return most
+    assert STREAMS / 2 < asyncio.run(go()) <= 2 * STREAMS + 1
+
+
 def test_an_agent_that_takes_nothing_does_not_fill_the_memory(tmp_path):
     """Its questions are answered in its connection, where it does not read: at some point no more of them are read."""
     async def go():
@@ -459,6 +541,38 @@ def test_an_agent_that_takes_nothing_does_not_fill_the_memory(tmp_path):
             return sent
 
     assert asyncio.run(go()) < 1_000_000
+
+
+def test_a_server_is_only_so_far_ahead_of_the_agent_that_reads_its_answer(tmp_path):
+    """Its windows open again by what the agent has taken, and by no more: the rest would wait in the gateway's memory."""
+    sent = 0
+
+    async def says(peer, _):
+        nonlocal sent
+        await peer.until(1)
+        peer.w.write(peer.head(1, OK, end=False))
+        while True:
+            while sent + 16_000 <= min(SERVERS_WINDOW + peer.room.get(1, 0), 65_535 + peer.room.get(0, 0)):
+                peer.w.write(frame(DATA, 0, 1, bytes(16_000)))
+                sent += 16_000
+            if not await peer.read():
+                return
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says):
+            raw, ahead = await Raw.to(env), []
+            raw.ask(1, fields(b"GET", b"/"))
+            for step in range(1, 11):
+                raw.w.write(frame(WINDOW_UPDATE, 0, 1, (400_000).to_bytes(4)))
+                async with asyncio.timeout(10):
+                    while len(raw.bodies.get(1, b"")) < 65_535 + step * 400_000:
+                        await raw.read()
+                await asyncio.sleep(0.02)
+                ahead.append(sent - len(raw.bodies[1]))
+            raw.w.transport.abort()
+            return ahead
+
+    assert max(asyncio.run(go())) < 5 * SERVERS_WINDOW
 
 
 def test_a_window_that_does_not_open_holds_up_only_its_own_stream(tmp_path):
@@ -496,19 +610,22 @@ def test_an_agent_that_leaves_still_gets_its_answers(tmp_path):
 
 
 @contextlib.asynccontextmanager
-async def server(env, says):
-    """A server that speaks HTTP/2 in its own way: `says(peer, number of the connection)` talks on each connection."""
+async def server(env, says, h2=True):
+    """A server that speaks HTTP/2 in its own way: `says(peer, number of the connection)` talks on each connection. Or HTTP/1.1, with the peer's reader and writer."""
     pki, ctx, peers = env.pki, ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), []
     ctx.load_cert_chain(pki.root / "origin.pem", pki.root / "origin.key")
-    ctx.set_alpn_protocols(["h2"])
+    if h2:
+        ctx.set_alpn_protocols(["h2"])
 
     async def each(r, w):
         peers.append(peer := Raw(r, w))
         with contextlib.suppress(OSError, asyncio.IncompleteReadError):
-            assert await r.readexactly(len(HELLO)) == HELLO
-            w.write(frame(SETTINGS))
+            if h2:
+                assert await r.readexactly(len(HELLO)) == HELLO
+                w.write(frame(SETTINGS))
             await says(peer, len(peers))
-            await peer.end()
+            if h2:
+                await peer.end()
         w.close()
 
     async def dial(*_):
@@ -594,7 +711,8 @@ INTERNAL, REFUSED = 2, 7
 @pytest.mark.parametrize("how, end, body", [
     ("leaves with it under way", None, b"ok"), ("leaves before it has seen it", INTERNAL, None), ("resets it", INTERNAL, None), ("hangs up", INTERNAL, None),
     ("hangs up in the middle", INTERNAL, b"ok"), ("talks nonsense", INTERNAL, None), ("resets it in the middle", INTERNAL, b"ok"), ("says 103 first", None, b"ok"),
-    ("says 103 again and again", 1, None), ("says less than its length", INTERNAL, b"o"), ("has a line break in a field", INTERNAL, None), ("has a thousand fields", 1, None),
+    ("says 103 thirty times at once", INTERNAL, None), ("says 103 thirty times", None, b"ok"), ("says 103 again and again", 1, None), ("says what only newer ones know", None, b"ok"),
+    ("has a space at the end of a field", None, b"ok"), ("says less than its length", INTERNAL, b"o"), ("has a line break in a field", INTERNAL, None), ("has a thousand fields", 1, None),
     ("says it in tiny pieces", None, b"x" * 3000), ("says only a head", None, None)])
 def test_whatever_a_server_does_the_agent_hears_the_end(tmp_path, how, end, body):
     async def says(peer, _):
@@ -618,9 +736,19 @@ def test_whatever_a_server_does_the_agent_hears_the_end(tmp_path, how, end, body
         elif how == "talks nonsense":
             peer.w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
         elif how.startswith("says 103"):
-            for _ in range(1 if how.endswith("first") else 30):
-                peer.w.write(peer.head(1, [(b":status", b"103"), (b"link", b"</a>")], end=False))
+            early = [(b":status", b"103"), (b"link", b"</a>")]
+            if how.endswith("at once"):
+                peer.w.write(b"".join(peer.head(1, early, end=False) for _ in range(30)))
+            else:
+                for n in range({"says 103 first": 1, "says 103 thirty times": 30}.get(how, 101)):
+                    peer.w.write(peer.head(1, early, end=False))
+                    await until(lambda: len(agent[0].heads.get(1, [])) == min(n + 1, 100))  # the agent has it
             await answers(peer, 1)
+        elif how == "says what only newer ones know":  # ALTSVC, ORIGIN, PRIORITY_UPDATE
+            peer.w.write(frame(10, 0, 0, b"\0\0") + frame(12, 0, 0, b"\0\x0fhttps://a.test:1") + frame(16, 0, 0, bytes(4) + b"u=1") + frame(16, 0, 0, b""))
+            await answers(peer, 1)
+        elif how == "has a space at the end of a field":
+            await answers(peer, 1, [*OK, (b"x", b" a "), (b"y", b"\tb")], trailers=[(b"z", b"c ")])
         elif how == "says less than its length":
             peer.w.write(peer.head(1, [*OK, (b"content-length", b"9")], end=False) + frame(DATA, 0, 1, b"o"))
             await asyncio.sleep(0.1)
@@ -634,17 +762,199 @@ def test_whatever_a_server_does_the_agent_hears_the_end(tmp_path, how, end, body
         else:
             await answers(peer, 1, body=b"")
 
+    agent = []
+
     async def go():
         async with plain(tmp_path) as env, server(env, says):
-            raw = await Raw.to(env)
-            raw.ask(1, fields(b"GET", b"/"))
+            agent.append(raw := await Raw.to(env))
+            raw.ask(1, fields(b"GET", b"/", b"webhook.test", *[(b"x", b" 1 ")] * ("space" in how)))
             ends = await raw.until(1)
             raw.w.close()
             return ends, raw.bodies.get(1), raw.heads.get(1, [])
 
     ends, got, heads = asyncio.run(go())
     assert (ends, got) == ({1: end}, body)
-    assert [h[b":status"] for h in heads] == [b"103"] * {"says 103 first": 1, "says 103 again and again": 10}.get(how, 0) + [b"200"] * (body is not None or how == "says only a head")
+    early = {"says 103 first": 1, "says 103 thirty times at once": 11, "says 103 thirty times": 30, "says 103 again and again": 100}.get(how, 0)
+    if "space" in how:
+        assert heads == [{b":status": b"200", b"x": b"a", b"y": b"b"}, {b"z": b"c"}]
+    else:
+        assert [h[b":status"] for h in heads] == [b"103"] * early + [b"200"] * (body is not None or how == "says only a head")
+
+
+@pytest.mark.parametrize("h2", [True, False])
+def test_a_request_that_is_reset_in_the_record_of_its_last_data_is_not_complete(tmp_path, h2):
+    """Both were here at the same moment, and what wrote the request on saw no more data: it wrote the end."""
+    whole = []
+
+    async def says(peer, _):
+        if h2:
+            await peer.until(1)
+            whole.append(peer.ends.get(1, "never ended") is None)
+        else:
+            await peer.r.readuntil(b"0\r\n\r\n")
+            whole.append(True)
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says, h2):
+            raw = await Raw.to(env)
+            for sid in range(1, 41, 2):
+                raw.w.write(raw.head(sid, fields(), end=False) + frame(DATA, 0, sid, b"x" * 100) + frame(RST, 0, sid, (8).to_bytes(4)))
+                await asyncio.sleep(0.01)
+            await until(lambda: env.relay.open_now == {"team-a/buyer": 1})
+            raw.w.close()
+    asyncio.run(go())
+    assert True not in whole
+
+
+@pytest.mark.parametrize("cut", [8, 12, 18])
+def test_a_key_that_comes_back_in_two_frames_is_masked(tmp_path, cut):
+    """gRPC cuts what it sends every 16 KB, and the agent can choose what stands before its key in an answer that repeats the request."""
+    async def says(peer, _):
+        await peer.until(1)
+        key = peer.heads[1][0][b"authorization"]
+        assert key == b"Bearer " + SECRET
+        peer.w.write(peer.head(1, OK, end=False) + frame(DATA, 0, 1, b"key=" + key[:cut]))
+        await asyncio.sleep(0.05)
+        peer.w.write(frame(DATA, END_STREAM, 1, key[cut:] + b"."))
+
+    async def go():
+        async with plain(tmp_path, RULES) as env, server(env, says):
+            raw = await Raw.to(env)
+            raw.ask(1, fields(b"GET", b"/", b"webhook.test", (b"authorization", b"placeholder")))
+            await raw.until(1)
+            raw.w.close()
+            return raw.bodies[1]
+    assert asyncio.run(go()) == b"key=Bearer " + b"*" * len(SECRET) + b"."
+
+
+@pytest.mark.parametrize("how, end", [("answers", None), ("resets it", 2), ("hangs up", 2), ("leaves", 2)])
+def test_a_server_that_takes_no_more_of_a_request_ends_it(tmp_path, how, end):
+    """It has taken what its window lets through, and the agent has more to say. The gateway waited for room that nobody could give, and the agent's place was gone: after 255 of
+    them it could ask nothing any more."""
+    async def says(peer, _):
+        while len(peer.bodies.get(1, b"")) < 65_535:
+            await peer.read()
+        if how == "answers":
+            peer.w.write(peer.head(1, [(b":status", b"413")], end=False) + frame(DATA, END_STREAM, 1, b"too big"))
+        elif how == "hangs up":
+            peer.w.close()
+        else:
+            peer.w.write(frame(RST, 0, 1, (8).to_bytes(4)) if how == "resets it" else frame(GOAWAY, payload=bytes(8)))
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says):
+            raw = await Raw.to(env)
+            raw.w.write(raw.head(1, fields(), end=False) + frame(DATA, 0, 1, bytes(16_000)) * 4)
+            async with asyncio.timeout(10):
+                while 1 not in raw.ends and await raw.read():  # as much more as it may send, but never the end
+                    if raw.room.get(1, 0) > 0:
+                        raw.w.write(frame(DATA, 0, 1, bytes(min(raw.room[1], 16_000))))
+                        raw.room[1] = 0
+            await until(lambda: env.relay.open_now == {"team-a/buyer": 1})
+            raw.w.close()
+            return raw.ends[1], raw.bodies.get(1), [head[b":status"] for head in raw.heads.get(1, [])]
+    assert asyncio.run(go()) == (end, b"too big" if how == "answers" else None, [b"413"] if how == "answers" else [])
+
+
+def test_a_call_that_stays_open_ends_with_its_server(tmp_path):
+    """The agent could still say something, so the gateway waited for that."""
+    async def says(peer, _):
+        await peer.read()
+        while 1 not in peer.heads:
+            await peer.read()
+        peer.w.write(peer.head(1, [*OK, (b"content-type", b"application/grpc")], end=False) + frame(DATA, 0, 1, b"\0\0\0\0\1x"))
+        await asyncio.sleep(0.1)
+        peer.w.close()
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says):
+            raw = await Raw.to(env)
+            raw.w.write(raw.head(1, fields(b"POST", b"/a.B/C", b"webhook.test", (b"content-type", b"application/grpc"), (b"te", b"trailers")), end=False))
+            async with asyncio.timeout(3):
+                await raw.until(1)
+            raw.w.close()
+            return raw.heads[1][-1]
+    said = asyncio.run(go())
+    assert said[b"grpc-status"] == b"14" and b"broke off" in said[b"grpc-message"]
+
+
+def test_a_server_that_hears_nothing_is_left_all_the_same(tmp_path):
+    """It does not answer the goodbye, for which asyncio waits half a minute, and so long the request would have gone on."""
+    async def says(peer, _):
+        await peer.until(1)
+        peer.w.transport.pause_reading()
+        await asyncio.sleep(8)
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says) as peers:
+            raw = await Raw.to(env)
+            raw.ask(1, fields(b"GET", b"/"))
+            await until(lambda: peers and peers[0].ends)
+            raw.w.write(frame(RST, 0, 1, (8).to_bytes(4)))
+            began = asyncio.get_running_loop().time()
+            await until(lambda: not env.relay.tunnels)
+            raw.w.close()
+            return asyncio.get_running_loop().time() - began
+    assert asyncio.run(go()) < 4
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_word_about_the_time_that_a_connection_waited_answers_no_request(tmp_path, late):
+    """Some servers say 408 when they close a connection that nobody used. `late`: just when the next request comes."""
+    asked = []
+
+    async def says(peer, number):
+        while head := await peer.r.readuntil(b"\r\n\r\n"):
+            asked.append((number, head.split(b" ")[1]))
+            if number > 1 or len(asked) == 1:
+                peer.w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            if number == 1 and len(asked) == 1 + late:
+                await asyncio.sleep(0.05)
+                peer.w.write(b"HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says, h2=False):
+            raw = await Raw.to(env)
+            for sid in 1, 3, 5:
+                raw.ask(sid, fields(b"GET", b"/%d" % sid))
+                await raw.until(sid)
+                await asyncio.sleep(0.2)
+            raw.w.close()
+            return raw.ends, {sid: heads[0][b":status"] for sid, heads in raw.heads.items()}
+    ends, heads = asyncio.run(go())
+    if late:  # its client may simply ask again
+        assert ends == {1: None, 3: REFUSED, 5: None} and heads == {1: b"200", 5: b"200"} and asked == [(1, b"/1"), (1, b"/3"), (2, b"/5")]
+    else:
+        assert ends == {1: None, 3: None, 5: None} and set(heads.values()) == {b"200"} and asked == [(1, b"/1"), (2, b"/3"), (2, b"/5")]
+
+
+def test_a_length_beside_chunks_is_not_passed_on(tmp_path):
+    """The chunks count (RFC 9112, 6.3), and a client would take the answer for damaged. A server that sends them of one byte each costs as much as one with small records."""
+    async def says(peer, number):
+        while await peer.r.readuntil(b"\r\n\r\n"):
+            peer.w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\nTransfer-Encoding: chunked\r\n\r\n" + b"1\r\nx\r\n" * 4000 + b"0\r\n\r\n")
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says, h2=False):
+            raw = await Raw.to(env)
+            env.relay.record_pace = Pace(200, 1000)
+            began = asyncio.get_running_loop().time()
+            raw.ask(1, fields(b"GET", b"/"))
+            await raw.until(1)
+            raw.w.close()
+            return raw.heads[1], raw.bodies[1], asyncio.get_running_loop().time() - began
+    heads, body, took = asyncio.run(go())
+    assert heads == [{b":status": b"200"}] and body == b"x" * 4000 and took > 0.4
+
+
+def test_the_library_keeps_nothing_that_the_other_side_can_make_long():
+    """It would keep every setting, and all heads since the first in a table of any size. And Huffman's code takes it a time that grows with the square of a field's length."""
+    side = Side(False, None, None, lambda count: 0.0, 65_535, STREAMS)
+    known = b"\0\4" + (77).to_bytes(4) + b"\0\1" + b"\xff" * 4 + b"\0\4" + (99).to_bytes(4)
+    out, cost = side._frames(HELLO + frame(SETTINGS, payload=b"".join(i.to_bytes(2) + bytes(4) for i in range(100, 2800)) + known) + frame(SETTINGS, 1) + frame(SETTINGS, payload=b"12345"))
+    assert out == HELLO + frame(SETTINGS, payload=b"\0\4" + (99).to_bytes(4) + b"\0\1" + TABLE.to_bytes(4)) + frame(SETTINGS, 1) + frame(SETTINGS, payload=b"12345") and cost > 60
+    assert len(side.h2.encoder.encode([(b"x", b"0" * 1000)])) > 1000
 
 
 def test_what_the_agent_gives_up_ends_at_the_server_too_and_is_never_taken_for_complete(tmp_path):
@@ -673,7 +983,7 @@ def test_what_the_agent_gives_up_ends_at_the_server_too_and_is_never_taken_for_c
             await until(lambda: len(peers) == 4)
             raw.w.close()
             return [peer.ends for peer in peers[:3]]
-    assert asyncio.run(go()) == [{}, {1: None}, {1: None}]
+    assert asyncio.run(go()) == [{1: 8}, {1: None}, {1: None}], "the first one was told that it is cancelled"
 
 
 def test_who_gives_up_a_request_while_the_gateway_waits_to_write_costs_no_other_one_its_answer(tmp_path):

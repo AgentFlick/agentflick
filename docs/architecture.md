@@ -321,9 +321,9 @@ take so much at once and then so much a second:
 | What | At once | Then | Past that |
 |---|---|---|---|
 | New connections | 1,000 | 20 a second | they wait for their turn |
-| Open connections, and requests under way in HTTP/2: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 | | `503` with `Retry-After` |
+| Open connections, and requests under way in HTTP/2: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 (for Agent Substrate fewer in a small container, see below) | | `503` with `Retry-After` |
 | Names being looked up | 8 | the next one when a name server has answered, or nobody has | they wait; what waits for more than 5 seconds gets a `502` |
-| TLS records under 1 KB, and frames of HTTP/2 under 1 KB, where the begin of a request counts for 15 or more | 20,000 | 5,000 a second | the connection waits |
+| TLS records under 1 KB. In HTTP/2 frames under 1 KB, and also: 15 for each request, one for every 40 bytes and one for every two fields of a head. One for five chunks of an answer | 20,000 | 5,000 a second | the connection waits |
 | Requests, where the relay sees them (Agent Substrate) | 1,000 | 100 a second | they wait; in augment mode for 1.5 seconds at most, then `429` |
 | Questions to a `model` or `read_only` host, which the gateway reads whole (Agent Substrate) | 32 MB together | as room comes free | what does not fit waits |
 | Lines in the head of a request (Agent Substrate) | 256, in 64 KB | | `400` |
@@ -333,13 +333,15 @@ take so much at once and then so much a second:
 - **It is on record**, once a minute, as an `anomaly` event with the reason `pace`. Nothing is dropped, and decisions and cuts never wait.
 - **Measured** with one agent flooding the relay and another one asking for a page: the other one's answer took 4.5 ms (95th percentile)
   instead of half a second or no answer at all, and the log grew by 20 to 60 MB an hour instead of up to 25 GB. Everything at once can come
-  to about 110 MB an hour, and to about 200 MB where requests are logged too (Agent Substrate).
+  to about 110 MB an hour, and to about 200 MB where requests are logged too (Agent Substrate). Floods in HTTP/2 (settings, long heads, many answers
+  before the answer, tiny chunks, requests to a refused host) made the other one wait for 0.15 seconds at most.
 - **Over time**, `python eval/soak.py` on the gateway for Agent Substrate, in its Linux image: 20 agents asked 63,152 times in five minutes
   without a pause, and no answer was wrong. The memory went from 92 to 122 MB. What grows is the list of pages that searches found, which has a limit
   (200 MB, reached with 1,000 agents and 1,000 pages each). A run over a whole day is not done.
-- **What is left.** An open connection holds up to 0.8 MB, so an agent that fills all 256 takes about 200 MB of the relay's 512. The gateway for
-  Agent Substrate decrypts: there it is 0.3 MB, and 1.5 MB if the agent asks for something long and does not read it, about 370 MB in all (in Linux, 250 such answers).
-  What the gateway took it keeps for later. An agent you expect to attack the relay itself should get a relay of its own.
+- **What is left.** An agent that opens all 256 connections, asks for something long on each and reads nothing takes about 340 MB of the relay's 512 (in Linux, with
+  what the system holds for it). The gateway for Agent Substrate decrypts: there it is 740 MB, and what it took it keeps for later. In a container with a memory limit
+  below 2 GiB each agent may have fewer open, so that one alone takes about a third of it: 143 with 1 GiB, 71 with 512 MiB. At the limit the system would end the
+  gateway. An agent you expect to attack the relay itself should get a relay of its own.
 
 **A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` and `model` hosts can be reached
 (reason `state_unsaved`) until it works again: otherwise a restart would turn an agent that knows secrets into one that knows none.

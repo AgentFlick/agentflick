@@ -18,7 +18,7 @@ from agentflick.relay.tool_door import tool_doors
 
 from agentflick.substrate.ateapi_client import AteApiDirectory, CredentialProviderClient
 from agentflick.substrate.mitm import Mitm, MitmCA, upstream_context
-from agentflick.substrate.pep import Fresh, SubstratePEP, clean_source_tags, pep_resolver, server_context
+from agentflick.substrate.pep import Fresh, SubstratePEP, clean_source_tags, pep_resolver, places, server_context
 from agentflick.substrate.standby import Standby
 
 log = logging.getLogger("agentflick.substrate")
@@ -51,10 +51,12 @@ async def main() -> None:
     texts = await standby.turn()  # up to here every mistake in the settings has shown itself, and from here on this gateway sees what the actors do
     for file in followed:
         file.look()
+    relay.most_open = places()
     pep = SubstratePEP(relay, AteApiDirectory(*api), mitm, clean)
     standby.begin(relay, pep.activations, texts)
     server = await asyncio.start_server(pep.handle, None, port, ssl=ctx, reuse_port=standby.pair is not None)  # None: IPv4 and IPv6
-    log.info("PEP listening on :%d, relay mode %s, https rules: %s", port, relay.mode, "MITM" if mitm else "passthrough (no MITM CA pool)")
+    log.info("PEP listening on :%d, relay mode %s, https rules: %s, open at the same time for each actor: %d", port, relay.mode,
+             "MITM" if mitm else "passthrough (no MITM CA pool)", relay.most_open)
     ctl = await serve_ctl(partial(answer, relay), cfg.ctl_socket)  # python -m agentflick.relay.ctl (mode, reset, stats, approve) via kubectl exec
     standby.open(server.close)
     async with ctl:

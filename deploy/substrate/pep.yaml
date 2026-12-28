@@ -107,8 +107,7 @@ spec:
         - {name: https, containerPort: 8443}
         - {name: pair, containerPort: 8444}
         - {name: health, containerPort: 8081}
-        resources:
-          requests: {cpu: 100m, memory: 256Mi}   # the sessions are in memory: without a request a full node throws this pod out first
+        resources: {requests: {cpu: 100m, memory: 256Mi}}   # the sessions are in memory: without a request a full node throws this pod out first
         readinessProbe:   # at work, or ready to take over
           httpGet: {path: /ready, port: health}
           periodSeconds: 2

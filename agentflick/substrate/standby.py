@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import os
 import secrets
 import signal
@@ -13,7 +14,7 @@ from functools import partial
 from typing import Any
 
 from agentflick.relay.ctl import answer, serve_ctl
-from agentflick.relay.proxy import Relay, _notice_loss
+from agentflick.relay.proxy import Relay, _settle
 from agentflick.substrate.kube import Kube, Lease
 from agentflick.substrate.pair import Pair, World
 from agentflick.substrate.passer import carry_on, join, open_door, split_address
@@ -121,7 +122,8 @@ class Standby:
             log.info("a connection could not be passed on: %r", exc)
             writer.close()
             return
-        _notice_loss(writer)
+        for end in writer, there_writer:
+            _settle(end, math.inf)  # it does not know whose they are, and both ends are near
         if there != self.pair.door:
             self.passed.add(writer)
         await join(reader, writer, there_reader, there_writer)

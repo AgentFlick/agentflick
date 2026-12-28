@@ -74,6 +74,7 @@ MAX_DEST_STATS = 1000              # targets counted one by one in the statistic
 # What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
 # single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
 MAX_OPEN = 256                     # connections open at the same time, the waiting ones included (a browser stops at the same number)
+ROOMY, SMALL_BUFFER = 16, 128 * 1024  # so many of them get buffers from the system as it likes, for fast downloads from far away. Each further one gets so many bytes (Linux: twice that)
 CONNECTIONS_PACE = 1000, 20.0
 LINES_PACE = 1000, 20.0
 SMALL_RECORDS_PACE = 20_000, 5000.0   # 7 us of the relay's only process each: one agent's stream of tiny ones took all of it
@@ -253,6 +254,7 @@ class Relay:
         self._warned_writes: set[str] = set()
         self._warned_keys: set[str] = set()
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
+        self.most_open = MAX_OPEN
         self.lookups: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()  # gone with its last question
         self.connection_pace, self.log_pace, self.record_pace = Pace(*CONNECTIONS_PACE), Pace(*LINES_PACE), Pace(*SMALL_RECORDS_PACE)
         self.look_pace = Pace(*LOOK_PACE)
@@ -362,25 +364,40 @@ class Relay:
             self.emit(ev="anomaly", conn="-", dest=dest, reason="pace", agent=self._label(who))
 
     @contextlib.asynccontextmanager
-    async def turn(self, who: str, writer: asyncio.StreamWriter, paced: bool = True) -> AsyncIterator[bool]:
-        """Around one connection of a client. False: it has too many open, and this one got its answer. One that opens connections without
-        end waits for each: it can neither fill the log nor take the relay from the others."""
+    async def place(self, who: str, paced: bool = True) -> AsyncIterator[bool]:
+        """One of those that a client may have open at the same time. False: it has them all. One that opens connections without end waits for each: it can neither fill
+        the log nor take the relay from the others."""
         mine = self.open_now.get(who, 0) + 1
-        wait = None if mine > MAX_OPEN else self.connection_pace.wait(who, time.monotonic()) if paced else 0
+        wait = None if mine > self.most_open else self.connection_pace.wait(who, time.monotonic()) if paced else 0
         if wait != 0:
             self.slowed(who, "connections")
         if wait is None:
-            await _respond(writer, 503, "Service Unavailable", b"Retry-After: 1\r\n")
             yield False
-            try:
-                await asyncio.wait_for(writer.wait_closed(), 1)
-            except OSError:  # also a TimeoutError: nobody counts this one, so it does not wait for the client's goodbye
-                writer.transport.abort()
             return
         self.open_now[who] = mine
         try:
-            _notice_loss(writer)
             await asyncio.sleep(wait)
+            yield True
+        finally:
+            self.open_now[who] -= 1
+            if not self.open_now[who]:
+                del self.open_now[who]
+            if self.standby is not None:
+                self.standby.note(who)  # with what the connection did at its end: a refusal that somebody may answer, for example
+
+    @contextlib.asynccontextmanager
+    async def turn(self, who: str, writer: asyncio.StreamWriter, paced: bool = True) -> AsyncIterator[bool]:
+        """Around one connection of a client, which takes a place. False: there was none, and this one got its answer."""
+        async with self.place(who, paced) as mine:
+            if not mine:
+                await _respond(writer, 503, "Service Unavailable", b"Retry-After: 1\r\n")
+                yield False
+                try:
+                    await asyncio.wait_for(writer.wait_closed(), 1)
+                except OSError:  # also a TimeoutError: nobody counts this one, so it does not wait for the client's goodbye
+                    writer.transport.abort()
+                return
+            _settle(writer, self.open_now[who])
             try:
                 yield True
             except OSError as exc:  # the client is gone, and nobody is left to tell
@@ -390,12 +407,6 @@ class Relay:
             if writer.is_closing():  # what the client has not taken yet is still here: it is open until the socket is gone
                 with contextlib.suppress(OSError):
                     await writer.wait_closed()
-        finally:
-            self.open_now[who] -= 1
-            if not self.open_now[who]:
-                del self.open_now[who]
-            if self.standby is not None:
-                self.standby.note(who)  # with what the connection did at its end: a refusal that somebody may answer, for example
 
     def _new_epoch(self, reason: str) -> None:
         """Cuts open tunnels (held data is not forwarded) and invalidates connections being set up."""
@@ -1701,7 +1712,7 @@ class Relay:
                     await self._gate_block(writer, conn_id, session, host, zone, agent)
                     return
 
-        _notice_loss(up_writer)
+        _settle(up_writer, self.open_now.get(session, 0))
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
         no_limit = ("fixed_page" if fixed_page else zone if zone in REQUEST_ZONES and reads_requests
                     else "write_paths" if named and "egress" not in self.cfg.gate.flags.get(zone, ()) else None)
@@ -1733,9 +1744,10 @@ def _hang_up(dial: asyncio.Future[Any]) -> None:
         dial.result()[1].close()
 
 
-def _notice_loss(writer: asyncio.StreamWriter) -> None:
+def _settle(writer: asyncio.StreamWriter, others: float) -> None:
     """A peer that is gone without a word (a killed container, a lost node) is noticed after two minutes. By itself the system asks after two
-    hours, and until then the connection counts as open."""
+    hours, and until then the connection counts as open. `others`: how many the client has open. Past ROOMY the system may hold no more than SMALL_BUFFER, each way,
+    of what nobody reads: by itself it takes megabytes for each, and 250 of them took more memory than the relay has."""
     sock = writer.get_extra_info("socket")
     if sock is None or sock.family not in (socket.AF_INET, socket.AF_INET6):
         return
@@ -1744,6 +1756,8 @@ def _notice_loss(writer: asyncio.StreamWriter) -> None:
         for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPALIVE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):  # macOS has the second name
             if hasattr(socket, name):
                 sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        for buffer in (socket.SO_RCVBUF, socket.SO_SNDBUF) if others > ROOMY else ():
+            sock.setsockopt(socket.SOL_SOCKET, buffer, SMALL_BUFFER)
 
 
 def _url_path(target: str) -> str:

@@ -699,26 +699,56 @@ def test_an_answer_that_ends_like_a_key_begins_arrives_whole():
         assert out == b"Bearer " + key[:shown].ljust(32, b"*") + b" end"
 
 
+def arrives(text: bytes, cuts: list[int], secrets) -> bytes:
+    """What the agent gets of an answer that comes in these pieces."""
+    out, held, before = b"", b"", 0
+    for a, b in zip([0, *cuts], [*cuts, len(text)], strict=True):
+        part, held, before = redact(held + text[a:b], secrets, before)
+        out += part
+    return out + redact(held, secrets, before, last=True)[0]
+
+
+def stars(text: bytes, secrets) -> bytes:
+    masked = bytearray(text)
+    for s in secrets:
+        for at in range(len(text)):
+            if text.startswith(s, at):
+                masked[at:at + len(s)] = b"*" * len(s)
+    return bytes(masked)
+
+
 def test_every_secret_is_found_wherever_the_answer_is_cut_and_whatever_they_have_in_common():
     """One that begins with another one was masked up to there, and the rest passed: whether it did hung on the order in which a set gives them."""
-    def sent(pieces, secrets):
-        out, held, before = b"", b"", 0
-        for piece in pieces:
-            part, held, before = redact(held + piece, secrets, before)
-            out += part
-        return out + redact(held, secrets, before, last=True)[0]
-
     rng = random.Random(3)
     for n in range(4000):
         secrets = [b"KEY", b"KEY-2026"][::1 if n % 2 else -1] if n < 200 else [bytes(rng.choices(b"abc", k=rng.randrange(1, 6))) for _ in range(rng.randrange(1, 4))]
         text = b"x KEY-2026 KEY KEY-20" if n < 200 else bytes(rng.choices(b"abc ", k=30))
-        masked = bytearray(text)
-        for s in secrets:
-            for at in range(len(text)):
-                if text.startswith(s, at):
-                    masked[at:at + len(s)] = b"*" * len(s)
         cuts = sorted(rng.randrange(len(text) + 1) for _ in range(rng.randrange(5)))
-        assert sent([text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)], strict=True)], secrets) == masked, (secrets, text, cuts)
+        assert arrives(text, cuts, secrets) == stars(text, secrets), (secrets, text, cuts)
+
+
+def test_a_secret_is_found_where_the_framing_of_chunks_cuts_it_up():
+    """An agent chooses what stands before its key in an answer that repeats the request, and so where the server cuts it."""
+    def framed(text, sizes):
+        out, at = b"", 0
+        for size, extra in sizes:
+            out, at = out + b"%x%s\r\n%s\r\n" % (len(text[at:at + size]), extra, text[at:at + size]), at + size
+        return out + b"0\r\n\r\n"
+
+    rng = random.Random(4)
+    for _ in range(4000):
+        secrets = [bytes(rng.choices(b"xyz", k=rng.randrange(1, 9))) for _ in range(rng.randrange(1, 4))]
+        text = b"".join(rng.choice([*secrets, b" ", bytes(rng.choices(b"xyz ", k=3))]) for _ in range(12))
+        sizes = []
+        while (left := len(text) - sum(size for size, _ in sizes)) > 0:
+            sizes.append((min(left, rng.choice([1, 2, 5, 18])), rng.choice([b"", b"", b" ", b";a=1"])))
+        came = framed(text, sizes)
+        cuts = sorted(rng.randrange(len(came) + 1) for _ in range(rng.randrange(8)))
+        assert arrives(came, cuts, secrets) == framed(stars(text, secrets), sizes), (secrets, came, cuts)
+    key = b"sk-a1b2c3d4e5f60718293a4b5c6d7e8f9a"
+    assert redact(b"5\r\nend s\r\n0\r\n\r\n", {key}) == (b"5\r\nend s\r\n0\r\n\r\n", b"", 0)
+    assert redact(b"5\r\n sk-a\r\n", {key}) == (b"5\r\n ", b"sk-a\r\n", 0)
+    assert redact(b"5\r\nend s\r\n1f", {key})[0] == b"5\r\nend s\r\n1f", "no more than what a key begins with, so its client does not wait for it"
 
 
 class Sts:

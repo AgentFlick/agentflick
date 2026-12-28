@@ -90,7 +90,7 @@ Without a cluster, in seconds: `pytest agentflick/substrate/tests agentflick/rel
 - **A TLS handshake carries some bytes that nobody counts:** to the TLS server of a host in `allowed` about 16 KB per task.
 - **The first page after private data** may carry 4 KB in its address ([why](invisible-channels.md#the-clean-first-web-request)).
 - **What is read decides, and the address list says what it was.** A private host that is missing in it is a page from outside to the gateway. It warns only where a rule sets a key.
-- **A secret that the server sends back in another form** (compressed, in base64, cut into pieces by itself) is not masked.
+- **A secret that the server sends back in another form** (compressed, in base64, with other text between its parts) is not masked. Where only chunks or frames cut it up, it is.
 - **Looking at packages and pages in public registries** is without a limit, and their owners see that somebody looked.
 - **Everybody with the role `agentflick-approver` can answer for every agent** of the cluster.
 - **Calls inside gRPC are not read**, only their size and their host count.

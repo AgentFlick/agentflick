@@ -59,6 +59,11 @@ hardened: false
 # not in writePaths (docs/substrate.md, section 2). Empty: 262144 (256 KB). 0: no limit.
 sourceBudgetBytes: ""
 
+# Of the container of each gateway. replace: with a memory limit below 2Gi an actor may have fewer connections open at the same time, so that one actor alone
+# cannot use all of it (docs/architecture.md, "One agent's share of the relay"). Below 512Mi: too little.
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+
 image:
   repository: ghcr.io/agentflick/agentflick-egress
   tag: ""   # empty: the chart's appVersion

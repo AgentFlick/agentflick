@@ -18,7 +18,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.substrate.identity import IdentityError, decode_worker_for_actor
 from agentflick.substrate.pep import (ActivationTracker, ActorStatus, Fresh, StaticDirectory, SubstratePEP, clean_source_tags, cleartext_target,
-                                       server_context)
+                                       places, server_context)
 from agentflick.substrate.policy import allows_tls, host_matches
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
@@ -358,6 +358,15 @@ def test_each_actor_has_a_share_of_its_own(tmp_path, monkeypatch):
     env, third = asyncio.run(go())
     assert third.startswith(b"HTTP/1.1 503") and not env.relay.open_now
     assert [(e["reason"], e["agent"]) for e in env.events() if e["ev"] == "anomaly"] == [("pace", f"{NS}/{NAME}")]
+
+
+def test_an_actor_gets_fewer_places_where_the_container_has_little_memory(tmp_path):
+    """One actor that reads none of its answers took 0.7 GB with 256 places. With the limits that companies give a container the kernel ended the gateway."""
+    limit = tmp_path / "memory.max"
+    assert places(limit) == 256
+    for text, want in ("max\n", 256), ("4294967296\n", 256), ("1073741824\n", 143), ("536870912\n", 71), ("67108864\n", 16):
+        limit.write_text(text)
+        assert places(limit) == want
 
 
 def test_an_actor_that_hangs_up_during_a_lookup_is_no_fault(tmp_path):
