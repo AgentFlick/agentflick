@@ -413,6 +413,34 @@ def test_never_two_at_work_and_nothing_is_forgotten():
     assert warm > (last - first) / 3
 
 
+@pytest.mark.parametrize("mishap", ["kill", "cut"])
+def test_the_standby_is_ready_as_long_as_it_can_take_over(mishap):
+    """Kubernetes sends connections only to pods that say they are ready. The standby said no from the loss of the other one until it was at work itself: for up to two
+    seconds there was no pod at all, and every new connection was refused at once instead of waiting (28 December 2026). It has to say no when the other one goes on alone."""
+    universe, net = Universe(1), Net()
+    lease, ledger, ready = SimLease(universe), Ledger(universe), {}
+    first = Machine(universe, net, lease, ledger, "gateway-0", 1)
+    universe.at(1, lambda: Machine(universe, net, lease, ledger, "gateway-1", 2))
+
+    def look() -> None:
+        standby = lease.pods["gateway-1"].pair
+        ready[universe.now] = standby.in_step or standby.works()
+    for tenth in range(150, 350):
+        universe.at(tenth / 10, look)
+    universe.at(20.05, first.crash if mishap == "kill" else lambda: net.cuts.update({frozenset(("10.0.0.0", "10.0.0.1")): 1000}))
+    universe.run(35)
+    at_work = [machine.pod for machine in lease.pods.values() if machine.pair.works()]
+    for machine in lease.pods.values():
+        machine.ended = True
+        machine.look_again()
+    universe.run(36)
+    assert not ledger.wrong + universe.failures
+    if mishap == "kill":
+        assert at_work == ["gateway-1"] and all(ready.values()), [t for t, r in ready.items() if not r]
+    else:
+        assert at_work == ["gateway-0"] and ready[20.0] and not any(r for t, r in ready.items() if t > 26)
+
+
 @pytest.mark.parametrize(("mishap", "silence"), [("leave", 1.5), ("kill", 7)])
 def test_the_standby_takes_over_with_everything(mishap, silence):
     """One gateway ends every minute, in a network without delays: agents wait less than atunnel does (10 seconds), and nothing is forgotten."""
