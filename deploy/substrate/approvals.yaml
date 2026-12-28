@@ -1,0 +1,83 @@
+# What waits for a person, as objects of Kubernetes, so that each yes and no has a name: AgentFlick creates a Question for each refusal that a person may allow, whoever has
+# the right to patches it, and the API server itself writes who that was (docs/substrate.md, section 4). Without this file AgentFlick works as before, and
+# only `ctl approve` in the pod gives a yes. Needs Kubernetes 1.36, as Agent Substrate does.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: questions.agentflick.dev}
+spec:
+  group: agentflick.dev
+  scope: Namespaced
+  names: {kind: Question, listKind: QuestionList, plural: questions, singular: question}
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    additionalPrinterColumns:
+    - {name: Agent, type: string, jsonPath: .question.agent}
+    - {name: Host, type: string, jsonPath: .question.host}
+    - {name: What, type: string, jsonPath: .question.what}
+    - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+    - {name: Read from, type: string, jsonPath: .question.outside, priority: 1}
+    - {name: Knows from, type: string, jsonPath: .question.private, priority: 1}
+    schema:
+      openAPIV3Schema:
+        type: object
+        required: [question]
+        x-kubernetes-validations:
+        - {rule: "!has(oldSelf.answer) || has(self.answer) && self.answer == oldSelf.answer", message: this question has an answer already}
+        properties:
+          question:
+            description: What the agent wanted to do. AgentFlick writes it, and nobody can change it.
+            type: object
+            required: [agent, host, what]
+            x-kubernetes-validations:
+            - {rule: self == oldSelf, message: "only `answer` can change"}
+            properties:
+              agent: {type: string, maxLength: 200, description: "atespace/actor"}
+              host: {type: string, maxLength: 300, description: "Where it wanted to go."}
+              what: {type: string, maxLength: 700, description: "The tool that it wanted to call and who gets something by that, or how much it wanted to send."}
+              shown: {type: string, maxLength: 20000, description: "The arguments of the call. The agent wrote them."}
+              outside: {type: string, maxLength: 300, description: "Where the session last read something from outside, which may have been written to mislead it."}
+              private: {type: string, maxLength: 300, description: "Where it last read private data."}
+              warning: {type: string, maxLength: 700, description: "What else a yes can let out."}
+              ifAllowed: {type: string, maxLength: 300, description: "What a plain `allow: true` lets through."}
+              upTo: {type: integer, format: int64, description: "The same as a number of bytes."}
+              signed: {type: boolean, description: "The policy below is at work. Without it AgentFlick asks nothing here, because nobody could tell who answers."}
+          answer:
+            description: "Your answer, once: `allow: true` or `allow: false`."
+            type: object
+            required: [allow]
+            properties:
+              allow: {type: boolean}
+              minutes: {type: number, exclusiveMinimum: true, minimum: 0, maximum: 10080, description: "Not only once, but everything of this agent to this host for so long, up to `bytes`."}
+              bytes: {type: integer, format: int64, minimum: 1, description: "How much may leave. Without it, what `question.ifAllowed` says."}
+              by: {type: string, maxLength: 500, description: "The API server writes it. What you write here does not count."}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: {name: agentflick-answers}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [agentflick.dev], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [questions]}
+  matchConditions:
+  - {name: a-new-question-or-answer, expression: "oldObject == null || has(object.answer) && !has(oldObject.answer)"}
+  mutations:
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: "has(object.answer) ? Object{answer: Object.answer{by: request.userInfo.username}} : Object{question: Object.question{signed: true}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: {name: agentflick-answers}
+spec: {policyName: agentflick-answers}
+---
+# For the people who may answer:
+#   kubectl -n ate-system create rolebinding agentflick-approvers --role=agentflick-approver --group=YOUR-GROUP
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: agentflick-approver, namespace: ate-system}
+rules:
+- {apiGroups: [agentflick.dev], resources: [questions], verbs: [get, list, watch, patch]}

@@ -39,6 +39,7 @@ import socket
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import partial
 
@@ -55,13 +56,15 @@ ADDRESS_BLOCKS = (ALIAS_BLOCK, PRIVATE_BLOCK, UNLISTED_IP, SHARED_ZONE_BLOCK)
 
 # A name keeps a thread until a name server answers or the C library gives up. These threads do nothing else, so whatever else needs one does not wait for names.
 LOOKUPS = ThreadPoolExecutor(64, "names")
+OWN_LOOKUPS = ThreadPoolExecutor(64, "own-names")  # the relay's own questions, for every name in the zone list: an agent's does not wait behind them
+POOL: ContextVar[ThreadPoolExecutor] = ContextVar("pool", default=LOOKUPS)
 # For Linux: its library asks again after five seconds, when the client already has its `502`, and gives up after ten.
 os.environ.setdefault("RES_OPTIONS", "timeout:2 attempts:2")
 
 
 async def system_resolve(host: str, port: int) -> list[str]:
     """Resolves the name with the operating system's resolver; returns the addresses in answer order, without duplicates."""
-    infos = await asyncio.get_running_loop().run_in_executor(LOOKUPS, partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
+    infos = await asyncio.get_running_loop().run_in_executor(POOL.get(), partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM))
     out: list[str] = []
     for info in infos:
         addr = str(info[4][0])
@@ -190,6 +193,7 @@ class AddressBook:
             self._fresh_for, self._refreshed = wanted, time.monotonic()
 
     async def _one(self, host: str) -> frozenset[str] | None:
+        POOL.set(OWN_LOOKUPS)  # only here: gather() in refresh() runs each of these as a task, with a context of its own
         try:
             addrs = await asyncio.wait_for(self.resolve(host, 443), self.timeout)
         except (OSError, TimeoutError):

@@ -141,12 +141,13 @@ lab/          laboratory
   payment/      payment server (payment.shop.test)
   certgen/      local CA generator
 agentflick/scanner/      scan.py (skills, Markdown), mcp.py (MCP tool descriptions and pins)
-agentflick/substrate/    Agent Substrate egress gateway: pep.py, extproc.py (augment mode), identity.py, policy.py, mitm.py, ateapi_client.py
+agentflick/report/       report.py (what each agent sent out, from the log of agentgateway or of Substrate's Envoy; docs/report.md)
+agentflick/substrate/    Agent Substrate egress gateway: pep.py, extproc.py (augment mode), identity.py, policy.py, mitm.py, http2.py, ateapi_client.py
 agentflick/panel/        main.py (FastAPI, SSE, /api/admin/*), export.py (Prometheus, OTLP, webhook), static/index.html (single-file UI), static/fonts/
 eval/         run.py (method × scenario runner), attacks.py (attack matrix, no Docker), calibrate.py (thresholds), load.py (throughput),
               real_model.py, demo.sh, results.md, results.json
 examples/     runnable examples, each checked by examples/tests
-docs/         architecture.md, event-schema.md, privacy.md, install.md, invisible-channels.md, substrate.md
+docs/         architecture.md, company.md, event-schema.md, privacy.md, install.md, invisible-channels.md, report.md, security-review.md, substrate.md
 ```
 
 Tests live in each package's `tests/` folder; `pyproject.toml` (`testpaths`) lists them all.
@@ -191,8 +192,8 @@ Relay modes (the methods in the evaluation):
 |---|---|---|
 | `off` | B0 | Plain tunnel, no protection |
 | `allowlist` | B1 | Domain allowlist only (`baseline_allowlist` in `config.yaml`) |
-| `shield` | B3 | Sensor only (the default) |
-| `strict` | B4 | Gate (Two-of-Three Rule) + sensor |
+| `shield` | B3 | A trial: sensor only |
+| `strict` | B4 | Gate (Two-of-Three Rule) + sensor (the default) |
 
 Mode and zones can be changed at runtime: from the panel's Admin tab or with commands such as
 `docker compose exec relay python -m agentflick.relay.ctl mode shield`. Zone changes are written atomically to the

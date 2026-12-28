@@ -792,10 +792,13 @@ const REFUSED = {
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
   model_request: "Model provider: only questions to the model pass, with the key of an https rule, and nothing that sends the provider to another address",
   read_only_request: "Read-only host: only GET, HEAD and git fetch pass",
+  tool_call: "A tool of an MCP server would change something, or give something to somebody who is not on the list, and the session has read outside content. Approve this one call, or name the tool or the receiver in TOOLS",
+  tool_message: "An MCP server whose tools are named in TOOLS: a message that the gateway cannot read or does not know, or a write to another address of this host",
   unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: it can only where it replaces Agent Substrate's own, with an https rule",
   open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
   source_budget: "A fooled session has sent hosts with private data as much as one task may: strangers may have accounts there. Approve, or raise gate.source_budget_bytes",
   plain_http: "An http:// address: only https passes the relay",
+  package_pages: "This task has read 64 pages that only a package names; what a web search finds can still be read",
   state_unsaved: "The relay cannot save what the sessions have read: is its disk full? Until it can, only trusted hosts are reached",
   shared_zone_block: "Address check: the address is shared with a name in another zone; the zone could be evaded via the Host header",
   auth_required: "No identity presented (407)",
@@ -937,7 +940,7 @@ function handle(e) {
 }
 
 // Connections never opened to the target: close event reason -> report kind
-const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", model_request: "gate", read_only_request: "gate", unread_requests: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
+const BLOCK_KIND = { allowlist_block: "blocked", gate_block: "gate", quarantine: "gate", canary: "gate", agent_unknown: "gate", write_path: "gate", write_paths_unset: "gate", unseen_path: "gate", model_request: "gate", read_only_request: "gate", tool_call: "gate", tool_message: "gate", unread_requests: "gate", open_requests: "gate", source_budget: "gate", state_unsaved: "gate", plain_http: "gate", alias_block: "addr", private_block: "addr", unlisted_ip: "addr", shared_zone_block: "addr",
                      ech_block: "hello", sni_mismatch: "hello" };
 // Cut at the first TLS message, after the CONNECT was accepted and before a byte reached the target.
 const HELLO = {
@@ -1303,7 +1306,7 @@ function connect() {
 const MODE_INFO = {
   off: ["No protection (B0)", "Traffic passes as is. Used for comparison only."],
   allowlist: ["Domain allowlist (B1)", "Only allowed addresses can be reached. The content of the flow is not examined."],
-  shield: ["Sensor only (B3)", "The sensor layer on its own: finds the leak chain from TLS record size and timing and cuts it. The gate is off; for comparison."],
+  shield: ["Sensor only (B3)", "The sensor layer on its own: finds the leak chain from TLS record size and timing and cuts it. The gate is off: a trial, small leaks pass."],
   strict: ["AgentFlick: gate + sensor (B4)", "The full system. Gate (Two-of-Three Rule): a session may do at most two of untrusted content, sensitive data and outbound egress. With the third, no connection is opened to a host an attacker may own, and an allowed host gets only the task's budget. The sensor keeps watching the connections that are opened."],
 };
 const ZONE_INFO = {
@@ -1321,7 +1324,7 @@ const ZONE_INFO = {
   read_only: ["Read only", "Agent Substrate with https rules only. Registries, documentation, public code: the agent chooses what to read, the gateway writes the request. Its content counts as untrusted."],
 };
 const ZONE_ORDER = ["sensitive_source", "untrusted_content", "allowed", "external_sink", "trusted", "agent", "sensitive_write", "shared_store", "shared_saas", "canary", "model", "read_only"];
-const ACTOR = { panel: "Panel", ctl: "Command line" };
+const ACTOR = { panel: "Panel", ctl: "Command line", kubernetes: "Kubernetes" };
 const TOKEN_KEY = "agentflick-admin";
 
 const admin = { config: null, token: null, authed: false, busy: false, log: [] };
@@ -1495,12 +1498,17 @@ function renderPending() {
   $("pending").innerHTML = items.length ? items.map((p, i) =>
     `<div class="row"><span>${p.agent ? `<span class="chip"><span>${esc(p.agent)}</span></span>`
         : `<code>${esc(p.session)}</code> <span class="hint">unauthenticated, source IP</span>`} → <code>${esc(p.host)}</code>
-       <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${kb(p.bytes)} would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
-     <button type="button" data-approve="${i}" data-admin>Allow once, ${upTo(p.once_bytes)}</button></div>`).join("")
+       ${p.shown ? `<code>${esc(p.shown)}</code>` : ""} <span class="hint">${esc(ZONE_INFO[p.zone]?.[0] ?? p.zone)} · ${p.count ?? 1}× ${p.bytes != null ? p.bytes < 2 ** 40 ? ` · at least ${kb(p.bytes)} would go out` : " · it does not say how much would go out" : ""}${p.sensor_cut ? ", about as much as it has just read" : ""} · session has: ${esc((p.flags ?? []).map((f) => p.sources?.[f] ? `${f} (${p.sources[f]})` : f).join(" + ") || "no flags")}${p.egress_left != null ? ` · ${p.egress_left} B egress left` : ""}${p.life_left != null ? ` · ${p.life_left} B lifetime left` : ""}${p.open_requests ? ` · what it reads could leave through earlier requests that may still be open: ${esc(p.open_requests.join(", ").replace("*", "hosts on no list"))}` : ""}</span></span>
+     <span><button type="button" data-approve="${i}" data-admin>Allow once, ${upTo(p.once_bytes)}</button>
+     <button type="button" data-deny="${i}" data-admin>No</button></span></div>`).join("")
     : '<span class="hint">No pending approvals.</span>';
   for (const btn of $("pending").querySelectorAll("[data-approve]")) {
     const p = items[Number(btn.dataset.approve)];
     btn.onclick = () => change("/api/admin/approve", { session: p.session, host: p.host, once: true, bytes: p.once_bytes, seen: p.sensor_cut ? [...p.flags, "sensor_cut"] : p.flags }, `Approved: ${p.agent ?? p.session} → ${p.host}`);
+  }
+  for (const btn of $("pending").querySelectorAll("[data-deny]")) {
+    const p = items[Number(btn.dataset.deny)];
+    btn.onclick = () => change("/api/admin/deny", { session: p.session, host: p.host }, `Said no: ${p.agent ?? p.session} → ${p.host}`);
   }
 }
 
@@ -1557,15 +1565,17 @@ function describeAdmin(e) {
     case "audit_off": return "Gate audit off: refusals are enforced";
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
-    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `Agent reported flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
-    case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest} (${zoneName(e.zone)})`;
+    case "task": return `The task of ${e.agent ?? "a session"} was named: whom it names may get something by a tool`;
+    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `${e.actor === "gateway" ? `Asked ${e.dest} for something stored there` : "Agent reported"} flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
+    case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest}${e.tool ? ` ${e.tool}` : ""} (${zoneName(e.zone)})`;
+    case "gate_deny": return `No to ${e.agent ? `${e.agent} → ` : ""}${e.dest}${e.tool ? ` ${e.tool}` : ""}`;
     default: return e.reason ?? "change";
   }
 }
 
 function renderAudit() {
   $("audit").innerHTML = admin.log.length ? admin.log.slice(0, 50).map((e) =>
-    `<li><span class="t">${esc(time(e.t).slice(0, 8))}</span><span class="who">${esc(ACTOR[e.actor] ?? e.actor ?? "—")}</span>
+    `<li><span class="t">${esc(time(e.t).slice(0, 8))}</span><span class="who">${esc(ACTOR[e.actor] ?? e.actor ?? "—")}${e.by ? `: ${esc(e.by)}` : ""}</span>
      <span>${esc(describeAdmin(e))}</span></li>`).join("") : '<li class="empty">No changes yet.</li>';
 }
 

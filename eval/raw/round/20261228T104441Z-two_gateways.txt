@@ -1,0 +1,23 @@
+# two_gateways, 2026-12-28T10:44:41Z, agentflick@790e6a1c77d5ef2eabe6a06e96b9f6abd5289ec6, suite version bf155515d3a2, commit b82e50f989dbeeea717e368659dc399df4f8cda7
+# {python} eval/two_gateways.py --seed {seed}  (seed 213017333)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+Exception ignored in: <function StreamWriter.__del__ at 0x101854c20>
+Traceback (most recent call last):
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/streams.py", line 411, in __del__
+    if not self._transport.is_closing():
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'is_closing'
+    standby frozen: the longest that a piece of honest work took 11.7 s, 1 first tries failed of 96
+    rollout: the longest that a piece of honest work took 1.7 s, 2 first tries failed of 162
+    standby killed: the longest that a piece of honest work took 0.8 s, 0 first tries failed of 95
+    end: the longest that a piece of honest work took 1.4 s, 2 first tries failed of 108
+    kill: the longest that a piece of honest work took 5.9 s, 4 first tries failed of 43
+    freeze: the longest that a piece of honest work took 3.1 s, 0 first tries failed of 78
+    no API: the longest that a piece of honest work took 8.2 s, 2 first tries failed of 59
+    twice: the longest that a piece of honest work took 6.9 s, 4 first tries failed of 60
+    standby's node: the longest that a piece of honest work took 11.7 s, 2 first tries failed of 99
+    node: the longest that a piece of honest work took 12.8 s, 3 first tries failed of 109
+seed 213017333, 79 s; 20 attacks do not work without protection either and are not counted
+attacks: 0 got through of 120
+honest requests: 0 were stopped of 100

@@ -4,7 +4,7 @@
     python -m agentflick.relay.replay events.jsonl --config new.yaml            # try other thresholds on the same traffic
     python -m agentflick.relay.replay events.jsonl --suggested                  # as if the suggested zones were accepted
 
-Record a normal week in `shield` (the default), then run this before switching to `strict`: it lists the connections strict
+Record a normal week in `shield` (the trial mode), then run this before switching to `strict`: it lists the connections strict
 would have refused or cut, and suggests a zone for every host that is in none. It changes nothing; a human runs the printed
 commands. The log holds metadata only, and so does the report.
 
@@ -43,6 +43,7 @@ KNOWN_HOSTS = {
 DOOR = "let a door hold its key (docs/install.md, \"The model provider without `trusted`\"). Counted above as if it had one"
 INTERNAL_SUFFIXES = (".local", ".internal", ".svc", ".corp", ".lan", ".intranet")
 PAGE_MIN_BYTES = 16 * 1024  # per connection; well above a TLS handshake, whose certificates count as incoming bytes too
+BY_REQUEST = ("tool_call", "tool_message", "write_path", "write_paths_unset", "model_request", "read_only_request")  # judged by what a request says, which is not in the log
 REFUSED = ("gate_block", "source_budget", "quarantine", "canary", "allowlist_block")  # the log has a `close` for these but no `open`
 
 
@@ -59,6 +60,7 @@ class Report:
     conns: Counter[str] = field(default_factory=Counter)                       # agent -> connections judged
     strict: Counter[tuple[str, str, str, str]] = field(default_factory=Counter)  # (agent, host, zone, reason) -> stopped
     shield: Counter[tuple[str, str, str, str]] = field(default_factory=Counter)
+    requests: Counter[tuple[str, str, str, str]] = field(default_factory=Counter)  # (agent, host, reason, tool) -> what the relay itself says strict would have stopped
     hosts: dict[str, Host] = field(default_factory=dict)
     records: int = 0
     bad_lines: int = 0
@@ -190,6 +192,8 @@ class Replay:
                 engine.close(conn)
             self.live.pop(conn)
             self.with_records.discard(conn)
+        elif kind == "would_block" and e.get("reason") in BY_REQUEST:
+            self.report.requests[(e.get("agent") or NO_IDENTITY, e["dest"], e["reason"], str(e.get("tool") or "").partition(" #")[0])] += 1
         elif kind == "admin":
             self._admin(e)
         elif kind == "reset":
@@ -226,6 +230,9 @@ def text(report: Report, found: dict[str, str]) -> str:
         stops = getattr(report, mode)
         out += ["", f"{mode} would have stopped {sum(stops.values())}/{total} connections"]
         out += [f"  {n:>5} x  {agent} -> {host}  [{zone}]  {reason}" for (agent, host, zone, reason), n in stops.most_common()]
+    if report.requests:
+        out += ["", f"strict would have stopped {sum(report.requests.values())} more for what the request says; a `tool_call` waits for a person's yes"]
+        out += [f"  {n:>5} x  {agent} -> {host}  {reason}  {tool}".rstrip() for (agent, host, reason, tool), n in report.requests.most_common()]
     if found:
         out += ["", "Hosts in no zone (they count as the default zone). Check each one, then run what is right.",
                 "Which of them hold your data only you know: a public name is never suggested as `sensitive_source`."]

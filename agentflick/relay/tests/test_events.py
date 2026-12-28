@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from agentflick.relay.events import Event, EventLog
+from agentflick.relay.sigma_detect import open_event_log
 
 
 def test_schema_example_roundtrip():
@@ -54,6 +56,17 @@ def test_event_log_appends_jsonl(tmp_path):
     lines = path.read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["ev"] for line in lines] == ["record", "close"]
     assert json.loads(lines[0])["rec_type"] == 23
+
+
+def test_the_container_log_gets_the_events_but_not_the_records(tmp_path, monkeypatch, capsys):
+    cfg = SimpleNamespace(sigma_dir=None, events_path=str(tmp_path / "e.jsonl"), events_max_bytes=0)
+    for wanted, heard in ("true", ["close"]), ("", []):
+        monkeypatch.setenv("RELAY_EVENTS_STDOUT", wanted)
+        log = open_event_log(cfg)
+        log.write(Event(t=1.0, conn="c1", dest="a", dir="out", rec_len=5, rec_type=0x17))
+        log.write(Event(t=2.0, conn="c1", dest="a", ev="close"))
+        log.close()
+        assert [json.loads(line)["ev"] for line in capsys.readouterr().out.splitlines()] == heard
 
 
 def test_a_log_at_its_limit_becomes_the_old_one(tmp_path):

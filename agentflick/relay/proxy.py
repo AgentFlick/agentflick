@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, Assessment, Engine
+from agentflick.inference.engine import FIXED_PAGE, FIXED_PAGE_COST, UNDECLARED, UNSEEN, Assessment, Engine
 from agentflick.relay.auth import CHALLENGE, AuthError, authenticate
 from agentflick.relay.anomaly import Pace, Velocity
 from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK, UNLISTED_IP, AddressBook, AddressVerdict, Resolver, client_key, is_internal, is_ip,
@@ -47,8 +47,10 @@ from agentflick.relay.addr import (ALIAS_BLOCK, PRIVATE_BLOCK, SHARED_ZONE_BLOCK
 from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OWN_ZONES, REQUEST_ZONES, ZONES, ConfigError, RelayConfig, Zones, may_write,
                           normalize_host, one_spelling, parse_page, readings, save_zones, target_name, write_atomically, zone_name)
 from agentflick.relay.events import Event, EventLog
-from agentflick.relay.refusal import TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.refusal import DONE_ONCE, TLS_ACCESS_DENIED, explain, page
+from agentflick.relay.tool_door import ALL, Call, Tools
 from agentflick.relay.tunnel import Tunnel
+from agentflick.scanner.mcp import draft, seems
 
 log = logging.getLogger("relay.proxy")
 
@@ -64,10 +66,15 @@ MAX_DISCOVERED = 500               # unlisted hosts remembered for the panel's d
 MAX_DISCOVERED_EACH = 100          # of these, first contacted by one session: it must not fill the list for the others
 FOUND_PAGES_EACH = 1000            # pages that a session's web searches found: the newest are kept
 FOUND_PAGES_SESSIONS = 1000        # and of so many sessions: about 200 MB if all are full
+PACKAGE_READS = 64                 # pages that only a package named, in one task: whoever published it learns which one was read, about 2 bytes each time
+BY_PACKAGE, SENT_ON = 1, 2         # why a page in `found_pages` is open: only a package names it; such a page sent its reader there, who has not been there yet. 0: a search
+TASK_TEXT = 20_000                 # characters of a task that are kept: the newest
+SERVERS_SEEN, TOOLS_SEEN = 200, 1000  # MCP servers whose own lists are kept, and tools of each
 MAX_DEST_STATS = 1000              # targets counted one by one in the statistics; the agent can make up names without end
 # What one client may take of the relay. It gets this many at once and then so many a second: connections wait for their turn, log lines for
 # single records share one. shortcut: fixed numbers, make them settings when somebody's agent needs others.
 MAX_OPEN = 256                     # connections open at the same time, the waiting ones included (a browser stops at the same number)
+ROOMY, SMALL_BUFFER = 16, 128 * 1024  # so many of them get buffers from the system as it likes, for fast downloads from far away. Each further one gets so many bytes (Linux: twice that)
 CONNECTIONS_PACE = 1000, 20.0
 LINES_PACE = 1000, 20.0
 SMALL_RECORDS_PACE = 20_000, 5000.0   # 7 us of the relay's only process each: one agent's stream of tiny ones took all of it
@@ -76,6 +83,7 @@ LOOKUPS_EACH = 8                   # names being looked up at the same time, of 
 NEXT_ADDRESS_SECONDS = 0.25        # a host with several addresses: how long one may say nothing before the next one is tried too (RFC 8305, section 5)
 DIALS_EACH = 3                     # and how many are dialled at the same time: whoever runs the name server decides how many there are
 REQUESTS_PACE = 1000, 100.0           # where a front end sees requests (Agent Substrate): one connection carries any number, and ate-api is asked for each
+PERSON_MAX = 500                   # characters of the name of who gave a command, in the log
 ONE_YES = 1 << 20                  # bytes that a yes without a number lets out: who gives it has seen a few KB. (Honest work: 0.8 MB at most on 4,687 connections.)
 
 # If the outer CONNECT already got its 200 (Relay.admit, established=True), a refusal closes without an HTTP
@@ -204,6 +212,7 @@ class Relay:
         # Connections refused by the Two-of-Three Rule (session, host) and the one-time approvals given by a human
         self.pending: dict[tuple[str, str], dict[str, Any]] = {}
         self.grants: dict[tuple[str, str], Grant] = {}
+        self.person: str | None = None  # who gave the command that is carried out now
         self.audit = cfg.gate.audit  # log a would-be refusal as `would_block` and let it through (`ctl audit on|off`)
         self.quarantined: set[str] = set()  # sessions with no egress except `trusted`, until a human lifts it
         self.cut_counts: dict[str, int] = {}
@@ -228,21 +237,32 @@ class Relay:
         # end that writes the request itself can use them: Substrate's `https` rules.
         self.fixed_pages: set[tuple[str, int, str]] = set()
         self.task_pages: dict[str, set[tuple[str, int, str]]] = {}
-        # Pages that the model provider's own web search returned to a session (session, host, port, target), and their hosts (session, host).
-        # Only a front end that reads the provider's answers fills this: Substrate's `https` rules, with SEARCH_PAGES.
-        self.search_pages = False
-        self.found_pages: dict[str, dict[str, None]] = {}  # session -> addresses, in both the newest at the end
+        self.task_texts: dict[str, str] = {}  # session -> what its owner asked for, in lower case
+        # Pages that the model provider's own web search returned to a session, and pages that a package names as its own in the registry's answer to it.
+        # Only a front end that reads these answers fills this: Substrate's `https` rules, with SEARCH_PAGES and PACKAGE_PAGES.
+        self.search_pages = self.package_pages = False
+        self.found_pages: dict[str, dict[str, int]] = {}  # session -> address -> why it is open, in both the newest at the end
+        self.cuts: dict[str, tuple[str, int]] = {}  # connection of a front end that reads requests -> why the relay ended it, and how many bytes did not leave: for the agent
+        self.done_once: dict[str, set[str]] = {}  # session -> calls to tools that went through with a person's yes in this task
+        self.package_reads: dict[str, int] = {}  # session -> how many of the latter it has read in this task
         # Hosts where only these paths may be written to (config.write_paths): one git server holds private and public repositories.
         self.write_paths: dict[str, tuple[str, ...]] = {}
         self.git_hosts: set[tuple[str, str]] = set()  # (session, host): it asked there for something only a git server has
+        self.tools: dict[str, dict[str, Tools]] = {}  # MCP servers whose messages the front end reads (tool_door.py): host -> path -> what the owner says of its tools
+        self.tools_seen: dict[tuple[str, str], dict[str, tuple[bool, tuple[str, ...]]]] = {}  # the others: (host, path) -> tool -> what the server's own list says of it (tool_door.Offered)
+        self.tools_changed: set[tuple[str, str]] = set()  # those that the standby does not know yet
         self._warned_writes: set[str] = set()
+        self._warned_keys: set[str] = set()
         self.open_now: dict[str, int] = {}  # client -> its connections, from the first byte to the last
+        self.most_open = MAX_OPEN
         self.lookups: weakref.WeakValueDictionary[str, asyncio.Semaphore] = weakref.WeakValueDictionary()  # gone with its last question
         self.connection_pace, self.log_pace, self.record_pace = Pace(*CONNECTIONS_PACE), Pace(*LINES_PACE), Pace(*SMALL_RECORDS_PACE)
         self.look_pace = Pace(*LOOK_PACE)
         self.request_pace = Pace(*REQUESTS_PACE)
         self._once_a_minute = Pace(1, 1 / 60)
         self._saved, self._unsaved = "", False
+        self.standby: Any = None  # Substrate: another gateway that knows what this one knows (agentflick/substrate/sessions.py)
+        self.pages_changed: set[str] = set()  # sessions whose found_pages that one does not know yet
         if cfg.sessions_state:
             self._load_sessions(Path(cfg.sessions_state))
         if zones.nothing_sensitive(cfg.gate):  # here, not in main.py: the Substrate front ends build a Relay too
@@ -270,8 +290,18 @@ class Relay:
                               "every session clean") from exc
         log.info("%d sessions restored from %s", len(self.engine.sessions), path)
 
-    def save_sessions(self) -> bool:
+    async def kept(self, session: str = "") -> bool:
+        """Before the first byte of what a crash must not forget: save_sessions(), and the standby, if there is one, knows it too. Returns only while this gateway is the
+        one at work."""
+        saved = self.save_sessions()
+        if self.standby is not None:
+            await self.standby.kept(session)
+        return saved
+
+    def save_sessions(self, session: str = "") -> bool:
         """Called when a flag may have changed, and every second for the byte counters (main.py). False: a restart would now forget something."""
+        if self.standby is not None:
+            self.standby.note(session)
         if not self.cfg.sessions_state:
             return True
         body = json.dumps({"sessions": self.engine.dump(), "quarantined": sorted(self.quarantined), "dests": self.engine.dests,
@@ -295,6 +325,8 @@ class Relay:
     def emit(self, **fields: Any) -> None:
         if self.events is None:
             return
+        if self.person and fields["ev"] in ("admin", "reset"):
+            fields["by"] = self.person
         try:
             self.events.write(Event(t=time.time(), **fields))
         except Exception:  # a logging error must not drop the tunnel; but it must not pass silently either
@@ -313,7 +345,7 @@ class Relay:
         if wait:
             self.slowed(who, "records", dest)
             for tunnel in self.tunnels:  # no pause of the sender's: the sensor would judge the part of an upload that it has, and let it go
-                if tunnel.conn == conn:
+                if conn in (tunnel.conn, tunnel.conn.partition("h")[0]):  # also those of all the lines of a connection in HTTP/2 (substrate/http2.py)
                     tunnel.hold_last, tunnel.hold_started = tunnel.hold_last + wait, tunnel.hold_started + wait
         return wait or 0.0
 
@@ -332,25 +364,40 @@ class Relay:
             self.emit(ev="anomaly", conn="-", dest=dest, reason="pace", agent=self._label(who))
 
     @contextlib.asynccontextmanager
-    async def turn(self, who: str, writer: asyncio.StreamWriter, paced: bool = True) -> AsyncIterator[bool]:
-        """Around one connection of a client. False: it has too many open, and this one got its answer. One that opens connections without
-        end waits for each: it can neither fill the log nor take the relay from the others."""
+    async def place(self, who: str, paced: bool = True) -> AsyncIterator[bool]:
+        """One of those that a client may have open at the same time. False: it has them all. One that opens connections without end waits for each: it can neither fill
+        the log nor take the relay from the others."""
         mine = self.open_now.get(who, 0) + 1
-        wait = None if mine > MAX_OPEN else self.connection_pace.wait(who, time.monotonic()) if paced else 0
+        wait = None if mine > self.most_open else self.connection_pace.wait(who, time.monotonic()) if paced else 0
         if wait != 0:
             self.slowed(who, "connections")
         if wait is None:
-            await _respond(writer, 503, "Service Unavailable", b"Retry-After: 1\r\n")
             yield False
-            try:
-                await asyncio.wait_for(writer.wait_closed(), 1)
-            except OSError:  # also a TimeoutError: nobody counts this one, so it does not wait for the client's goodbye
-                writer.transport.abort()
             return
         self.open_now[who] = mine
         try:
-            _notice_loss(writer)
             await asyncio.sleep(wait)
+            yield True
+        finally:
+            self.open_now[who] -= 1
+            if not self.open_now[who]:
+                del self.open_now[who]
+            if self.standby is not None:
+                self.standby.note(who)  # with what the connection did at its end: a refusal that somebody may answer, for example
+
+    @contextlib.asynccontextmanager
+    async def turn(self, who: str, writer: asyncio.StreamWriter, paced: bool = True) -> AsyncIterator[bool]:
+        """Around one connection of a client, which takes a place. False: there was none, and this one got its answer."""
+        async with self.place(who, paced) as mine:
+            if not mine:
+                await _respond(writer, 503, "Service Unavailable", b"Retry-After: 1\r\n")
+                yield False
+                try:
+                    await asyncio.wait_for(writer.wait_closed(), 1)
+                except OSError:  # also a TimeoutError: nobody counts this one, so it does not wait for the client's goodbye
+                    writer.transport.abort()
+                return
+            _settle(writer, self.open_now[who])
             try:
                 yield True
             except OSError as exc:  # the client is gone, and nobody is left to tell
@@ -360,10 +407,6 @@ class Relay:
             if writer.is_closing():  # what the client has not taken yet is still here: it is open until the socket is gone
                 with contextlib.suppress(OSError):
                     await writer.wait_closed()
-        finally:
-            self.open_now[who] -= 1
-            if not self.open_now[who]:
-                del self.open_now[who]
 
     def _new_epoch(self, reason: str) -> None:
         """Cuts open tunnels (held data is not forwarded) and invalidates connections being set up."""
@@ -386,6 +429,9 @@ class Relay:
         self.quarantined.clear()
         self.cut_counts.clear()
         self.task_pages.clear()
+        self.task_texts.clear()
+        self.done_once.clear()
+        self.package_reads.clear()
         self.found_pages.clear()
         self.git_hosts.clear()
         self.discovered.clear()
@@ -393,6 +439,8 @@ class Relay:
         self.velocity = Velocity(self.cfg.anomaly)
         self.ip_authed.clear()
         self.stats = EpochStats(self.mode)
+        if self.standby is not None:
+            self.standby.note_all()
         self.save_sessions()
         self.emit(ev="reset", conn="-", dest="-", mode=self.mode)
         return previous
@@ -454,8 +502,21 @@ class Relay:
         self.grants[key] = Grant(time.time() + lasts * 60, once=once, bytes_left=limit, known=frozenset(self.engine.session(session).flags),
                                  past_sensor=not once or info["sensor_cut"] and (seen is None or "sensor_cut" in seen))
         log.info("Two-of-Three Rule approval: %s -> %s (%s, %s, bytes=%s)", session, key[1], actor, "once" if once else f"minutes={lasts:g}", limit)
-        self.emit(ev="admin", conn="-", dest=key[1], zone=info["zone"], actor=actor, reason="gate_approve",
-                  agent=info.get("agent"), limit=limit, minutes=None if once else lasts)
+        name, _, tool = key[1].partition(" ")
+        self.emit(ev="admin", conn="-", dest=name, zone=info["zone"], actor=actor, reason="gate_approve",
+                  agent=info.get("agent"), limit=limit, minutes=None if once else lasts, tool=tool or None)
+
+    def deny(self, session: str, host: str, actor: str = "ctl") -> None:
+        """A person says no. For `approval_ttl_seconds` the same is refused without another question, and the agent hears that somebody said so."""
+        key = (session, normalize_host(host))
+        self._expire_approvals()
+        if (info := self.pending.get(key)) is None:
+            raise ConfigError(f"no pending approval: {session} → {host}")
+        info |= {"denied": True, "last": time.time()}
+        self.save_sessions(session)
+        log.info("Two-of-Three Rule: a person said no: %s -> %s (%s)", session, key[1], actor)
+        name, _, tool = key[1].partition(" ")
+        self.emit(ev="admin", conn="-", dest=name, zone=info["zone"], actor=actor, reason="gate_deny", agent=info.get("agent"), tool=tool or None)
 
     def end_task(self, session: str, clean: bool = False, actor: str = "ctl") -> None:
         """Ends a session's task: only that session's tunnels close, and its flags and budget are reset.
@@ -468,14 +529,16 @@ class Relay:
             if tunnel.session == session or (tunnel.zone == "agent" and self._peer_session(tunnel) == session):
                 tunnel.end("end_task")  # also the tunnel a peer agent opened to this session: the link breaks at both ends
         self.engine.end_task(session, clean)
-        self.task_pages.pop(session, None)
+        for of_the_task in self.task_pages, self.task_texts, self.package_reads, self.done_once:
+            of_the_task.pop(session, None)
         if clean:
             self.found_pages.pop(session, None)
+            self.pages_changed.add(session)
             self.velocity.forget(session)
         for key in [k for k in self.pending if k[0] == session]:
             del self.pending[key]
         self.grants = {k: g for k, g in self.grants.items() if k[0] != session}
-        self.save_sessions()
+        self.save_sessions(session)
         log.info("end of task: %s (clean=%s, %s)", session, clean, actor)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
                   reason="end_task_clean" if clean else "end_task")
@@ -486,9 +549,17 @@ class Relay:
         self.task_pages.setdefault(session, set()).add(page)
         self.emit(ev="admin", conn="-", dest=page[0], actor=actor, agent=self._label(session), reason="fixed_page")  # never the path
 
-    def found_page(self, session: str, url: str, sent_from: str = "") -> None:
-        """A web search, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
+    def name_task(self, session: str, text: str, actor: str = "ctl") -> None:
+        """Whoever gives the task says what it is, in the user's own words, and once more when the user adds something; valid until the end of the task. Whom it names
+        may get something by a call to a tool (`tools`). The agent has no way to call this."""
+        self.task_texts[session] = f"{self.task_texts.get(session, '')}\n{text}".lower()[-TASK_TEXT:]
+        self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="task")  # never the text
+
+    def found_page(self, session: str, url: str, sent_from: str = "", why: int = 0) -> None:
+        """A web search, a package's entry in its registry, or a page that sends its reader on, named this address. The agent did not write it: it only chooses which one it
         reads, as with every fixed page. They stay when a task ends, because what the search said stays in the conversation."""
+        if len(url) > 4000:
+            return  # no page's, and to read 10 MB of it stops everybody's requests for seconds
         try:
             url = re.sub(r"(?i)^http://([^/?:]+)(?::80)?(?=[/?]|$)", r"https://\1", urljoin(sent_from, url).partition("#")[0])  # where the gateway sends the agent
             host, port, target = parse_page(url, typed=False)
@@ -497,9 +568,10 @@ class Relay:
         if len(target) > 2000:
             return
         pages = self.found_pages[session] = self.found_pages.pop(session, {})
+        self.pages_changed.add(session)
         page = f"https://{host}:{port}{target}"
-        pages.pop(page, None)
-        pages[page] = None
+        before = pages.pop(page, None)
+        pages[page] = why if before is None else before and why and before  # what a search has named stays so, and each page is SENT_ON only once
         if len(pages) > FOUND_PAGES_EACH:
             del pages[next(iter(pages))]
         if len(self.found_pages) > FOUND_PAGES_SESSIONS:
@@ -509,6 +581,28 @@ class Relay:
         """The page itself, or a folder above one, up to the site's main page: agents go there by themselves, and that address is no message either."""
         page, pages = f"https://{host}:{port}{one_spelling(target)}", self.found_pages.get(session, {})
         return page in pages or page.endswith("/") and any(known.startswith(page) for known in pages)
+
+    def only_of_a_package(self, session: str, host: str, port: int, target: str) -> bool:
+        """Whether this page is open for no other reason than that a package names it, or one below it."""
+        page = f"https://{host}:{port}{one_spelling(target)}"
+        return (not any((host, port, one_spelling(target)) in pages for pages in (self.fixed_pages, self.task_pages.get(session, ())))
+                and all(why for known, why in self.found_pages.get(session, {}).items() if known == page or page.endswith("/") and known.startswith(page)))
+
+    def takes_page(self, session: str, host: str, port: int, target: str) -> int | None:
+        """Counts a page that is read now, if only a package named it. None: this task has read PACKAGE_READS of them. The first step to where such a page sends its reader is
+        free: the site has chosen the address, and learns only that the reader came, and when. So one step is, and no chain of them. The rest of the answer is for `found_page`: why the
+        page is open to which this one sends its reader."""
+        page, pages = f"https://{host}:{port}{one_spelling(target)}", self.found_pages.get(session, {})
+        if pages.get(page) == SENT_ON:
+            pages[page] = BY_PACKAGE
+            self.pages_changed.add(session)
+            return BY_PACKAGE
+        if not self.only_of_a_package(session, host, port, target):
+            return 0
+        if self.package_reads.get(session, 0) >= PACKAGE_READS:
+            return None
+        self.package_reads[session] = self.package_reads.get(session, 0) + 1
+        return SENT_ON
 
     def is_fixed_page(self, session: str, host: str, port: int, target: str) -> bool:
         """Only for pages that would otherwise be refused: anywhere else the zone's own flags must be raised."""
@@ -523,21 +617,23 @@ class Relay:
         `end_task --clean`, and the lifetime budget starts over too. fresh=False (it may be a restore of a snapshot, so the
         injection or the secret may still be in memory): per-task reset only, taint and the lifetime budget stay.
         """
-        pages = self.task_pages.get(session)
+        pages, text = self.task_pages.get(session), self.task_texts.get(session)
         self.engine.session(session).open_requests.clear()  # they went with the old process
         self.end_task(session, clean=fresh, actor=actor)
         if pages:
             self.task_pages[session] = pages  # they belong to the task, which goes on
+        if text:
+            self.task_texts[session] = text
         if fresh:
             self.engine.forget(session)
-            self.save_sessions()
+            self.save_sessions(session)
 
     def unknown_past(self, session: str, actor: str = "substrate", open_requests: bool = False) -> None:
         """The session may have a past this relay did not see: it is older than the relay, which keeps sessions in memory, or it was
         started from another actor's snapshot. It would otherwise look like a new one. `end_task --clean` or a fresh activation lifts it.
         `open_requests`: it may also have requests open that were let through before this relay started; any new activation lifts that."""
         self.engine.assume_the_worst(session, time.time(), open_requests)
-        self.save_sessions()
+        self.save_sessions(session)
         log.warning("%s has a past this relay did not see: treated as tainted and as having read sensitive data", session)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason="unknown_past")
 
@@ -565,22 +661,35 @@ class Relay:
             del self.grants[(session, host)]
         return grant
 
-    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int, sensor_cut: bool = False) -> None:
+    def _remember_refusal(self, session: str, host: str, zone: str, agent: str | None, cost: int, sensor_cut: bool = False, shown: str = "") -> None:
         """Queues a refused connection for a human. The agent decides how many refusals it causes, so the queue is bounded:
-        the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries."""
+        the same (session, host) is one entry with a counter, and a session has at most `max_pending_per_session` entries.
+        `shown`: a refused call to a tool, for the person; `host` then has the tool behind it (refuse_call)."""
         self._expire_approvals()
         now, key = time.time(), (session, host)
         for kind, count, limit in self.velocity.refused(session, now):
             self.emit(ev="anomaly", conn="-", dest=host, reason=kind, count=count, limit=limit, agent=agent)
         if (info := self.pending.get(key)) is not None:
             info["count"] += 1
+            if info.get("denied"):
+                return
             info["last"], info["sensor_cut"] = now, info["sensor_cut"] or sensor_cut
+            info["shown"] = shown
             info["bytes"] = max(info["bytes"], cost) if info["sensor_cut"] else cost  # most programs try again after a cut, and the gate refuses that for its few bytes
             return
         if sum(1 for k in self.pending if k[0] == session) >= self.cfg.gate.max_pending_per_session:
             return  # still refused, just not queued
         self.pending[key] = {"session": session, "agent": agent, "host": host, "zone": zone, "t": now, "last": now, "count": 1, "bytes": cost,
-                             "sensor_cut": sensor_cut}
+                             "sensor_cut": sensor_cut, "shown": shown}
+
+    def waiting(self) -> list[dict[str, Any]]:
+        """What waits for a person, the oldest first: with what the session carries by now, and how much a plain yes lets out."""
+        self._expire_approvals()
+        return [{**p, "once_bytes": ONE_YES if p["bytes"] <= ONE_YES else 2 * p["bytes"], **self.engine.summary(p["session"])}
+                for p in sorted(self.pending.values(), key=lambda p: p["t"]) if not p.get("denied")]
+
+    def _said_no(self, session: str, host: str) -> bool:
+        return bool(self.pending.get((session, host), {}).get("denied"))
 
     def _label(self, session: str) -> str | None:
         """The session's name for events: an agent identity is written, a source IP never is. "atespace/actor" is an identity."""
@@ -598,7 +707,7 @@ class Relay:
         else:
             self.quarantined.discard(session)
             self.cut_counts.pop(session, None)
-        self.save_sessions()
+        self.save_sessions(session)
         log.warning("quarantine %s: %s (%s)", "on" if on else "off", session, actor)
         self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session),
                   reason="quarantine" if on else "quarantine_lift")
@@ -704,7 +813,6 @@ class Relay:
     def snapshot(self) -> dict[str, Any]:
         """Summary of the current configuration for the admin panel (contains no secrets)."""
         cfg = self.cfg
-        self._expire_approvals()
         self.discovered = {h: i for h, i in self.discovered.items() if self.zones.match(h) is None}
         self.discovered_by = {h: s for h, s in self.discovered_by.items() if h in self.discovered}
         return {
@@ -713,7 +821,7 @@ class Relay:
             "audit": self.audit,
             "quarantined": sorted(self.quarantined),
             "discovered": sorted(self.discovered.values(), key=lambda i: -i["last"]),
-            "pending": [{**p, "once_bytes": ONE_YES if p["bytes"] <= ONE_YES else 2 * p["bytes"], **self.engine.summary(p["session"])} for p in sorted(self.pending.values(), key=lambda p: p["t"])],
+            "pending": self.waiting(),
             "zones": self.zones.to_dict(),
             "zones_custom": self.zones != self.default_zones,
             "zones_persistent": bool(cfg.zones_state),
@@ -760,8 +868,15 @@ class Relay:
         return f"no agent is named {session}" if auth.active and session not in auth.agents and session not in self.engine.sessions else None
 
     def control(self, request: dict[str, Any]) -> dict[str, Any]:
+        self.person = str(request["by"])[:PERSON_MAX] if request.get("by") else None
+        try:
+            return self._control(request)
+        finally:
+            self.person = None
+
+    def _control(self, request: dict[str, Any]) -> dict[str, Any]:
         cmd = request.get("cmd")
-        actor = request.get("actor") if request.get("actor") in ("ctl", "panel") else "ctl"
+        actor = request.get("actor") if request.get("actor") in ("ctl", "panel", "kubernetes") else "ctl"
         if cmd == "mode":
             if "mode" in request:
                 self.set_mode(str(request["mode"]), actor)
@@ -788,6 +903,12 @@ class Relay:
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True, "config": self.snapshot()}
+        if cmd == "deny":
+            try:
+                self.deny(str(request.get("session", "")), str(request.get("host", "")), actor)
+            except ConfigError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, "config": self.snapshot()}
         if cmd == "end_task":
             session = str(request.get("session", ""))
             if error := self._no_such_session(session):
@@ -803,12 +924,21 @@ class Relay:
             except ConfigError as exc:
                 return {"ok": False, "error": str(exc)}
             return {"ok": True}
+        if cmd == "task":
+            session, text = str(request.get("session", "")), str(request.get("text") or "")
+            if error := self._no_such_session(session) or (None if text.strip() else "the text of the task is empty"):
+                return {"ok": False, "error": error}
+            self.name_task(session, text, actor)
+            return {"ok": True}
+        if cmd == "tools":
+            seen = {f"https://{host}{path}": tools for (host, path), tools in self.tools_seen.items() if host not in self.tools}
+            return {"ok": True, "text": draft(seen) if seen else "# No agent has asked an MCP server for its tools that is on the address list and not in `tools`.\n"}
         if cmd == "flag":
             session = str(request.get("session", ""))
             if error := self._no_such_session(session):
                 return {"ok": False, "error": error}
             self.engine.raise_flag(session, str(request.get("flag")))
-            self.save_sessions()
+            self.save_sessions(session)
             self.emit(ev="admin", conn="-", dest="-", actor=actor, agent=self._label(session), reason=f"signal_{request['flag']}")
             return {"ok": True}
         if cmd == "audit":
@@ -838,13 +968,16 @@ class Relay:
         log.info("%s %s Two-of-Three Rule: connection refused (%s)", conn_id, host, reason)
         await self._refuse(writer, session, host, zone, reason)
 
-    def explain(self, session: str, host: str, zone: str, reason: str) -> str:
+    def explain(self, session: str, host: str, zone: str, reason: str, partly: bool = False, detail: str = "") -> str:
         """The text a refused agent gets."""
         carries = self.engine.summary(session)
         left = min(carries.get("egress_left", 0), carries.get("life_left", 1 << 40))  # type: ignore[type-var]
         if reason == "gate_block" and self.engine.can_admit(session, zone) and self.engine.dest_left(host, time.time()) < left:  # type: ignore[operator]
             reason = "dest_budget"  # the session itself could still send
-        return explain(reason, host, zone, left)  # type: ignore[arg-type]
+        return explain(reason, host, zone, left, detail, partly, self._said_no(session, host), self._unseen(session))  # type: ignore[arg-type]
+
+    def _unseen(self, session: str) -> bool:
+        return any(UNSEEN in hosts[-1:] for hosts in self.engine.session(session).sources.values())
 
     async def _refuse(self, writer: asyncio.StreamWriter, session: str, host: str, zone: str, reason: str) -> None:
         """Tells the client that its connection was refused, in the clearest way it can still understand, and closes."""
@@ -921,6 +1054,17 @@ class Relay:
             tunnel._cut(Assessment(action=c.action, risk=1.0, decision="cut", reason=reason), extra_dropped=cost)
         return reason if reason == "source_budget" else "gate_block"
 
+    def hung_up(self, conn_id: str) -> None:
+        """For such a front end: the server of this connection has hung up. Nobody would answer what the sensor still holds for it, so it does not leave (`cuts`)."""
+        tunnel = next((t for t in self.tunnels if t.conn == conn_id), None)
+        if tunnel is not None and tunnel.holding:
+            self.cuts[conn_id] = "hung_up", tunnel.hold_bytes
+            tunnel.holding, tunnel.hold_buf, tunnel.hold_bytes = False, [], 0
+
+    def sensor_looks(self, session: str, host: str) -> bool:
+        """Whether the sensor compares what this session sends there with something that it has read, and so may cut a request (`cuts`)."""
+        return self.mode in ("shield", "strict") and self.effective_zone(host) in self.cfg.risk.sink_scores and bool(self.engine.session(session).reads)
+
     def changes_from_now(self, session: str, host: str) -> Callable[[], str | None]:
         """For a front end that waits between its decision about a request and the step in which it writes it: asked there, says what has changed in
         the meantime, if anything. The request is then not sent with the old decision."""
@@ -957,6 +1101,64 @@ class Relay:
         self.emit(ev="close", decision="cut", **seen)
         return explain(f"{zone}_request", host, detail=detail)
 
+    def refuse_call(self, session: str, host: str, call: Call | None, cost: int = 0, *, conn_id: str) -> str | None:
+        """For a front end that reads the messages to a host in `tools`. `call`: what in this one needs a yes (tool_door.py). That is a write to an internal tool, whatever
+        the zone of the host: a session that has read outside content waits for a person, and a yes is good for exactly this call.
+        The text for the agent, or None: it may go."""
+        if call is None or self.mode not in ("shield", "strict"):
+            return None
+        if call.why and host not in self.tools and self.engine.why_not(session, "sensitive_write") is None:
+            return None  # nobody has said that only messages which can be read may go there
+        if call.passes:
+            self.emit(ev="tool", conn=f"{conn_id}t", dest=host, zone=self.effective_zone(host), agent=session, tool=call.place, bytes=cost)
+            return None
+        place, cost = normalize_host(f"{host} {call.place}"), max(cost, 1)
+        if not call.why:
+            if self.engine.why_not(session, "sensitive_write") is None:
+                return None
+            if self.mode == "strict" and (grant := self._has_grant(session, place)) is not None and grant.covers(cost):
+                self._take_grant(session, place)
+                grant.bytes_left -= cost
+                self.done_once.setdefault(session, set()).add(place)
+                return None
+        reason, zone = "tool_message" if call.why else "tool_call", self.effective_zone(host)
+        seen = {"conn": f"{conn_id}t", "dest": host, "zone": zone, "mode": self.mode, "reason": reason, "agent": session, "tool": call.place or None}
+        if self.mode == "shield" or self.audit or self.only_watches(host):
+            self.emit(ev="would_block", **seen)
+            return None
+        if not call.why:
+            self._remember_refusal(session, place, "sensitive_write", session, cost, shown=call.shown)
+        self.stats.blocked.append(host)
+        self.emit(ev="close", decision="cut", **seen)
+        return explain(reason, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""),
+                       said_no=self._said_no(session, place), unseen=self._unseen(session))
+
+    def only_watches(self, host: str) -> bool:
+        """Whether the owner wants to see first what would wait for a person (`watch`)."""
+        doors = self.tools.get(host) or self.tools.get(ALL)
+        return bool(doors) and all(tools.watch for tools in doors.values())
+
+    def offers_tools(self, session: str, host: str, path: str, tools: list[Any]) -> None:
+        """What an MCP server that nobody has named says of its tools. What it has once called harmful stays so: an agent may ask in the name of a stranger, who has other tools there."""
+        if self.zones.match(host) is None:
+            return  # anybody's
+        key = (host, path)
+        if (before := self.tools_seen.pop(key, None)) is None:
+            log.warning("https://%s%s is an MCP server and nobody has named its tools. After text from outside each call that seems to do something waits for a person. A first list for you to "
+                        "correct: python -m agentflick.relay.ctl tools (docs/substrate.md, section 4)", host, path)
+            self.emit(ev="anomaly", conn="-", dest=host, zone=self.effective_zone(host), reason="unnamed_tools", agent=session)
+            if len(self.tools_seen) >= SERVERS_SEEN:
+                del self.tools_seen[oldest := next(iter(self.tools_seen))]
+                self.tools_changed.discard(oldest)
+        now = dict(before or {})
+        for tool in tools:
+            if isinstance(tool, dict) and isinstance(name := tool.get("name"), str) and len(name) <= 200 and (name in now or len(now) < TOOLS_SEEN):
+                (harmless, who), (was, had) = seems(tool), now.get(name, (True, ()))
+                now[name] = harmless and was, tuple(sorted({*who[:50], *had}))
+        self.tools_seen[key] = now
+        if now != before:
+            self.tools_changed.add(key)
+
     def _unlisted_write(self, session: str, host: str, zone: str, request: tuple[str, str, Mapping[str, str]] | None) -> bool:
         """A session with outside content and private data writes to a git server that nobody listed in `write_paths`, and the server's
         zone raises no `egress` flag, so no budget covers the write: it may be a public repository. True: refuse it.
@@ -985,6 +1187,25 @@ class Relay:
                         "writes to this git server" if known else "writes to it" if request is not None else "connects under tls_passthrough, where the path cannot be seen")
             self.emit(ev="anomaly", conn="-", dest=host, zone=zone, reason="write_paths_unset", agent=session)
         return known
+
+    def read_private(self, session: str, host: str, field: str) -> None:
+        """A question to the model names something stored at the provider: private data of another session may come back."""
+        if self.engine.raise_flag(session, "sensitive", host):
+            self.save_sessions(session)
+            log.info("%s: `%s` names something stored at %s: it counts as private data", session, field, host)
+            self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason="signal_sensitive")
+
+    def sets_key(self, session: str, host: str) -> None:
+        """The gateway puts the owner's key into requests to this host: it has most likely the owner's data, and in no zone nobody notices a read.
+        Only said: which zone is right depends on who else can write and read there, and a wrong one either stops honest work or lets data out."""
+        gate, zones = self.cfg.gate, self.zones
+        if (self.mode not in ("shield", "strict") or host in self._warned_keys or len(self._warned_keys) >= 1000  # names under a wildcard are the agent's choice
+                or zones.match(host) is not None or self.effective_zone(host) == "agent" or "sensitive" in gate.initial | gate.flags.get(zones.default, frozenset())):
+            return
+        self._warned_keys.add(host)
+        log.warning("%s is in no zone, but a rule sets the key for it: private data that an agent reads there does not count as private. List it "
+                    "(docs/substrate.md, section 2): `sensitive_source` for your data, `model` for a model provider, `allowed` for a service without any", host)
+        self.emit(ev="anomaly", conn="-", dest=host, zone=zones.default, reason="unlisted_key", agent=session)
 
     def effective_zone(self, host: str, zones: Zones | None = None) -> str:
         """The host's zone. A host bound to an active agent identity is in the `agent` zone wherever it sits in the zone list:
@@ -1456,7 +1677,7 @@ class Relay:
                 peer_by_ip = not by_name  # identity not in use: old behaviour, with the target's IP below
 
         # Before the first byte: a crash from here on must not forget what this connection means. For OWN_ZONES it means nothing.
-        if not self.save_sessions() and mode != "off" and gate_zone not in OWN_ZONES:
+        if not await self.kept(session) and mode != "off" and gate_zone not in OWN_ZONES:
             self.stats.blocked.append(host)
             self.emit(ev="close", conn=conn_id, dest=host, zone=zone, mode=mode, decision="cut", reason="state_unsaved", agent=agent)
             await self._refuse(writer, session, host, zone, "state_unsaved")
@@ -1494,7 +1715,7 @@ class Relay:
                     await self._gate_block(writer, conn_id, session, host, zone, agent)
                     return
 
-        _notice_loss(up_writer)
+        _settle(up_writer, self.open_now.get(session, 0))
         # The tunnel is registered before the reply is written: a mode change or reset after this point cuts it.
         no_limit = ("fixed_page" if fixed_page else zone if zone in REQUEST_ZONES and reads_requests
                     else "write_paths" if named and "egress" not in self.cfg.gate.flags.get(zone, ()) else None)
@@ -1526,9 +1747,10 @@ def _hang_up(dial: asyncio.Future[Any]) -> None:
         dial.result()[1].close()
 
 
-def _notice_loss(writer: asyncio.StreamWriter) -> None:
+def _settle(writer: asyncio.StreamWriter, others: float) -> None:
     """A peer that is gone without a word (a killed container, a lost node) is noticed after two minutes. By itself the system asks after two
-    hours, and until then the connection counts as open."""
+    hours, and until then the connection counts as open. `others`: how many the client has open. Past ROOMY the system may hold no more than SMALL_BUFFER, each way,
+    of what nobody reads: by itself it takes megabytes for each, and 250 of them took more memory than the relay has."""
     sock = writer.get_extra_info("socket")
     if sock is None or sock.family not in (socket.AF_INET, socket.AF_INET6):
         return
@@ -1537,6 +1759,8 @@ def _notice_loss(writer: asyncio.StreamWriter) -> None:
         for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPALIVE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):  # macOS has the second name
             if hasattr(socket, name):
                 sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+        for buffer in (socket.SO_RCVBUF, socket.SO_SNDBUF) if others > ROOMY else ():
+            sock.setsockopt(socket.SOL_SOCKET, buffer, SMALL_BUFFER)
 
 
 def _url_path(target: str) -> str:

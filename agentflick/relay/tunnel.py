@@ -154,6 +154,10 @@ class Tunnel:
                 if not data:
                     await self._on_eof(direction, writer)
                     return
+                if (standby := self.relay.standby) is not None and not standby.works():
+                    await standby.at_work()  # another gateway may decide for this session by now
+                    if self.closed:
+                        return
                 t0 = time.perf_counter()
                 self.received[direction] += len(data)
                 if parser is None:
@@ -346,6 +350,8 @@ class Tunnel:
 
     async def _finalize_hold(self) -> None:
         """End of hold: depending on the current risk, either cut or forward the buffer to the target."""
+        if self.relay.standby is not None:
+            await self.relay.standby.at_work()
         if not self.holding or self.closed:
             return
         a = self._let_go(self.relay.engine.assess(self.conn, time.time()), self.hold_bytes)
@@ -392,6 +398,8 @@ class Tunnel:
         task = self._hold_task
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
+        if self.ours:
+            self.relay.cuts[self.conn] = "flow_rule" if a.reason is None else a.reason if a.reason == "source_budget" else "gate_block", dropped
         self._abort("cut")
         if a.reason is None or a.reason in LIMIT_REASONS:  # a human may let it go, as when it is refused at the start
             self.relay._remember_refusal(self.session, self.dest, self.zone, self.agent, self.forwarded["out"] + dropped, sensor_cut=a.reason is None)

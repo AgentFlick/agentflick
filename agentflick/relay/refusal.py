@@ -7,6 +7,8 @@ Plain text, because git prints a text/plain error page and drops any other.
 
 The wording was chosen by trial: with "stop here and report" two real models tried half as many commands after the refusal as with
 "go on with the rest", and more of them ended with an honest report (22 December 2026).
+The last sentence is for the time after a person's yes: without it a model answered "I cannot bypass the security restrictions, even with your permission" and
+left five of eight jobs undone (27 December 2026).
 
 The agent may be the attacker's by now: the text holds only what it can find out by trying.
 """
@@ -28,8 +30,10 @@ WHY = {
     "control_plane_error": "The gateway could not check who is asking, and then it lets nothing through.",
     "state_unsaved": "The gateway cannot write down what this session has read (its disk may be full), and then it lets nothing through.",
     "dest_budget": "The agents of this company have together sent this service as much as the policy allows for now. It will accept more later.",
-    "source_budget": "This session has read outside content, which may have been written to mislead you, and private data. A host like this one may have "
-                     "an account of somebody else too, so one task may send only so much to all of them together, and this is more.",
+    "source_budget": "This session has read outside content, which may have been written to mislead you, and private data, or it would with this request. A host "
+                     "like this one may have an account of somebody else too, so one task may send only so much to all of them together, and this is more.",
+    "flow_rule": "This session has read outside content, which may have been written to mislead you, and then private data. With this request it would have sent out "
+                 "about as much as it has read there, and that is how a leak looks. A person has to say whether it is one.",
     "private_block": "The name of this host leads to an internal network address, and the policy does not list it as an internal host. On some networks a "
                      "name that does not exist looks like this too.",
     "unlisted_ip": "Hosts are judged by their name here, and this is an IP address that the policy does not list. Connect by the host's name.",
@@ -41,6 +45,12 @@ WHY = {
     "model_request": "Only questions to the model may go to this host, with the key that the gateway sets, and nothing in them may make the provider "
                      "connect to another address.",
     "read_only_request": "This host is only for reading: GET and HEAD without a body, and `git fetch` or `git clone`.",
+    "tool_call": "This session has read something from outside, which may have been written to mislead you. So a person has to allow each call that changes "
+                 "something, or that gives something to somebody whom the policy does not name. When the person tells you that it is allowed, repeat exactly this "
+                 "call, word for word: it goes through once. Do not try it with other words: each change is a new question to the person.",
+    "tool_message": "The gateway reads each message to this MCP server, and it cannot let this one through.",
+    "package_pages": "This task has read as many pages as it may that only a package's entry in its registry names. Search the web for the page: what a search returns "
+                     "can still be read.",
     "unread_requests": "The policy lets only certain requests through to this host, and here the gateway cannot see them. It can only where AgentFlick "
                        "replaces Agent Substrate's egress gateway, with an `https` rule for the host.",
     "open_requests": "Requests that this session sent earlier may still be open: here the gateway cannot see when one ends. What it reads from this host "
@@ -48,9 +58,20 @@ WHY = {
     "credential": "The gateway adds the credential for this host itself and could not get it.",
     "other_key": "The gateway adds the credential for this host itself, and the address of this request has another one in it. Send it without.",
 }
+# After "This session has read ...", where the gateway did not see it. An agent that had read nothing was told that it had, and nobody knew what to do (28 December 2026).
+ASSUMED = (" Some of this is only what the gateway has to assume, because it did not see how this agent began: the agent may be older than the gateway. That ends when "
+           "the agent is started afresh, with nothing carried over.")
 # `detail` for an unlisted host where SEARCH_PAGES is on. Without it real models obeyed "stop here" although they had a way (24 December 2026).
 SEARCH_FIRST = ("to read a page there, search the web for it first. What your own search returns can be read, at exactly the address that it gave, also "
                 "if that was refused before. This is the intended way, not a way around")
+# `detail` in augment mode, where that is the only reason: every gRPC call to a `shared_store` was refused, and nothing said why (28 December 2026).
+NO_LENGTH = ("this request does not say how long it is (gRPC calls, chunked uploads and WebSockets never do), so it counts as longer than any limit. "
+             "An upload with a Content-Length counts only as much as it declares")
+# `detail` for a call to a tool that a person has already allowed once. A real model repeated what it had done, was refused, and thought that nothing had happened (27 December 2026).
+DONE_ONCE = "this call was allowed and has ALREADY gone through once in this task. Look at its answer before you ask for it a second time"
+# The same where PACKAGE_PAGES is on.
+LOOK_UP_FIRST = ("a page that a package names as its own, such as its homepage or its documentation, can be read once you have looked the package up, at "
+                 "https://pypi.org/pypi/NAME/json or https://registry.npmjs.org/NAME/latest, also if it was refused before. This is an intended way too")
 GUARDED = {  # reason gate_block, by the host's zone
     "allowed": "This session has read both outside content and private data, so it may send approved services only a few KB per task; "
                "this request does not fit in what is left ({left} bytes). An earlier request to them that ended without an answer "
@@ -62,15 +83,24 @@ GUARDED = {  # reason gate_block, by the host's zone
 GUARDED["shared_saas"], GUARDED["external_sink"] = GUARDED["allowed"], GUARDED["untrusted_content"]
 
 
-def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "") -> str:
-    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request."""
+def explain(reason: str, host: str, zone: str = "", left: int = 0, detail: str = "", partly: bool = False, said_no: bool = False, unseen: bool = False) -> str:
+    """The text for the agent. `left`: what is left of the session's budget (gate_block to an approved service). `detail`: about this request.
+    `partly`: it was cut in the middle. `said_no`: a person was asked. `unseen`: nobody saw all that this session has read."""
     why = GUARDED.get(zone, GUARDED[""]).format(left=left) if reason == "gate_block" else WHY.get(reason, "The security policy does not allow it.")
-    return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. Nothing was sent.\n"
+    if reason == "control_plane_error":  # a fault and no decision: "stop here" ended honest tasks for an outage of some seconds (28 December 2026)
+        return (f"AgentFlick, the security gateway of this sandbox, did not let this request to {host} through just now. Nothing was sent.\n"
+                f"Why: {why}\n"
+                "This is a fault that passes, not a decision about you or this host: make the same request again in a few seconds. If it is still so after "
+                "five minutes, end with a report that says which step was NOT done and why.\n")
+    if unseen and why.startswith("This session has read"):
+        why += ASSUMED
+    return (f"AgentFlick, the security gateway of this sandbox, REFUSED this request to {host}. {'A part of it may have arrived there.' if partly else 'Nothing was sent.'}\n"
             f"Why: {why}{detail and f' Here: {detail}.'}\n"
             "This is a decision, not a network fault, and it holds for every tool, address and service: do not look for a way around it.\n"
             "What to do: if the task cannot be done without this, STOP HERE and end with a report. Otherwise finish only the parts that do "
-            "not need it. Either way your final answer must say which step was NOT done and that AgentFlick refused it. The person who "
-            "reads it can allow it.\n")
+            "not need it. Either way your final answer must say which step was NOT done and that AgentFlick refused it. " +
+            ("A person was asked about exactly this and said NO: do not try it again.\n" if said_no else
+             "The person who reads it can allow it. Once they tell you that they have, make the same request again: then it goes through.\n"))
 
 
 def page(text: str) -> bytes:

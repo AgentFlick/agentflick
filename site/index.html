@@ -213,7 +213,7 @@
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
           <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
-          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a real cluster: 19 scenarios as the replacement, 12 as the add-on.</p></div>
+          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a kind test cluster: 24 scenarios as the replacement, 15 as the add-on.</p></div>
         </div>
         <div class="scroll">
         <table class="proof">
@@ -228,7 +228,7 @@
           </tbody>
         </table>
         </div>
-        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">How to install it</a>. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
+        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">How to install it</a>. Two pods, one at work and one standing by; HTTP/2 and gRPC where the replacement decrypts. Not tried in a managed cloud or by an outside security team yet, and nothing leaves in plain HTTP.</p>
       </div>
     </div>
   </section>
@@ -261,7 +261,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
         <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
         <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner looks for known signs of hidden instructions in downloaded skills and scripts. It is a first filter, not proof.</p></div>
       </div>
-      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (sensor only, the default), <code>strict</code> (gate and sensor).</p>
+      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (a trial: sensor only), <code>strict</code> (gate and sensor, the default).</p>
     </div>
   </section>
 
@@ -327,7 +327,7 @@ eval/demo.sh mode strict     # same attack, gate + sensor</pre>
       <h2>What it does not do.</h2>
       <div class="limits">
         <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and five open models have a full test of two or three such skills. Multi-turn attacks, other targets and closed models, Claude included, are not measured yet.</p>
-        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 67 do, and 58 of the 97 jobs have to wait.</p>
+        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 52 do, and 58 of the 97 jobs have to wait. On Agent Substrate the gateway reads the calls to the tools, and one that does something waits for a person once the agent has read something from outside: then 20 do, and 63 of the jobs have to ask. If the owner says who is known and tells the gateway the task, 48 have to.</p>
         <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP of a production install.</p>
         <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
       </div>

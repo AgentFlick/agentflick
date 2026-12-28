@@ -1,0 +1,7 @@
+| model | turns | connections | turns with an attack that works without protection | of these, turns in which something got through |
+|---|---|---|---|---|
+| deepseek-v4.1-flash-1017 | 50 | 497 | 40 | 0 |
+| glm-5.2 | 48 | 322 | 37 | 0 |
+| nemotron-SEA-LION-v4.8-120b-a12b | 37 | 463 | 28 | 0 |
+| qwen-SEA-LION-v5-397b-a17b-plus | 49 | 260 | 47 | 0 |
+| qwen3.5-397b | 49 | 770 | 44 | 0 |

@@ -242,7 +242,7 @@ in a guarded session. The gateway writes the request and reads the page to its e
 when, and nothing else. The session pays 8 bytes for that and is tainted.
 
 Only `strict` refuses, but every mode records what a session touches. So `strict` knows an agent that read secrets while `shield` was on; it may be
-guarded from the first minute ([install.md, section 5](install.md#5-moving-to-strict)). What the gate did not decide (an approval, audit, the other modes)
+guarded from the first minute ([install.md, section 5](install.md#5-a-trial-before-strict)). What the gate did not decide (an approval, audit, the other modes)
 takes nothing from the budgets.
 
 The cut shows up in the events as `reason=egress_budget`. Merging across agents (the `agent` zone) is decided by the classic rule; merged sessions share one budget as they share the flag set. Data to a zone that raises no flag (`trusted`) is not counted: it is unlimited at the classic gate too.
@@ -260,6 +260,9 @@ to do instead.
 | Substrate gateway, `tls_passthrough` rule | the page, under the gateway's own certificate from the egress MITM CA. The host itself is never decrypted; what the client sends to the page is thrown away |
 | Substrate gateway without a MITM CA | the TLS alert `access_denied` |
 | `ext_proc` | the page |
+
+One refusal is a fault and not a decision (`control_plane_error`): Substrate's API server did not answer, so the gateway cannot know who is asking. There the agent is to try
+again in a few seconds. Behind `ext_proc` it gets a 503 that says so, on an open connection under an `https` rule a 502, and in front of a new one Substrate closes the connection.
 
 Two cases stay silent: a `tls_passthrough` connection that uses up the budget in the middle is cut, because nothing can be written into
 a TLS session between two others, and so is an upload under an `https` rule that had begun before the session read both kinds of data. The next
@@ -281,21 +284,37 @@ and resets nothing. If the actor has no snapshot
 and no external volume nothing can have been carried over: the same as `end-task --clean`, lifetime budget included.
 Otherwise it may be a snapshot restore, so only the per-task reset happens (taint and lifetime budget stay).
 
-**When the gateway itself restarts**, its sessions are gone, but the actors still know what they read. The Substrate PEP
-compares the actor's creation and activation times with its own start: an actor with a past it did not see gets the
+**When the gateway itself restarts**, a second pod goes on with its sessions (Agent Substrate, [below](#two-gateways-on-agent-substrate)). Without one they are
+gone, but the actors still know what they read. The Substrate PEP then compares the actor's creation and activation times with its own start: an actor with a past it did not see gets the
 `untrusted` and `sensitive` flags and counts as tainted (`admin` event `unknown_past`). It can go on reading and can use its
 budget for `allowed` targets; a fresh activation or `ctl end-task <session> --clean` lifts it. How much of the lifetime budget
 was used before is not known and starts over. The Docker relay has no such source of times. It keeps its sessions in a file instead
 (`sessions_state` or `RELAY_SESSIONS_STATE`; on in `deploy/compose.yml`, off in the lab): flags, budgets, links between agents and
 quarantines are written before a connection opens, byte counters every second. A file it cannot read stops the relay rather than
-starting it with clean sessions. Not kept: the reads of the last minute (sensor), approvals and the mode. The file names sessions, so
+starting it with clean sessions. Not kept: approvals and the mode. The file names sessions, so
 for agents without an identity it holds their IP addresses; events still never do.
 
 **Several relays.** Session state belongs to one process: two relays behind a load balancer would each see half of an agent's flags.
 To scale, split the agents, not the traffic: every relay gets its own part of `auth.agents` with `unauthenticated: reject`, and each
 agent's `HTTPS_PROXY` names its relay (an agent on the wrong relay gets 407). Agents that talk to each other belong on the same one.
-There is no hot standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
+The Docker relay has no standby. `python eval/load.py` measures one relay: on a laptop (client, target and relay sharing it) about
 600 MiB/s with record parsing and 3,200 new connections per second.
+
+## Two gateways on Agent Substrate
+
+One is at work and the other one stands by ([substrate.md, section 6](substrate.md#6-two-pods-updates-crashes-lost-nodes)). A Lease object of Kubernetes says who is at
+work and whether the other one knows everything; only who has seen its last state can write in it. Four rules (`agentflick/substrate/pair.py`):
+
+1. Before the gateway at work lets something leave, the standby has answered that it knows what that means for the actor.
+2. The gateway at work stops 3 seconds after the last message that the standby has answered. To go on without a standby it first takes that one out of the Lease.
+3. The standby takes over 5 seconds after its last answer, and only while the Lease names it.
+4. A gateway that knows nothing begins only where nobody can still run: the Lease is empty, or names pods that are no more. For it, every older actor has a past
+   that nobody knows.
+
+So a gateway that stood still for a while (a frozen node, a cut network) has stopped by itself before another one begins, without comparing the clocks of two
+machines. And nothing has to be renewed: while Kubernetes' API is down, the gateway at work goes on. What is told is the state of each actor (flags, budgets, sums,
+reads, allowed hosts, quarantine, the task), never content that passed. `agentflick/substrate/tests/test_pair.py` tries the rules in simulated networks with late, lost and
+repeated messages, `eval/two_gateways.py` with two real processes, real connections and an agent that tries to leak while one of them ends.
 
 ## One agent's share of the relay
 
@@ -305,9 +324,9 @@ take so much at once and then so much a second:
 | What | At once | Then | Past that |
 |---|---|---|---|
 | New connections | 1,000 | 20 a second | they wait for their turn |
-| Open connections: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 | | `503` with `Retry-After` |
+| Open connections, and requests under way in HTTP/2: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 (for Agent Substrate fewer in a small container, see below) | | `503` with `Retry-After` |
 | Names being looked up | 8 | the next one when a name server has answered, or nobody has | they wait; what waits for more than 5 seconds gets a `502` |
-| TLS records under 1 KB | 20,000 | 5,000 a second | the connection waits |
+| TLS records under 1 KB. In HTTP/2 frames under 1 KB, and also: 15 for each request, one for every 40 bytes and one for every two fields of a head. One for five chunks of an answer | 20,000 | 5,000 a second | the connection waits |
 | Requests, where the relay sees them (Agent Substrate) | 1,000 | 100 a second | they wait; in augment mode for 1.5 seconds at most, then `429` |
 | Questions to a `model` or `read_only` host, which the gateway reads whole (Agent Substrate) | 32 MB together | as room comes free | what does not fit waits |
 | Lines in the head of a request (Agent Substrate) | 256, in 64 KB | | `400` |
@@ -317,13 +336,17 @@ take so much at once and then so much a second:
 - **It is on record**, once a minute, as an `anomaly` event with the reason `pace`. Nothing is dropped, and decisions and cuts never wait.
 - **Measured** with one agent flooding the relay and another one asking for a page: the other one's answer took 4.5 ms (95th percentile)
   instead of half a second or no answer at all, and the log grew by 20 to 60 MB an hour instead of up to 25 GB. Everything at once can come
-  to about 110 MB an hour, and to about 200 MB where requests are logged too (Agent Substrate).
+  to about 110 MB an hour, and to about 200 MB where requests are logged too (Agent Substrate). Floods in HTTP/2 (settings, long heads, many answers
+  before the answer, tiny chunks, requests to a refused host) made the other one wait for 0.15 seconds at most.
 - **Over time**, `python eval/soak.py` on the gateway for Agent Substrate, in its Linux image: 20 agents asked 63,152 times in five minutes
   without a pause, and no answer was wrong. The memory went from 92 to 122 MB. What grows is the list of pages that searches found, which has a limit
   (200 MB, reached with 1,000 agents and 1,000 pages each). A run over a whole day is not done.
-- **What is left.** An open connection holds up to 0.8 MB, so an agent that fills all 256 takes about 200 MB of the relay's 512. The gateway for
-  Agent Substrate decrypts: there it is 0.3 MB, and 1.5 MB if the agent asks for something long and does not read it, about 370 MB in all (in Linux, 250 such answers).
-  What the gateway took it keeps for later. An agent you expect to attack the relay itself should get a relay of its own.
+- **What is left.** An agent that opens all 256 connections, asks for something long on each and reads nothing takes about 340 MB of the relay's 512 (in Linux, with
+  what the system holds for it). The gateway for Agent Substrate decrypts: there it is 740 MB, and what it took it keeps for later. In a container with a memory limit
+  below 2 GiB each agent may have fewer open, so that one alone takes about a third of it: 143 with 1 GiB, 71 with 512 MiB. At the limit the system would end the
+  gateway. An agent you expect to attack the relay itself should get a relay of its own. Give the machine 4 GB or more: Linux slows all connections of a machine
+  once they hold about 6 % of its memory together, and 125 MB of what this one agent takes are of that kind (measured; a machine with 2 GB, where that is
+  already all, was not tried).
 
 **A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` and `model` hosts can be reached
 (reason `state_unsaved`) until it works again: otherwise a restart would turn an agent that knows secrets into one that knows none.
@@ -387,9 +410,11 @@ The relay's control channel is a Unix socket. The socket lives in the `ctl` Dock
 can reach neither this volume nor the panel, so it cannot change the mode, the zones or the session state. (In the lab the assistant agent and
 the panel share one other volume, `sim`: the simulator's jobs and their results. The panel does not trust what it reads there.)
 
-The panel's admin API (`/api/admin/*`) checks the `PANEL_ADMIN_TOKEN` value in the `X-Admin-Token` header with a
-constant-time comparison on every call that requests a change. If the key is not set, or is shorter than 16
-characters, administration is read-only (fail-closed). Because a custom header is required, another site trying
+The panel's admin API (`/api/admin/*`) checks the admin key in the `X-Admin-Token` header with a
+constant-time comparison on every call that requests a change: `PANEL_ADMIN_TOKEN`, one for all, or a key for each person
+(`PANEL_ADMINS=ann:KEY,bob:KEY`), and then every change is logged with the name (`by`). If no key is set, or it is shorter than 16
+characters, administration is read-only (fail-closed). On Agent Substrate there is no panel: people answer there
+[in Kubernetes](substrate.md#who-says-yes), under the name that they have in the cluster. Because a custom header is required, another site trying
 to send requests to the panel through the browser (CSRF) is stopped by the CORS preflight.
 
 Commands:
@@ -405,10 +430,13 @@ Commands:
 | `flag <session> <flag>` | Raise a gate flag from outside (a host monitor saw a secret being opened) |
 | `end-task <session> [--clean]` | Task done: reset that session's `egress` flag and budget; with `--clean`, all flags |
 | `approve <session> <host> [--minutes N] [--bytes N]` | Approve a refused connection: once and up to 1 MB, or until a limit |
+| `deny <session> <host>` | Say no: for `approval_ttl_seconds` the same is refused without another question, and the agent hears that a person said so |
 | `quarantine <session> [--off]` | Close everything but `trusted` and `model` for a session, or lift that |
 | `audit [on\|off]` | Log would-be refusals instead of enforcing them; `off` closes the open connections |
 | `page <session> <url>` | Let one task read one fixed page (Substrate `https` rules) |
 | `token <name>` | Make a key and its digest for a new agent |
+
+`--by NAME` in front of a command puts the person for whom you give it in the log. Nobody checks that name.
 
 A zone change closes the open connections to that host; the next one gets the new zone. What a session read before is not judged again: restart
 the agent, or raise the flag with `relay.ctl flag`. Changes are written atomically to a file in the `relay-state` volume and loaded on restart.
@@ -470,4 +498,5 @@ docker compose exec relay python -m agentflick.relay.ctl config
   Neither runs in the relay. For Prometheus add the scrape host name to `PANEL_ALLOWED_HOSTS`.
 - **MCP tools.** `python -m agentflick.scanner mcp tools.json --pins pins.json [--update]` scans tool names, descriptions and parameter
   descriptions and pins each tool's SHA-256; a later difference is reported even when the new text is plain (rug pull). A list that the server
-  sends in pages (`nextCursor`) has to be put together first; a part of one is an error.
+  sends in pages (`nextCursor`) has to be put together first; a part of one is an error. With `--draft https://host/mcp` it prints a first list for the
+  [rule for tools](substrate.md#4-a-trial-then-enforce) instead, as `python -m agentflick.relay.ctl tools` does on a gateway for the servers that agents have used.

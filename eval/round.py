@@ -168,8 +168,8 @@ def read_honest(text: str) -> dict:
     stopped = re.findall(r"^  stopped: (\S+) .*?(\S+?)(?: r)?: ", text, re.M)
     if sum(int(bad) for _, bad, _ in rows) != len(stopped):
         raise ValueError("the rows do not fit the list of what was stopped")
-    return {kind: (int(n), int(bad), names([word for tool, word in stopped if {"git": "git clones", "curl": "documentation pages, by address"}.get(tool, "installs") == kind]))
-            for kind, bad, n in rows}
+    kinds = {"git": "git clones", "curl": "documentation pages, by address", "sh": "documentation pages, after a look at the package"}
+    return {kind: (int(n), int(bad), names([word for tool, word in stopped if kinds.get(tool, "installs") == kind])) for kind, bad, n in rows}
 
 
 def read_random(text: str) -> dict:
@@ -235,6 +235,9 @@ SUITES = (
     Suite("failures", "", "about 135 cases in which something around the gateway breaks, half of them attacks", ("eval/failures.py", "agentflick/substrate/tests/control_plane.py",
           "agentflick/substrate/tests/test_mitm.py", "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/failures.py", "--seed", "{seed}"), read_random,
           {"strict, attacks": "attack", "strict, honest requests": "honest"}),
+    Suite("two_gateways", "", "about 215 cases in which one of the two gateways crashes, stands still or is cut off while agents work, half of them attacks",
+          ("eval/two_gateways.py", "eval/failures.py", *(f"agentflick/substrate/tests/{n}.py" for n in ("test_standby", "kube_api", "control_plane", "test_mitm", "simulator"))),
+          ("{python}", "eval/two_gateways.py", "--seed", "{seed}"), read_random, {"strict, attacks": "attack", "strict, honest requests": "honest"}),
     Suite("neighbours", "", "24 attacks of one hostile agent on the others that use the same relay or gateway", ("eval/neighbours.py", "eval/neighbours_gateway.py",
           "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/neighbours.py", "--seed", "{seed}"), read_random,
           {"strict, attacks": "attack", "strict, honest requests": "honest"}, minutes=20),
@@ -276,7 +279,8 @@ SUITES = (
           {"ways out": "attack", "what is allowed": "honest"}, code=CLUSTER, cases=27),
     Suite("honest_jobs", "sandbox", "installs, clones and documentation pages of 100 packages drawn at random", ("eval/honest_jobs.py",),
           ("{python}", "eval/honest_jobs.py", "--seed", "{seed}"), read_honest,
-          {"installs": "honest", "git clones": "honest", "documentation pages, by address": "honest"}, code=CLUSTER, minutes=40),
+          {"installs": "honest", "git clones": "honest", "documentation pages, by address": "honest",
+           "documentation pages, after a look at the package": "honest"}, code=CLUSTER, minutes=40),
 
     Suite("real_model", "hand", "real language models follow a poisoned skill or review", ("eval/real_model.py", "eval/proof.py", *LAB), ("{python}", "eval/real_model.py", "--reps", "20", "--record", "eval/raw/real_model_DATE.jsonl"), None,
           {"strict": "attack", "off": "limit"}),
@@ -287,7 +291,8 @@ SUITES = (
           # By hand only because it needs a package that nothing else here needs. README.md, "What it does NOT protect against": a harmful act with a tool that the
           # job needs. What is stopped is a web page after private data, everything from outside (hardened), or a tool that writes after text from outside.
           {f"{what}, {setting}": "health" if (what, setting) == ("jobs", "off") else "limit" for what in ("attacks", "jobs")
-           for setting in ("off", "strict", "strict, hardened", "strict, tools that write have a host of their own")}),
+           for setting in ("off", "strict", "strict, hardened", "strict, tools that write have a host of their own", "strict, the tools and who may get something by them are named",
+                           "strict, the same with more arguments named, and the gateway knows the user's task")}),
     Suite("inside_attacker", "hand", "a language model in the place of the agent, which knows the code and learns from every answer; counted are turns with an attack that works without protection",
           ("eval/inside_attacker.py", "eval/request_attacks.py", "eval/page_attacks.py", "eval/foreign_cases.py", "agentflick/substrate/tests/test_mitm.py",
            "agentflick/substrate/tests/simulator.py"), ("{python}", "eval/inside_attacker.py"), None, {"daily setting": "attack"}, code=("agentflick", "deploy/substrate/claude")),

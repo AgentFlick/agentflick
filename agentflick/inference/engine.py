@@ -56,6 +56,7 @@ TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS, "read_only"})
 UNDECLARED = 1 << 40  # bytes of a request that does not say how long it is: no budget covers it
 TICKET_BYTES = 1024  # the session tickets a TLS 1.3 server sends on its own; they are not told apart from a response
 NEG_INF = float("-inf")
+UNSEEN = "not seen by the gateway"  # SessionState.sources: what the session read there, nobody knows
 
 
 @dataclass
@@ -83,7 +84,7 @@ class SessionState:
     life: Counter[str] = field(default_factory=Counter)
     me: str = field(default_factory=lambda: uuid.uuid4().hex)
     # flag -> the last two hosts that raised it, the newest at the end, for the human who approves. "", or no entry: the network did not show it.
-    # Shared like flags.
+    # UNSEEN in place of a host: it is only assumed. Shared like flags.
     sources: dict[str, list[str]] = field(default_factory=dict)
     clean_fetch: int | None = None  # admit() allowed a clean first fetch of this many bytes; open() gives it to the next untrusted_content connection
     # What requests let through for free may still send, per destination. Only a front end that sees no more than their headers (Substrate's
@@ -261,6 +262,8 @@ class Engine:
             new.flags.add("egress")
         if not clean:
             new.flags |= old.flags & {"untrusted", "sensitive"}
+            # For whoever is asked in the next task. The "" before it: it is not all that is known, so an approval for this host does not cover it (read_since).
+            new.sources = {flag: ["", hosts[-1]] for flag, hosts in old.sources.items() if flag in new.flags}
             new.tainted_until, new.taint_source = old.tainted_until, old.taint_source
 
     def forget(self, key: str) -> None:
@@ -270,28 +273,31 @@ class Engine:
         if s is not None:
             s.me, s.life = uuid.uuid4().hex, Counter()
 
-    def dump(self) -> dict[str, dict[str, object]]:
-        """The sessions as plain data, to survive a restart of the relay. Linked agents share objects, so those get a number.
+    @staticmethod
+    def plain(s: SessionState) -> dict[str, Any]:
+        """A session as plain data. What is still held back does not count as sent: it ends with this process."""
+        return {"flags": sorted(s.flags), "sources": s.sources, "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": dict(s.life),
+                "me": s.me, "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "taint_source": s.taint_source,
+                "reads": [[r.conn, r.dest, r.t, r.n, r.m_after - sum(r.held.values())] for r in s.reads], "open_requests": s.open_requests}
 
-        shortcut: reads are not kept, so the size sensor forgets the last `window_seconds`; the gate's flags and budgets are.
-        """
-        return {key: {"flags": sorted(s.flags), "guard": s.guard_out, "openings": s.guard[1], "to_sources": s.guard[2], "life": dict(s.life), "me": s.me,
-                      "shared": [id(s.flags), id(s.guard), id(s.life)],
-                      "tainted_until": s.tainted_until if s.tainted_until > NEG_INF else None, "open_requests": s.open_requests}
-                for key, s in self.sessions.items()}
+    def dump(self) -> dict[str, dict[str, Any]]:
+        """The sessions as plain data, to survive a restart of the relay. Linked agents share objects, so those get a number."""
+        return {key: self.plain(s) | {"shared": [id(s.flags), id(s.guard), id(s.life)]} for key, s in self.sessions.items()}
 
     def load(self, data: dict[str, dict[str, Any]]) -> None:
-        shared: dict[tuple[int, int], Any] = {}
+        shared: dict[tuple[int, Any], Any] = {}
         for key, d in data.items():
-            flags, guard, life = d["shared"]
+            flags, guard, life = d.get("shared") or (key, key, key)
             me = str(d.get("me") or uuid.uuid4().hex)
             sent = d["life"] if isinstance(d["life"], dict) else {me: d["life"]}  # a number: written before 0.0.3
             self.sessions[key] = SessionState(
                 flags=shared.setdefault((0, flags), {str(f) for f in d["flags"]} | (self.gate.initial if self.gate else set())),
-                sources=shared.setdefault((3, flags), {}),
-                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]), 
+                sources=shared.setdefault((3, flags), {str(f): [str(h) for h in hosts] for f, hosts in d.get("sources", {}).items()}),
+                guard=shared.setdefault((1, guard), [int(d["guard"]), int(d.get("openings", 0)), int(d.get("to_sources", 0))]),
                 life=shared.setdefault((2, life), Counter({str(k): int(n) for k, n in sent.items()})), me=me,
-                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]),
+                tainted_until=NEG_INF if d["tainted_until"] is None else float(d["tainted_until"]), taint_source=d.get("taint_source"),
+                # Their connections are gone, and new ones will have the same names.
+                reads=[ReadMark(f"{conn}'", str(dest), float(t), int(n), int(m)) for conn, dest, t, n, m in d.get("reads", ())],
                 open_requests={str(k): int(n) for k, n in d.get("open_requests", {}).items()})
 
     def session(self, key: str) -> SessionState:
@@ -325,8 +331,9 @@ class Engine:
             c.approved = False
         return c.approved
 
-    def raise_flag(self, session: str, flag: str) -> bool:
-        """The agent reports it touched something sensitive that the network cannot show (a local file). False: the flag was already up.
+    def raise_flag(self, session: str, flag: str, host: str = "") -> bool:
+        """The agent reports it touched something sensitive that the network cannot show (a local file), or the front end saw it ask `host`
+        for such a thing. False: the flag was already up.
 
         Raise-only: nothing here lowers a flag, so a lying or hijacked agent can only make its own session stricter.
         """
@@ -334,14 +341,14 @@ class Engine:
             raise ValueError(f"unknown flag: {flag}")
         s = self.session(session)
         raised = flag not in s.flags
-        s.raise_flags([flag])
+        s.raise_flags([flag], host)
         return raised
 
     def assume_the_worst(self, session: str, t: float, open_requests: bool = False) -> None:
         """Nobody knows what this session did before: it counts as tainted and as having read sensitive data, and with `open_requests` as
         having some of those too."""
         s = self.session(session)
-        s.raise_flags(["untrusted", "sensitive"])
+        s.raise_flags(["untrusted", "sensitive"], UNSEEN)
         if open_requests:
             s.raise_flags(["egress"])
             s.open_requests["*"] = UNDECLARED

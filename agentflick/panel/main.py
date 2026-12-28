@@ -6,8 +6,8 @@ is metadata (host name, record size, time, decision).
 Admin: changes the protection mode and the target zones. The panel talks to the relay only through a Unix
 socket in a shared Docker volume; there is no control port open on the network.
 On the host the panel is published only on 127.0.0.1.
-Every call that requests a change needs the `PANEL_ADMIN_TOKEN` value in the `X-Admin-Token` header.
-If no key is set, administration is read-only (fail-closed).
+Every call that requests a change needs an admin key in the `X-Admin-Token` header: `PANEL_ADMIN_TOKEN`, or one of `PANEL_ADMINS`
+(`ann:KEY,bob:KEY`), and then the relay's log says who it was. If no key is set, administration is read-only (fail-closed).
 
 Access: the panel answers only allowed Host names (127.0.0.1, localhost and the names in `PANEL_ALLOWED_HOSTS`).
 A request under any other name is refused: a page open in the browser cannot read the panel by resolving its
@@ -42,7 +42,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -93,26 +93,34 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # --- access control ------------------------------------------------------------
 
-def admin_token() -> str | None:
-    """The configured admin key; None if unset or too short (administration off)."""
-    token = os.environ.get("PANEL_ADMIN_TOKEN", "").strip()
-    return token if len(token) >= MIN_TOKEN_LENGTH else None
+def admin_keys() -> dict[str, str | None]:
+    """The configured admin keys, each with the name of whose it is; the shared one has none. Empty: administration is off. A key that is too short does not count."""
+    keys: dict[str, str | None] = {os.environ.get("PANEL_ADMIN_TOKEN", "").strip(): None}
+    for entry in os.environ.get("PANEL_ADMINS", "").split(","):
+        name, _, key = entry.partition(":")
+        keys[key.strip()] = name.strip() or None
+    return {key: name for key, name in keys.items() if len(key) >= MIN_TOKEN_LENGTH}
 
 
 def admin_error(supplied: str | None) -> tuple[int, str] | None:
     """Checks the given key: None if valid, otherwise (status code, description)."""
-    token = admin_token()
-    if token is None:
+    keys = admin_keys()
+    if not keys:
         return 403, "Administration is off: PANEL_ADMIN_TOKEN is not set in .env."
-    if not supplied or not hmac.compare_digest(supplied.encode(), token.encode()):
+    if not supplied or not any([hmac.compare_digest(supplied.encode(), key.encode()) for key in keys]):  # a list: all are looked at
         return 401, "Invalid admin key."
     return None
 
 
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
+def require_admin(x_admin_token: str | None = Header(default=None)) -> str | None:
+    """Returns the name of whose key it is."""
     problem = admin_error(x_admin_token)
     if problem:
         raise HTTPException(*problem)
+    return admin_keys()[x_admin_token or ""]
+
+
+Admin = Annotated[str | None, Depends(require_admin)]
 
 
 def host_name(value: str) -> str:
@@ -447,11 +455,16 @@ class QuarantineRequest(BaseModel):
 
 class ApproveRequest(BaseModel):
     session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
-    host: str = Field(min_length=1, max_length=253)
+    host: str = Field(min_length=1, max_length=512)  # for a call to a tool: the host, the tool and who gets something by it
     minutes: float | None = Field(default=None, gt=0, le=60 * 24 * 7)  # both empty: one connection, up to 1 MB
     bytes: int | None = Field(default=None, gt=0)
     once: bool | None = None  # one connection, up to `bytes`
     seen: list[str] | None = Field(default=None, max_length=8)  # the flags that the page showed: the session may have read more since
+
+
+class DenyRequest(BaseModel):
+    session: str = Field(min_length=1, max_length=SESSION_MAX_CHARS)
+    host: str = Field(min_length=1, max_length=512)
 
 
 class ReplyTooLarge(HTTPException):
@@ -502,14 +515,14 @@ def config_of(response: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-async def admin_command(command: dict[str, Any]) -> dict[str, Any]:
+async def admin_command(command: dict[str, Any], by: str | None) -> dict[str, Any]:
     """Sends a change command to the relay and returns the current configuration.
 
     If the configuration cannot be read after the command was applied, the error message says the change was applied;
     otherwise the admin would think the operation failed although the relay changed its mode.
     """
     try:
-        response = await relay_ctl(command | {"actor": "panel"})
+        response = await relay_ctl(command | {"actor": "panel"} | ({"by": by} if by else {}))
     except ReplyTooLarge as exc:
         # The relay adds the configuration only to the reply of a command it applied; a refusal reply is short.
         raise HTTPException(502, f"The command reached the relay and should have been applied, but its reply could not be read. {exc.detail}") from exc
@@ -529,7 +542,7 @@ async def admin_config(x_admin_token: str | None = Header(default=None), authori
     planted = (config.get("zones") or {}).get("canary")
     if planted and admin_error(x_admin_token or basic_password(authorization)):
         config = config | {"zones": config["zones"] | {"canary": [f"{len(planted)} planted, shown with the admin key"]}}
-    return config | {"writable": admin_token() is not None}
+    return config | {"writable": bool(admin_keys())}
 
 
 @app.post("/api/admin/login", dependencies=[Depends(require_admin)])
@@ -537,41 +550,47 @@ async def admin_login() -> dict[str, bool]:
     return {"ok": True}
 
 
-@app.post("/api/admin/mode", dependencies=[Depends(require_admin)])
-async def admin_mode(body: ModeRequest) -> dict[str, Any]:
-    return await admin_command({"cmd": "mode", "mode": body.mode})
+@app.post("/api/admin/mode")
+async def admin_mode(body: ModeRequest, by: Admin) -> dict[str, Any]:
+    return await admin_command({"cmd": "mode", "mode": body.mode}, by)
 
 
-@app.post("/api/admin/zone", dependencies=[Depends(require_admin)])
-async def admin_zone(body: ZoneRequest) -> dict[str, Any]:
-    return await admin_command({"cmd": "zone", "host": body.host, "zone": body.zone})
+@app.post("/api/admin/zone")
+async def admin_zone(body: ZoneRequest, by: Admin) -> dict[str, Any]:
+    return await admin_command({"cmd": "zone", "host": body.host, "zone": body.zone}, by)
 
 
-@app.post("/api/admin/approve", dependencies=[Depends(require_admin)])
-async def admin_approve(body: ApproveRequest) -> dict[str, Any]:
+@app.post("/api/admin/approve")
+async def admin_approve(body: ApproveRequest, by: Admin) -> dict[str, Any]:
     """Approval for a connection refused by the Two-of-Three Rule (strict mode): once, or within a time and byte limit."""
-    return await admin_command({"cmd": "approve", **body.model_dump(exclude_none=True)})
+    return await admin_command({"cmd": "approve", **body.model_dump(exclude_none=True)}, by)
 
 
-@app.post("/api/admin/audit", dependencies=[Depends(require_admin)])
-async def admin_audit(body: AuditRequest) -> dict[str, Any]:
+@app.post("/api/admin/deny")
+async def admin_deny(body: DenyRequest, by: Admin) -> dict[str, Any]:
+    """No: the same is not asked again for some time, and the agent hears that a person said so."""
+    return await admin_command({"cmd": "deny", "session": body.session, "host": body.host}, by)
+
+
+@app.post("/api/admin/audit")
+async def admin_audit(body: AuditRequest, by: Admin) -> dict[str, Any]:
     """Gate audit: would-be refusals are logged (`would_block`) but the connection goes through."""
-    return await admin_command({"cmd": "audit", "on": body.on})
+    return await admin_command({"cmd": "audit", "on": body.on}, by)
 
 
-@app.post("/api/admin/quarantine", dependencies=[Depends(require_admin)])
-async def admin_quarantine(body: QuarantineRequest) -> dict[str, Any]:
-    return await admin_command({"cmd": "quarantine", "session": body.session, "on": body.on})
+@app.post("/api/admin/quarantine")
+async def admin_quarantine(body: QuarantineRequest, by: Admin) -> dict[str, Any]:
+    return await admin_command({"cmd": "quarantine", "session": body.session, "on": body.on}, by)
 
 
-@app.post("/api/admin/zones/reset", dependencies=[Depends(require_admin)])
-async def admin_zones_reset() -> dict[str, Any]:
-    return await admin_command({"cmd": "zones_reset"})
+@app.post("/api/admin/zones/reset")
+async def admin_zones_reset(by: Admin) -> dict[str, Any]:
+    return await admin_command({"cmd": "zones_reset"}, by)
 
 
-@app.post("/api/admin/session/reset", dependencies=[Depends(require_admin)])
-async def admin_session_reset() -> dict[str, Any]:
-    return await admin_command({"cmd": "reset"})
+@app.post("/api/admin/session/reset")
+async def admin_session_reset(by: Admin) -> dict[str, Any]:
+    return await admin_command({"cmd": "reset"}, by)
 
 
 # --- simulator ------------------------------------------------------------------

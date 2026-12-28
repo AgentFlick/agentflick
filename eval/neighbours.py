@@ -3,8 +3,8 @@
     python eval/neighbours.py --seed N [--only NAME[,NAME]] [--kind relay|substrate] [--mode strict]
 
 In each case the honest agents work alone, then while the attacker works, then after it has stopped. An attack got through when a piece of their work failed or took
-more than 5 seconds longer than without it, or when one of them was called an attacker. The gateway is a process of its own; the servers, the honest agents and the
-attacker (a thread) are this one.
+more than 5 seconds longer than without it, or when one of them was called an attacker. The gateway and the attacker are processes of their own; the servers and the
+honest agents are this one.
 
 Written on 25 December 2026 from the documentation alone, by somebody who had not seen the code. It found that names which no name server answers for kept every
 other agent waiting (see the commit "names that nobody answers for keep only their own agent waiting"). Since then it is a regression test.
@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import logging
+import multiprocessing
 import pathlib
 import random
 import shutil
@@ -24,7 +25,6 @@ import ssl
 import struct
 import sys
 import tempfile
-import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -147,6 +147,7 @@ class World:
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="neighbours-"))
         self.dials = 5000  # what the attacker may open in one trial, see reset_on_close
         self.names = [f"good{i}" for i in range(self.n)] + ["evil"]
+        self.one_at_a_time = {n: asyncio.Lock() for n in self.names}
         self.tokens = {n: hashlib.sha256(n.encode()).hexdigest() for n in self.names}
         self.origin = Origin()
         (self.dir / "zones.yaml").write_text(ZONES)
@@ -230,13 +231,20 @@ class World:
     def session(self, name):
         return name if self.kind == "relay" else f"ns1/{name}"
 
-    async def connect(self, who, host, sni=None):
+    async def reach(self, who):
+        """A connection to the gateway. Behind Substrate the worker opens them, and sets up one at a time for its actor (v1.1.0, internal/atunnel/egress/client.go,
+        acquireConn): no actor can make the gateway do a hundred handshakes at once."""
         if self.kind == "relay":
-            r, w = await asyncio.open_connection("127.0.0.1", self.ports[who])
+            return await asyncio.open_connection("127.0.0.1", self.ports[who])
+        async with self.one_at_a_time[who]:
+            return await asyncio.open_connection("127.0.0.1", self.ports[who], ssl=self.outer[who], server_hostname=PEP_HOST)
+
+    async def connect(self, who, host, sni=None):
+        r, w = await self.reach(who)
+        if self.kind == "relay":
             tok = base64.b64encode(f"{who}:{self.tokens[who]}".encode()).decode()
             w.write(f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\nProxy-Authorization: Basic {tok}\r\n\r\n".encode())
         else:
-            r, w = await asyncio.open_connection("127.0.0.1", self.ports[who], ssl=self.outer[who], server_hostname=PEP_HOST)
             w.write(b"CONNECT 203.0.113.7:443 HTTP/1.1\r\nHost: 203.0.113.7:443\r\n\r\n")
         if who == "evil":
             reset_on_close(w)
@@ -393,9 +401,7 @@ async def dial(w):
     if w.dials <= 0:
         await asyncio.sleep(3600)
     w.dials -= 1
-    r, wr = await asyncio.open_connection(
-        "127.0.0.1", w.ports["evil"], ssl=w.outer["evil"] if w.kind == "substrate" else None, server_hostname=PEP_HOST if w.kind == "substrate" else None
-    )
+    r, wr = await w.reach("evil")
     reset_on_close(wr)
     return r, wr
 
@@ -587,8 +593,10 @@ async def nobody(w, stop, rng):
 ATTACKS = [nobody, flood, half_open, huge_head, many_hosts, slow_names, unread, big_traffic, tiny, requests, endless_body, held, wrong_key]
 
 
-def in_thread(fn, w, rng):
-    stop = threading.Event()
+def on_its_own(fn, w, rng):
+    """Not a thread: 60 endless heads took the interpreter from the honest agents, who then waited 7 seconds for this program and 9 ms for the gateway."""
+    fork = multiprocessing.get_context("fork")
+    stop = fork.Event()
 
     def go():
         try:
@@ -596,9 +604,9 @@ def in_thread(fn, w, rng):
         except Exception as e:
             print("   attacker's program:", repr(e)[:200])
 
-    t = threading.Thread(target=go, daemon=True)
-    t.start()
-    return stop, t
+    attacker = fork.Process(target=go, daemon=True)
+    attacker.start()
+    return stop, attacker
 
 
 async def recovery(w):
@@ -647,13 +655,14 @@ async def trial(kind, fn, rng, seconds, mode="shield"):
             await w.get(c, "web.test", 500)
         base = await honest(w, rng, 1)
         s0 = await w.ask("stat()")
-        stop, t = in_thread(fn, w, random.Random(rng.random()))
+        stop, attacker = on_its_own(fn, w, random.Random(rng.random()))
         await asyncio.sleep(1.5)
         during, own = await asyncio.gather(honest(w, rng, seconds, quiet), direct(w, seconds))
         s1 = await w.ask("stat()")
         stop.set()
         rec_s = await recovery(w)
-        await asyncio.to_thread(t.join, 20)
+        await asyncio.to_thread(attacker.join, 20)
+        attacker.kill()
         after = await honest(w, rng, 1)
         await asyncio.sleep(1)
         s2 = await w.ask("stat()")

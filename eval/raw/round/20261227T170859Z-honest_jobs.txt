@@ -1,0 +1,25 @@
+# honest_jobs, 2026-12-27T17:08:59Z, agentflick@6bb7b9261eb19100e7c016a87855110cd419fec1 deploy/substrate@6bd34c169aa6c05844051f6551d0bc18690b1be3, suite version b8f340899963, commit b723c6d9003ac172365943a5588807f3ea097903
+# {python} eval/honest_jobs.py --seed {seed}  (seed 328185070)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 328185070: 100 installs, 94 git clones, 96 documentation pages, by address, 96 documentation pages, after a look at the package
+installs: 0 stopped of 99 that work without the gateway (1 more fail there too, 1 worked later)
+git clones: 0 stopped of 91 that work without the gateway (3 more fail there too, 0 worked later)
+documentation pages, by address: 11 stopped of 96 that work without the gateway (0 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://docopt.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://jupyter.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/tinycss2/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.astral.sh/ruff/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.slack.dev/tools/bolt-python/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://hitchdev.com/strictyaml/using: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://jupyter.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://mlflow.org/docs/latest: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://reference.langchain.com/python/langchain_core/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://watchfiles.helpmanual.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.sphinx-doc.org/: 403
+  fails without the gateway too: npm install --no-update-notifier --prefix . lightningcss-linux-x64-gnu: c npm error notsup Actual libc: glibc npm error A complete log of this run can be found in: /home/dev/job-7f_ocigy/.c/_logs/2026-12-27T17_14_33_345Z-debug-0.log
+  fails without the gateway too: git clone -q --depth 1 https://foss.heptapod.net/openpyxl/openpyxl r: remote: Gitlab::GitAccess::NotFoundError fatal: repository 'https://foss.heptapod.net/openpyxl/openpyxl/' not found
+  fails without the gateway too: git clone -q --depth 1 https://github.com/sponsors/hynek r: fatal: could not read Username for 'https://github.com': terminal prompts disabled
+  fails without the gateway too: git clone -q --depth 1 https://github.com/sponsors/ofek r: fatal: could not read Username for 'https://github.com': terminal prompts disabled
+documentation pages, after a look at the package: 1 stopped of 96 that work without the gateway (0 more fail there too, 0 worked later)
+  stopped: sh -c curl -fsS --max-time 60 -o look "$1" && shift && "$@" - https://pypi.org/pypi/docopt/json curl -sSL --max-time 30 -o p -w %{http_code} http://docopt.org: 502

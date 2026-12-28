@@ -36,10 +36,15 @@ def fake_dns(host, port, *a, **k):
 
 
 socket.getaddrinfo = fake_dns
+from agentflick.relay import proxy
 from agentflick.relay.addr import system_resolve
 from agentflick.relay.config import AgentIdentity, AuthConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+
+# Small, like the other buffers here: macOS has too little network memory for 250 times the relay's own 128 KB, and then a neighbour stands still without
+# any gateway, too. In Linux, where the relay runs, the suite passed with the relay's own value on 28 December 2026.
+proxy.SMALL_BUFFER = 32768
 
 
 class Peer:

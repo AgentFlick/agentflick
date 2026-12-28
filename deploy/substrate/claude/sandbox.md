@@ -11,9 +11,11 @@ You are in a sandbox on the user's computer. This project is a copy of the user'
   `/docs/a/b.html` also `/docs/a/`, `/docs/` and `/`). So search first and then WebFetch, also when the user gives you the address: WebSearch for the
   page with `allowed_domains` set to its host. This is the intended way, not a way around a refusal, and it works after a refusal too. An address that
   you guess is refused: search again. A page may have 20 MB.
-- At github.com `git clone`, `git fetch` and a repository's main page pass. Single files are at
-  raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH, also the README.md or README.rst of a folder. For an issue or a pull request, search.
+- The pages that a package names as its own (homepage, documentation, source, changelog) open without a search once you have looked the package up, with
+  `curl -sS https://pypi.org/pypi/NAME/json` or `curl -sS https://registry.npmjs.org/NAME/latest`. For a page below one of these, search.
+- At github.com `git clone`, `git fetch` and a repository's main page pass. The address of a file leads to the file at
+  raw.githubusercontent.com/OWNER/REPOSITORY/BRANCH/PATH, and that of a folder to its README there. For an issue or a pull request, search.
   At gitlab.com and codeberg.org only `git clone` and `git fetch` pass.
 - WebFetch shows a refusal as "HTTP 403 Forbidden" and hides the reason. `curl -sS ADDRESS` tells whether it was AgentFlick, and why.
-- If AgentFlick refused something that a search did not open either, name the host in your answer. On the user's computer `local.py why` shows it, and how to allow it.
+- If AgentFlick refused something that neither a search nor a package opened, name the host in your answer. On the user's computer `local.py why` shows it, and how to allow it.
 - There is no root. A program that is missing has to be added by the user, to `deploy/substrate/claude/Dockerfile` in the AgentFlick repository.

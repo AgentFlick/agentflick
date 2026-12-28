@@ -6,8 +6,13 @@ way: ""   # required
 # Your address list, the content of my-zones.yaml. Required: --set-file zones=my-zones.yaml
 zones: ""
 
-# shield (watch) or strict (enforce). Every change restarts the pod, and sessions are in memory.
-relayMode: shield
+# strict enforces, and is what you get if this is empty. shield is a trial for the first days: it stops little, and its log shows what strict would refuse.
+# On an update from a version up to 0.0.3, where shield was the default, the chart asks you to choose.
+relayMode: ""
+
+# One is at work, and the other one takes over with all that it knows, also when you update. 1: every restart forgets the sessions, and an actor that is
+# older than the gateway then counts as having read everything (docs/substrate.md, section 6).
+replicas: 2
 
 # Actors started from a tag (Actor.source_tag, e.g. a prepared workspace) count as having read untrusted and private data. List the tags
 # whose content you know: ["team-a/base-image", "team-b/*"]
@@ -21,9 +26,26 @@ fixedPages: []
 # on any host, also one that its EgressPolicy does not have (docs/substrate.md, section 4).
 searchPages: false
 
+# replace only, strict. true: an actor may also read the pages that a package names (homepage, documentation, source) in its own entry at
+# pypi.org or registry.npmjs.org, once it has looked that entry up (docs/substrate.md, section 4).
+packagePages: false
+
 # Hosts that hold both private and public places, such as a git server: only these addresses, and what is below them, may be written to;
 # the rest of the host stays readable. The host needs an `https` rule: ["https://git.example.com/team/shop.git"]
 writePaths: []
+
+# replace only, strict: what the tools of your MCP servers do. Once a session has read outside content, a call waits for a person unless its tool is in
+# `free` or everybody who gets something by it is in `known` or named by the task (docs/substrate.md, section 4). The host needs an `https` rule.
+# For a server that is not named here the gateway goes by the names of the tools and by what the server's own list says of them, and more calls wait than
+# need to. A first version for you to correct: kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl tools
+# "*" in place of an address holds for all servers that are not named: {"*": {watch: true}} only logs, {"*": {free: ["*"]}} switches it off for them.
+# tools:
+#   https://mail.example.com/mcp:
+#     free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
+#     to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
+#     known: ["@example.com", "invoices@supplier.test"]
+#     watch: true                                        # nothing waits yet, the log says what would: begin like this
+tools: {}
 
 # replace only: a host in a zone for outside hosts (untrusted_content, external_sink, allowed, shared_saas) may not lead to a private address.
 # Set it to false only if such hosts have private addresses on purpose, like a cloud provider's private endpoint for a SaaS.
@@ -36,6 +58,11 @@ hardened: false
 # strict only: bytes one task of an actor that has seen outside content and private data may send to the hosts with private data that are
 # not in writePaths (docs/substrate.md, section 2). Empty: 262144 (256 KB). 0: no limit.
 sourceBudgetBytes: ""
+
+# Of the container of each gateway. replace: with a memory limit below 2Gi an actor may have fewer connections open at the same time, so that one actor alone
+# cannot use all of it (docs/architecture.md, "One agent's share of the relay"). Below 512Mi: too little.
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
 
 image:
   repository: ghcr.io/agentflick/agentflick-egress

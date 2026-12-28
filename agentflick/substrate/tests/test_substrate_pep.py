@@ -18,7 +18,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 
 from agentflick.substrate.identity import IdentityError, decode_worker_for_actor
 from agentflick.substrate.pep import (ActivationTracker, ActorStatus, Fresh, StaticDirectory, SubstratePEP, clean_source_tags, cleartext_target,
-                                       server_context)
+                                       places, server_context)
 from agentflick.substrate.policy import allows_tls, host_matches
 from agentflick.relay.config import HoldConfig, load_config, load_zones
 from agentflick.relay.events import EventLog
@@ -360,6 +360,15 @@ def test_each_actor_has_a_share_of_its_own(tmp_path, monkeypatch):
     assert [(e["reason"], e["agent"]) for e in env.events() if e["ev"] == "anomaly"] == [("pace", f"{NS}/{NAME}")]
 
 
+def test_an_actor_gets_fewer_places_where_the_container_has_little_memory(tmp_path):
+    """One actor that reads none of its answers took 0.7 GB with 256 places. With the limits that companies give a container the kernel ended the gateway."""
+    limit = tmp_path / "memory.max"
+    assert places(limit) == 256
+    for text, want in ("max\n", 256), ("4294967296\n", 256), ("1073741824\n", 143), ("536870912\n", 71), ("67108864\n", 16):
+        limit.write_text(text)
+        assert places(limit) == want
+
+
 def test_an_actor_that_hangs_up_during_a_lookup_is_no_fault(tmp_path):
     """Between its CONNECT and the answer the gateway asks for the policy. The actor may be gone by then: nobody is left to tell."""
     faults = []
@@ -546,11 +555,12 @@ def test_pep_resolver_never_returns_loopback_or_link_local():
 
     async def fake(host, port):
         return {"ok.test": ["203.0.113.5"], "meta.test": ["169.254.169.254"], "lo.test": ["203.0.113.5", "::1"],
-                "mapped.test": ["::ffff:127.0.0.1"], "nat64.test": ["64:ff9b::a9fe:a9fe"]}[host]
+                "mapped.test": ["::ffff:127.0.0.1"], "nat64.test": ["64:ff9b::a9fe:a9fe"], "aws6.test": ["fd00:ec2::254"], "gcp6.test": ["fd20:ce::254"],
+                "zero.test": ["0.1.2.3"], "own6.test": ["fd00:db8::1"]}[host]
 
     resolve = pep_resolver(fake)
-    assert asyncio.run(resolve("ok.test", 443)) == ["203.0.113.5"]
-    for host in ("meta.test", "lo.test", "mapped.test", "nat64.test"):
+    assert asyncio.run(resolve("ok.test", 443)) == ["203.0.113.5"] and asyncio.run(resolve("own6.test", 443)) == ["fd00:db8::1"]
+    for host in ("meta.test", "lo.test", "mapped.test", "nat64.test", "aws6.test", "gcp6.test", "zero.test"):
         with pytest.raises(OSError):
             asyncio.run(resolve(host, 443))
 
@@ -736,6 +746,23 @@ def test_an_actor_with_an_unknown_past_is_not_taken_for_a_clean_one(tmp_path, cr
     assert opened is known
     reasons = [e["reason"] for e in env.events() if e["ev"] == "admin"]
     assert reasons == ([] if known else ["unknown_past"])
+
+
+def test_an_agent_from_before_the_gateway_is_told_that_nobody_saw_what_it_read():
+    """It was told "This session has read private data" when it had read nothing, and neither it nor a person could know what to do (28 December 2026)."""
+    relay = Relay(load_config(), load_zones())
+    tracker, now = ActivationTracker(relay), time.time()
+    said = {}
+    for step, status in (("old", ActorStatus(UID, "ACTOR_STATE_RUNNING", "act-1", True, now - 600, now - 600, version=1)),
+                         ("suspended and resumed", starting("RUNNING", "act-2", 2, fresh=False)), ("new", starting("RUNNING", "act-3", 3))):
+        tracker.track("ns/a", status)
+        if step == "new":
+            relay.engine.raise_flag("ns/a", "sensitive", "tools.test")
+        said[step] = [relay.explain("ns/a", host, zone, reason) for host, zone, reason in
+                      (("web.test", "untrusted_content", "gate_block"), ("10.0.0.1", "", "unlisted_ip"))]
+    assert [["did not see how this agent began" in text for text in texts] for texts in said.values()] == [[True, False], [True, False], [False, False]]
+    relay.unknown_past("ns/b")
+    assert relay.engine.summary("ns/b")["sources"] == {"sensitive": "not seen by the gateway", "untrusted": "not seen by the gateway"}  # for the person who is asked
 
 
 # --- actors started from a tag -----------------------------------------------------------------------------

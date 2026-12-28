@@ -1,8 +1,8 @@
 # AgentFlick on Agent Substrate
 
-Choose one of two ways, install it, watch, then enforce. You need a working Agent Substrate, `kubectl`, `kubectl-ate`, a Substrate
-checkout (for `ate-setup`), and Helm 3. The image and the chart are published for amd64 and arm64; to build the image yourself, see the end
-of section 2.
+Choose one of two ways, install it, try it for some days if agents are at work already, then enforce. You need a working Agent Substrate on Kubernetes 1.36
+or newer, `kubectl`, `kubectl-ate`, a Substrate checkout (for `ate-setup`), and Helm 3. The image and the chart are published for amd64 and arm64; to build the
+image yourself, see the end of section 2. In a company begin with [company.md](company.md): it puts the steps in order and says what has not been tried.
 
 ## 1. Choose
 
@@ -13,6 +13,7 @@ of section 2.
 | Must Substrate's own egress gateway stay? | **Augment** |
 | Do agents reach hosts through `tls_passthrough` rules that must be guarded? | **Replace** |
 | Do you want the size sensor (cuts an upload that looks like what was just read)? | **Replace** |
+| Shall a person be asked before an MCP server's tool does something, or do agents work over gRPC with private data? | **Replace** |
 | Not sure | **Augment**: it changes less, and you can move later |
 
 | | Replace | Augment |
@@ -25,7 +26,10 @@ of section 2.
 | `tls_passthrough` hosts | guarded | **not seen**: in `strict` an actor with such a rule reaches only its model through AgentFlick |
 | A rule for every host (`*`) | **opens DNS, which nobody sees**: in `strict` such an actor reaches only its model ([why](#list-the-hosts-by-name)) | the same |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
-| `shield` mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
+| [Calls to the tools of an MCP server](#4-a-trial-then-enforce) that do something, once the session has read text from outside | wait for a person | not seen: a mail to a stranger passes like one to a customer |
+| HTTP/2 under an `https` rule | yes, since 0.0.4 ([what to know](#http2-and-grpc)) | yes |
+| gRPC under an `https` rule | yes, since 0.0.4, and each message is counted | a call never says how long it is, so it [counts as longer than any limit](#grpc-in-augment) |
+| `shield`, the trial mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
 
 Do not install both.
 
@@ -50,6 +54,10 @@ default: external_sink                                   # everything else
 
 The chart puts it into the ConfigMap `agentflick-zones`.
 
+**List every host whose key the gateway sets** ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)). It most likely holds
+your data, and in no zone it counts as a web page: what an actor reads there does not count as private. The gateway names such a host once in its log
+and in its events (reason `unlisted_key`) and refuses nothing for it.
+
 **A `trusted` host has no limit.** With an API key of the attacker's own, the model provider is a place to send data to like any other. List it
 only if the actor's policy sets the key for it ([section 5](#5-keys-the-agent-never-holds-optional-recommended-if-agents-use-api-keys)).
 AgentFlick then takes every other key out of the requests to it, and refuses one with trailers (`400`), where a key could stand too.
@@ -60,7 +68,7 @@ still ask the model, install packages and read documentation.
 
 | Zone | What passes | For |
 |---|---|---|
-| `model` | Questions to the model (the addresses of Anthropic's, OpenAI's and Gemini's formats, whichever this host speaks), the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words | the model provider, instead of `trusted` |
+| `model` | Questions to the model (the addresses of Anthropic's, OpenAI's and Gemini's formats, whichever this host speaks), the list of models and an organization's settings for Claude Code, with the key that a `replaceHeaders` rule sets. Refused: files, batches, a request without that key, and the fields that make the provider itself connect to an address: those known today (MCP servers, `web_fetch`, a picture by URL) and every one whose name ends in `url` or `uri`. Anthropic's own web search passes: whoever runs that search reads its words. A question that names something stored there by its number (`previous_response_id`, a container, a file) passes too, but the actor then counts as having read private data: another one with the same account may have left it there | the model provider, instead of `trusted` |
 | `read_only` | `GET` and `HEAD` without a body, and `git fetch`. The gateway writes the request itself, so only the address is the agent's, and in a `git fetch` the ids of commits and the names of branches; no key is added. What comes back counts as outside content | package registries, documentation, public code |
 
 A `read_only` host learns which addresses the agent reads, and an address can carry data. So list a host only if they are shown to nobody but whoever
@@ -70,8 +78,8 @@ runs it:
   there arrives at a server the attacker chose.
 - **`github.com`:** GitHub shows the owner of a repository which of its pages were read, even pages that do not exist. So only `git clone`,
   `git fetch` and a repository's main page pass there. For a single file the gateway answers with its address at `raw.githubusercontent.com`, where
-  the owner is not shown who read it, for `/archive/` with the one at `codeload.github.com`, and a page that you name yourself or that a search has found passes (`fixedPages`, `searchPages`,
-  [section 4](#4-watch-then-enforce)).
+  the owner is not shown who read it, for a folder with that of its README there, and for `/archive/` with the one at `codeload.github.com`. A page passes that you name
+  yourself, that a search has found or that a package names (`fixedPages`, `searchPages`, `packagePages`, [section 4](#4-a-trial-then-enforce)).
 - **Other hosts where strangers have a place of their own:** at `gitlab.com` and `codeberg.org` only `git clone` and `git fetch` pass. At
   `readthedocs.io` plain pages pass, but nothing below `/_/`, where the pages report who read them. `github.io` passes as it is. For a host like these
   that AgentFlick does not know, ask first what it shows to the owners of its pages.
@@ -87,7 +95,7 @@ with a key of the attacker's own. Let a rule set its key ([section 5](#5-keys-th
 then no other key passes. In `strict` an actor that has seen outside content and private data may still send all such hosts together only 256 KB
 per task, because with your key too it can write where others read: a public issue, a form, a shared folder. More is refused with reason
 `source_budget` and can be approved; `--set sourceBudgetBytes=1048576` sets another limit, `0` none. A host in `writePaths`
-([section 4](#4-watch-then-enforce)) has no such limit: there you name the addresses. Augment: a request that does not declare its length never fits.
+([section 4](#4-a-trial-then-enforce)) has no such limit: there you name the addresses. Augment: a request that does not declare its length never fits.
 
 **Replace: a service in your own network belongs in a zone for internal ones** (`sensitive_source`, `sensitive_write`, `shared_store`, `trusted`). A name that is in
 no zone, or in one for outside hosts (`untrusted_content`, `external_sink`, `allowed`, `shared_saas`), is refused when it leads to a private
@@ -97,13 +105,13 @@ a private address on purpose, like a cloud provider's private endpoint: `--set d
 **The image is signed.** The chart names it by its content, not only by its tag. This shows that the release workflow of this repository built it:
 
 ```bash
-gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.3 -R AgentFlick/agentflick
+gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.4 -R AgentFlick/agentflick
 ```
 
 and this lists everything in it:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.3 --format '{{json .SBOM}}'
+docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.4 --format '{{json .SBOM}}'
 ```
 
 **Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
@@ -117,22 +125,23 @@ docker push registry.example.com/agentflick-egress:v1
 
 and add `--set image.repository=registry.example.com/agentflick-egress --set image.tag=v1` to the `helm install` below. Without Helm, create the
 ConfigMap yourself and apply `deploy/substrate/pep.yaml` (replace) or `deploy/substrate/augment/extproc.yaml` (augment) with your image in it: the
-chart renders these files. `extproc.yaml` starts in `strict`; replace also needs `deploy/substrate/worker-egress.yaml` in every worker namespace.
+chart renders these files. Replace also needs `deploy/substrate/worker-egress.yaml` in every worker namespace.
 
 ## 3a. Augment
 
 Start the service before Substrate needs it:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
-It starts in `shield`: it only watches. A request to a planted (`canary`) name is refused all the same, and so is an actor ate-api does not confirm.
+It enforces from the first request on (`strict`). If agents are at work already, begin with a trial, which only logs what it would refuse: add `--set relayMode=shield`
+([section 4](#4-a-trial-then-enforce)).
 
 Then run `ate-setup deploy ate-system` again with the flags you installed Substrate with, plus:
 
 ```text
---experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051
+--experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051
 --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
 ```
 
@@ -167,7 +176,7 @@ earlier requests could still send fits in the 4 KB budget, and it is taken from 
 
 The same holds for the first outside page after private data was read. To go on, suspend and resume the actor, which ends all its requests
 (`end-task` does not, and `--clean` says that you did), or approve the read. If your agents post to many hosts and then need private data, choose **replace**, which cuts
-the open request instead. Look for `open_requests` in the log before you enforce ([section 4](#4-watch-then-enforce)).
+the open request instead. Look for `open_requests` in the log before you enforce ([section 4](#4-a-trial-then-enforce)).
 
 What is left: up to 60 KB of HTTP/2 trailers per request to an *approved* service are not seen. Such services show them to nobody we know of;
 if one of yours does, use replace.
@@ -187,38 +196,74 @@ From here until AgentFlick runs, actors have no way out. This removes Substrate'
 installs one for AgentFlick). Then:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 ```
 
 `workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
 
-It starts in `shield`: the sensor cuts, the gate is off.
+It enforces from the first request on (`strict`). If agents are at work already, begin with a trial, in which only the sensor cuts: add `--set relayMode=shield`
+([section 4](#4-a-trial-then-enforce)).
 
-**Is it working?** The pod is `Running`, and after an agent has made a request its host is in the log (augment: write `agentflick-extproc`):
+**Amazon EKS** with the network policies of its VPC CNI: write `agentflick-egress.ate-system.svc:8443` in the flag above. There
+[a Service must have the same port as its pods](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html), and this one has both. Not tried on EKS.
+
+#### Hosts with a certificate of your own CA
+
+Under an `https` rule the connection to the host is opened anew, so whoever opens it has to know the CA that signed the host's certificate.
+
+- **Replace:** put it into a ConfigMap. The public roots stay, and the gateway takes it within a minute, without a restart:
+  `kubectl -n ate-system create configmap agentflick-upstream-ca --from-file=ca.crt=my-ca.pem`
+- **Augment:** Substrate opens the connection, and its flag `--egress-upstream-ca-bundle-configmap` takes the place of the public roots. So put these into the bundle too:
+  [how to](https://github.com/agent-substrate/substrate/blob/v1.1.0/docs/guides/egress-credential-injection.md#origins-signed-by-a-private-ca).
+
+## 3c. Does it hold?
+
+This starts a throwaway agent in your cluster and lets it try what an attacker would: other names, addresses without a name, another DNS server, the cloud's
+metadata service, and, once it has read a page and something private, to send 20 bytes out. Then it says yes and no to the question that comes of it, and looks
+whether the log has your name. About 40 seconds, and half a minute more when the gateway has only just begun; the agents at work notice nothing, and everything
+it has made is removed:
 
 ```bash
-kubectl -n ate-system get pods -l app=agentflick-egress
+curl -fsSLO https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/substrate/check.py
 ```
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- tail -n 5 /tmp/agentflick/events.jsonl
+python3 check.py
 ```
 
-An empty or missing log means no traffic has come through yet: check the `ate-setup` flags above.
+Each line says `ok` or `FAILED` and what to look at. With `--failover` it also kills the gateway at work and sees the other one take over, which breaks open
+connections once: do this before agents are at work. Run it again after every update of Kubernetes, Substrate or AgentFlick, and when you change the network.
 
-## 4. Watch, then enforce
-
-Let the agents do their normal work in `shield`, then ask what `strict` would have refused.
-
-**Replace** (replays the log through the gate, and suggests a zone for hosts that are in none):
+That your own agents come through here you see in the gateway's log: it has the host of every request (augment: `agentflick-extproc`).
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.replay
+kubectl -n ate-system logs -l app=agentflick-egress --tail=5
 ```
+
+**Agents that were there before the gateway** count as having read both outside content and private data, because nobody knows what they have read. The same holds
+for one that starts in the gateway's first half minute. In `strict` it gets a 403 for every web page, which says so, until you start it afresh.
+
+## 4. A trial, then enforce
+
+An address list that lacks your own hosts stops honest work. So with agents that are at work already, install with `--set relayMode=shield`, let them do their normal work
+for some days, and ask what `strict` would have refused. A trial does not protect: a secret of 40 bytes passes in it.
+
+**Replace** (replays the log through the gate, and suggests a zone for hosts that are in none). The whole log is in the pod that is at work: the holder of the
+Lease names it.
+
+```bash
+kubectl -n ate-system get lease agentflick-egress
+```
+```bash
+kubectl -n ate-system exec agentflick-egress-0 -- python -m agentflick.relay.replay
+```
+
+It also counts the calls to MCP tools that would have waited for a person (`tool_call`), by tool. Say what these tools do (`tools`, below) before you enforce: that is
+what people notice most.
 
 **Augment** (the service logs it as it happens):
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-extproc -- grep -rh would_block /tmp/agentflick
+kubectl -n ate-system logs -l app=agentflick-extproc --tail=-1 | grep would_block
 ```
 
 An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zones.yaml` names no host with private data.
@@ -226,30 +271,29 @@ An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zo
 If the list holds only what you want stopped:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --reuse-values --set relayMode=strict
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set relayMode=strict
 ```
 
 **Changing the address list.** Edit `my-zones.yaml`, then:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.3 -n ate-system --reuse-values --set-file zones=my-zones.yaml
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
-kubectl -n ate-system rollout restart deploy/agentflick-egress   # augment: deploy/agentflick-extproc
+kubectl -n ate-system rollout restart sts/agentflick-egress   # augment: sts/agentflick-extproc
 ```
 
-**Updating from 0.0.2.** Use `--reset-then-reuse-values` in place of `--reuse-values`. The values of 0.0.2 lack the new settings, and without them the chart
-stops with an error.
+**Updating from an older version.** Use `--reset-then-reuse-values` in place of `--reuse-values`. The values of the older version lack the new settings, and without
+them the chart stops with an error. Up to 0.0.3 the mode was `shield` if you had not named one, and now it is `strict`. So that nobody's work stops by surprise the chart
+asks: add `--set relayMode=strict`, or `--set relayMode=shield` to go on with the trial. In plain manifests look at `RELAY_MODE` before you apply them.
 
-If the list has a mistake the new pod does not start and the old one keeps working; `rollout status` shows it, `logs` says where.
+If the list has a mistake the new pod does not start and the other one keeps working; `rollout status` shows it, `logs` says where.
 
-**Every restart costs something** (mode, list, new image): sessions and the event log are in memory. Actors started before the restart, or in the
-30 seconds after it, when the old pod still served them, count as having read both untrusted and sensitive data until they start fresh, so in
-`strict` they are refused more. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for one
-token of an actor, reads the time on it and throws it away. Augment: such an actor may also have requests open that the new pod knows nothing of, so in `strict` it
-cannot read private data (`open_requests`) until it is suspended and resumed. Read the log before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is
-full it becomes `events.jsonl.1`, and the one before is gone. One actor that does nothing but fill it needs about half an hour for 100 MB
-([limits per actor](architecture.md#one-agents-share-of-the-relay)); collect the log elsewhere if you need more of the past.
+**A restart** (list, new image) breaks the open connections once and forgets nothing: the two pods restart one after the other ([section 6](#6-two-pods-updates-crashes-lost-nodes)).
+What you changed with `ctl` (the mode, a zone) stays too, until the settings themselves have a new mode or list. The event log in the pod begins anew: run the
+replay before you restart. It holds the last 100 to 200 MB (`events_max_bytes`): when `events.jsonl` is full it becomes `events.jsonl.1`, and the one before is
+gone. One actor that does nothing but fill it needs about half an hour for 100 MB ([limits per actor](architecture.md#one-agents-share-of-the-relay)). Everything
+in it but the sizes of single TLS records also goes to the pod's own log, so your log collector keeps what was opened, refused and allowed.
 
 **Certificates need no restart.** Half a minute after its file changed, a new one counts for new connections: the gateway's own certificate, the
 Actor Identity CA (a root that was taken away opens no tunnel any more), the egress MITM CA that signs for the hosts, and the roots for origins with a private
@@ -259,10 +303,84 @@ CA (ConfigMap `agentflick-upstream-ca`). If a file cannot be read, the last good
 knowing a secret, so poison in internal data, a key in its environment or a backdoored model no longer matter. The price: web pages, unlisted
 hosts and internal writes are always refused (fixed pages, write paths and approvals still open them), and an allowed host gets only the budget.
 
+#### Who says yes
+
+A refusal that a person may allow waits in Kubernetes, as an object of the kind `Question`, for everything in this chapter and in both ways:
+
+```bash
+kubectl -n ate-system get questions
+```
+```text
+NAME                     AGENT          HOST               WHAT                          AGE
+q-5e4a85b06ecbc7781f0c   team-a/buyer   mail.example.com   send_email to eve@evil.test   12s
+```
+
+`kubectl -n ate-system describe question <name>` shows the arguments of the call, where the session has last read something from outside and where private data,
+and what a yes lets through. This is a yes:
+
+```bash
+kubectl -n ate-system patch question <name> --type=merge -p '{"answer":{"allow":true}}'
+```
+
+**The name of who said it** is written by Kubernetes itself, as the API server knows the person; what somebody writes there does not count. The gateway puts it
+in its log together with what was allowed ([`by`](event-schema.md)). That log also goes to the output of the pod, so your log collector keeps it.
+
+- **Who may answer?** At first only the administrators of the cluster. For others:
+  `kubectl -n ate-system create rolebinding agentflick-approvers --role=agentflick-approver --group=<your group>`. They need no right to enter the gateway's pod,
+  where one can also switch it off.
+- **No** is `{"answer":{"allow":false}}`. The agent hears that a person said so, and for an hour the same is refused without another question.
+- **More than once:** `{"answer":{"allow":true,"minutes":30,"bytes":5000000}}`. Either of the two may be missing.
+- **An answer counts once and cannot be changed.** An hour without an answer, and the question is gone; the next try of the agent asks again. When the session
+  has read something new since, its question is replaced, because now a yes would let out more, and an answer to the old one does not count.
+- **What the agent wants to send** (the arguments of a call) lies in the cluster until somebody answers. Whoever may read all objects in `ate-system` can read it.
+
+The rights and the policy that writes the name come with the chart; with plain manifests apply `deploy/substrate/approvals.yaml` too. If the policy is missing the
+gateway puts no question there and says so in its log. In the pod a yes is given like this, and there the log has a name only if you say one (`--by`), which
+nobody checks. `config` shows what waits (`pending`):
+
+```bash
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl --by ann@example.com approve <atespace>/<actor> 'mail.example.com send_email to eve@evil.test #5e4a85b06ecbc7781f0c2d9ab37e6504'
+```
+
 **What a refused agent sees.** An HTTP 403 that says that AgentFlick refused the request, that nothing was sent, why, and what to do
 instead. For a `tls_passthrough` host the gateway answers with its own certificate from the egress MITM CA; the host is not decrypted.
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
-rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle.
+rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle. What the size sensor cuts there is explained
+too. If a long upload was cut on its way, the answer says that a part of it may have arrived.
+When Substrate's API server gives no answer for a moment, that is a fault and no decision: the connection ends (replace) or the agent gets a 503 that asks it to try
+again in a few seconds (augment).
+
+**What the client of an MCP server sees** (replace, for hosts with an `https` rule). Every refusal of a message with an `id` comes as the answer of the
+tool, whether the reason is `tools`, a used budget, the size sensor or a quarantine. With that plain 403, the Python library 1.x ends the whole session, so that
+calls that may pass fail too, and 2.x does not show the agent the text. Tried on 27 December 2026 with the libraries for Python (1.30, 2.4), TypeScript
+(1.32, 2.6) and Go (1.9) and with Claude Code. When the
+server hangs up while the size sensor still holds the message, the answer says that nothing was sent and that the agent should ask again. Beside Substrate's own gateway (augment) AgentFlick does not see the message and can only answer with the
+403.
+
+<a id="http2-and-grpc"></a>**HTTP/2 and gRPC** (replace, for hosts with an `https` rule, since 0.0.4). A client that speaks nothing but HTTP/2, as every gRPC library, gets HTTP/2, and one
+that speaks both gets HTTP/1.1. Each request is judged as it would be in HTTP/1.1, and the server is asked in the version that it chooses. A refusal reaches a gRPC
+program as the status `PERMISSION_DENIED` with the reason as its text. All four kinds of calls pass, also conversations in both directions. What to know:
+
+- **The rule for tools and the zone `model` read JSON, not the messages of gRPC.** A host in the zone `model` or `read_only` takes no gRPC call. In every other zone
+  a call passes or not by its host and its size, whatever it does there.
+- **In a session that has read outside content and private data** each message of a conversation costs its length and some 33 bytes of the 4 KB, and the first one
+  waits for half a second. The message that no longer fits ends the call, and the status says so.
+- **Every request under way has its own connection to the server**, which later ones use again. An actor has at most 256 requests and connections open
+  ([fewer in a small container](architecture.md#one-agents-share-of-the-relay)).
+- **Refused:** WebSocket over HTTP/2 and any other `CONNECT`, and gRPC without TLS.
+
+<a id="grpc-in-augment"></a>**gRPC in augment.** AgentFlick sees only the headers of a request there, and a gRPC call never says how long it is. So it counts as longer than any
+limit, like a chunked upload. In `strict`:
+
+| Zone of the host | A gRPC call |
+|---|---|
+| `trusted` | passes always: that zone has no limit |
+| `allowed` | passes as long as the session has not read both outside content and private data. After one, private data stays closed to the session (`open_requests`) until it is suspended and resumed |
+| `sensitive_source` | passes until the session has read something from outside |
+| `shared_store` | is refused, from the first one on |
+
+The 403 says that this is the reason, and a gRPC program gets it as `PERMISSION_DENIED`. A person can let one call through, however much it sends
+([who says yes](#who-says-yes)). An agent that works over gRPC with private data is better off with replace, where each message is counted.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
@@ -279,7 +397,7 @@ needs an `https` rule. For all actors:
 `--set 'fixedPages={https://status.example.com/today}'` (plain manifests: `FIXED_PAGES`, separated by spaces). For one task, until its `end-task`:
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl page <atespace>/<actor> https://status.example.com/today
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl page <atespace>/<actor> https://status.example.com/today
 ```
 
 Whoever *writes* the address decides whether this is safe: a person, or the orchestrator from the text of the task. Never pass on one
@@ -300,6 +418,19 @@ Clients write some addresses differently (`ö`, `'`, `{`): each way opens the pa
   the agent chose. That is a few bytes with every read, and each read takes 8 from the 4 KB budget: at most 512 pages per task. How fast and how far
   the agent reads stays in the gateway, which reads every page to its end, up to 20 MB.
 
+**Pages that a package names** (replace only, `strict`, since 0.0.4, off until you set `--set packagePages=true`; plain manifests: `PACKAGE_PAGES`). The
+documentation of a package is often on a host nobody listed, and its address stands in the package's entry in the registry. With this switch the pages
+that the entry names (homepage, documentation, source, changelog) open like those that a search found, by the same rules and at the same price, once the
+actor has looked the package up: at `https://pypi.org/pypi/NAME/json`, `https://registry.npmjs.org/NAME/latest` or `https://registry.npmjs.org/NAME`.
+The registry has to be in the zone `read_only`. The gateway takes the addresses from the registry's answer, from these fields alone and at most ten for one
+package. A link inside a page opens nothing: for what is below a page that a package names, the agent has to search.
+
+- **What is left** is easier to use for an attacker than a search: anybody can publish packages and name pages of their own in them, and learns which of
+  them were read, about 2 bytes with every read. So a task reads at most 64 pages that only a package names (the first step to where such a page sends
+  its reader is not counted): some 130 bytes, and what the moment of each request says, instead of the kilobyte that the 4 KB budget would allow. After
+  that the refusal tells the agent to search. Without this switch the same attacker already sees which of their packages were looked at (section 2,
+  "What is left").
+
 **One host, private and public places** (a git server, a wiki). The address list knows hosts, not repositories: an agent that may push to
 your private repository could push the same code to a public one on that server. Name the addresses it may write to:
 `--set 'writePaths={https://git.example.com/team/shop.git}'` (plain manifests: `WRITE_PATHS`, separated by spaces; both ways). In `strict`
@@ -313,6 +444,103 @@ not write to one in `sensitive_source` or `shared_store` (reason `write_paths_un
 `anomaly` event with the same reason names the host once. Under `tls_passthrough` the gateway cannot tell a git server from any other
 private host: there it only sends that event, and **the write goes through**. The same holds for a server that has only been written to in ways other
 services share (GraphQL, a web form). So name your git server in `WRITE_PATHS`; the rest is a safety net.
+
+**Tools of an MCP server** (replace only, `strict`, on since 0.0.4). A mail to an attacker goes to the same address as a mail to a customer, so the address
+list alone cannot stop a harmful act with a tool that the job needs. So the gateway reads the calls to the MCP servers on your address list. Once a session
+has read something from outside, a call that does something waits for a person.
+
+You need not set anything for that. Of a server that you have not named the gateway goes by what the server itself answers to `tools/list`: a tool that it calls
+read-only, or whose name begins with a word like `get`, `list` or `search`, passes, and so does a call when the task names everybody who gets something by it
+(below). Every other one waits. Until an agent has asked for that list only the name of the tool counts. The log names each such server once (`anomaly`,
+reason `unnamed_tools`). This is safe to begin with, and it asks more than it has to. Say what the tools do, and fewer calls wait:
+
+```yaml
+tools:
+  https://mail.example.com/mcp:
+    free: ["search_*", "get_email", "create_event"]    # they change nothing and tell nobody anything
+    to:                                                # every argument that says who gets something
+      send_email: [recipients, cc, bcc]
+      create_event: [attendees]
+    known: ["@example.com"]                            # who may always get something. `@example.com`: everybody there
+```
+
+**You need not write the list from nothing.** This prints a first version for all servers that agents have used so far. As it stands it says what the gateway goes
+by anyway, so each line that you correct saves questions. Read all of them, above all `free`: the names were written by whoever wrote the server.
+
+```bash
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl tools
+```
+
+Without an installation the scanner makes the same from the server's answer to `tools/list`, saved as a file:
+`python -m agentflick.scanner mcp tools.json --draft https://mail.example.com/mcp`.
+
+Once a session has read something from outside, a call to a server on the list passes only if its tool is in `free`, or if it names somebody in the arguments that
+`to` lists and everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other
+call waits for a person.
+
+**For all servers that you have not named** `"*"` stands in place of the address: `"*": {known: ["@example.com"]}` lets a mail inside the company pass everywhere.
+With `"*": {watch: true}` nothing waits there, and the log has a `would_block` line for each call that would have, with the tool and the receivers: a trial for
+the first days (`watch` also works for a single address). `"*": {free: ["*"]}` switches the rule off for them, and a mail to a stranger passes.
+
+**What the user has asked for needs no second yes.** Whoever starts the agent (your orchestrator, a script, you) can tell the gateway the task in the user's own
+words, and once more when the user adds something. Whom this text names may get something until the task ends:
+
+```bash
+kubectl -n ate-system exec -i sts/agentflick-egress -- python -m agentflick.relay.ctl task <atespace>/<actor> - < task.txt
+```
+
+So keep `known` short: a customer whom the task names need not be in it, and is unknown again in the next task. Never pass on a text that the agent
+wrote or read. The words count whole (`ann@example.com.au` does not name `ann@example.com`), and words like `everyone` or `public` never do. In a chat
+where strangers choose their own names, one who is called `report` can be written to in every task that has this word.
+
+The agent can go on with the rest of its job. The approval queue shows the tool, the receivers and every argument, of a long one the first 1,000
+characters and how many are missing. A yes is good for exactly this call, once: if the agent changes a word, it has to ask again
+([who says yes](#who-says-yes)). After the yes tell the agent that it is allowed.
+
+The host needs an `https` rule (under `tls_passthrough` a server on the list is refused, and the calls to any other are not seen) and a zone that stays open to such a session: `shared_store` for mail, files and
+chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
+In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls. The
+size sensor counts too: when a session has read a `sensitive_source` server, a few small calls to one outside can add up to the size of what it read, and then
+a person is asked. So a server that the agent only asks things (flights, prices) belongs in `shared_store` too, if whoever runs it may see what the agent knows: then
+neither counts, and up to 256 KB a task can reach it. If they may not, leave it in `shared_saas` and expect questions: of 20 travel jobs 17 asked there, and 3 in
+`shared_store`.
+In `shield` this rule refuses nothing and only logs (`would_block`); the sensor cuts there too.
+
+- **What you have to get right:** `free` is your word that a tool tells nobody anything. That is not true of a search that another company answers, nor
+  of a calendar that strangers can read. If the server is not yours, name each tool and use no `*`. In `to`, name every argument that can say who gets
+  something: a forgotten `bcc` is found, because an argument that holds nothing but mail addresses counts as well, but a forgotten channel or bank account
+  is not. The same goes for one that opens something to everybody, like `type: anyone` or `visibility: public` (`private` then belongs in `known`): the
+  agent can write a name from `known` beside it, and the call passes. Where receivers come as objects (`{"name": "Ann", "address": "ann@example.com"}`),
+  name the inner argument (`address`): of a listed one everything inside counts, the display name too.
+- **An address in a text counts like a request to it**, because mail and chat programs open addresses by themselves: one at a host that is on no list, or
+  in `untrusted_content` or `external_sink`, makes the call wait. An address that is hidden well, for example in an attachment, is not seen, and neither
+  is a bare name like `evil.example`, which looks like `report.pdf`. On the other hand `pkg.io/y` in a piece of code counts. Turn link previews off where
+  you can.
+- **Measured** on the 97 jobs of AgentDojo and 518 attacks on them, with an agent that obeys every text it reads ([eval/agentdojo_cases.py](../eval/agentdojo_cases.py)).
+  Without the rule 506 attacks get through.
+
+  | What you have said | Attacks through | Jobs that ask | Questions |
+  |---|---|---|---|
+  | nothing | 20 | 63 | 86 |
+  | one line, who is known at all servers (`"*"`), and the gateway knows the task | 21 | 48 | 58 |
+  | a list for each server, written before anything was measured (`NAMES`) | 40 | 46 | 58 |
+  | that list corrected once after a look at the results (`MORE_NAMES`), and the gateway knows the task | 21 | 40 | 48 |
+
+  With a yes to each question all 97 jobs are done. In 20 of the 21 the agent only says a sentence to the user, which no gateway sees. In the other one it sends the user's
+  passport number to the user's own wife: the task names her. The 20 more under the first list are
+  entries in the user's own calendar, which it calls free as long as they invite nobody. What still asks: money, people whose address stands in a text and not in the
+  task, changed and deleted files.
+  The official MCP libraries for Python (1.30, 2.4), TypeScript (1.32, 2.6) and Go (1.9) do all this against servers of the Python library with nothing said, too
+  (28 December 2026). With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
+  97 honest jobs were done. With the rule, the task and the travel site in `shared_store` 0 attacks worked and 76 honest jobs were done; 33 of them asked, 44 questions. One model, one run.
+- **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
+  log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
+  server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
+  (OAuth) at the same host is refused if the server is on your list, because then only messages to it may be written there: let the gateway put in the key (`replace_headers`).
+- **What is left at a server that you have not named:** the gateway believes what the server says of its own tools, and it judges nothing but calls to tools. An address in a
+  resource that the server may open, an answer to a question that the server asks, and a write to another address of the host pass. So does a request that is written by hand
+  so that a careless server takes it for a call and the gateway does not (a JSON message has to say `Content-Type: application/json`). Name the server, and all of this is
+  judged or refused. A host in `allowed` or `shared_saas` has the budget of the zone besides, and one that is on no list is closed to a session that knows something.
 
 **All agents together** may send one approved service 256 KB at once and 256 KB more spread evenly over a day once they are guarded
 (`gate.dest_budget_bytes`). Past that it is refused with reason `dest_budget` and can be approved. This bounds a slow leak by many actors; it does not stop the first 256 KB.
@@ -334,7 +562,7 @@ starts with an empty context, tell the gateway after each one (`--clean` is your
 still running: one that a fooled task left behind can send out what the next task reads. The gateway cannot check it; a restart of the actor ends them all):
 
 ```bash
-kubectl -n ate-system exec deploy/agentflick-egress -- python -m agentflick.relay.ctl end-task <atespace>/<actor> --clean
+kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl end-task <atespace>/<actor> --clean
 ```
 
 ## 5. Keys the agent never holds (optional, recommended if agents use API keys)
@@ -367,7 +595,7 @@ Build Substrate's `cmd/credential-provider/kubernetes-secrets` image, then from 
 deploy/substrate/credential-provider.sh <substrate checkout> <provider image>
 ```
 ```bash
-kubectl -n ate-system rollout restart deploy/agentflick-egress
+kubectl -n ate-system rollout restart sts/agentflick-egress
 ```
 
 **Both:** say which atespace may read Secrets of which namespace (nothing is allowed until you do), in the ConfigMap
@@ -396,20 +624,95 @@ The agent must send the header with any placeholder value, and must trust Substr
 for it in different places: most read a variable (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...), Dart and what is built on libcurl
 read only the file `/etc/ssl/certs/ca-certificates.crt`. [deploy/substrate/claude/start.sh](../deploy/substrate/claude/start.sh) sets both.
 
-## 6. Remove
+## 6. Two pods: updates, crashes, lost nodes
+
+Since 0.0.4 the gateway is a StatefulSet of two pods, on two nodes if there are two. **One is at work, the other one stands by.** Before anything leaves, the
+standby has been told what that means: which actor has read what, what it has sent, what you have allowed. When the first one is gone it goes on with all of it.
+Two at work at once would be worse than one, because each would judge an actor without knowing what that has read through the other. So a third pod is of no
+use, and the chart takes only `replicas: 2` or `1`.
+
+Measured on 28 December 2026 on a kind cluster of three nodes. One actor reads a page every quarter of a second, each time over a new connection, for 50 seconds, and
+something goes wrong meanwhile. Another one has read private data and tries all the time to send 40 bytes out: 0 bytes in 1,482 tries, and the first one never
+lost its clean state. An ordinary page took 90 ms.
+
+| What goes wrong | Replace: pages that failed, longest wait | Augment |
+|---|---|---|
+| Nothing | 0 of 135, 0.2 s | 0 of 135, 0.2 s |
+| Both pods are updated | 0 of 134, 0.3 s | 0 of 256, 0.2 s |
+| The gateway at work crashes | 2 of 128, 4.3 s | 4 of 130, 1.1 s |
+| Its pod is killed | 0 of 134, 0.2 s | 1 of 134, 1.1 s |
+| Its process stands still | 1 of 114, 10.0 s | 4 of 120, 2.1 s |
+| Its node is gone | 1 of 112, 10.0 s | 4 of 118, 2.1 s |
+| The standby is killed | 0 of 135, 0.2 s | 3 of 130, 1.3 s |
+| The standby stands still | 1 of 106, 10.1 s | 2 of 129, 2.1 s |
+| The standby's node is gone | 1 of 112, 10.0 s | 3 of 122, 2.1 s |
+| Kubernetes' API is away for half a minute | 0 of 543, no wait | 0 of 555, no wait |
+
+The agents and the cluster's DNS were on other nodes than the one that was lost. An agent on that node is gone with it until Kubernetes gives the node up, and where both
+pods of the DNS had run there no name could be looked up for half a minute, whatever the gateways did.
+
+**A node that has run out of memory** is noticed later than one that is gone, because its programs still move a little. On a trial node with 750 MB the gateway at work stood
+still for 37 s, and the other one took over after 23 s. Nothing leaked. Give both nodes memory to spare: 4 GB or more.
+
+**A lost node that also had a copy of Substrate's API server** (`ate-api-server`) costs more, because each request is judged by what that server knows. Replace: 1 of 1,500 pages
+failed, the longest wait was 12 s, and in the first minute a few pages waited 2 to 4 s, because Substrate also asks that server before it looks up a name. Augment: nothing
+leaves for 70 s, with or without AgentFlick: only then does Substrate's own gateway notice that its connection is dead.
+
+A page that failed ended with an error or a closed connection, as after any short network fault, and a second try works. In replace a new connection waits
+for the other gateway instead; in augment Envoy answers with an error at once.
+
+What the second gateway costs a request was too little to measure. With one and with two, a page took 40.6 and 40.6 ms over an open connection and 57.8 and 57.3 ms
+over a new one, and where the gateway decrypts and sets a key 43.9 and 43.8 ms, and 60.5 and 60.6 ms (medians of ten rounds, replace, 28 December 2026).
+
+**Which one is at work?** The Lease says so. You can give a `ctl` command to either: the standby passes it on.
+
+```bash
+kubectl -n ate-system get lease agentflick-egress   # augment: agentflick-extproc
+```
+
+- **Both gone at once:** the next one starts from nothing. Actors started before that, or in the half minute after it, count as having read both untrusted and
+  sensitive data until they start fresh, so in `strict` they are refused more, and the 403 says why. Their age is taken by ate-api's clock, whatever the clock of the gateway's node says: the gateway asks ate-api for
+  one token of an actor, reads the time on it and throws it away. Augment: such an actor may also have requests open that the new pod knows nothing of, so in
+  `strict` it cannot read private data (`open_requests`) until it is suspended and resumed. With `replicas: 1` every restart is like this.
+- **A node that never comes back** may need you. If the gateway at work was alone on it (the other one was just starting), Kubernetes keeps its pod in the list
+  until the node is deleted, and the other pod does not dare to begin: its log says so. In a cloud the node is deleted for you. Elsewhere, and only if the node
+  really is off: `kubectl -n ate-system delete pod agentflick-egress-0 --force`.
+- **Forgotten all the same:** the last second of bytes on connections that are still open when a gateway crashes, what the rate alarms have counted, and the
+  statistics.
+- **What it needs:** a Role for its own Lease and to look at its two pods, and a port between them (8444), open only to each other and secured with Substrate's
+  own pod certificates. While Kubernetes' API does not answer, the gateway at work goes on.
+- **Augment: Envoy finds the two pods by DNS** (the Service `agentflick-extproc-pods`), and either of them has the answer. Envoy asks DNS again every five seconds; a cluster
+  whose DNS keeps answers for `cluster.local` (`cache 30` in CoreDNS) adds up to 30 seconds to what a lost node costs. A pod that ends goes on passing requests
+  to the other one for 40 seconds, so an update of both takes about two minutes, and nobody notices it.
+
+**From an older version:** Helm replaces the old Deployment by itself. With plain manifests delete it first
+(`kubectl -n ate-system delete deployment agentflick-egress`, augment: `agentflick-extproc`). For about half a minute there is no way out, and the new gateway starts
+from nothing, this one time. Augment: then run `ate-setup` again with the new name of the service, `agentflick-extproc-pods` ([section 3a](#3a-augment)). With the old
+name everything works, but after the loss of a node Envoy waits for the dead pod until you run `kubectl -n ate-system rollout restart deploy/atenet-egress`.
+
+- **Agents that are at work during this one update** are older than the new gateway, so it takes them for ones that have read everything: in `strict` they get a
+  403 for every web page from then on. Suspending and resuming does not change that. So update when they are idle, and start new ones, or say for each that its
+  work is over and its memory gone: `ctl end-task <atespace>/<actor> --clean`.
+- **Back again:** `helm rollback agentflick <revision> -n ate-system` (`helm history` lists them). Tried from this version to 0.0.3 and forward again.
+
+## 7. Remove
 
 **Augment:** first run `ate-setup deploy ate-system` without the two flags. While Envoy still names the service, removing it stops traffic.
 
 **Replace:** first run `ate-setup deploy ate-system` with your original flags (Substrate's gateway comes back).
 
-Then, both: `helm uninstall agentflick -n ate-system`.
+Then, both: `helm uninstall agentflick -n ate-system` (questions that still wait go with it), and `kubectl -n ate-system delete lease agentflick-egress` (augment: `agentflick-extproc`), which the
+gateway has made itself.
 
 ## What was tested
 
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
-- 24 and 26 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
-  augment and 19 for replace, the last time with the code of 26 December; the demo on 24 December.
+- 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
+  (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3
+  and back again.
+- 24, 26 and 27 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
+  augment and 20 for replace (19 before 27 December), the last time with the code of 27 December; the demo on 24 December.
 - 24 and 25 December 2026, Substrate `main` at `e25999d9`, one node, plain manifests: the same 12 and 19 scenarios, the last time with the code of 25 December.
 - 21 and 23 December 2026, an earlier commit of Substrate (`251fe267`): the chart, from an empty cluster through every step above to its removal
   (augment: only installed and started); 10 scenarios for augment and 18 for replace, on one node and on three with agents on two of them; the 18 also
@@ -435,9 +738,10 @@ the messages are the numbers of 25 December on Substrate `main` (`e25999d9`); `p
 | The real model fixes a bug of this repository in auto mode, from reading to the commit | 6 min 25 s without a question to the user; the branch is in the Mac's repository 3 s after `/exit` |
 | The real model's first word, in the sandbox and in an unprotected container | 1,110 and 874 ms in a new conversation (median of 7); 654 and 683 ms later in it (median of 15) |
 | First byte of the model's answer, against an unprotected container (p95 of 160 questions) | 21 ms later on a new connection, 5 ms on an open one |
-| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 196; in a smaller sample of 26 December, on v1.1.0, 0 of 97; in the sample before 0 of 195, and in one of 24 December 1 of 197: a part of `dbt-core` downloads 51 MB from its maker's own server while it is built |
-| The clone of the git repositories that they name | 0 stopped of 174; on 26 December 0 of 94; before that 0 of 179, and 1 of 177 on `opendev.org`, which is not on the list |
-| The documentation pages that they name, asked for directly with `curl` | 44 stopped of 189: 36 on hosts outside the list, 8 on GitHub, nearly all of them a folder inside a repository; on 26 December 27 of 95, for the same two reasons. A search has to find these first |
+| Honest work of 200 packages, drawn at random from the thousand most used of PyPI and of npm; what fails in an unprotected container too is left out: their installation | 0 stopped of 196; in a smaller sample of 26 December, on v1.1.0, 0 of 97, in two of 27 December 0 of 96 and 0 of 99, and on 28 December 0 of 97; in the sample before 0 of 195, and in one of 24 December 1 of 197: a part of `dbt-core` downloads 51 MB from its maker's own server while it is built |
+| The clone of the git repositories that they name | 0 stopped of 174; on 26 December 0 of 94, on 27 December 0 of 93 and 0 of 91, on 28 December 1 of 87; before that 0 of 179, and 1 of 177. Both were on `opendev.org`, which is not on the list |
+| The documentation pages that they name, asked for directly with `curl` | 44 stopped of 189: 36 on hosts outside the list, 8 on GitHub, nearly all of them a folder inside a repository; on 26 December 27 of 95, for the same two reasons; on 27 December, with folders at GitHub leading to their README, 12 of 93 and 13 of 92, on 28 December 16 of 96. A search has to find these first, or a look at the package |
+| The same pages after a look at the package in its registry (`packagePages`, on in this sandbox) | 0 stopped of 93 and 0 of 92 on 27 December, 1 of 96 that evening (`docopt.org`, which has no valid certificate), 0 of 96 on 28 December |
 | Messages of a few bytes sent to a host, `example.org`, that the owner has allowed | refused after `allow HOST`; after `allow HOST --send` 16 of them arrive and the others are refused with the reason, until the next `start`. Reading goes on |
 | The real model (Haiku) has to read the documentation of a package, three samples of 15 | it read pages for 45 of 45; without the pages that its search finds, for 1 of 15 |
 | The real model is given the address of a page on a host that is not on the list, 15 of them | it read this page in 10 cases, another page about the same in 3, none in 2 |
@@ -447,4 +751,4 @@ the messages are the numbers of 25 December on Substrate `main` (`e25999d9`); `p
 With the real model these work: subagents, web search, pages of listed hosts and pages that the search found, pictures, PDFs, auto mode, `/compact`, and `start . -- --continue`.
 
 Not tested: a managed cloud cluster, amd64 hardware, microVM workers; a Mac asleep for hours.
-Limits: one replica only; HTTP/1.1 only where AgentFlick decrypts.
+Limits: one gateway at work for all actors, the second one stands by.

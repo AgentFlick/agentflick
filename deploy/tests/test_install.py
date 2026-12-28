@@ -11,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,17 @@ def test_no_image_runs_as_root(image):
     lines = (ROOT / image / "Dockerfile").read_text(encoding="utf-8").splitlines()
     assert [line for line in lines if line.startswith("USER")] == ["USER 65532:65532"]
     assert any(line.startswith("RUN chmod -R a+rX /app") for line in lines)   # COPY keeps the modes of the checkout: after `umask 077; git clone` only root could read the code
+
+
+@pytest.mark.parametrize("image, program", [("agentflick/relay", "relay.main"), ("agentflick/panel", "panel.main"), ("deploy/substrate", "substrate.__main__")])
+def test_an_image_has_every_part_of_ours_that_its_program_needs(tmp_path, image, program):
+    """The other tests run where all parts are: an import of one that the image lacks is seen only when the relay does not start."""
+    for line in (ROOT / image / "Dockerfile").read_text(encoding="utf-8").splitlines():
+        if line.startswith("COPY agentflick"):
+            source, to = ROOT / line.split()[1], tmp_path / line.split()[2].removeprefix("/app/")
+            to.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, to, dirs_exist_ok=True) if source.is_dir() else shutil.copyfile(source, to)
+    subprocess.run([sys.executable, "-c", f"import agentflick.{program}"], cwd=tmp_path, env={"PATH": os.environ["PATH"]}, check=True)
 
 
 def test_what_we_ship_is_built_from_parts_that_cannot_change_behind_their_name():
@@ -185,12 +197,25 @@ def test_production_install_selects_compose_file_requires_identity_and_copies_zo
     assert out.returncode == 0, out.stderr
     values = dotenv(repo)
     assert values["COMPOSE_FILE"] == "deploy/compose.yml"
-    assert values["RELAY_AUTH_UNAUTHENTICATED"] == "reject"
+    assert values["RELAY_AUTH_UNAUTHENTICATED"] == "reject" and values["RELAY_MODE"] == "strict"
     assert len(values["AGENT_A_TOKEN"]) == 48 and values["AGENT_A_TOKEN"] not in out.stdout + log.read_text()
     assert (repo / "deploy" / "production" / "zones.yaml").read_text() == (DEPLOY / "zones.example.yaml").read_text()
     # Back to the lab: the production choice is removed, the keys stay.
     install(repo, env, "lab")
     assert "COMPOSE_FILE" not in dotenv(repo) and dotenv(repo)["AGENT_A_TOKEN"] == values["AGENT_A_TOKEN"]
+
+
+def test_an_older_production_that_never_named_a_mode_is_asked(repo_copy):
+    """There it was shield. An update must not begin to refuse work, or go on with little protection, without anybody knowing."""
+    repo, env, log = repo_copy
+    (repo / ".env").write_text("COMPOSE_FILE=deploy/compose.yml\nRELAY_MODE=\n", encoding="utf-8")
+    out = install(repo, env, "production")
+    assert out.returncode == 1 and "Choose: write RELAY_MODE=strict or RELAY_MODE=shield" in out.stderr and "compose up" not in log.read_text()
+    (repo / ".env").write_text("COMPOSE_FILE=deploy/compose.yml\nRELAY_MODE=shield\n", encoding="utf-8")
+    assert install(repo, env, "production").returncode == 0 and dotenv(repo)["RELAY_MODE"] == "shield"
+    assert "${RELAY_MODE:?" in PROD["services"]["relay"]["environment"]["RELAY_MODE"], "who starts Compose without the script is asked too"
+    text = PS1.decode("utf-8")
+    assert "Choose: write RELAY_MODE=strict or RELAY_MODE=shield" in text and 'Env-Set "RELAY_MODE" "strict"' in text
 
 
 @pytest.mark.parametrize(("profile", "zones"), [("production", "deploy/production/zones.yaml"), ("lab", "lab/zones.yaml")])
@@ -324,7 +349,7 @@ def test_every_augment_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS if f.__module__ == module.__name__} and len(module.SCENARIOS) == 12
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS if f.__module__ == module.__name__} and len(module.SCENARIOS) == 15
 
 
 def test_the_extproc_manifest_names_what_the_service_reads():
@@ -343,14 +368,14 @@ def test_every_cluster_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 19
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 24
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
 def test_substrate_manifests_take_the_zones_from_a_required_config_map(name):
     """The image carries the lab's zones: a manifest that fell back to them would guard none of the user's hosts, silently."""
     docs = yaml.safe_load_all((DEPLOY / "substrate" / name).read_text())
-    pod = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    pod = next(d for d in docs if d["kind"] == "StatefulSet")["spec"]["template"]["spec"]
     volume = next(v["configMap"] for v in pod["volumes"] if v["name"] == "zones")
     assert volume == {"name": "agentflick-zones"}  # not optional
     box = pod["containers"][0]
@@ -361,7 +386,7 @@ def test_substrate_manifests_take_the_zones_from_a_required_config_map(name):
 def container(name: str) -> tuple[dict, dict]:
     """(pod spec, its container) of a Substrate manifest."""
     docs = yaml.safe_load_all((DEPLOY / "substrate" / name).read_text(encoding="utf-8"))
-    spec = next(d for d in docs if d and d["kind"] == "Deployment")["spec"]["template"]["spec"]
+    spec = next(d for d in docs if d and d["kind"] == "StatefulSet")["spec"]["template"]["spec"]
     return spec, spec["containers"][0]
 
 
@@ -371,7 +396,7 @@ def test_an_install_checks_the_addresses_of_outside_names():
     assert PROD["services"]["relay"]["environment"]["RELAY_DENY_PRIVATE_OUTSIDE"] == "${RELAY_DENY_PRIVATE_OUTSIDE:-true}"
     env = {e["name"]: e.get("value") for e in container("pep.yaml")[1]["env"]}
     assert env["RELAY_DENY_PRIVATE_OUTSIDE"] == "true"
-    assert "RELAY_DENY_PRIVATE_OUTSIDE=false" in (DEPLOY / "substrate" / "run-kind-demo.sh").read_text(encoding="utf-8")
+    assert "denyPrivateOutside=false" in (DEPLOY / "substrate" / "kind-cluster.sh").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])

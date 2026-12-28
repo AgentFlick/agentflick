@@ -1,4 +1,4 @@
-# Lab targets for the PEP demo. Secret lab-tls is created by run-kind-demo.sh.
+# Lab targets for the scenarios. kind-cluster.sh creates the Secret lab-tls.
 apiVersion: v1
 kind: Namespace
 metadata: {name: agentflick-lab}

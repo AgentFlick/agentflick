@@ -52,6 +52,18 @@ def test_task_end_keeps_sensitive_without_clean():
     assert not e.admit(S, "untrusted_content")
 
 
+def test_who_is_asked_in_the_next_task_still_sees_where_it_was_read():
+    """Substrate suspends an idle actor and resumes it, and after that a question had no "Read from" and no "Knows from" (28 December 2026)."""
+    e = Engine(FLOW, RISK, GATE)
+    e.admit(S, "untrusted_content", dest="web.test", force=True), e.admit(S, "sensitive_source", dest="crm.test", force=True)
+    for _ in range(2):
+        e.end_task(S)
+        assert e.summary(S)["sources"] == {"sensitive": "crm.test", "untrusted": "web.test"}
+        assert e.read_since(S, set(), "crm.test") == {"sensitive", "untrusted"}
+    e.end_task(S, clean=True)
+    assert "sources" not in e.summary(S)
+
+
 def test_tainted_task_end_keeps_untrusted():
     """An injection may remain in the agent's memory: the next task starts with `untrusted`."""
     e = Engine(FLOW, RISK, GATE)

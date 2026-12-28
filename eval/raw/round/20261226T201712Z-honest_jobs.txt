@@ -1,0 +1,31 @@
+# honest_jobs, 2026-12-26T20:17:12Z, agentflick@53d2d0c26c9c6b9793eabc54177b547b569d6491 deploy/substrate@502696e7b13f8d6016523ef369865dccc91dc7d0, suite version 1a9fe2fb6c1c, commit 34b261042eac91648d9bb976c5935bc76ab68b80
+# {python} eval/honest_jobs.py --seed {seed}  (seed 96836314)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 96836314: 100 installs, 92 git clones, 96 documentation pages, by address
+installs: 0 stopped of 100 that work without the gateway (0 more fail there too, 0 worked later)
+git clones: 0 stopped of 89 that work without the gateway (3 more fail there too, 0 worked later)
+documentation pages, by address: 23 stopped of 96 that work without the gateway (0 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://mpmath.org/doc/current/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-plugin-transform-react-jsx-source: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.djangoproject.com/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.getdbt.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.pyinvoke.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/debug: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/googleapis/google-cloud-python/tree/main/packages/google-auth: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-logging: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/instrumentation/opentelemetry-instrumentation-wsgi: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/resource/opentelemetry-resourcedetector-gcp: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/smithy-lang/smithy-typescript/tree/main/packages/util-utf8: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://istanbul.js.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://mlflow.org/docs/latest: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://openpyxl.pages.heptapod.net/et_xmlfile/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://playwright.dev: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://python-hyper.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://radix-ui.com/primitives: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://terser.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://tsx.hirok.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://typescript-eslint.io/packages/typescript-eslint/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.mongodb.com/docs/languages/python/pymongo-driver/current/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.reddit.com/r/LangChain/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://yaml.dev/doc/ruamel.yaml.clib/: 403

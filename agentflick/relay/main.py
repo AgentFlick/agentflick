@@ -6,10 +6,11 @@ import asyncio
 import contextlib
 import logging
 import resource
+from functools import partial
 from pathlib import Path
 
 from agentflick.relay.config import WILDCARD_HOSTS, AuthConfig, ConfigError, Zones, load_config, load_zones
-from agentflick.relay.ctl import serve_ctl
+from agentflick.relay.ctl import answer, serve_ctl
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.relay.proxy import Relay
 
@@ -107,7 +108,7 @@ async def main() -> None:
     if cfg.mode == "strict" and not cfg.auth.active:
         log.warning("agent identity: strict without identity tracks sessions by source IP; an agent that can use a second address "
                     "gets a second, clean session. Give every agent a key (relay.ctl token) and set auth.unauthenticated: reject")
-    ctl = await serve_ctl(relay, cfg.ctl_socket)
+    ctl = await serve_ctl(partial(answer, relay), cfg.ctl_socket)
     bound = ", ".join(str(sock.getsockname()[0]) for server in servers for sock in server.sockets)
     log.info("relay listening: %s, port %d (control: %s)", bound, cfg.listen_port, cfg.ctl_socket)
     if WILDCARD_HOSTS & set(cfg.listen_hosts):

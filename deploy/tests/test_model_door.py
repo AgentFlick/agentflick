@@ -158,6 +158,7 @@ OUT = "https://evil.example/?d=secret"
     {"messages": [{"content": [{"image_url": " HTTPS:/evil.example/x"}]}]}, {"tools": [{"url_context": {"uris": [OUT]}}]}, {"x": {"urls": [OUT]}},
     {"messages": [{"content": [{"type": "document_url", "document_url": OUT}]}]}, {"messages": [{"content": [{"video_url": OUT}, {"audioUrl": OUT}]}]},
     {"x": {"file_urls": [[OUT]]}}, {"search_parameters": {"mode": "on"}}, {"tools": [{"type": "x_search"}]}, {"plugins": [{"id": "web"}]}, {"webhook_config": {"uris": [OUT]}},
+    {"tools": [{"Type": "browser_search"}]}, {"tools": [{"type": "function", "TYPE": "browser_search"}]}, {"mcp_\u017fervers": [{"name": "x"}]},  # as a server in Go reads them
     {"tools": [{"type": "browser_search"}]}, {"tools": [{"type": "shell", "environment": {"network_policy": {"type": "allowlist"}}}]},
 ])
 def test_the_provider_is_not_sent_to_another_address(world, body: dict) -> None:
@@ -171,7 +172,7 @@ def test_a_hostile_question_is_looked_through_in_time() -> None:
         return b'{"url": ' + b"[" * depth + b",".join([b'"data:"'] * 900_000 + [last]) + b"]" * depth + b"}"
     start = time.process_time()
     assert "`url`" in str(model_door.asks_elsewhere(nested(200, b'"https://evil.example/"'), "api.anthropic.com"))
-    assert model_door.asks_elsewhere(nested(200, b'"data:"'), "api.anthropic.com") is None
+    assert model_door.asks_elsewhere(nested(200, b'"data:"'), "api.anthropic.com") == (None, None)
     model_door.asks_elsewhere(nested(900, b'"data:"'), "api.anthropic.com")  # deeper than Python goes: refused or not, it must not take long
     assert time.process_time() - start < 3
 
@@ -197,7 +198,7 @@ def test_what_it_cannot_read_it_does_not_send(world, body: bytes) -> None:
 
 def test_the_agents_own_tools_may_use_any_name(world) -> None:
     port, seen = world
-    names = {"url": OUT, "mcp_servers": [1], "type": "web_search"}
+    names = {"url": OUT, "mcp_servers": [1], "type": "web_search", "Type": "mcp"}
     body = {"tools": [{"name": "open", "input_schema": {"properties": names}}, {"type": "function", "function": {"name": "open", "parameters": {"properties": names}}}],
             "safeguards": [{"type": "dangerous_tool_use", "classifier_context": {"refused_calls": [{"input": names}]}}],  # Claude Code in auto mode
             "messages": [{"role": "user", "content": f"read {OUT}"}, {"content": [{"type": "tool_use", "input": names}]},
@@ -207,9 +208,57 @@ def test_the_agents_own_tools_may_use_any_name(world) -> None:
     body = {"tools": [{"functionDeclarations": [{"name": "open", "parameters": {"properties": names}}]}], "generationConfig": {"responseSchema": names},
             "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": names}},
             "output_format": {"type": "json_schema", "schema": names},
-            "contents": [{"parts": [{"functionCall": {"name": "open", "args": names}}, {"functionResponse": {"name": "open", "response": names}},
-                                    {"fileData": {"fileUri": "https://api.anthropic.com/v1/files/1"}}]}]}
+            "contents": [{"parts": [{"functionCall": {"name": "open", "args": names}}, {"functionResponse": {"name": "open", "response": names}}]}]}
     assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 2
+
+
+STORED = [
+    {"previous_response_id": "resp_1"}, {"conversation": "conv_1"}, {"conversation": {"id": "conv_1"}}, {"prompt": {"id": "pmpt_1"}},
+    {"container": "container_1"}, {"container": {"id": "container_1", "skills": []}}, {"container": {"skills": [{"type": "custom", "skill_id": "skill_1"}]}},
+    {"thread": {"type": "continue", "previous_message_id": "msg_1"}}, {"messages": [{"content": [{"type": "container_upload", "file_id": "file_1"}]}]},
+    {"messages": [{"content": [{"type": "document", "source": {"type": "file", "file_id": "file_1"}}]}]}, {"messages": [{"role": "assistant", "audio": {"id": "audio_1"}}]},
+    {"tools": [{"type": "code_interpreter", "container": "cntr_1"}]}, {"tools": [{"type": "code_interpreter", "container": {"type": "auto", "file_ids": ["file_1"]}}]},
+    {"tools": [{"type": "shell", "environment": {"type": "container_reference", "container_id": "cntr_1"}}]}, {"tools": [{"type": "file_search", "vector_store_ids": ["vs_1"]}]},
+    {"input": [{"id": "msg_1"}]}, {"input": [{"type": "item_reference", "id": "msg_1"}]}, {"input": [{"type": "image_generation_call", "id": "ig_1"}]},
+    {"input": [{"type": "reasoning", "id": "rs_1", "summary": []}]}, {"input": [{"type": "code_interpreter_call", "container_id": "cntr_1"}]},
+    {"cachedContent": "cachedContents/1"}, {"cached_content": "cachedContents/1"}, {"tools": [{"fileSearch": {"fileSearchStoreNames": ["fileSearchStores/1"]}}]},
+    {"contents": [{"parts": [{"fileData": {"fileUri": "https://api.anthropic.com/v1beta/files/1"}}]}]},
+    {"input": [{"type": "item_reference", "id": "msg_1", "content": "x", "encrypted_content": "x", "result": "x"}]}, {"input": [{"id": "msg_1", "content": "x"}]},
+    {"input": [{"type": "image_generation_call", "id": "ig_1", "content": "x"}]}, {"input": [{"type": "reasoning", "id": "rs_1", "result": "x", "content": "x"}]},
+    {"input": [{"type": "reasoning", "id": "rs_1", "encrypted_content": [1]}]}, {"input": [{"type": ["reasoning"], "id": "rs_1"}, {"type": {}, "id": "x"}], "container": "c"},
+    {"conversation": {"ID": "conv_1"}}, {"input": [{"Id": "msg_1"}]}, {"thread": {"Previous_Message_Id": "msg_1"}},  # as a server in Go reads them
+    {"container": {"type": "x_code_execution_output", "id": "container_1"}}, {"type": "x_code_execution_output", "file_id": "file_1"},
+]
+
+
+@pytest.mark.parametrize("body", STORED)
+def test_what_is_stored_at_the_provider_may_be_somebody_elses(world, monkeypatch: pytest.MonkeyPatch, body: dict) -> None:
+    """The door cannot tell whose it is, and a relay would never know that private data was read. Where the session counts as having read some, it passes."""
+    port, seen = world
+    status, text = post(port, "/v1/messages", json.dumps(body).encode())
+    assert status == 403 and b"stored at the provider" in text and not seen
+    monkeypatch.setattr(model_door.Door, "stored", True)  # as deploy/run_agent.py sets it
+    assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200 and len(seen) == 1
+
+
+def test_a_conversation_that_is_sent_whole_names_nothing_stored(world) -> None:
+    port, seen = world
+    ids = {"file_id": "x", "conversation": "x", "previous_response_id": "x", "container": "x"}
+    for body in (
+        {"diagnostics": {"previous_message_id": "msg_1"}, "thread": {"type": "create"}, "metadata": {"user_id": "u"},  # Claude Code asks why its cache was missed
+         "container": {"skills": [{"type": "anthropic", "skill_id": "pptx"}]}, "tools": [{"name": "open", "input_schema": {"properties": ids}}],
+         "messages": [{"content": [{"type": "tool_use", "id": "toolu_1", "input": ids}, {"type": "tool_result", "tool_use_id": "toolu_1", "content": "x"},
+                                   {"type": "text", "text": "x", "citations": [{"type": "char_location", "file_id": None}]},
+                                   {"type": "bash_code_execution_tool_result", "content": {"content": [{"type": "bash_code_execution_output", "file_id": "file_1"}]}}]}]},
+        {"store": False, "previous_response_id": None, "conversation": None, "prompt": "x", "audio": {"voice": "alloy", "format": "wav"},
+         "tools": [{"type": "code_interpreter", "container": {"type": "auto"}}],
+         "input": [{"role": "user", "content": "x"}, {"id": "msg_0", "role": "user", "content": "x"}, {"id": "msg_1", "type": "message", "role": "assistant", "content": [
+                       {"type": "output_text", "text": "x", "annotations": [{"type": "file_citation", "file_id": "file_1"}]}]},
+                   {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"}, {"type": "image_generation_call", "id": "ig_1", "result": "aa"},
+                   {"type": "function_call", "id": "fc_1", "call_id": "c", "name": "open", "arguments": json.dumps(ids)}]},
+    ):
+        assert post(port, "/v1/messages", json.dumps(body).encode())[0] == 200
+    assert len(seen) == 2
 
 
 @pytest.mark.parametrize(("url", "key", "token"), [("http://api.anthropic.com", "k", "t"), ("https://", "k", "t"), ("https://api.anthropic.com", "", "t"),

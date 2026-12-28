@@ -244,6 +244,7 @@ def main() -> int:
             door = model_door("127.0.0.1", 0, args.model, key, token)
         except ValueError as exc:
             ap.error(str(exc))
+        door.RequestHandlerClass.stored = True  # `initial` below: the session counts as having read private data from the start
         at = urlsplit(args.model)
         provider = normalize_host(at.hostname)
         zones = Zones(hosts={h: z for h, z in zones.hosts.items() if z != "trusted" or not f".{provider}".endswith(f".{h}")}, default=zones.default)
