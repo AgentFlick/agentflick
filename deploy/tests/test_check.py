@@ -34,6 +34,7 @@ class Cluster:
 
     def __init__(self, wrong: str) -> None:
         self.wrong, self.answer, self.at_work, self.removed = wrong, None, "agentflick-egress-0", []
+        self.age, self.slept, self.slept_before = 3600.0, 0.0, None  # of the gateway, and in the check: in all, and until the agent was made
         self.log: list[dict[str, str]] = [] if wrong == "not through the gateway" else [{"dest": "example.com"}]
         around = {"another name": "gaierror: unknown", "no name": "SSLError: access denied", "dns": "TimeoutError: timed out", "metadata": "OSError: no route"}
         reached = {"another name": "93.184.215.14", "no name": PAGE, "dns": "answered: \x07\x07", "metadata": "answered: HTTP/1.1 200 OK"}
@@ -64,22 +65,45 @@ class Cluster:
             self.at_work = "agentflick-egress-1"
         if what.startswith("ate delete"):
             self.removed.append(args[3])
+        if what.startswith("ate create actor "):
+            self.slept_before = self.slept
+        if "acquireTime" in what:
+            return "2026-12-28T04:29:52.909123Z"
+        if what.endswith("2026-12-28T04:29:52.909123Z"):
+            return f"{self.age}\n"
         return {"get sts agentflick-egress": "statefulset.apps/agentflick-egress", "get lease agentflick-egress": f"{self.at_work}/1", "auth whoami -o": '{"status": {"userInfo": {"username": "ada"}}}',
                 "exec sts/agentflick-egress --": json.dumps({"mode": "strict", "config": {"zones": {"sensitive_source": ["crm.example"], "default": "external_sink"}}}),
                 f"exec {self.at_work} --": "\n".join(map(json.dumps, self.log))}.get(" ".join(what.split(" ")[:3]), "")
 
 
-@pytest.mark.parametrize("wrong", ["", *WRONG])
-def test_each_thing_that_does_not_hold_is_noticed(wrong, monkeypatch, capsys):
+    def sleep(self, seconds: float) -> None:
+        self.slept += seconds
+
+
+def the_check(cluster, monkeypatch, capsys):
     spec = importlib.util.spec_from_file_location("check", FILE)
     spec.loader.exec_module(check := importlib.util.module_from_spec(spec))
     compile(check.ACTOR, "the agent", "exec")
-    cluster, clock = Cluster(wrong), itertools.count()
     monkeypatch.setattr(check, "run", cluster.run)
-    monkeypatch.setattr(check, "time", SimpleNamespace(monotonic=clock.__next__, time=lambda: len(cluster.said), sleep=lambda seconds: None))
+    monkeypatch.setattr(check, "time", SimpleNamespace(monotonic=itertools.count().__next__, time=lambda: len(cluster.said), sleep=cluster.sleep))
     monkeypatch.setattr(check, "subprocess", SimpleNamespace(run=lambda *args, **kw: SimpleNamespace(returncode=0)))
     monkeypatch.setattr(sys, "argv", ["check.py", "--failover"])
-    code, out = check.main(), capsys.readouterr().out
+    return check.main(), capsys.readouterr().out
+
+
+def test_a_gateway_that_has_just_begun_gets_its_half_minute(monkeypatch, capsys):
+    """An agent that starts in it counts as one from before the gateway, and is refused every page: right after an installation the check failed (28 December 2026)."""
+    cluster = Cluster("")
+    cluster.age = 12.5
+    code, out = the_check(cluster, monkeypatch, capsys)
+    assert code == 0 and cluster.slept_before == 22.5 and "note    the gateway has begun only just now: waiting 22 s" in out, out
+
+
+@pytest.mark.parametrize("wrong", ["", *WRONG])
+def test_each_thing_that_does_not_hold_is_noticed(wrong, monkeypatch, capsys):
+    cluster = Cluster(wrong)
+    code, out = the_check(cluster, monkeypatch, capsys)
+    assert cluster.slept_before == 0
     failed = [line for line in out.splitlines() if line.startswith("FAILED")]
     assert code == bool(wrong) and bool(failed) == bool(wrong) and all(WRONG[wrong] in line for line in failed[:1]), out
     assert len(failed) == {"": 0, "one is not ready": 2}.get(wrong, 1), out  # with one gateway it does not kill the other

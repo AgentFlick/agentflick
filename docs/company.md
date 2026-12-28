@@ -74,6 +74,7 @@ After every update of Kubernetes, Substrate, the network or AgentFlick: `check.p
 ## When something goes wrong
 
 - **An agent is refused what it needs.** The answer that it got and the log have the reason. A person can say yes to this once, and the list or the tools are the place for always.
+  If the answer says that the gateway did not see how the agent began, start the agent afresh: it was there before the gateway, or came in its first half minute.
 - **Work stands still and nobody knows why.** Back to the trial: the `helm upgrade` of [section 4](substrate.md#4-a-trial-then-enforce) with `--set relayMode=shield`. Work goes on,
   and hardly anything is protected until you go back.
 - **Nothing gets out at all.** Then neither of the two pods is at work: `kubectl -n ate-system get pods,lease` and their log. That is on purpose, there is no way around the gateway.

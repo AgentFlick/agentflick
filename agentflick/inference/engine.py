@@ -56,6 +56,7 @@ TAINTING_ZONES = frozenset({"untrusted_content", SHARED_SAAS, "read_only"})
 UNDECLARED = 1 << 40  # bytes of a request that does not say how long it is: no budget covers it
 TICKET_BYTES = 1024  # the session tickets a TLS 1.3 server sends on its own; they are not told apart from a response
 NEG_INF = float("-inf")
+UNSEEN = "not seen by the gateway"  # SessionState.sources: what the session read there, nobody knows
 
 
 @dataclass
@@ -83,7 +84,7 @@ class SessionState:
     life: Counter[str] = field(default_factory=Counter)
     me: str = field(default_factory=lambda: uuid.uuid4().hex)
     # flag -> the last two hosts that raised it, the newest at the end, for the human who approves. "", or no entry: the network did not show it.
-    # Shared like flags.
+    # UNSEEN in place of a host: it is only assumed. Shared like flags.
     sources: dict[str, list[str]] = field(default_factory=dict)
     clean_fetch: int | None = None  # admit() allowed a clean first fetch of this many bytes; open() gives it to the next untrusted_content connection
     # What requests let through for free may still send, per destination. Only a front end that sees no more than their headers (Substrate's
@@ -261,6 +262,8 @@ class Engine:
             new.flags.add("egress")
         if not clean:
             new.flags |= old.flags & {"untrusted", "sensitive"}
+            # For whoever is asked in the next task. The "" before it: it is not all that is known, so an approval for this host does not cover it (read_since).
+            new.sources = {flag: ["", hosts[-1]] for flag, hosts in old.sources.items() if flag in new.flags}
             new.tainted_until, new.taint_source = old.tainted_until, old.taint_source
 
     def forget(self, key: str) -> None:
@@ -345,7 +348,7 @@ class Engine:
         """Nobody knows what this session did before: it counts as tainted and as having read sensitive data, and with `open_requests` as
         having some of those too."""
         s = self.session(session)
-        s.raise_flags(["untrusted", "sensitive"])
+        s.raise_flags(["untrusted", "sensitive"], UNSEEN)
         if open_requests:
             s.raise_flags(["egress"])
             s.open_requests["*"] = UNDECLARED
