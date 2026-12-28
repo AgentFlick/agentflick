@@ -261,6 +261,9 @@ to do instead.
 | Substrate gateway without a MITM CA | the TLS alert `access_denied` |
 | `ext_proc` | the page |
 
+One refusal is a fault and not a decision (`control_plane_error`): Substrate's API server did not answer, so the gateway cannot know who is asking. There the agent is to try
+again in a few seconds. Behind `ext_proc` it gets a 503 that says so, on an open connection under an `https` rule a 502, and in front of a new one Substrate closes the connection.
+
 Two cases stay silent: a `tls_passthrough` connection that uses up the budget in the middle is cut, because nothing can be written into
 a TLS session between two others, and so is an upload under an `https` rule that had begun before the session read both kinds of data. The next
 connection gets the page. For services agents write to, use an `https` rule.

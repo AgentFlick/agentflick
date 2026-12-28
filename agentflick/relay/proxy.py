@@ -968,13 +968,13 @@ class Relay:
         log.info("%s %s Two-of-Three Rule: connection refused (%s)", conn_id, host, reason)
         await self._refuse(writer, session, host, zone, reason)
 
-    def explain(self, session: str, host: str, zone: str, reason: str, partly: bool = False) -> str:
+    def explain(self, session: str, host: str, zone: str, reason: str, partly: bool = False, detail: str = "") -> str:
         """The text a refused agent gets."""
         carries = self.engine.summary(session)
         left = min(carries.get("egress_left", 0), carries.get("life_left", 1 << 40))  # type: ignore[type-var]
         if reason == "gate_block" and self.engine.can_admit(session, zone) and self.engine.dest_left(host, time.time()) < left:  # type: ignore[operator]
             reason = "dest_budget"  # the session itself could still send
-        return explain(reason, host, zone, left, partly=partly, said_no=self._said_no(session, host), unseen=self._unseen(session))  # type: ignore[arg-type]
+        return explain(reason, host, zone, left, detail, partly, self._said_no(session, host), self._unseen(session))  # type: ignore[arg-type]
 
     def _unseen(self, session: str) -> bool:
         return any(UNSEEN in hosts[-1:] for hosts in self.engine.session(session).sources.values())

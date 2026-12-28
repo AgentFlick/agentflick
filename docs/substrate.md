@@ -13,6 +13,7 @@ image yourself, see the end of section 2. In a company begin with [company.md](c
 | Must Substrate's own egress gateway stay? | **Augment** |
 | Do agents reach hosts through `tls_passthrough` rules that must be guarded? | **Replace** |
 | Do you want the size sensor (cuts an upload that looks like what was just read)? | **Replace** |
+| Shall a person be asked before an MCP server's tool does something, or do agents work over gRPC with private data? | **Replace** |
 | Not sure | **Augment**: it changes less, and you can move later |
 
 | | Replace | Augment |
@@ -26,7 +27,8 @@ image yourself, see the end of section 2. In a company begin with [company.md](c
 | A rule for every host (`*`) | **opens DNS, which nobody sees**: in `strict` such an actor reaches only its model ([why](#list-the-hosts-by-name)) | the same |
 | Actor to actor (`agent` zone) in `strict` | refused | refused |
 | [Calls to the tools of an MCP server](#4-a-trial-then-enforce) that do something, once the session has read text from outside | wait for a person | not seen: a mail to a stranger passes like one to a customer |
-| HTTP/2 and gRPC under an `https` rule | yes, since 0.0.5 ([what to know](#http2-and-grpc)) | yes |
+| HTTP/2 under an `https` rule | yes, since 0.0.5 ([what to know](#http2-and-grpc)) | yes |
+| gRPC under an `https` rule | yes, since 0.0.5, and each message is counted | a call never says how long it is, so it [counts as longer than any limit](#grpc-in-augment) |
 | `shield`, the trial mode | the sensor cuts, the gate is off | **only logs** what the gate would refuse. It does refuse planted (`canary`) names, a quarantined actor, and an actor ate-api does not confirm |
 
 Do not install both.
@@ -205,6 +207,15 @@ It enforces from the first request on (`strict`). If agents are at work already,
 **Amazon EKS** with the network policies of its VPC CNI: write `agentflick-egress.ate-system.svc:8443` in the flag above. There
 [a Service must have the same port as its pods](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html), and this one has both. Not tried on EKS.
 
+#### Hosts with a certificate of your own CA
+
+Under an `https` rule the connection to the host is opened anew, so whoever opens it has to know the CA that signed the host's certificate.
+
+- **Replace:** put it into a ConfigMap. The public roots stay, and the gateway takes it within a minute, without a restart:
+  `kubectl -n ate-system create configmap agentflick-upstream-ca --from-file=ca.crt=my-ca.pem`
+- **Augment:** Substrate opens the connection, and its flag `--egress-upstream-ca-bundle-configmap` takes the place of the public roots. So put these into the bundle too:
+  [how to](https://github.com/agent-substrate/substrate/blob/v1.1.0/docs/guides/egress-credential-injection.md#origins-signed-by-a-private-ca).
+
 ## 3c. Does it hold?
 
 This starts a throwaway agent in your cluster and lets it try what an attacker would: other names, addresses without a name, another DNS server, the cloud's
@@ -336,6 +347,8 @@ instead. For a `tls_passthrough` host the gateway answers with its own certifica
 Without that CA the agent gets the TLS alert "access denied". Hosts the agents *write* to (mail, issues, chat) are better under an `https`
 rule: a request that does not fit the budget is then refused whole and explained, instead of cut in the middle. What the size sensor cuts there is explained
 too. If a long upload was cut on its way, the answer says that a part of it may have arrived.
+When Substrate's API server gives no answer for a moment, that is a fault and no decision: the connection ends (replace) or the agent gets a 503 that asks it to try
+again in a few seconds (augment).
 
 **What the client of an MCP server sees** (replace, for hosts with an `https` rule). Every refusal of a message with an `id` comes as the answer of the
 tool, whether the reason is `tools`, a used budget, the size sensor or a quarantine. With that plain 403, the Python library 1.x ends the whole session, so that
@@ -355,6 +368,19 @@ program as the status `PERMISSION_DENIED` with the reason as its text. All four 
 - **Every request under way has its own connection to the server**, which later ones use again. An actor has at most 256 requests and connections open
   ([fewer in a small container](architecture.md#one-agents-share-of-the-relay)).
 - **Refused:** WebSocket over HTTP/2 and any other `CONNECT`, and gRPC without TLS.
+
+<a id="grpc-in-augment"></a>**gRPC in augment.** AgentFlick sees only the headers of a request there, and a gRPC call never says how long it is. So it counts as longer than any
+limit, like a chunked upload. In `strict`:
+
+| Zone of the host | A gRPC call |
+|---|---|
+| `trusted` | passes always: that zone has no limit |
+| `allowed` | passes as long as the session has not read both outside content and private data. After one, private data stays closed to the session (`open_requests`) until it is suspended and resumed |
+| `sensitive_source` | passes until the session has read something from outside |
+| `shared_store` | is refused, from the first one on |
+
+The 403 says that this is the reason, and a gRPC program gets it as `PERMISSION_DENIED`. A person can let one call through, however much it sends
+([who says yes](#who-says-yes)). An agent that works over gRPC with private data is better off with replace, where each message is counted.
 
 **Hosts that no rule names** get no address from Substrate's DNS: the agent sees a network fault, and nothing is logged. Better (replace, since
 0.0.3): set `https_proxy` and `http_proxy` in the actor to an address where nobody is, `http://192.0.2.1:3128`. Programs that know these
@@ -606,21 +632,28 @@ Two at work at once would be worse than one, because each would judge an actor w
 use, and the chart takes only `replicas: 2` or `1`.
 
 Measured on 28 December 2026 on a kind cluster of three nodes. One actor reads a page every quarter of a second, each time over a new connection, for 50 seconds, and
-something goes wrong meanwhile. Another one has read private data and tries all the time to send 40 bytes out: 0 bytes in 2,578 tries, and the first one never
+something goes wrong meanwhile. Another one has read private data and tries all the time to send 40 bytes out: 0 bytes in 1,482 tries, and the first one never
 lost its clean state. An ordinary page took 90 ms.
 
 | What goes wrong | Replace: pages that failed, longest wait | Augment |
 |---|---|---|
 | Nothing | 0 of 135, 0.2 s | 0 of 135, 0.2 s |
-| Both pods are updated | 1 of 135, 0.2 s | 0 of 251, 0.2 s |
-| The gateway at work crashes | 0 of 122, 5.1 s | 3 of 128, 1.1 s |
-| Its pod is killed | 0 of 134, 0.4 s | 2 of 130, 1.1 s |
-| Its process stands still | 1 of 114, 10.0 s | 4 of 119, 2.1 s |
-| Its node is gone | 1 of 115, 9.0 s | 4 of 119, 2.1 s |
-| The standby is killed | 0 of 134, 0.2 s | 3 of 130, 1.1 s |
-| The standby stands still | 0 of 131, 3.1 s | 3 of 124, 2.1 s |
-| The standby's node is gone | 1 of 112, 10.0 s | 3 of 123, 2.1 s |
-| Kubernetes' API is away for half a minute | 0 of 544, no wait | 0 of 490, 0.4 s |
+| Both pods are updated | 0 of 134, 0.3 s | 0 of 256, 0.2 s |
+| The gateway at work crashes | 2 of 128, 4.3 s | 4 of 130, 1.1 s |
+| Its pod is killed | 0 of 134, 0.2 s | 1 of 134, 1.1 s |
+| Its process stands still | 1 of 114, 10.0 s | 4 of 120, 2.1 s |
+| Its node is gone | 1 of 112, 10.0 s | 4 of 118, 2.1 s |
+| The standby is killed | 0 of 135, 0.2 s | 3 of 130, 1.3 s |
+| The standby stands still | 1 of 106, 10.1 s | 2 of 129, 2.1 s |
+| The standby's node is gone | 1 of 112, 10.0 s | 3 of 122, 2.1 s |
+| Kubernetes' API is away for half a minute | 0 of 543, no wait | 0 of 555, no wait |
+
+The agents and the cluster's DNS were on other nodes than the one that was lost. An agent on that node is gone with it until Kubernetes gives the node up, and where both
+pods of the DNS had run there no name could be looked up for half a minute, whatever the gateways did.
+
+**A lost node that also had a copy of Substrate's API server** (`ate-api-server`) costs more, because each request is judged by what that server knows. Replace: 1 of 1,500 pages
+failed, the longest wait was 12 s, and in the first minute a few pages waited 2 to 4 s, because Substrate also asks that server before it looks up a name. Augment: nothing
+leaves for 70 s, with or without AgentFlick: only then does Substrate's own gateway notice that its connection is dead.
 
 A page that failed ended with an error or a closed connection, as after any short network fault, and a second try works. In replace a new connection waits
 for the other gateway instead; in augment Envoy answers with an error at once.
@@ -672,6 +705,9 @@ gateway has made itself.
 
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
+- 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
+  (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3
+  and back again.
 - 24, 26 and 27 December 2026, Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`), one node, plain manifests: 12 scenarios for
   augment and 20 for replace (19 before 27 December), the last time with the code of 27 December; the demo on 24 December.
 - 24 and 25 December 2026, Substrate `main` at `e25999d9`, one node, plain manifests: the same 12 and 19 scenarios, the last time with the code of 25 December.
