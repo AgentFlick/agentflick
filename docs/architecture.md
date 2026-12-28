@@ -321,9 +321,9 @@ take so much at once and then so much a second:
 | What | At once | Then | Past that |
 |---|---|---|---|
 | New connections | 1,000 | 20 a second | they wait for their turn |
-| Open connections: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 | | `503` with `Retry-After` |
+| Open connections, and requests under way in HTTP/2: the waiting ones too, and closed ones as long as the client has not taken what is still here for it | 256 | | `503` with `Retry-After` |
 | Names being looked up | 8 | the next one when a name server has answered, or nobody has | they wait; what waits for more than 5 seconds gets a `502` |
-| TLS records under 1 KB | 20,000 | 5,000 a second | the connection waits |
+| TLS records under 1 KB, and frames of HTTP/2 under 1 KB, where the begin of a request counts for 15 or more | 20,000 | 5,000 a second | the connection waits |
 | Requests, where the relay sees them (Agent Substrate) | 1,000 | 100 a second | they wait; in augment mode for 1.5 seconds at most, then `429` |
 | Questions to a `model` or `read_only` host, which the gateway reads whole (Agent Substrate) | 32 MB together | as room comes free | what does not fit waits |
 | Lines in the head of a request (Agent Substrate) | 256, in 64 KB | | `400` |

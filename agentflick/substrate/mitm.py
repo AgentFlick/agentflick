@@ -7,7 +7,9 @@ The actor trusts the MITM CA through the ClusterTrustBundle ate-controller deriv
 `egress-mitm-ca-pool` Secret. The re-originated TLS to the origin passes through the core relay, so the
 size/timing sensor sees the real outbound records, injected credential included.
 
-Limits (shortcut, upgrade when needed): HTTP/1.1 only (ALPN offers http/1.1); a request's authority must be
+Agents that speak HTTP/2 only: http2.py.
+
+Limits (shortcut, upgrade when needed): a request's authority must be
 the SNI host (atenet-egress re-dials per authority); credential sources: credential_uri and token_exchange
 (RFC 8693; actor_jwt is refused, fail closed).
 """
@@ -45,22 +47,21 @@ from agentflick.relay.git_door import asks_git
 from agentflick.relay.model_door import MAX_BODY, MAX_PARTS, ONLY_QUESTIONS, asks_elsewhere, asks_the_model, known
 from agentflick.relay.proxy import BY_PACKAGE
 from agentflick.relay.refusal import moved, page
+from agentflick.substrate import http2
+from agentflick.substrate.http2 import CHUNK_LINE, CONTROL, HEAD_LIMIT, HEAD_LINES, TOKEN, TRAILERS, Front, Line
 from agentflick.substrate.pep import LIVE_STATES, never_dialled
 from agentflick.substrate.policy import OTHER_KEY, agents_keys, decide_request, normalize_hostname
 
 log = logging.getLogger("agentflick.substrate.mitm")
 
-HEAD_LIMIT, HEAD_LINES = 64 * 1024, 256  # Envoy and Apache take 100 lines unless told otherwise
 CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,8}")
-CHUNK_LINE, TRAILERS = re.compile(rb"([0-9A-Fa-f]{1,16})[ \t]*(?:;[^\r\n]*)?\r\n"), re.compile(rb"(?:[^\r\n]+\r\n)*\r\n")  # of a site's answer
-TOKEN = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")  # RFC 9110 field-name / method
-CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")  # never in a field value (RFC 9110); a tab is
 SINGLE = (b"host", b"content-length", b"transfer-encoding")  # duplicates are a smuggling shape
 LEAF_LIFETIME = dt.timedelta(hours=24)  # then a new one is made
 CLOCKS_APART = dt.timedelta(days=7)  # a leaf is good for that much longer, before and after: this clock or the agent's may be wrong
 LEAF_CACHE_MAX = 512  # minted leaf contexts kept; a `*` https rule must not grow memory without bound
 TARGET = re.compile(rb"[\x21-\x7e]+")  # request-target: visible ASCII only (no CR/LF/space/control)
 UPSTREAM_TIMEOUT = 10.0
+PAUSE = 0.5  # seconds: a call of gRPC that says nothing for so long waits for an answer before it goes on
 TOKEN_RESPONSE_MAX = 64 * 1024
 DRAIN_TIMEOUT, DRAIN_LIMIT = 2.0, 1 << 20  # after a refusal: how long and how much of the request is still read and thrown away
 UNREACHABLE = b"The gateway could not reach this host. This is a network fault, not a refusal.\n"
@@ -131,9 +132,12 @@ class CredentialSource(Protocol):
     async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes: ...
 
 
-def upstream_context(extra: str) -> ssl.SSLContext:
-    """Trusts the public roots and those in the file `extra`. The ConfigMap behind it is optional: without it, origins with a private CA are refused."""
+def upstream_context(extra: str, speaks: Iterable[str] = ()) -> ssl.SSLContext:
+    """Trusts the public roots and those in the file `extra`. The ConfigMap behind it is optional: without it, origins with a private CA are refused.
+    `speaks`: what the server may choose from, HTTP/1.1 if nothing is said."""
     ctx = ssl.create_default_context()
+    if speaks:
+        ctx.set_alpn_protocols([*speaks])
     if os.path.exists(extra):
         ctx.load_verify_locations(extra)
     elif extra:
@@ -192,7 +196,7 @@ class MitmCA:
         finally:
             for out in pipes:
                 os.close(out)
-        ctx.set_alpn_protocols(["http/1.1"])
+        ctx.set_alpn_protocols(["http/1.1", "h2"])  # the first one that the client speaks too
         self._contexts.pop((who, host), None)
         if len(self._contexts) >= LEAF_CACHE_MAX:
             self._contexts.pop(next(iter(self._contexts)))  # oldest minted first (dict keeps insertion order)
@@ -202,6 +206,8 @@ class MitmCA:
 
 class BioTLS:
     """TLS server over an existing stream whose first bytes (the ClientHello) were already read."""
+
+    h2 = False
 
     def __init__(self, ctx: ssl.SSLContext, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
                  prefix: bytes) -> None:
@@ -263,7 +269,7 @@ class BioTLS:
 class HttpReader:
     """Buffered HTTP/1.1 framing over BioTLS (request side only)."""
 
-    def __init__(self, tls: BioTLS, small_records: Callable[[int], float] = lambda count: 0.0) -> None:
+    def __init__(self, tls: BioTLS | Line, small_records: Callable[[int], float] = lambda count: 0.0) -> None:
         self.tls, self.buf, self.small, self.small_records = tls, bytearray(), 0, small_records
 
     async def _more(self) -> bool:
@@ -311,8 +317,14 @@ class HttpReader:
 
     async def chunked(self, trailers_pass: bool = True):
         """The body as the origin must read it. Anything two parsers could split differently ends the stream: a bare LF in an
-        extension or a trailer would otherwise let the origin find a second request here, one no policy has seen."""
+        extension or a trailer would otherwise let the origin find a second request here, one no policy has seen. In HTTP/2 both sides may talk at the same
+        time: an empty part says that this one has made a pause between two chunks."""
         while True:
+            if self.tls.h2 and not self.buf:
+                try:
+                    await asyncio.wait_for(self._more(), PAUSE)
+                except TimeoutError:
+                    yield b""
             raw, _, extension = (await self.line())[:-2].partition(b";")
             if not CHUNK_SIZE.fullmatch(raw) or CONTROL.search(extension):
                 raise ValueError("bad chunk size line")
@@ -320,12 +332,15 @@ class HttpReader:
             if size == 0:
                 break
             self.small += size < 1024
-            yield raw + b"\r\n"  # extensions are for this hop only (RFC 9112, 7.1.1)
+            out = raw + b"\r\n"  # extensions are for this hop only (RFC 9112, 7.1.1)
             async for part in self.exactly(size):
-                yield part
+                out += part
+                if len(self.buf) < 2:  # otherwise the line break behind it leaves with it: one record, not three
+                    yield out
+                    out = b""
             if b"".join([part async for part in self.exactly(2)]) != b"\r\n":
                 raise ValueError("chunk data without its CRLF")
-            yield b"\r\n"
+            yield out + b"\r\n"
         trailers = b""
         while (line := await self.line()) != b"\r\n":
             name = _field(line[:-2])[0]
@@ -404,8 +419,10 @@ class Room:
 
 class Mitm:
     def __init__(self, ca: MitmCA, upstream_ctx: ssl.SSLContext, credentials: CredentialSource | None,
-                 never_dial: Callable[[str], bool] = never_dialled) -> None:
+                 never_dial: Callable[[str], bool] = never_dialled, upstream_h2: ssl.SSLContext | None = None) -> None:
+        """`upstream_h2`: the same roots, for the requests of agents that speak HTTP/2. None: they are asked in HTTP/1.1 too."""
         self.ca, self.upstream_ctx, self.credentials, self.never_dial = ca, upstream_ctx, credentials, never_dial
+        self.upstream_h2 = upstream_h2 or upstream_ctx
         # Questions to a model are read whole. One of all actors' is looked through at a time, and an actor has one place in that queue.
         self._asking: weakref.WeakValueDictionary[str, Room] = weakref.WeakValueDictionary()  # gone with its last user
         self._looking = asyncio.Lock()
@@ -421,6 +438,25 @@ class Mitm:
             log.info("%s %s actor TLS handshake failed (does it trust the MITM CA?): %s", conn, host, exc)
             writer.close()
             return
+        requests = partial(self._requests, pep, who=who, host=host, port=port, source=source)
+        if tls.obj.selected_alpn_protocol() != "h2":
+            await requests(tls, conn=conn)
+            return
+
+        async def line(tls: Line, number: int) -> None:
+            async with pep.relay.turn(who.agent, tls.w) as mine:
+                if mine:
+                    await requests(tls, conn=f"{conn}h{number}")
+
+        try:
+            await Front(tls, line, lambda count: pep.relay.small_records(who.agent, count, host, conn=conn)).run()
+        except OSError as exc:
+            log.info("%s %s HTTP/2 connection ended: %s", conn, host, exc)
+        finally:
+            writer.close()
+
+    async def _requests(self, pep: Any, tls: BioTLS | Line, *, who: Any, host: str, port: int, source: str, conn: str) -> None:
+        """Those of one connection, one after the other, or of one line of a connection in HTTP/2."""
         http = HttpReader(tls, lambda count: pep.relay.small_records(who.agent, count, host, conn=conn))
         upstream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
         pipe: asyncio.Task | None = None
@@ -448,9 +484,11 @@ class Mitm:
             if (why := pep.relay.cuts.pop(conn, None)) is not None:
                 partly = why[1] < size
                 cut = why[0] != "hung_up" or message is not None and not partly
+                text = HUNG_UP if why[0] == "hung_up" else pep.relay.explain(who.agent, host, pep.relay.effective_zone(host), why[0], partly=partly)
                 if cut and had == tls.wrote and not piped:
-                    text = HUNG_UP if why[0] == "hung_up" else pep.relay.explain(who.agent, host, pep.relay.effective_zone(host), why[0], partly=partly)
                     await tls.write(page(text) if message is None else tool_door.tool_answer(message, text))
+                elif cut and tls.h2:
+                    tls.cut(text)
             return cut
 
         async def told(head: bytes) -> bytes:
@@ -525,10 +563,11 @@ class Mitm:
                     declared = int(headers.get(b"content-length", b"0"))
                     bodies = self._body(http, forward, trailers_pass=not _sets(rule))  # a key of the agent's could be in one
                     message, watched = None, _message_to_tools(head) if pep.relay.sensor_looks(who.agent, host) else 0
+                    paused = False  # the agent waits for an answer to what it has sent so far
                 while refusal is None:  # once, or once more when the server is there: by then an approval may be used up, or the session know a secret
                     if question is None or upstream is None:
                         refusal = ask(len(forward) - own + declared)
-                    if refusal is None and question is None and (watched or conn in pep.relay.engine.holds):
+                    if refusal is None and question is None and not paused and (watched or conn in pep.relay.engine.holds):
                         if watched and asking is None:
                             asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(watched)
                         # A budget applies, or the sensor may cut a message that has to be answered: all of the request is here before any of it leaves. In pieces it could be cut in the middle, when others
@@ -539,8 +578,8 @@ class Mitm:
                             async for part in body:
                                 whole += part
                                 if not declared:  # in chunks: only now it is known how long it is
-                                    refusal = ask(len(whole) - own)
-                                    if conn not in pep.relay.engine.holds:  # refused, or no budget applies any more: the rest is not kept here
+                                    refusal, paused = ask(len(whole) - own), not part
+                                    if paused or conn not in pep.relay.engine.holds:  # or refused, or no budget applies any more: the rest is not kept here
                                         question = None
                                         break
                         forward, declared = bytes(whole), 0
@@ -555,7 +594,7 @@ class Mitm:
                         refusal = self._refused(pep, who, host, conn, why, None if why == "quarantine" else AGAIN)
                     if refusal is not None or upstream is not None:
                         break
-                    upstream, admit = await self._open(pep, who, host, port, source, conn)
+                    upstream, admit = await self._open(pep, who, host, port, source, conn, h2=tls.h2)
                     if isinstance(upstream, bytes):  # refused, or no server there, or not opened because of such a change
                         refusal, upstream = AGAIN if upstream is BAD_GATEWAY and changed() not in (None, "quarantine") else upstream, None
                     else:
@@ -585,6 +624,8 @@ class Mitm:
                     up_w.write(question)
                 for body in bodies if question is None else ():
                     async for part in body:
+                        if not part:
+                            continue
                         size = math.inf  # in pieces: nobody can tell any more whether all of it was dropped
                         if pep.relay.leaves(conn, _wire_size(len(part))):  # a budget applies since it began to send, and this is more
                             await cut_off()
@@ -605,7 +646,7 @@ class Mitm:
             pep.relay.request_over(conn)
             if asking is not None:
                 asking()
-            if had is not None:  # the agent may have closed only its own side: what is on its way still reaches it
+            if had is not None and not tls.h2:  # the agent may have closed only its own side: what is on its way still reaches it. A line ends on both at once
                 await self._answered(pipe, tls, had)
             if pipe is not None:
                 pipe.cancel()
@@ -615,9 +656,9 @@ class Mitm:
             if admit is not None:
                 await asyncio.gather(admit, return_exceptions=True)
             pep.relay.cuts.pop(conn, None)
-            writer.close()
+            tls.w.close()
 
-    async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, head: bytes, target: str, source: str, conn: str, tls: BioTLS) -> None:
+    async def _fixed_page(self, pep: Any, who: Any, host: str, port: int, head: bytes, target: str, source: str, conn: str, tls: BioTLS | Line) -> None:
         """Reads a page whose address was fixed in advance, for an agent that may be hijacked. The request is written here: none of the
         agent's headers, cookies or body leaves, no credential is added, and it is the same for every agent. A redirect goes back
         to the agent as it is; following it is a new request, which has to be a fixed page too: with SEARCH_PAGES or PACKAGE_PAGES it is one, for
@@ -928,7 +969,7 @@ class Mitm:
             out.append(line)
         if injecting:  # an encoded or partial body would hide an echoed credential from redact()
             out = out[:1] + [x for x in out[1:] if x.split(b":", 1)[0].strip().lower()
-                             not in (b"accept-encoding", b"range", b"if-range")] + [b"Accept-Encoding: identity"]
+                             not in (b"accept-encoding", b"grpc-accept-encoding", b"range", b"if-range")] + [b"Accept-Encoding: identity"]
         return b"\r\n".join(out) + b"\r\n\r\n", None
 
     async def _credential(self, entry: dict[str, Any], who: Any, directory: Any) -> bytes:
@@ -1009,9 +1050,9 @@ class Mitm:
         status_line, _, rest = raw.partition(b"\r\n")
         return int(status_line.split(b" ", 2)[1]), rest.partition(b"\r\n\r\n")[2]  # oversize: truncated, JSON fails
 
-    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str, fixed_page: bool = False):
+    async def _open(self, pep: Any, who: Any, host: str, port: int, source: str, conn: str, fixed_page: bool = False, h2: bool = False):
         """TLS to the origin through the core relay (gate, address check, sensor) over a socketpair: (streams, relay task),
-        or (answer for the actor, None)."""
+        or (answer for the actor, None). `h2`: the origin may speak HTTP/2, which cannot be seen in the streams."""
         a, b = socket.socketpair()
         ra, wa = await asyncio.open_connection(sock=a)
         answer = BAD_GATEWAY
@@ -1026,33 +1067,45 @@ class Mitm:
                                                     reads_requests=True))
         try:
             up = await asyncio.wait_for(
-                asyncio.open_connection(sock=b, ssl=self.upstream_ctx, server_hostname=host), UPSTREAM_TIMEOUT)
+                asyncio.open_connection(sock=b, ssl=self.upstream_h2 if h2 else self.upstream_ctx, server_hostname=host), UPSTREAM_TIMEOUT)
         except (OSError, ssl.SSLError, TimeoutError) as exc:
             log.info("%s %s upstream TLS failed (refused by the relay or origin): %s", conn, host, exc)
             b.close()
             await asyncio.gather(admit, return_exceptions=True)
             return answer, None
+        if up[1].get_extra_info("ssl_object").selected_alpn_protocol() == "h2":
+            up, spoken = await http2.origin(up, lambda count: pep.relay.small_records(who.agent, count, host, conn=conn))
+            admit = asyncio.gather(admit, spoken, return_exceptions=True)
         return up, admit
 
-    async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, who: str, host: str, prefix: bytes, text: str) -> None:
+    async def refuse(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, who: str, host: str, prefix: bytes, text: str,
+                     small_records: Callable[[int], float] = lambda count: 0.0) -> None:
         """Answers a refused connection with a page that says so, instead of dropping it.
 
         Also for `tls_passthrough` hosts: the actor sees the gateway's certificate, never the host's. Its request is read, thrown away
         and neither logged nor sent on. A client that does not trust the MITM CA sees a certificate error instead.
         """
+        told = False
+
+        async def say(tls: BioTLS | Line, _: int = 0) -> None:
+            nonlocal told
+            if await HttpReader(tls, small_records).head() is not None:
+                told = True
+                await _last_answer(tls, page(text))
+
         try:
             async with asyncio.timeout(UPSTREAM_TIMEOUT):
                 tls = BioTLS(self.ca.context(who, host), reader, writer, prefix)
                 await tls.handshake()
-                if await HttpReader(tls).head() is not None:
-                    await _last_answer(tls, page(text))
+                await (Front(tls, say, small_records).run() if tls.obj.selected_alpn_protocol() == "h2" else say(tls))
         except (ssl.SSLError, ConnectionError, TimeoutError, ValueError) as exc:
-            log.info("%s the refusal could not be explained: %s", host, exc)
+            if not told:  # a connection in HTTP/2 goes on after an answer
+                log.info("%s the refusal could not be explained: %s", host, exc)
         finally:
             writer.close()
 
     @staticmethod
-    async def _answered(pipe: asyncio.Task, tls: BioTLS, had: int) -> None:
+    async def _answered(pipe: asyncio.Task, tls: BioTLS | Line, had: int) -> None:
         """Waits for the answer to the last request, which was written when the agent had got `had` bytes. An origin keeps the connection open after its
         answer: a quarter of a second of silence is the end of it. Before the answer it may think for five seconds."""
         for _ in range(20):
@@ -1061,7 +1114,7 @@ class Mitm:
                 return
 
     @staticmethod
-    async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS, injected: set[bytes], found: Callable[[str], None] | None = None,
+    async def _pipe_back(up: tuple[asyncio.StreamReader, asyncio.StreamWriter], tls: BioTLS | Line, injected: set[bytes], found: Callable[[str], None] | None = None,
                          packages: list[Callable[[bytes], Any]] = [],  # noqa: B006   (read live)
                          cut_off: Callable[[], Awaitable[bool]] | None = None, lists: list[Callable[[bytes], Awaitable[bool]]] = []) -> None:  # noqa: B006
         held, sent = b"", 0  # tail that may be the start of a secret split across reads
@@ -1096,8 +1149,10 @@ class Mitm:
 
 def said_goodbye(w: asyncio.StreamWriter) -> bool:
     """Whether what the server sent ended as TLS says it must. If not, and the answer had no length, part of it may be missing: the client should know."""
+    if (tls := w.get_extra_info("ssl_object")) is None:
+        return True  # http2.origin(): what it says has a length
     try:
-        w.get_extra_info("ssl_object").read(1)
+        tls.read(1)
     except ssl.SSLZeroReturnError:
         return True
     except ssl.SSLError:
@@ -1203,7 +1258,7 @@ async def _chunks(r: asyncio.StreamReader) -> AsyncIterator[bytes]:
         yield rest
 
 
-async def _last_answer(tls: BioTLS, answer: bytes) -> None:
+async def _last_answer(tls: BioTLS | Line, answer: bytes) -> None:
     """Writes the last answer of a connection, then reads what the client is still sending: closing with unread data would reset the
     connection, and the client could lose the answer."""
     await tls.write(answer)

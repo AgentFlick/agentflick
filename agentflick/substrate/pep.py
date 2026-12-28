@@ -468,7 +468,7 @@ class SubstratePEP:
 
         async def tell(text: str) -> None:
             if self.mitm is not None and host:
-                await self.mitm.refuse(reader, writer, who.agent, host, bytes(received), text)
+                await self.mitm.refuse(reader, writer, who.agent, host, bytes(received), text, lambda count: self.relay.small_records(who.agent, count, host, conn=conn))
                 return
             writer.write(TLS_ACCESS_DENIED)
             writer.close()
