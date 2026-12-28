@@ -1,7 +1,7 @@
 {{- /* The manifests are the ones in deploy/substrate (files/ holds links to them); only the image, the mode, the replicas, the clean tags, the fixed pages, the pages of web searches and of packages, the write paths, the tools, the address check, the hardened switch, the source budget and the resources change. */ -}}
 {{- if not (has .Values.way (list "augment" "replace")) }}{{ fail "set way to augment or replace: docs/substrate.md, section 1" }}{{ end }}
 {{- if not (has .Values.relayMode (list "" "shield" "strict")) }}{{ fail "relayMode must be strict or shield" }}{{ end }}
-{{- if and (not .Values.relayMode) (lookup "apps/v1" "Deployment" "ate-system" (ternary "agentflick-egress" "agentflick-extproc" (eq .Values.way "replace"))) }}{{ fail "up to version 0.0.4 relayMode was shield if nobody said otherwise, and now it is strict, which refuses. Choose: --set relayMode=strict or --set relayMode=shield (docs/substrate.md, section 4)" }}{{ end }}
+{{- if and (not .Values.relayMode) (lookup "apps/v1" "Deployment" "ate-system" (ternary "agentflick-egress" "agentflick-extproc" (eq .Values.way "replace"))) }}{{ fail "up to version 0.0.3 relayMode was shield if nobody said otherwise, and now it is strict, which refuses. Choose: --set relayMode=strict or --set relayMode=shield (docs/substrate.md, section 4)" }}{{ end }}
 {{- if not (has (toString .Values.replicas) (list "1" "2")) }}{{ fail "replicas must be 1 or 2: only one gateway can be at work" }}{{ end }}
 {{- if and .Values.workerNamespaces (ne .Values.way "replace") }}{{ fail "workerNamespaces is only for way=replace" }}{{ end }}
 {{- $image := printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}

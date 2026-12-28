@@ -213,7 +213,7 @@
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
           <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
-          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a real cluster: 19 scenarios as the replacement, 12 as the add-on.</p></div>
+          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a kind test cluster: 24 scenarios as the replacement, 15 as the add-on.</p></div>
         </div>
         <div class="scroll">
         <table class="proof">
@@ -228,7 +228,7 @@
           </tbody>
         </table>
         </div>
-        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">How to install it</a>. Not production-ready yet: it runs as a single replica, and HTTP/2 CONNECT and plain HTTP on port 80 are not supported.</p>
+        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">How to install it</a>. Two pods, one at work and one standing by; HTTP/2 and gRPC where the replacement decrypts. Not tried in a managed cloud or by an outside security team yet, and nothing leaves in plain HTTP.</p>
       </div>
     </div>
   </section>

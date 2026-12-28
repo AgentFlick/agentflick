@@ -115,7 +115,7 @@ class Gateway:
     def __init__(self) -> None:
         found = [name for name in WAYS if k("get", "sts", name, "--ignore-not-found", "-o", "name")]
         if len(found) != 1:
-            sys.exit("AgentFlick has to be installed in one way: docs/substrate.md, section 3. Found in ate-system: " + (" and ".join(found) or "nothing of version 0.0.5 or newer"))
+            sys.exit("AgentFlick has to be installed in one way: docs/substrate.md, section 3. Found in ate-system: " + (" and ".join(found) or "nothing of version 0.0.4 or newer"))
         self.name, self.way = found[0], WAYS[found[0]]
 
     def pods(self, ready: bool = False) -> list[dict[str, Any]]:

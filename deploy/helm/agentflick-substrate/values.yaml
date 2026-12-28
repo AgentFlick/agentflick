@@ -7,7 +7,7 @@ way: ""   # required
 zones: ""
 
 # strict enforces, and is what you get if this is empty. shield is a trial for the first days: it stops little, and its log shows what strict would refuse.
-# On an update from a version up to 0.0.4, where shield was the default, the chart asks you to choose.
+# On an update from a version up to 0.0.3, where shield was the default, the chart asks you to choose.
 relayMode: ""
 
 # One is at work, and the other one takes over with all that it knows, also when you update. 1: every restart forgets the sessions, and an actor that is

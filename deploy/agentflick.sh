@@ -71,7 +71,7 @@ if [ "$profile" = production ]; then
   generate_key AGENT_A_TOKEN
   [ -n "$(env_get RELAY_AUTH_UNAUTHENTICATED)" ] || env_set RELAY_AUTH_UNAUTHENTICATED reject
   if [ -z "$(env_get RELAY_MODE)" ]; then
-    [ -z "$(env_get COMPOSE_FILE)" ] || fail "up to version 0.0.4 the mode was shield if .env did not say otherwise, and now it is strict, which refuses. Choose: write RELAY_MODE=strict or RELAY_MODE=shield into .env (docs/install.md, section 5)"
+    [ -z "$(env_get COMPOSE_FILE)" ] || fail "up to version 0.0.3 the mode was shield if .env did not say otherwise, and now it is strict, which refuses. Choose: write RELAY_MODE=strict or RELAY_MODE=shield into .env (docs/install.md, section 5)"
     env_set RELAY_MODE strict
   fi
   env_set COMPOSE_FILE deploy/compose.yml

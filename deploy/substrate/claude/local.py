@@ -368,7 +368,7 @@ def gateway() -> None:
         if text.count(old) != 1:
             raise Failed(f"pep.yaml has changed: no `{old}` in it")
         text = text.replace(old, new)
-    run("kubectl", "-n", "ate-system", "delete", "deployment", "agentflick-egress", "--ignore-not-found")  # up to version 0.0.4 it was one
+    run("kubectl", "-n", "ate-system", "delete", "deployment", "agentflick-egress", "--ignore-not-found")  # up to version 0.0.3 it was one
     apply(text)
     run("kubectl", "-n", SPACE, "apply", "-f", HERE.parent / "worker-egress.yaml")
     run("kubectl", "-n", "ate-system", "rollout", "status", "sts/agentflick-egress", "--timeout=300s")
