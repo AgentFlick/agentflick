@@ -20,6 +20,7 @@ from hpack import Decoder, Encoder
 from agentflick.relay import proxy
 from agentflick.relay.addr import AddressBook
 from agentflick.relay.anomaly import Pace
+from agentflick.relay.main import raise_file_limit
 from agentflick.substrate.http2 import SERVERS_WINDOW, STREAMS, TABLE, Side
 from agentflick.substrate.mitm import BioTLS, upstream_context
 from agentflick.substrate.tests.simulator import atunnel
@@ -228,6 +229,11 @@ def frame(kind: int, flags: int = 0, sid: int = 0, payload: bytes = b"") -> byte
 
 def fields(method=b"POST", path=b"/hook", host=b"webhook.test", *more: tuple[bytes, bytes]) -> list[tuple[bytes, bytes]]:
     return [(b":method", method), (b":scheme", b"https"), (b":authority", host), (b":path", path), *more]
+
+
+def narrow(env) -> None:
+    """From now on the system takes little from the gateway for an agent that does not read. Linux takes megabytes by itself, and nothing would ever wait."""
+    env.server.sockets[0].setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)  # each connection gets it from here
 
 
 class Raw:
@@ -466,6 +472,8 @@ def test_who_breaks_the_rules_is_told_and_sent_away(tmp_path, monkeypatch, what,
 
 
 def test_one_agent_has_as_many_requests_open_as_it_could_have_connections(tmp_path):
+    raise_file_limit()  # as the gateway does when it starts: many Linux systems give a process 1,024
+
     async def go():
         async with plain(tmp_path) as env:
             env.origin.thinks = 1.5
@@ -505,12 +513,15 @@ def test_answers_that_nobody_takes_are_not_made_without_end(tmp_path, monkeypatc
     async def says(peer, _):
         await peer.until(1)
         peer.w.write(peer.head(1, OK, end=False))
-        while True:
+        for sent in itertools.count(16_000, 16_000):
+            while sent > SERVERS_WINDOW + peer.room.get(1, 0) and await peer.read():  # never more than it may: the answer would be broken off, and its place free
+                pass
             peer.w.write(frame(DATA, 0, 1, bytes(16_000)))
             await peer.w.drain()
 
     async def go():
         async with plain(tmp_path) as env, server(env, says):
+            narrow(env)
             raw, most = await Raw.to(env), 0
             raw.w.write(frame(SETTINGS, payload=b"\0\4" + (2**31 - 1).to_bytes(4)))
             raw.r._transport.pause_reading()
@@ -525,22 +536,28 @@ def test_answers_that_nobody_takes_are_not_made_without_end(tmp_path, monkeypatc
     assert STREAMS / 2 < asyncio.run(go()) <= 2 * STREAMS + 1
 
 
-def test_an_agent_that_takes_nothing_does_not_fill_the_memory(tmp_path):
+def test_an_agent_that_takes_nothing_does_not_fill_the_memory(tmp_path, monkeypatch):
     """Its questions are answered in its connection, where it does not read: at some point no more of them are read."""
+    waits, flush_soon = [0], Side.flush_soon
+
+    def seen(self):
+        flush_soon(self)
+        waits.append(len(self._out))
+    monkeypatch.setattr(Side, "flush_soon", seen)
+
     async def go():
         async with plain(tmp_path) as env:
+            narrow(env)
             env.relay.record_pace = Pace(10_000_000, 10_000_000)
-            raw, sent = await Raw.to(env), 0
+            raw = await Raw.to(env)
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(3):
-                    while sent < 3_000_000:
+                async with asyncio.timeout(1.5):
+                    while True:
                         raw.w.write(frame(PING, payload=b"12345678") * 1000)
                         await raw.w.drain()
-                        sent += 1000
             raw.w.transport.abort()
-            return sent
-
-    assert asyncio.run(go()) < 1_000_000
+    asyncio.run(go())
+    assert 10_000 < max(waits) < 500_000
 
 
 def test_a_server_is_only_so_far_ahead_of_the_agent_that_reads_its_answer(tmp_path):
@@ -1024,8 +1041,8 @@ def test_who_gives_up_a_request_while_the_gateway_waits_to_write_costs_no_other_
 
     async def go():
         async with plain(tmp_path) as env, server(env, says):
+            narrow(env)
             raw = await Raw.to(env)
-            raw.w.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             for sid in range(1, 81, 2):
                 raw.ask(sid, fields(b"GET", b"/"))
             await asyncio.sleep(0.5)
