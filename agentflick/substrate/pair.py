@@ -166,7 +166,7 @@ class Pair:
         self.me, self.address, self.door, self.lease, self.world = me, address, door, lease, world  # `address`: for the other gateway, `door`: for the actors
         self.there: str | None = None       # the address of the one at work, if that is another one. None: nobody knows at the moment
         self.door_there: str | None = None  # and its door
-        self.in_step = False                # this process has a copy that counts
+        self.in_step = False                # this process knows all that the one at work knows, and the Lease says so: it may take over
         self.until = -math.inf         # when it has to stop working
         self.left = False
         self.copy: Copy | None = None
@@ -241,13 +241,14 @@ class Pair:
         except (OSError, KeyError) as exc:
             log.info("%s does not answer: %r", names.holder, exc)
         finally:
-            self.in_step, self.there, self.door_there = False, None, None
+            self.there, self.door_there = None, None  # but still `in_step`: as long as the Lease names it, the other one cannot go on alone, and who comes now waits here
         while True:
             try:
                 now = self.lease.read()
                 if now.holder == self.me:  # the last write counted, only its answer was lost
                     return texts
                 if (now.holder, now.copy) != (holder, me):
+                    self.in_step = False
                     return None
                 if self.world.clock() >= heard + SILENCE and self.lease.write(now, self.me, self.address, ""):
                     self.world.spawn(self.lease.not_ready, holder)
