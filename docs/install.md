@@ -260,6 +260,13 @@ it with `LOCAL_PANEL=18000 deploy/connect.sh ...`. If the server's `.env` has an
 | Stop | `docker compose down` |
 | Delete everything (log included) | `docker compose down -v` |
 
+If `git pull` stops with `divergent branches`, `unrelated histories` or `Not possible to fast-forward`: the commits of `main` got new ids on
+29 December 2026, because one line was taken out of the message of the first commit. No file changed. Run this once, it keeps what you changed yourself:
+
+```bash
+git pull --rebase --autostash
+```
+
 Note: in production the sessions (Two-of-Three Rule flags, budgets, quarantines) are kept in the `relay-state` volume and survive a
 restart; `relay.ctl reset` clears them. In the lab they live in memory only. Pending approvals and the mode chosen in the panel are
 never kept: the mode returns to the `RELAY_MODE` value. That is why the relay does not come back up by itself after a crash (lab), or
