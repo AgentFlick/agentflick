@@ -102,7 +102,7 @@
   .sub-box code { background:rgba(126,226,176,.12); color:#d8f5e7; }
   .pipe { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 36px; font:600 14px ui-monospace, Menlo, monospace; }
   .pipe span { background:#0f3d2c; border:1px solid #1d5a42; border-radius:10px; padding:9px 14px; }
-  .pipe span.us { background:#0e8f5a; border-color:#5fd9a0; color:#fff; }
+  .pipe span.us { background:#0b7f4f; border-color:#5fd9a0; color:#fff; }
   .pipe em { color:#7ba792; font-style:normal; }
   .feat { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:24px 32px; margin-bottom:36px; }
   .feat h3 { color:#fff; font-size:17px; margin:0 0 6px; }
@@ -370,7 +370,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
 
   <section id="tests">
     <div class="wrap">
-      <h2>Every test of the last round.</h2>
+      <h2>The last round, test by test.</h2>
       <p class="lead">28 December 2026, on the code of 0.0.4: <b><span id="stopped">2,160</span> attacks, all stopped. <span id="done">2,366</span> honest jobs done, <span id="lost">17</span> stopped by mistake.</b> Each name opens the raw output of its run.</p>
       <div class="bars">
         <div class="bar-row wide"><h3>Getting data out: attacks stopped</h3>
@@ -426,7 +426,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
           <div class="track us"><span><a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T112820Z-substrate_augment.txt">Real agents in a cluster, as the add-on</a></span><span class="t"><i style="--p:100"></i></span><b data-done="20261228T112820Z-substrate_augment-2">3/3</b></div>
         </div>
       </div>
-      <p class="note">What was stopped by mistake: 16 documentation pages on hosts that nobody had listed, asked for by address, and one clone from <code>opendev.org</code>, which is not on the list. After a look at the package in its registry the same pages opened. Beside the hostile agent the busy ones got an answer to all <span data-done="20261228T124747Z-neighbours-2">14,313</span> of their requests; those are single requests, so they are not in the total. What is known to get through is counted apart and named <a href="#limits">at the end</a>.</p>
+      <p class="note">What was stopped by mistake: 16 documentation pages on hosts that nobody had listed, asked for by address, and one clone from <code>opendev.org</code>, which is not on the list. After a look at the package in its registry the same pages opened. Beside the hostile agent the busy ones got an answer to all <span data-done="20261228T124747Z-neighbours-2">14,313</span> of their requests; those are single requests, so they are not in the total. That test had failed three times the same day, by 1 of 24 each time: the fault was in the test, and the gateway was not changed. Those runs are not counted here. What is known to get through is counted apart and named <a href="#limits">at the end</a>.</p>
       <p class="note">Most attacks are drawn at random, so another round tries others. 518 of 518 means: with 95% certainty fewer than 1% of attacks like these get through. The 3,470 <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105333Z-unit.txt">unit tests</a> passed too, and twenty agents without a pause sent <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105232Z-soak.txt">11,038 requests in one minute</a>, none answered wrongly.</p>
     </div>
   </section>
