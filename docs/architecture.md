@@ -344,7 +344,9 @@ take so much at once and then so much a second:
 - **What is left.** An agent that opens all 256 connections, asks for something long on each and reads nothing takes about 340 MB of the relay's 512 (in Linux, with
   what the system holds for it). The gateway for Agent Substrate decrypts: there it is 740 MB, and what it took it keeps for later. In a container with a memory limit
   below 2 GiB each agent may have fewer open, so that one alone takes about a third of it: 143 with 1 GiB, 71 with 512 MiB. At the limit the system would end the
-  gateway. An agent you expect to attack the relay itself should get a relay of its own.
+  gateway. An agent you expect to attack the relay itself should get a relay of its own. Give the machine 4 GB or more: Linux slows all connections of a machine
+  once they hold about 6 % of its memory together, and 125 MB of what this one agent takes are of that kind (measured; a machine with 2 GB, where that is
+  already all, was not tried).
 
 **A full disk.** What a session has read is written down before the connection opens. If that fails, only `trusted` and `model` hosts can be reached
 (reason `state_unsaved`) until it works again: otherwise a restart would turn an agent that knows secrets into one that knows none.
