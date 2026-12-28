@@ -180,7 +180,7 @@ services:
     restart: "no"
     environment:
       RELAY_EVENTS_PATH: /data/events/events.jsonl
-      RELAY_MODE: ${RELAY_MODE:-shield}
+      RELAY_MODE: ${RELAY_MODE:-strict}
       RELAY_CTL_SOCKET: /run/relay/ctl.sock
       RELAY_ZONES: /etc/agentflick/zones.yaml
       RELAY_ZONES_STATE: /var/lib/relay/zones.yaml
@@ -519,6 +519,7 @@ services:
       PANEL_EVENTS_PATH: /data/events/events.jsonl
       PANEL_CTL_SOCKET: /run/relay/ctl.sock
       PANEL_ADMIN_TOKEN: ${PANEL_ADMIN_TOKEN:-}
+      PANEL_ADMINS: ${PANEL_ADMINS:-}
       PANEL_SIM_DIR: /run/sim
       PANEL_OTLP_ENDPOINT: ${PANEL_OTLP_ENDPOINT:-}   # e.g. http://collector:4318 ; empty = no OTLP export
       PANEL_WEBHOOK_URL: ${PANEL_WEBHOOK_URL:-}

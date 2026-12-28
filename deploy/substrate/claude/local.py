@@ -44,7 +44,7 @@ IMAGES, REGISTRY = "ghcr.io/agent-substrate/substrate", "localhost:5001"
 CLUSTER = "agentflick"
 NODE = f"{CLUSTER}-control-plane"
 SPACE = "claude"  # atespace, and the namespace of the workers
-GATEWAY = ("kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--")
+GATEWAY = ("kubectl", "-n", "ate-system", "exec", "sts/agentflick-egress", "--")
 SSH = ("ssh", "-F", str(HOME / "ssh_config"))
 SAVE_EVERY = 120  # seconds
 # What runs in a sandbox answers this program too, and it may be the attacker's by now: an answer can be endless, or never come.
@@ -358,17 +358,20 @@ def gateway() -> None:
     text = (HERE.parent / "pep.yaml").read_text()
     for old, new in {
         "localhost:5001/agentflick-egress:dev": built("agentflick-egress", HERE.parent / "Dockerfile", REPO),
-        "{name: RELAY_MODE, value: shield}": "{name: RELAY_MODE, value: strict}",
+        "replicas: 2 ": "replicas: 1 ",  # there is only one node
         '{name: RELAY_HARDENED, value: "false"}': '{name: RELAY_HARDENED, value: "true"}',  # your code came in over SSH: the gateway did not see it
         '{name: FIXED_PAGES, value: ""}': "{name: FIXED_PAGES, valueFrom: {configMapKeyRef: {name: agentflick-zones, key: pages}}}",
         '{name: SEARCH_PAGES, value: "false"}': '{name: SEARCH_PAGES, value: "true"}',
+        '{name: PACKAGE_PAGES, value: "false"}': '{name: PACKAGE_PAGES, value: "true"}',
+        '{name: TOOLS, value: ""}': "{name: TOOLS, value: '{\"*\": {\"free\": [\"*\"]}}'}",  # nobody sits at an approval queue here: what an MCP server may do is decided by `allow`
     }.items():
         if text.count(old) != 1:
             raise Failed(f"pep.yaml has changed: no `{old}` in it")
         text = text.replace(old, new)
+    run("kubectl", "-n", "ate-system", "delete", "deployment", "agentflick-egress", "--ignore-not-found")  # up to version 0.0.3 it was one
     apply(text)
     run("kubectl", "-n", SPACE, "apply", "-f", HERE.parent / "worker-egress.yaml")
-    run("kubectl", "-n", "ate-system", "rollout", "status", "deploy/agentflick-egress", "--timeout=300s")
+    run("kubectl", "-n", "ate-system", "rollout", "status", "sts/agentflick-egress", "--timeout=300s")
 
 
 def actor_template(variable: str, model: str, key: str) -> None:
@@ -423,8 +426,8 @@ def install() -> tuple[dict[str, str], str]:
     note("template", f"claude-{mine}")
     before, now = done().get("hosts"), fingerprint(more=json.dumps([entries, key, model]))
     if before and before != now:  # only a new start of the gateway forgets a line that has gone, and remembers a page for good
-        run("kubectl", "-n", "ate-system", "rollout", "restart", "deploy/agentflick-egress")
-        run("kubectl", "-n", "ate-system", "rollout", "status", "deploy/agentflick-egress", "--timeout=300s")
+        run("kubectl", "-n", "ate-system", "rollout", "restart", "sts/agentflick-egress")
+        run("kubectl", "-n", "ate-system", "rollout", "status", "sts/agentflick-egress", "--timeout=300s")
         for name in actors():
             set_policy(name, rules(entries, model, key))
     note("hosts", now)
@@ -922,7 +925,7 @@ def refusals(log: str) -> list[tuple[str, str, str, str]]:
             continue  # the first line may be cut
         if e.get("decision") == "cut" and e.get("ev") == "close":
             reason = str(e.get("reason", ""))
-            if reason == "gate_block" and e.get("zone") == "external_sink":  # there only the pages that the owner allowed, or that a search found
+            if reason == "gate_block" and e.get("zone") == "external_sink":  # there only the pages that the owner allowed, or that a search or a package named
                 reason = "egress_policy_block"
             what = (str(e.get("agent", "")).partition("/")[2], str(e["dest"]), REASONS.get(reason, reason))
             seen.pop(what, None)

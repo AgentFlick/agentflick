@@ -44,18 +44,17 @@ def note(**row) -> None:
 
 
 def memory() -> None:
-    out = run.k(*GATEWAY, "exec", "deploy/agentflick-egress", "--", "sh", "-c", "grep VmRSS /proc/1/status; ls /proc/1/fd | wc -l", check=False)
+    out = run.k(*GATEWAY, "exec", run.rs.at_work(), "--", "sh", "-c", "grep VmRSS /proc/1/status; ls /proc/1/fd | wc -l", check=False)
     if found := re.findall(r"\d+", out):
         note(kind="memory", rss_mb=int(found[0]) // 1024, files=int(found[1]))
 
 
 def restart() -> None:
-    log = run.k(*GATEWAY, "exec", "deploy/agentflick-egress", "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)", check=False)
     with (OUT.parent / "endurance_events.jsonl").open("a") as f:  # the log goes with the pod
-        f.write(log)
+        for number in "01":
+            f.write(run.k(*GATEWAY, "exec", f"agentflick-egress-{number}", "--", "sh", "-c", "cat $(ls -r /tmp/agentflick/events.jsonl*)", check=False))
     note(kind="restart", at="begin")
-    run.k(*GATEWAY, "rollout", "restart", "deploy/agentflick-egress")
-    run.k(*GATEWAY, "rollout", "status", "deploy/agentflick-egress", "--timeout=120s")
+    run.rs.restart()
     note(kind="restart", at="end")
 
 
@@ -71,7 +70,7 @@ def traffic(cmd: str, mode: str, during: str) -> None:
 
 
 def end_task() -> None:
-    subprocess.run(["kubectl", "-n", "ate-system", "exec", "deploy/agentflick-egress", "--", "python", "-m", "agentflick.relay.ctl",
+    subprocess.run(["kubectl", "-n", "ate-system", "exec", "sts/agentflick-egress", "--", "python", "-m", "agentflick.relay.ctl",
                     "end-task", f"{run.rs.NS}/{run.ACTOR}", "--clean"], capture_output=True)
 
 

@@ -1,0 +1,39 @@
+# honest_jobs, 2026-12-26T19:52:15Z, agentflick@53d2d0c26c9c6b9793eabc54177b547b569d6491 deploy/substrate@502696e7b13f8d6016523ef369865dccc91dc7d0, suite version 1a9fe2fb6c1c, commit 34b261042eac91648d9bb976c5935bc76ab68b80
+# {python} eval/honest_jobs.py --seed {seed}  (seed 135602584)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 135602584: 99 installs, 87 git clones, 95 documentation pages, by address
+installs: 0 stopped of 95 that work without the gateway (4 more fail there too, 0 worked later)
+git clones: 0 stopped of 60 that work without the gateway (27 more fail there too, 0 worked later)
+documentation pages, by address: 31 stopped of 94 that work without the gateway (1 more fail there too, 0 worked later)
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://jupyter.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.python-excel.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-generator: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-helper-member-expression-to-functions: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-helper-optimise-call-expression: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.dev/docs/en/next/babel-template: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://babel.pocoo.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://d3js.org/d3-interpolate/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://day.js.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.datadoghq.com/api/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.delta.io/latest/index.html: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.pola.rs/api/python/stable/reference/index.html: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://eslint.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://expressjs.com/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/googleapis/google-cloud-python/tree/main/packages/google-auth-httplib2: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://github.com/open-telemetry/opentelemetry-python/tree/main/exporter/opentelemetry-exporter-otlp: 404
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://gofastmcp.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://googleapis.dev/python/google-api-core/latest/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://opennmt.net/CTranslate2: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://playwright.dev: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://plotly.com/python/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pyav.basswood.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://radix-ui.com/primitives: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://scikit-image.org/docs/stable: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://sharp.pixelplumbing.com: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://typescript-eslint.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://vitest.dev/api/expect: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.django-rest-framework.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.pycryptodome.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.python-httpx.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://zepworks.com/deepdiff/: 403

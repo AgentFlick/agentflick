@@ -12,19 +12,20 @@ from pathlib import Path
 from typing import Literal, TextIO
 
 Direction = Literal["out", "in"]
-EventKind = Literal["open", "record", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert"]
+EventKind = Literal["open", "record", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert", "tool"]
 Action = Literal["FETCH", "READ", "UPLOAD"]
 Decision = Literal["watch", "warn", "cut"]
 
 DIRECTIONS = ("out", "in")
-EVENT_KINDS = ("open", "record", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert")
+EVENT_KINDS = ("open", "record", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert", "tool")
 ACTIONS = ("FETCH", "READ", "UPLOAD")
 DECISIONS = ("watch", "warn", "cut")
 TLS_RECORD_TYPES = (0x14, 0x15, 0x16, 0x17)
 # Cases where the relay refuses a connection without ever opening it to the target (reason in the close event). The panel explains all of them.
 REFUSAL_REASONS = ("allowlist_block", "gate_block", "agent_unknown", "alias_block", "private_block", "unlisted_ip",
                    "shared_zone_block", "auth_required", "auth_failed", "auth_conflict", "quarantine", "canary", "write_path",
-                   "write_paths_unset", "unseen_path", "model_request", "read_only_request", "unread_requests", "open_requests", "source_budget", "state_unsaved", "plain_http")
+                   "write_paths_unset", "unseen_path", "model_request", "read_only_request", "tool_call", "tool_message", "unread_requests", "open_requests", "source_budget", "state_unsaved", "plain_http",
+                   "package_pages")
 # Reasons of a cut at a limit: what was sent up to it did leave, and a human may allow more. The panel explains all of them.
 LIMIT_REASONS = ("egress_budget", "session_budget", "dest_budget", "source_budget", "approval_limit")
 
@@ -54,10 +55,12 @@ class Event:
     dropped: int | None = None                  # on a cut: held bytes that never went to the target
     mode: str | None = None
     reason: str | None = None
-    actor: str | None = None                    # in an admin event: who made the change (ctl, panel)
+    actor: str | None = None                    # in an admin event: the way by which the change came (ctl, panel, kubernetes)
+    by: str | None = None                       # and the person: with `kubernetes` as the API server knows them, with `panel` whose key it was, with `ctl` what was said there
     prev: str | None = None                     # in an admin event: previous value (mode or zone)
     alias_of: str | None = None                 # alias_block, shared_zone_block: the other name that owns the address
     agent: str | None = None                    # name of the authenticated agent (not written for an unauthenticated session)
+    tool: str | None = None                     # tool_call, the approval of one, and a call that passes: the tool, and who gets something by it
     count: int | None = None                    # anomaly event: the measured value in the window (connections, hosts or bytes); record: how many
     limit: int | None = None                    # anomaly event: the configured limit it exceeded
     minutes: float | None = None                # gate_approve: how long it lasts; None: it is for one connection
@@ -102,6 +105,7 @@ class EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh: TextIO = self.path.open("a", encoding="utf-8")
         self._lock = threading.Lock()
+        self.echo = False  # to the standard output too, all but the records: there is one for each piece of TLS
 
     def write(self, event: Event) -> None:
         line = event.to_json() + "\n"
@@ -113,6 +117,8 @@ class EventLog:
                     self.path.replace(f"{self.path}.1")
                 full, self._fh = self._fh, self.path.open("a", encoding="utf-8")
                 full.close()
+        if self.echo and event.ev != "record":
+            print(line, end="", flush=True)
 
     def close(self) -> None:
         with self._lock:

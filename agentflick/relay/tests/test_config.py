@@ -25,7 +25,7 @@ def test_repo_config_loads(monkeypatch):
     monkeypatch.delenv("RELAY_EVENTS_PATH", raising=False)
     monkeypatch.delenv("RELAY_MODE", raising=False)
     cfg = load_config()
-    assert cfg.mode == "shield"
+    assert cfg.mode == "strict", "a new installation protects without anybody choosing it"
     assert cfg.listen_port == 8080
     assert cfg.flow.window_seconds == 60
     assert cfg.flow.ratio_min == 0.5 and cfg.flow.ratio_max == 2.0

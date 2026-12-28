@@ -7,7 +7,7 @@
 # Then install (or re-run) Substrate with the service named, and with this service's identity allowed to read actors
 # (ate-api only admits the egress_gateway role to GetActor):
 #   ate-setup deploy ate-system ... \
-#     --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc:50051 \
+#     --experimental-additional-egress-extproc-service=ate-system/agentflick-extproc-pods:50051 \
 #     --egress-gateway-extra-spiffe-ids=spiffe://cluster.local/ns/ate-system/sa/agentflick-extproc
 # `ate-setup deploy atenet` alone applies no NetworkPolicy: the policy that lets workers reach atenet-egress (`atenet-egress` in
 # manifests/ate-install/ate-system-networkpolicies.yaml) comes with `ate-setup deploy ate-system`. If actors cannot complete a TLS handshake
@@ -18,20 +18,45 @@ kind: ServiceAccount
 metadata: {name: agentflick-extproc, namespace: ate-system}
 automountServiceAccountToken: false
 ---
+# The Lease says which of the two is at work. `pods`: whether the other one is still there, and when it is gone with its node, to take it out of the Service.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: agentflick-extproc, namespace: ate-system}
+rules:
+- {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [agentflick-extproc], verbs: [get, update]}
+- {apiGroups: [""], resources: [pods], resourceNames: [agentflick-extproc-0, agentflick-extproc-1], verbs: [get]}
+- {apiGroups: [""], resources: [pods/status], resourceNames: [agentflick-extproc-0, agentflick-extproc-1], verbs: [patch]}
+- {apiGroups: [agentflick.dev], resources: [questions], verbs: [list, create, delete]}   # approvals.yaml
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: agentflick-extproc, namespace: ate-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: agentflick-extproc}
+subjects: [{kind: ServiceAccount, name: agentflick-extproc, namespace: ate-system}]
+---
+# A StatefulSet, because it never runs two pods of one name: so a gateway can know that its predecessor has ended.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata: {name: agentflick-extproc, namespace: ate-system}
 spec:
-  replicas: 1   # the sessions are in memory: two replicas would each see half of an actor's requests
+  serviceName: agentflick-extproc-pods
+  replicas: 2   # or 1. More are of no use
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {app: agentflick-extproc}
   template:
     metadata:
-      labels: {app: agentflick-extproc}
+      labels: {app: agentflick-extproc, agentflick.dev/pair: "true"}
     spec:
       serviceAccountName: agentflick-extproc
-      automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 5
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 60   # for 40 of them it passes connections on to the other one: DNS may still name this pod
+      affinity:
+        podAntiAffinity:   # on two nodes, if there are two
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: agentflick-extproc}}}
       containers:
       - name: extproc
         image: localhost:5001/agentflick-egress:dev   # the same image as the replacement gateway; only the command differs
@@ -46,7 +71,7 @@ spec:
         - {name: ATEAPI_ADDRESS, value: "dns:///api.ate-system.svc:443"}
         - {name: ATEAPI_CA_FILE, value: /run/servicedns.podcert.ate.dev/trust-bundle.pem}
         - {name: ATEAPI_CLIENT_BUNDLE, value: /run/podidentity.podcert.ate.dev/credential-bundle.pem}
-        # `strict` enforces the gate. `shield` has no sensor in this mode: it only logs what strict would have refused (would_block).
+        # `strict` enforces the gate. `shield` is a trial: it only logs what strict would have refused (would_block).
         - {name: RELAY_MODE, value: strict}
         # "true": strict trusts no actor's past (docs/substrate.md).
         - {name: RELAY_HARDENED, value: "false"}
@@ -61,12 +86,27 @@ spec:
         - {name: RELAY_EVENTS_PATH, value: /tmp/agentflick/events.jsonl}
         - {name: RELAY_CTL_SOCKET, value: /tmp/agentflick/ctl.sock}
         - {name: PYTHONUNBUFFERED, value: "1"}
+        - {name: RELAY_EVENTS_STDOUT, value: "true"}   # the pod's log keeps what was opened, refused and allowed; the file in the pod ends with it
+        # One of the two pods is at work. The other one knows all that it knows, and takes over (docs/substrate.md, section 6).
+        - {name: PAIR_LEASE, value: agentflick-extproc}
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+        - {name: PAIR_CA_FILE, value: /run/podidentity.podcert.ate.dev/trust-bundle.pem}
+        - {name: HEALTH_PORT, value: "8081"}
         ports:
         - {name: grpc, containerPort: 50051}
-        resources:
-          requests: {cpu: 100m, memory: 256Mi}   # the sessions are in memory: without a request a full node throws this pod out first
-        readinessProbe:
-          tcpSocket: {port: grpc}
+        - {name: pair, containerPort: 8444}
+        - {name: health, containerPort: 8081}
+        resources: {requests: {cpu: 100m, memory: 256Mi}}   # the sessions are in memory: without a request a full node throws this pod out first
+        readinessProbe:   # at work, or ready to take over
+          httpGet: {path: /ready, port: health}
+          periodSeconds: 2
+          timeoutSeconds: 2
+          failureThreshold: 2
+        livenessProbe:
+          httpGet: {path: /alive, port: health}
+          timeoutSeconds: 5
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -100,14 +140,33 @@ spec:
               labelSelector: {matchLabels: {podcert.ate.dev/canarying: live}}
               path: trust-bundle.pem
 ---
+# The name for Substrate. It stands for the addresses of both pods: Envoy keeps its connections for ever, also one to a node that is gone, until DNS does not name that pod
+# any more. Whichever pod it asks, the one at work answers.
+apiVersion: v1
+kind: Service
+metadata: {name: agentflick-extproc-pods, namespace: ate-system}
+spec:
+  clusterIP: None
+  selector: {app: agentflick-extproc, agentflick.dev/pair: "true"}   # the second label: not the pod of a version that was a Deployment
+  ports: [{name: grpc, port: 50051, targetPort: grpc, protocol: TCP}]
+---
+# The name that Substrate was given up to version 0.0.3. It works, but when a node is lost, requests are refused until atenet-egress is restarted.
 apiVersion: v1
 kind: Service
 metadata: {name: agentflick-extproc, namespace: ate-system}
 spec:
-  selector: {app: agentflick-extproc}
+  selector: {app: agentflick-extproc, agentflick.dev/pair: "true"}
   ports: [{name: grpc, port: 50051, targetPort: grpc, protocol: TCP}]
 ---
-# ate-system denies ingress by default: only Substrate's egress gateway may reach this service.
+# Whoever empties nodes takes one at a time, and waits until the other one knows everything.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: agentflick-extproc, namespace: ate-system}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app: agentflick-extproc}}
+---
+# ate-system denies ingress by default: only Substrate's egress gateway may reach this service, and the two pods each other.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: agentflick-extproc, namespace: ate-system}
@@ -118,6 +177,9 @@ spec:
   - from:
     - podSelector: {matchLabels: {app: atenet-egress}}
     ports: [{protocol: TCP, port: 50051}]
+  - from:
+    - podSelector: {matchLabels: {app: agentflick-extproc}}
+    ports: [{protocol: TCP, port: 50051}, {protocol: TCP, port: 8444}]
 ---
 # ate-api-server only admits its own components: add this service (additive to the stock policy). It reads actors, nothing else.
 apiVersion: networking.k8s.io/v1

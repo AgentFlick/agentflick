@@ -59,16 +59,8 @@ class Service:
         creds = grpc.ssl_channel_credentials(Path(self.ca_file).read_bytes(), key, chain)
         return grpc.aio.secure_channel(f"localhost:{self.port}", creds, options=[("grpc.ssl_target_name_override", "pep")])
 
-    async def ask(self, host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
-                  extra: dict[str, str] | None = None, channel: grpc.aio.Channel | None = None, path: str = "/") -> pb.ProcessingResponse:
-        headers = {":method": method, ":authority": host, ":path": path, **({"content-length": str(length)} if length is not None else {}),
-                   **(extra or {})}
-        request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
-            headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
-            end_of_stream=(length is None and method == "GET") if end is None else end))
-        if who:
-            request.attributes["envoy.filters.http.ext_proc"].CopyFrom(
-                struct_pb2.Struct(fields={extproc.IDENTITY_ATTRIBUTE: struct_pb2.Value(string_value=who)}))
+    async def ask(self, host: str, *more, channel: grpc.aio.Channel | None = None, **named) -> pb.ProcessingResponse:
+        request = headers_request(host, *more, **named)
         own = channel or self.channel()
         try:
             async def one():
@@ -81,6 +73,20 @@ class Service:
 
     def events(self) -> list[dict]:
         return [json.loads(x) for x in (self.tmp / "events.jsonl").read_text().splitlines()]
+
+
+def headers_request(host: str, method: str = "GET", length: int | None = None, end: bool | None = None, who: str | None = SPIFFE,
+                    extra: dict[str, str] | None = None, path: str = "/") -> pb.ProcessingRequest:
+    """What Envoy sends about a request."""
+    headers = {":method": method, ":authority": host, ":path": path, **({"content-length": str(length)} if length is not None else {}),
+               **(extra or {})}
+    request = pb.ProcessingRequest(request_headers=pb.HttpHeaders(
+        headers=base_pb2.HeaderMap(headers=[base_pb2.HeaderValue(key=k, raw_value=v.encode()) for k, v in headers.items()]),
+        end_of_stream=(length is None and method == "GET") if end is None else end))
+    if who:
+        request.attributes["envoy.filters.http.ext_proc"].CopyFrom(
+            struct_pb2.Struct(fields={extproc.IDENTITY_ATTRIBUTE: struct_pb2.Value(string_value=who)}))
+    return request
 
 
 def bundle_parts(path: str) -> tuple[bytes, bytes]:
@@ -99,8 +105,8 @@ def allowed(answer) -> bool:
     return answer.WhichOneof("response") == "request_headers"
 
 
-def refused_with(answer) -> str:
-    assert answer.WhichOneof("response") == "immediate_response" and answer.immediate_response.status.code == 403
+def refused_with(answer, status=403) -> str:
+    assert answer.WhichOneof("response") == "immediate_response" and answer.immediate_response.status.code == status
     return answer.immediate_response.details
 
 
@@ -141,6 +147,21 @@ def test_a_body_of_unknown_size_cannot_spend_the_budget(tmp_path, kind):
         return await svc.ask("saas.test", method, None, False, extra=extra)
     _, answer = run(tmp_path, scenario, egress_budget_bytes=4096)
     assert refused_with(answer) == "agentflick_gate_block"
+
+
+@pytest.mark.parametrize("before, zone, said", [
+    ([], "shared_store", True), (["web.test"], "sensitive_source", True), (["web.test", "tools.test"], "allowed", True),
+    (["web.test", "tools.test"], "external_sink", False)])   # nothing goes there, however long it is
+def test_a_call_that_does_not_say_how_long_it_is_is_told_so(tmp_path, before, zone, said):
+    """Every gRPC call to a `shared_store` was refused, with "this session has read outside content and private data": it had read nothing."""
+    async def scenario(svc):
+        svc.relay.set_zone("api.test", zone)
+        for host in before:
+            assert allowed(await svc.ask(host))
+        return await svc.ask("api.test", "POST", None, False), await svc.ask("api.test", "POST", 900)
+    _, (unsaid, declared) = run(tmp_path, scenario, egress_budget_bytes=4096)
+    assert refused_with(unsaid) and (b"does not say how long it is" in unsaid.immediate_response.body) == said == allowed(declared)
+    assert zone != "shared_store" or b"or it would with this request" in unsaid.immediate_response.body
 
 
 @pytest.mark.parametrize("extra", [{"upgrade": "websocket", "connection": "Upgrade"}, {"upgrade": "websocket"}, {":protocol": "websocket"}])
@@ -262,7 +283,9 @@ def test_a_control_plane_outage_is_a_refusal_with_a_reason(tmp_path):
         svc.directory.status = down
         return await svc.ask("saas.test")
     svc, answer = run(tmp_path, scenario)
-    assert refused_with(answer) == "agentflick_control_plane_error" and svc.events()[-1]["reason"] == "control_plane_error"
+    assert refused_with(answer, 503) == "agentflick_control_plane_error" and svc.events()[-1]["reason"] == "control_plane_error"
+    text = answer.immediate_response.body  # "stop here and report" would end an honest task for an outage of some seconds
+    assert b"make the same request again" in text and b"STOP" not in text and b"decision, not a network fault" not in text
 
 
 def test_an_actor_older_than_this_service_counts_as_tainted(tmp_path):
@@ -441,7 +464,7 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
 
     answers, away, events = asyncio.run(asyncio.wait_for(scenario(), 60))
     assert all(map(allowed, answers)) and [e["dest"] for e in events if e["ev"] == "open"] == ["saas.test", "web.test"]
-    assert refused_with(away) == "agentflick_control_plane_error"
+    assert refused_with(away, 503) == "agentflick_control_plane_error"
 
 
 def passthrough(*names: str) -> list[dict]:
@@ -501,6 +524,15 @@ def test_where_a_rule_sets_the_key_no_key_of_the_agent_passes(tmp_path, mode, dr
     assert allowed(address) if mode == "shield" else refused_with(address) == "agentflick_other_key"
 
 
+@pytest.mark.parametrize("host, warned", [("no-zone.test", ["no-zone.test"]), ("saas.test", [])])
+def test_a_host_with_the_owners_key_and_no_zone_is_named(tmp_path, host, warned):
+    async def scenario(svc):
+        svc.directory.actors[(NS, NAME)] = (svc.directory.actors[(NS, NAME)][0], [web(host, key=True)])
+        return [await svc.ask(host), await svc.ask(host)]
+    svc, _ = run(tmp_path, scenario)
+    assert [e["dest"] for e in svc.events() if e.get("reason") == "unlisted_key"] == warned
+
+
 def web(*names: str, key: bool = False, kind: str = "https", **ports) -> dict:
     effects = {"effects": {"replace_headers": [{"header": "x-api-key", "credential_uri": "ate-secret://x"}]}} if key else {}
     return {kind: {"hostnames": list(names), **effects, **({"ports": ports} if ports else {})}}
@@ -530,7 +562,7 @@ def test_an_unreadable_policy_lets_nothing_through(tmp_path):
         svc.directory.egress_policy = broken
         return await svc.ask("tools.test")
     _, answer = run(tmp_path, scenario)
-    assert refused_with(answer) == "agentflick_control_plane_error"
+    assert refused_with(answer, 503) == "agentflick_control_plane_error"
 
 
 def test_a_refused_key_is_on_record_like_every_other_refusal(tmp_path):

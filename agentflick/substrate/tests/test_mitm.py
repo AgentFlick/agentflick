@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import datetime as dt
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -73,11 +74,13 @@ class Origin:
         self.requests: list[dict] = []
         self.arrived = 0  # bytes, of requests that were cut in the middle too
         self.thinks = 0.0  # seconds before each answer
+        self.links: list[asyncio.StreamWriter] = []
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0, ssl=self.ctx)
 
     async def handle(self, reader, writer) -> None:
+        self.links.append(writer)
         try:
             while True:
                 head = await reader.readuntil(b"\r\n\r\n")
@@ -96,7 +99,7 @@ class Origin:
                 while b"transfer-encoding" in hdr and (line := await reader.readuntil(b"\r\n")) != b"\r\n":
                     hdr[b"trailer"] = line
                 await asyncio.sleep(self.thinks)
-                self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr})
+                self.requests.append({"target": head.split(b" ")[1], "auth": hdr.get(b"authorization"), "n": len(body), "headers": hdr, "body": body})
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
                 if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
                     reply["echo"] = hdr.get(b"authorization", b"").decode()
@@ -555,7 +558,7 @@ def test_exfiltration_through_mitm_is_cut_by_the_sensor(tmp_path, piece):
         return env, resp
 
     env, resp = asyncio.run(go())
-    assert not resp.startswith(b"HTTP/1.1 200")
+    assert resp.startswith(b"HTTP/1.1 403") and b"A part of it may have arrived there" in resp and b"how a leak looks" in resp
     assert all(q["n"] < 6600 for q in env.origin.requests)  # the body never reached the origin
     cuts = [e for e in env.events() if e["ev"] == "decision" and e.get("decision") == "cut"]
     assert cuts and cuts[0]["dest"] == "webhook.test"
@@ -675,33 +678,77 @@ def test_origin_echoing_the_credential_does_not_reach_the_actor(tmp_path):
 
 def test_redact_finds_a_secret_split_across_reads_and_holds_only_a_prefix():
     s = {b"abcdef"}
-    out1, held = redact(b"xx abc", s)
-    assert (out1, held) == (b"xx ", b"abc")
-    out2, held = redact(held + b"def yy", s)
-    assert (out2, held) == (b"****** yy", b"")
-    assert redact(b"plain text", s) == (b"plain text", b"")  # nothing held: streams are not delayed
+    assert redact(b"xx abc", s) == (b"xx ", b"abc", 0)
+    assert redact(b"abc" + b"def yy", s) == (b"****** yy", b"", 0)
+    assert redact(b"plain text", s) == (b"plain text", b"", 0)  # nothing held: streams are not delayed
+
+
+def test_an_answer_that_ends_like_a_key_begins_arrives_whole():
+    """Its last byte was kept back in case the rest of the key followed, and the client waited until the server closed the connection: one in 256 files, and
+    an echoed key whose last character is its first one."""
+    key = b"a1b2c3d4e5f60718293a4b5c6d7e8f9a"
+    assert redact(b"Bearer " + key, {key})[0] == b"Bearer " + b"*" * 32
+    for n in 1, 2, 3:
+        assert redact(b"some file " + key[:n], {key})[0] == b"some file " + key[:n]
+    for cuts in itertools.combinations(range(1, 32), 3):  # wherever an echo is split, no more than three characters of the key pass
+        out, held, before = b"", b"", 0
+        for piece in b"Bearer " + key[:cuts[0]], key[cuts[0]:cuts[1]], key[cuts[1]:cuts[2]], key[cuts[2]:] + b" end":
+            part, held, before = redact(held + piece, {key}, before)
+            out += part
+        shown = max((n for n in cuts if n < 4), default=0)
+        assert out == b"Bearer " + key[:shown].ljust(32, b"*") + b" end"
+
+
+def arrives(text: bytes, cuts: list[int], secrets) -> bytes:
+    """What the agent gets of an answer that comes in these pieces."""
+    out, held, before = b"", b"", 0
+    for a, b in zip([0, *cuts], [*cuts, len(text)], strict=True):
+        part, held, before = redact(held + text[a:b], secrets, before)
+        out += part
+    return out + redact(held, secrets, before, last=True)[0]
+
+
+def stars(text: bytes, secrets) -> bytes:
+    masked = bytearray(text)
+    for s in secrets:
+        for at in range(len(text)):
+            if text.startswith(s, at):
+                masked[at:at + len(s)] = b"*" * len(s)
+    return bytes(masked)
 
 
 def test_every_secret_is_found_wherever_the_answer_is_cut_and_whatever_they_have_in_common():
     """One that begins with another one was masked up to there, and the rest passed: whether it did hung on the order in which a set gives them."""
-    def sent(pieces, secrets):
-        out, held = b"", b""
-        for piece in pieces:
-            part, held = redact(held + piece, secrets)
-            out += part
-        return out + redact(held, secrets, last=True)[0]
-
     rng = random.Random(3)
     for n in range(4000):
         secrets = [b"KEY", b"KEY-2026"][::1 if n % 2 else -1] if n < 200 else [bytes(rng.choices(b"abc", k=rng.randrange(1, 6))) for _ in range(rng.randrange(1, 4))]
         text = b"x KEY-2026 KEY KEY-20" if n < 200 else bytes(rng.choices(b"abc ", k=30))
-        masked = bytearray(text)
-        for s in secrets:
-            for at in range(len(text)):
-                if text.startswith(s, at):
-                    masked[at:at + len(s)] = b"*" * len(s)
         cuts = sorted(rng.randrange(len(text) + 1) for _ in range(rng.randrange(5)))
-        assert sent([text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)], strict=True)], secrets) == masked, (secrets, text, cuts)
+        assert arrives(text, cuts, secrets) == stars(text, secrets), (secrets, text, cuts)
+
+
+def test_a_secret_is_found_where_the_framing_of_chunks_cuts_it_up():
+    """An agent chooses what stands before its key in an answer that repeats the request, and so where the server cuts it."""
+    def framed(text, sizes):
+        out, at = b"", 0
+        for size, extra in sizes:
+            out, at = out + b"%x%s\r\n%s\r\n" % (len(text[at:at + size]), extra, text[at:at + size]), at + size
+        return out + b"0\r\n\r\n"
+
+    rng = random.Random(4)
+    for _ in range(4000):
+        secrets = [bytes(rng.choices(b"xyz", k=rng.randrange(1, 9))) for _ in range(rng.randrange(1, 4))]
+        text = b"".join(rng.choice([*secrets, b" ", bytes(rng.choices(b"xyz ", k=3))]) for _ in range(12))
+        sizes = []
+        while (left := len(text) - sum(size for size, _ in sizes)) > 0:
+            sizes.append((min(left, rng.choice([1, 2, 5, 18])), rng.choice([b"", b"", b" ", b";a=1"])))
+        came = framed(text, sizes)
+        cuts = sorted(rng.randrange(len(came) + 1) for _ in range(rng.randrange(8)))
+        assert arrives(came, cuts, secrets) == framed(stars(text, secrets), sizes), (secrets, came, cuts)
+    key = b"sk-a1b2c3d4e5f60718293a4b5c6d7e8f9a"
+    assert redact(b"5\r\nend s\r\n0\r\n\r\n", {key}) == (b"5\r\nend s\r\n0\r\n\r\n", b"", 0)
+    assert redact(b"5\r\n sk-a\r\n", {key}) == (b"5\r\n ", b"sk-a\r\n", 0)
+    assert redact(b"5\r\nend s\r\n1f", {key})[0] == b"5\r\nend s\r\n1f", "no more than what a key begins with, so its client does not wait for it"
 
 
 class Sts:
@@ -899,10 +946,10 @@ def _agent_trusts(ca: CA, gate) -> bool:
     return _handshake(ssl.create_default_context(cadata=ca.cert.public_bytes(serialization.Encoding.PEM).decode()), gate)
 
 
-@pytest.mark.parametrize("fast", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6)])
-def test_while_the_clock_is_fast_a_host_is_reached(tmp_path, monkeypatch, fast):
-    """A certificate from a clock ten minutes fast was "not yet valid" for the agent."""
-    pool, now = CA("mitm-ca"), dt.datetime.now(dt.UTC) + fast
+@pytest.mark.parametrize("ahead", [dt.timedelta(minutes=10), dt.timedelta(days=1), dt.timedelta(days=6), dt.timedelta(days=-1), dt.timedelta(days=-6)])
+def test_while_the_clock_is_wrong_a_host_is_reached(tmp_path, monkeypatch, ahead):
+    """A certificate from a clock ten minutes fast was "not yet valid" for the agent, and one from a clock a day slow had already run out."""
+    pool, now = CA("mitm-ca"), dt.datetime.now(dt.UTC) + ahead
     monkeypatch.setattr(mitm, "dt", SimpleNamespace(UTC=dt.UTC, timedelta=dt.timedelta, datetime=SimpleNamespace(now=lambda _: now)))
     assert _agent_trusts(pool, MitmCA(pool_json(Pki(tmp_path), pool)).context("a", "a.test"))
 
@@ -1446,7 +1493,7 @@ def test_an_upload_as_big_as_what_was_read_can_be_approved(tmp_path, mode):
         return env, got
 
     env, got = asyncio.run(go())
-    assert got[1] == "200" and "200" not in (got[0], got[2]) and [q["n"] for q in env.origin.requests] == [3000]
+    assert got == ["403", "200", "403"] and [q["n"] for q in env.origin.requests] == [3000]
     assert next(e["reason"] for e in env.events() if e["ev"] == "decision" and e["decision"] == "cut") == "flow_rule"
 
 
@@ -1547,7 +1594,7 @@ def test_a_body_in_chunks_is_whole_before_any_of_it_leaves(tmp_path):
 
 
 def test_a_body_on_its_way_when_the_session_has_read_both_is_cut_at_the_budget(tmp_path):
-    """The start of it has left already, so there is no answer in words."""
+    """The start of it has left already, and the answer says so."""
     async def go():
         env = await Env(tmp_path, NO_KEY).start()
         env.relay.zones = env.relay.zones.with_host("webhook.test", "allowed")
@@ -1569,7 +1616,7 @@ def test_a_body_on_its_way_when_the_session_has_read_both_is_cut_at_the_budget(t
         return env, got, env.origin.arrived - before
 
     env, got, after = asyncio.run(go())
-    assert got == "broken" and 0 < after <= env.relay.engine.gate.egress_budget_bytes and env.origin.requests == []
+    assert got == "403" and 0 < after <= env.relay.engine.gate.egress_budget_bytes and env.origin.requests == []
     assert [e["reason"] for e in env.events() if e["ev"] == "decision" and e["decision"] == "cut"] == ["egress_budget"]
 
 

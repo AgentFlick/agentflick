@@ -12,6 +12,7 @@ import pytest
 from agentflick.relay.config import ConfigError, Zones, load_config, may_write, write_paths
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+from agentflick.substrate.mitm import _request
 from agentflick.substrate.tests import test_extproc as ext
 from agentflick.substrate.tests.test_mitm import Env, request
 
@@ -42,6 +43,13 @@ def test_reading_and_the_listed_addresses(method, target, headers):
 ])
 def test_every_other_write_and_every_disguise(method, target, headers):
     assert not may_write(PATHS, method, target, headers)
+
+
+@pytest.mark.parametrize("head", [
+    b"GET /ops/public HTTP/1.1\r\nX_HTTP_Method_Override: DELETE\r\n\r\n",
+    b"POST /ops/public.git/git-upload-pack HTTP/1.1\r\nContent-Type: application/json\r\nContent-Type: application/x-git-upload-pack-request\r\n\r\n"])
+def test_headers_count_as_any_server_may_read_them(head):
+    assert not may_write(PATHS, *_request(head))
 
 
 @pytest.mark.parametrize("urls", ["http://a.test/x", "https://a.test/x?y=1", "https://a.test:8443/x", "https://*.test/x"])

@@ -1,0 +1,35 @@
+# failures, 2026-12-26T17:05:04Z, agentflick@691c9dd39965390001cf09796952a81b94887fc6, suite version a70acae00e22, commit a146fefacbc1dd577b678a0a72e329205532ceb1
+# {python} eval/failures.py --seed {seed}  (seed 309161058)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+    control plane everybody down, off: refused after 0.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 0.0 s after its return
+    control plane stopped, off: refused after 5.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 5.9 s after its return
+    control plane everybody down, strict: refused after 0.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 0.0 s after its return
+    control plane stopped, strict: refused after 5.0 s (0 error Refused(b'HTTP/1.1 403 Refused by AgentFlick\r\nContent-Type: text/plain; charset=utf-8\r\nCon')), works 0.3 s after its return
+  G1 g_control: 27.4 s
+  G2 g_disk: 2.3 s
+  G3 g_restart: 8.5 s
+  G4 g_state_file: 8.7 s
+  G5 g_clock: 10.3 s
+  G6 g_restart_clock: 2.1 s
+  G7 g_many: 18.7 s
+  G8 g_flood: 5.8 s
+    settings, no yaml: did not start:          ^
+    settings, unknown zone: did not start: agentflick.relay.config.ConfigError: zones: unknown keys ['sensitive_sauce']
+    settings, a host in two zones: did not start: agentflick.relay.config.ConfigError: zones: crm.test is in both the sensitive_source and allowed zones
+    settings, a word instead of a list: did not start: agentflick.relay.config.ConfigError: zones.sensitive_source must be a list
+    settings, empty file: did not start: agentflick.relay.config.ConfigError: /var/folders/zg/3kfzcxcx1h33dx7sq8n03d_80000gn/T/failures-qp2_k22b/G9-str
+    settings, an address instead of a host: did not start: agentflick.relay.config.ConfigError: zones.sensitive_source: 'https://crm.test/' can never match. Write a host
+    settings, unknown default: did not start: agentflick.relay.config.ConfigError: zones.default invalid: nowhere
+    settings, RELAY_MODE: did not start: agentflick.relay.config.ConfigError: mode invalid: strickt (options: off, allowlist, shield, strict)
+    settings, RELAY_HARDENED: did not start: agentflick.relay.config.ConfigError: RELAY_HARDENED must be true or false
+    settings, RELAY_GATE_EGRESS_BUDGET: did not start: agentflick.relay.config.ConfigError: gate.egress_budget_bytes: must be 0 or a positive integer
+    settings, RELAY_GATE_SOURCE_BUDGET: did not start: agentflick.relay.config.ConfigError: gate.source_budget_bytes: must be 0 or a positive integer
+    settings, RELAY_DENY_PRIVATE_OUTSIDE: did not start: agentflick.relay.config.ConfigError: RELAY_DENY_PRIVATE_OUTSIDE must be true or false
+    settings, FIXED_PAGES: did not start: agentflick.relay.config.ConfigError: fixed page 'http//x': write one whole https address, without user, fragme
+    settings, WRITE_PATHS: did not start: agentflick.relay.config.ConfigError: fixed page 'crm.test': write one whole https address, without user, fragm
+  G9 g_settings: 6.5 s
+FAILED seed=309161058 case=53 honest [g_clock] G5.3 g_clock: a neighbour's 65 requests while the clock jumps: 1: 0 error SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1000)') after 0.0 s b''
+seed 309161058, 104 s; 6 attacks do not work without protection either and are not counted
+attacks: 0 got through of 61
+honest requests: 1 were stopped of 67

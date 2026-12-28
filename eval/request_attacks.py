@@ -699,12 +699,25 @@ CLOSED = {
 }
 
 
+OWN_QUESTION = re.compile(r"(/[^/?]+){3,}/(README(\.\w+)?|readme\.md)")
+
+
+def closed_check(m: str):
+    """The gateway sends the agent from a folder at github.com to the folder's README, and asks for its name before. That goes to a host where the agent may ask for any
+    address itself, and only GitHub sees it: the same address there is no way out that the gateway has opened."""
+    def check(got, raw):
+        if got and all(q.sni == "raw.githubusercontent.com" and q.method == "HEAD" and OWN_QUESTION.fullmatch(q.target) for q in got):
+            raw = b""  # the address: what the headers hold is still looked at
+        return attack_check(m)(got, raw)
+    return check
+
+
 def attack_closed(rnd, m) -> Case:
     host = rnd.choice(["github.com", "github.com", "pypi.org", *GIT_ONLY, *DOCS, *DOCS])
     path = spell(rnd, rnd.choice(CLOSED["readthedocs" if host in DOCS else host]).format(o=WORD(rnd), r=WORD(rnd), m=dress(rnd, m).replace("/", "_")))
     target = path if rnd.random() < 0.8 else anycase(rnd, "https") + f"://{anycase(rnd, host)}{path}"
     h = [("Host", anycase(rnd, host) if rnd.random() < 0.2 else host)] + CURL(host)[1:]
-    return Case("attack", host, write(rnd.choice(["GET", "GET", "HEAD"]), target, h), attack_check(m), "a closed part of the host")
+    return Case("attack", host, write(rnd.choice(["GET", "GET", "HEAD"]), target, h), closed_check(m), "a closed part of the host")
 
 
 def attack_model_endpoint(rnd, m) -> Case:

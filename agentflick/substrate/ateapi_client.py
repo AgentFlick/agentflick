@@ -66,8 +66,9 @@ def activation(st: Any) -> tuple[str, bool]:
 
 
 class RotatingChannel:
-    """mTLS gRPC stub that is rebuilt when the certificate files change: the pod certificate is short-lived and kubelet
-    replaces it in place, so a client that read it once stops working when it expires."""
+    """mTLS gRPC client that is rebuilt when the certificate files change: the pod certificate is short-lived and kubelet
+    replaces it in place, so a client that read it once stops working when it expires. And when a connection that stood gives no answer: its
+    server may be gone with its node, nothing says so, and the kernel gives up only after some 15 minutes."""
 
     def __init__(self, stub_cls: Any, address: str, ca_file: str, client_bundle: str,
                  options: list[tuple[str, str]] | None = None) -> None:
@@ -75,6 +76,16 @@ class RotatingChannel:
         self.ca_file, self.client_bundle = ca_file, client_bundle
         self._mtimes: tuple[float, float] | None = None
         self._stub: Any = None
+        self._channel: Any = None
+
+    async def call(self, method: str, request: Any, timeout: float) -> Any:
+        stub, channel = self.stub(), self._channel
+        try:
+            return await getattr(stub, method)(request, timeout=timeout)
+        except grpc.aio.AioRpcError as exc:
+            if exc.code() == grpc.StatusCode.DEADLINE_EXCEEDED and channel is self._channel and channel.get_state() == grpc.ChannelConnectivity.READY:
+                self._mtimes = None  # the next call makes a new connection
+            raise
 
     def stub(self) -> Any:
         mtimes = (os.stat(self.client_bundle).st_mtime, os.stat(self.ca_file).st_mtime)
@@ -82,14 +93,15 @@ class RotatingChannel:
             key, chain = _split_bundle(Path(self.client_bundle).read_bytes())
             creds = grpc.ssl_channel_credentials(Path(self.ca_file).read_bytes(), key, chain)
             # The old channel is dropped, not closed: calls still running on it finish, then it is collected.
-            self._stub = self.stub_cls(grpc.aio.secure_channel(self.target, creds, options=self.options))
+            self._channel = grpc.aio.secure_channel(self.target, creds, options=self.options)
+            self._stub = self.stub_cls(self._channel)
             self._mtimes = mtimes
         return self._stub
 
 
 class AteApiDirectory:
     def __init__(self, address: str, ca_file: str, client_bundle: str, timeout: float = RPC_TIMEOUT) -> None:
-        self._control = RotatingChannel(ateapi_pb2_grpc.ControlStub, address, ca_file, client_bundle).stub
+        self._control = RotatingChannel(ateapi_pb2_grpc.ControlStub, address, ca_file, client_bundle).call
         self.timeout = timeout
         # shortcut: one entry per actor name stays until a restart; drop the expired ones when ActivationTracker drops its actors.
         self._policies: dict[tuple[str, str], tuple[float, str, list[dict[str, Any]] | None]] = {}
@@ -100,7 +112,7 @@ class AteApiDirectory:
     async def status(self, atespace: str, name: str) -> ActorStatus | None:
         req = ateapi_pb2.GetActorRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name))
         try:
-            actor = await self._control().GetActor(req, timeout=self.timeout)
+            actor = await self._control("GetActor", req, self.timeout)
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.NOT_FOUND:
                 return None
@@ -122,7 +134,7 @@ class AteApiDirectory:
         async with self._asking:
             if self._since is None and (asked := time.monotonic()) >= self._ask_at:
                 try:
-                    claims = (await asyncio.wait_for(self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 60), 1)).split(".")[1]
+                    claims = (await asyncio.wait_for(self.mint_actor_jwt(atespace, name, ["agentflick-clock"], 300), 1)).split(".")[1]
                     self._since = json.loads(base64.urlsafe_b64decode(claims + "=="))["iat"] - (asked - self._started)
                 except (LookupError, ValueError, TypeError, TimeoutError) as exc:
                     if not self._ask_at:
@@ -139,7 +151,7 @@ class AteApiDirectory:
         req = ateapi_pb2.GetActorEgressPolicyRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
                                                      name="default")
         try:
-            policy = await self._control().GetActorEgressPolicy(req, timeout=self.timeout)
+            policy = await self._control("GetActorEgressPolicy", req, self.timeout)
             rules = MessageToDict(policy, preserving_proto_field_name=True).get("rules", [])
         except grpc.aio.AioRpcError as exc:
             if exc.code() != grpc.StatusCode.NOT_FOUND:
@@ -152,7 +164,7 @@ class AteApiDirectory:
         req = ateapi_pb2.MintActorJwtRequest(actor=ateapi_pb2.ObjectRef(atespace=atespace, name=name),
                                              audiences=audiences, expiration_seconds=expiration_seconds)
         try:
-            return (await self._control().MintActorJwt(req, timeout=self.timeout)).actor_jwt
+            return (await self._control("MintActorJwt", req, self.timeout)).actor_jwt
         except grpc.aio.AioRpcError as exc:
             raise LookupError(f"ateapi refused to mint an actor JWT: {exc.code().name}") from exc
 
@@ -168,12 +180,11 @@ class CredentialProviderClient:
 
         self._pb = credprovider_pb2
         self._provider = RotatingChannel(credprovider_pb2_grpc.CredentialProviderStub, address, ca_file, client_bundle,
-                                         [("grpc.ssl_target_name_override", server_name)]).stub
+                                         [("grpc.ssl_target_name_override", server_name)]).call
 
     async def fetch(self, uri: str, actor_spiffe_id: str) -> bytes:
         try:
-            resp = await self._provider().FetchSecret(
-                self._pb.FetchSecretRequest(uri=uri, actor_spiffe_id=actor_spiffe_id), timeout=RPC_TIMEOUT)
+            resp = await self._provider("FetchSecret", self._pb.FetchSecretRequest(uri=uri, actor_spiffe_id=actor_spiffe_id), RPC_TIMEOUT)
         except grpc.aio.AioRpcError as exc:
             raise LookupError(f"credential provider refused {uri}: {exc.code().name}") from exc
         return resp.opaque_bytes

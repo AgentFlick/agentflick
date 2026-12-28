@@ -23,6 +23,8 @@ EVIL = b"GET /evil HTTP/1.1\r\nHost: internal.admin\r\n\r\n"
 class Plain:
     """The decrypted side of the actor's connection: hands out `data` in pieces of the given size."""
 
+    h2 = False
+
     def __init__(self, data: bytes, piece: int) -> None:
         self.data, self.piece = data, piece
 

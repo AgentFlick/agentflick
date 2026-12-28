@@ -34,7 +34,7 @@ OTLP_ENDPOINT = os.environ.get("PANEL_OTLP_ENDPOINT", "").strip().rstrip("/")  #
 OTLP_INTERVAL_SECONDS = float(os.environ.get("PANEL_OTLP_INTERVAL", "5"))
 OTLP_BATCH = 500
 # Event types worth shipping. `record` is one line per TLS record: too chatty for a log backend (it stays in the panel).
-OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert"})
+OTLP_KINDS = frozenset({"open", "action", "decision", "close", "reset", "admin", "would_block", "anomaly", "alert", "tool"})
 
 WEBHOOK_URL = os.environ.get("PANEL_WEBHOOK_URL", "").strip()  # Slack-compatible: receives {"text": ...}. The URL is a secret
 WEBHOOK_REPEAT_SECONDS = 600  # the agent decides how often it is refused: the same line at most this often

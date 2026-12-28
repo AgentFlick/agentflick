@@ -21,13 +21,15 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any, Protocol
 
 from agentflick.relay.addr import Resolver, canonical
 from agentflick.relay.config import OWN_ZONES
-from agentflick.relay.proxy import Relay
-from agentflick.relay.refusal import SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
+from agentflick.relay.proxy import MAX_OPEN, ROOMY, Relay
+from agentflick.relay.refusal import LOOK_UP_FIRST, SEARCH_FIRST, TLS_ACCESS_DENIED, explain, moved, page
 from agentflick.relay.sni import client_hello_sni
+from agentflick.relay.tool_door import Call
 from agentflick.relay.tls import TLSParseError, TLSRecordParser
 
 from agentflick.substrate.identity import ActorIdentity, IdentityError, actor_identity
@@ -115,13 +117,17 @@ class StaticDirectory:
         return f"actor-jwt:{atespace}/{name}:{','.join(audiences)}"
 
 
+# As in Substrate's own gateway. The last two are where Amazon's and Google's machines give out their keys over IPv6; over IPv4 that is a link-local address.
+NEVER = [ipaddress.ip_network(net) for net in ("0.0.0.0/8", "fd00:ec2::/32", "fd20:ce::/32")]
+
+
 def never_dialled(addr: str) -> bool:
-    """Substrate PEP contract: loopback, link-local (incl. cloud metadata) and unspecified are never dialled."""
+    """Substrate PEP contract: loopback, link-local, a cloud's metadata server and unspecified are never dialled."""
     try:
         ip = ipaddress.ip_address(canonical(addr))
     except ValueError:
         return True
-    return ip.is_loopback or ip.is_link_local or ip.is_unspecified
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified or any(ip in net for net in NEVER)
 
 
 def pep_resolver(resolve: Resolver) -> Resolver:
@@ -195,9 +201,24 @@ class ActivationTracker:
         self.clean_tags = tuple(clean_tags)  # "atespace/tag" patterns whose content the operator vouches for
         self.requests_outlive = requests_outlive  # another process carries them (Substrate's Envoy): they do not end with this one
         self._start = time.time()
+        self.since: float | None = None  # when this gateway began, by the clock of ate-api
+        self.taken_over: float | None = None  # when the first of those began whose knowledge has come down to this one (sessions.py)
         # shortcut: about 1 KB per actor (here and in the engine) stays until a restart; when a pod sees a million actors, drop those ate-api no
         # longer knows.
         self._actors: dict[str, _Past] = {}
+
+    def actors(self) -> list[str]:
+        return list(self._actors)
+
+    def past(self, agent: str) -> list[Any] | None:
+        """What is known of this actor, as plain data."""
+        past = self._actors.get(agent)
+        return None if past is None else [list(past.activations), past.starting, *past.newest]
+
+    def restore(self, agent: str, past: list[Any] | None) -> None:
+        if past is not None:
+            ids, starting, created, version = past
+            self._actors[agent] = _Past(dict.fromkeys(ids), bool(starting), (created, version))
 
     def track(self, agent: str, status: ActorStatus) -> None:
         """A new activation of the same actor is the free "the process restarted" signal: reset the gate's session.
@@ -210,7 +231,8 @@ class ActivationTracker:
         past = self._actors.get(agent)
         if past is None:
             past = self._actors[agent] = _Past({})
-            since = (self._start if status.since is None else status.since) + OVERLAP  # what is older has a past this gateway did not see
+            self.since = self._start if status.since is None else status.since
+            since = (self.since if self.taken_over is None else self.taken_over) + OVERLAP  # what is older has a past this gateway did not see
             # shortcut: a record changed for another reason since the start makes an old fresh activation look new; upgrade when
             # ate-api reports the activation's own start time.
             if inherited or not (status.created > since or (fresh and status.instance and status.changed > since)):
@@ -283,6 +305,15 @@ class UnseenPaths:
         return enforcing
 
 
+def places(limit: Path = Path("/sys/fs/cgroup/memory.max")) -> int:
+    """How many connections and requests an actor may have open at the same time. One whose long answer is not read takes up to 2.5 MB, with what the system holds for it, and one
+    actor alone should not be able to take more than a third of what this container may have: at the limit the kernel ends the gateway, and with it the work of all."""
+    try:
+        return min(MAX_OPEN, max(ROOMY, int(limit.read_text()) // 3 // 2_500_000))
+    except (OSError, ValueError):  # no limit: "max"
+        return MAX_OPEN
+
+
 def clean_source_tags(env: Mapping[str, str]) -> list[str]:
     """CLEAN_SOURCE_TAGS: comma-separated "atespace/tag" patterns (`*` allowed). One without "/" could never match: refused."""
     tags = [t.strip() for t in env.get("CLEAN_SOURCE_TAGS", "").split(",") if t.strip()]
@@ -296,6 +327,7 @@ def loggable(asked: str) -> str:
     return ascii(asked.rpartition("@")[2])[1:-1][:256] or "?"
 
 
+UNREAD = Call(None, why="here the gateway cannot read it: the host needs an `https` rule in the policy, not `tls_passthrough`")
 HTTP_READ = re.compile(rb"(?:GET|HEAD) http://([A-Za-z0-9.-]+)(?::80)?(/[\x21-\x7e]*)? HTTP/1\.[01]\r\n")  # as a proxy is asked
 
 
@@ -327,7 +359,8 @@ class SubstratePEP:
         self.unseen = UnseenPaths(relay, ("http", "https", "tls_passthrough"))
 
     def explain(self, reason: str, dest: str) -> str:
-        return explain(reason, dest, detail=SEARCH_FIRST if reason == "egress_policy_block" and self.relay.search_pages else "")
+        ways = [SEARCH_FIRST] * self.relay.search_pages + [LOOK_UP_FIRST] * self.relay.package_pages
+        return explain(reason, dest, detail=". And ".join(ways) if reason == "egress_policy_block" else "")
 
     async def _refuse(self, writer: asyncio.StreamWriter, conn: str, dest: str, reason: str,
                       who: ActorIdentity | None, http: bool,
@@ -445,7 +478,8 @@ class SubstratePEP:
 
         async def tell(text: str) -> None:
             if self.mitm is not None and host:
-                await self.mitm.refuse(reader, writer, who.agent, host, bytes(received), text)
+                await self.mitm.refuse(reader, writer, who.agent, host, bytes(received), text, lambda count: self.relay.small_records(who.agent, count, host, conn=conn),
+                                       lambda: self.relay.place(who.agent))
                 return
             writer.write(TLS_ACCESS_DENIED)
             writer.close()
@@ -465,6 +499,9 @@ class SubstratePEP:
                                   source=source, conn=conn)
             return
         if text := self.relay.refuse_write(who.agent, host, None, conn_id=conn):  # encrypted: which path is written to cannot be seen
+            await tell(text)
+            return
+        if host in self.relay.tools and (text := self.relay.refuse_call(who.agent, host, UNREAD, conn_id=conn)):
             await tell(text)
             return
         # 7-8: address check, gate and sensor in the core

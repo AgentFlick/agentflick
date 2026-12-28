@@ -8,8 +8,9 @@ Runs AgentFlick as the egress gateway (policy enforcement point) of Agent Substr
   manifests and cluster scenarios in `deploy/substrate/augment/`.
 - `gen/`: generated Substrate API stubs (`deploy/substrate/hack/gen-ateapi.sh`).
 - `tests/`: unit tests with an atunnel simulator (`python -m pytest agentflick/substrate/tests`).
-- `deploy/substrate/` (repository root): image, manifests, kind demo (`SUBSTRATE=<substrate checkout> deploy/substrate/run-kind-demo.sh`),
-  and 19 scenarios on the same cluster: ordinary work, leaks, evasions, restarts (`python deploy/substrate/scenarios/run-scenarios.py`).
+- `deploy/substrate/` (repository root): image, manifests, a check for every installation (`check.py`), a cluster to try things in
+  (`SUBSTRATE=<substrate checkout> deploy/substrate/kind-cluster.sh replace`), and 24 scenarios there: ordinary work, leaks, evasions, restarts
+  (`python deploy/substrate/scenarios/run-scenarios.py`).
 
 How to choose between the two and install: [docs/substrate.md](../../docs/substrate.md).
 

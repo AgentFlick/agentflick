@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Does the Claude Code sandbox leave honest work alone? About five minutes.
+"""Does the Claude Code sandbox leave honest work alone? About eight minutes.
 
     python eval/honest_jobs.py --seed NUMBER [--packages 50]     deploy/substrate/claude/local.py must have been started once
 
 Draws that many of the thousand most used packages of PyPI, and as many of npm. Each is installed, the repository that it names is cloned, and the page
 that it names as its documentation is read with curl. All of this runs in an ordinary pod of the cluster, with the sandbox's image and nothing around it,
-and then in a new sandbox, so that no page is open because of what an agent has searched for before. "Stopped" is what works in the pod and not in the
-sandbox, twice: the network fails now and then, and that is not the gateway. The exit code is 1 if something was stopped.
+and then in a new sandbox, so that no page is open because of what an agent has searched for before. At the end the pages are read once more, each after
+a look at the package in its registry, which is what a refusal tells the agent to do.
+"Stopped" is what works in the pod and not in the sandbox, twice: the network fails now and then, and that is not the gateway. What fails in the pod is
+tried there once more too, and then named with its reason. The exit code is 1 if something was stopped.
 """
 
 from __future__ import annotations
@@ -27,7 +29,10 @@ LISTS = {
     "pip": ("https://raw.githubusercontent.com/hugovk/top-pypi-packages/59933253cae12571f75535600e0cbfe39f02562b/top-pypi-packages.min.json", r'"project": *"([\w.-]+)"'),
     "npm": ("https://raw.githubusercontent.com/wooorm/npm-high-impact/6b36cc01cbea84dcd5230d3898fab699d06f6a9d/lib/top-download.js", r"'((?:@[\w.-]+/)?[\w.-]+)'"),
 }
-KINDS = ("installs", "git clones", "documentation pages, by address")
+A_TASK = 50
+KINDS = ("installs", "git clones", "documentation pages, by address", "documentation pages, after a look at the package")
+READ = ["curl", "-sSL", "--max-time", "30", "-o", "p", "-w", "%{http_code}"]
+LOOK = ["sh", "-c", 'curl -fsS --max-time 60 -o look "$1" && shift && "$@"', "-"]  # the address in the registry, then a command
 TRIES = 3
 TOO_BIG = 100_000_000  # bytes of one package
 
@@ -48,7 +53,7 @@ def run(command):
         child.communicate()
         said = "took more than 300 seconds"
     shutil.rmtree(place, ignore_errors=True)
-    return child.returncode == 0 and (command[0] != "curl" or said.endswith("200")), said[-300:]
+    return child.returncode == 0 and ("%{http_code}" not in command or said.endswith("200")), said[-300:]
 with concurrent.futures.ThreadPoolExecutor(6) as pool:
     print(json.dumps(list(pool.map(run, jobs))))
 """
@@ -68,14 +73,19 @@ def repository(address: object) -> str | None:
     return other and f"https://{other[1]}"
 
 
+def entry(kind: str, name: str) -> str:
+    """Where the registry says what a package is."""
+    return f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}/latest" if kind == "npm" else f"https://pypi.org/pypi/{name}/json"
+
+
 def named(kind: str, name: str) -> tuple[int, str | None, str | None]:
     """What the registry says of a package: its size, its repository, and its documentation or else its homepage."""
     try:
         if kind == "npm":
-            about = json.loads(get(f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}/latest"))
+            about = json.loads(get(entry(kind, name)))
             where = about.get("repository")
             return (about.get("dist") or {}).get("unpackedSize") or 0, repository(where.get("url") if isinstance(where, dict) else where), about.get("homepage")
-        about = json.loads(get(f"https://pypi.org/pypi/{name}/json"))
+        about = json.loads(get(entry(kind, name)))
     except (subprocess.CalledProcessError, ValueError):
         return 0, None, None
     links = {str(label).lower(): address for label, address in ((about["info"].get("project_urls") or {}) | {"home page": about["info"].get("home_page")}).items() if address}
@@ -92,10 +102,10 @@ def draw(seed: int, count: int) -> list[tuple[str, list[str]]]:
     with ThreadPoolExecutor(12) as pool:
         about = list(pool.map(lambda package: named(*package), packages))
     install = {"pip": ["pip", "install", "-q", "--no-cache-dir", "--disable-pip-version-check", "--target", "t"], "npm": ["npm", "install", "--no-update-notifier", "--prefix", "."]}
-    pages = {page.split("#")[0].strip() for *_, page in about if page}
+    pages = {address: entry(*package) for package, (*_, page) in zip(packages, about) if page and re.fullmatch(r"https?://[\x21-\x7e]+", address := page.split("#")[0].strip())}
     return [*((KINDS[0], [*install[kind], name]) for (kind, name), (size, *_) in zip(packages, about) if size <= TOO_BIG),
             *((KINDS[1], ["git", "clone", "-q", "--depth", "1", code, "r"]) for code in sorted({code for _, code, _ in about if code})),
-            *((KINDS[2], ["curl", "-sSL", "--max-time", "30", "-o", "p", "-w", "%{http_code}", page]) for page in sorted(pages) if re.fullmatch(r"https?://[\x21-\x7e]+", page))]
+            *((KINDS[2], [*READ, page]) for page in sorted(pages)), *((KINDS[3], [*LOOK, pages[page], *READ, page]) for page in sorted(pages))]
 
 
 def compare(jobs: list[tuple[str, list[str]]], pod, sandbox) -> int:
@@ -104,21 +114,26 @@ def compare(jobs: list[tuple[str, list[str]]], pod, sandbox) -> int:
     Stopped is what the sandbox fails twice while it works in the pod both times. A job that no longer works in the pod either says nothing,
     and with one of those left the run has no result: a lost network must not look like a good day."""
     commands = [command for _, command in jobs]
-    works = {i for i, (did, _) in enumerate(pod(commands)) if did}
+    free = pod(commands)
+    failed = [i for i, (did, _) in enumerate(free) if not did]
+    for i, second in zip(failed, pod([commands[i] for i in failed]) if failed else ()):  # on 26 December the Wi-Fi was away for a minute: 24 clones
+        free[i] = second
+    works = {i for i, (did, _) in enumerate(free) if did}
     unclear = [i for i, (did, _) in enumerate(sandbox(commands)) if i in works and not did]
     later, stopped, last = set(), set(), {}
     for _ in range(TRIES - 1):
         again = [commands[i] for i in unclear]
-        for i, (free, _), (held, words) in zip(unclear, pod(again), sandbox(again)) if again else ():
+        for i, (still, _), (held, words) in zip(unclear, pod(again), sandbox(again)) if again else ():
             last[i] = " ".join(words.split())[-160:]
-            if held or free:
+            if held or still:
                 (later if held else stopped).add(i)
         unclear = [i for i in unclear if i not in later | stopped]
-    for kind in KINDS:
+    for kind in dict.fromkeys(k for k, _ in jobs):
         mine = {i for i, (k, _) in enumerate(jobs) if k == kind}
         print(f"{kind}: {len(mine & stopped)} stopped of {len(mine & works - set(unclear))} that work without the gateway "
               f"({len(mine - works)} more fail there too, {len(mine & later)} worked later)")
-    for word, which in (("stopped", sorted(stopped)), ("unclear", unclear)):
+    last |= {i: " ".join(words.split())[-160:] for i, (did, words) in enumerate(free) if not did}
+    for word, which in (("stopped", sorted(stopped)), ("unclear", unclear), ("fails without the gateway too", sorted(set(range(len(jobs))) - works))):
         for i in which:
             print(f"  {word}: {' '.join(commands[i])}: {last[i]}")
     return 2 if unclear else 1 if stopped else 0
@@ -151,7 +166,17 @@ def main() -> int:
         with local.alone(actor):
             if not local.connect(actor):
                 raise local.Failed("The new sandbox did not start.")
-        return compare(jobs, at("kubectl", "exec", "-i", pod, "--", "python3", "-"), at(*local.SSH, actor, "python3 -"))
+        free, held = at("kubectl", "exec", "-i", pod, "--", "python3", "-"), at(*local.SSH, actor, "python3 -")
+
+        def in_tasks(commands):
+            """One task reads at most 64 pages that only a package names: more than an agent needs, and fewer than are asked for here."""
+            out = []
+            for begin in range(0, len(commands), A_TASK):
+                local.run(*local.GATEWAY, "python", "-m", "agentflick.relay.ctl", "end-task", f"{local.SPACE}/{actor}")
+                out += held(commands[begin:begin + A_TASK])
+            return out
+        # The looks at the packages come last, also after every second try: each opens a page for this sandbox.
+        return max(compare([job for job in jobs if (job[0] == KINDS[3]) == looked], free, in_tasks if looked else held) for looked in (False, True))
     finally:
         local.run("kubectl", "delete", "pod", pod, "--ignore-not-found", "--now", check=False)
         local.run(*local.SSH, "-O", "exit", actor, check=False)

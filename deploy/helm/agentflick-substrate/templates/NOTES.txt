@@ -1,0 +1,27 @@
+AgentFlick runs in the mode `{{ .Values.relayMode | default "strict" }}` ({{ .Values.way }}).
+{{- if eq .Values.relayMode "shield" }}
+This is a trial and stops little: a small leak passes. Look at the log for some days, then set relayMode=strict (docs/substrate.md, section 4).
+{{- else if eq .Values.way "replace" }}
+{{- if ne (toString .Values.searchPages) "true" }}
+Off: pages that a web search found. An agent that researches is refused at every host you did not list. On: --set searchPages=true
+{{- end }}
+{{- if ne (toString .Values.packagePages) "true" }}
+Off: pages that a package names, such as its documentation. On: --set packagePages=true
+{{- end }}
+{{- $others := get .Values.tools "*" | default dict }}
+{{- if has "*" ($others.free | default list) }}
+Off: the rule for tools of the MCP servers that you have not named. A mail to a stranger passes there like one to a customer.
+{{- else if not (or $others.watch (omit .Values.tools "*")) }}
+On: a call to an MCP server that seems to do something waits for a person once the agent has read something from outside, a mail to a customer too.
+You have named no server. A first list of yours, once agents have used them, for you to correct and give to `tools`:
+  kubectl -n ate-system exec sts/agentflick-egress -- python -m agentflick.relay.ctl tools
+{{- end }}
+{{- else }}
+Off in this way: the rule for tools of MCP servers, because Substrate's own gateway does not show the messages. A mail to a stranger passes like one to a customer.
+{{- end }}
+{{- range $url, $said := .Values.tools }}
+{{- if and $said $said.watch }}
+Only watched: the tools of {{ $url | replace "*" "the MCP servers that you have not named" }}. No call to them waits for a person until you take `watch` out.
+{{- end }}
+{{- end }}
+What each of these opens or stops, and what is left: docs/substrate.md, section 4.

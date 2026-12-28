@@ -1,15 +1,22 @@
-{{- /* The manifests are the ones in deploy/substrate (files/ holds links to them); only the image, the mode, the clean tags, the fixed pages, the pages of web searches, the write paths, the address check, the hardened switch and the source budget change. */ -}}
+{{- /* The manifests are the ones in deploy/substrate (files/ holds links to them); only the image, the mode, the replicas, the clean tags, the fixed pages, the pages of web searches and of packages, the write paths, the tools, the address check, the hardened switch, the source budget and the resources change. */ -}}
 {{- if not (has .Values.way (list "augment" "replace")) }}{{ fail "set way to augment or replace: docs/substrate.md, section 1" }}{{ end }}
-{{- if not (has .Values.relayMode (list "shield" "strict")) }}{{ fail "relayMode must be shield or strict" }}{{ end }}
+{{- if not (has .Values.relayMode (list "" "shield" "strict")) }}{{ fail "relayMode must be strict or shield" }}{{ end }}
+{{- if and (not .Values.relayMode) (lookup "apps/v1" "Deployment" "ate-system" (ternary "agentflick-egress" "agentflick-extproc" (eq .Values.way "replace"))) }}{{ fail "up to version 0.0.3 relayMode was shield if nobody said otherwise, and now it is strict, which refuses. Choose: --set relayMode=strict or --set relayMode=shield (docs/substrate.md, section 4)" }}{{ end }}
+{{- if not (has (toString .Values.replicas) (list "1" "2")) }}{{ fail "replicas must be 1 or 2: only one gateway can be at work" }}{{ end }}
 {{- if and .Values.workerNamespaces (ne .Values.way "replace") }}{{ fail "workerNamespaces is only for way=replace" }}{{ end }}
 {{- $image := printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}
-{{- $mode := printf "{name: RELAY_MODE, value: %s}" .Values.relayMode }}
+{{- $mode := printf "{name: RELAY_MODE, value: %s}" (.Values.relayMode | default "strict") }}
 {{- if and .Values.fixedPages (ne .Values.way "replace") }}{{ fail "fixedPages is only for way=replace" }}{{ end }}
 {{- $pages := printf "{name: FIXED_PAGES, value: %s}" (join " " .Values.fixedPages | quote) }}
 {{- if not (has (toString .Values.searchPages) (list "true" "false")) }}{{ fail "searchPages must be true or false" }}{{ end }}
 {{- if and (eq (toString .Values.searchPages) "true") (ne .Values.way "replace") }}{{ fail "searchPages is only for way=replace" }}{{ end }}
 {{- $search := printf "{name: SEARCH_PAGES, value: %q}" (toString .Values.searchPages) }}
+{{- if not (has (toString .Values.packagePages) (list "true" "false")) }}{{ fail "packagePages must be true or false" }}{{ end }}
+{{- if and (eq (toString .Values.packagePages) "true") (ne .Values.way "replace") }}{{ fail "packagePages is only for way=replace" }}{{ end }}
+{{- $packages := printf "{name: PACKAGE_PAGES, value: %q}" (toString .Values.packagePages) }}
 {{- $writes := printf "{name: WRITE_PATHS, value: %s}" (join " " .Values.writePaths | quote) }}
+{{- if and .Values.tools (ne .Values.way "replace") }}{{ fail "tools is only for way=replace" }}{{ end }}
+{{- $tools := printf "{name: TOOLS, value: %s}" (ternary (toJson .Values.tools) "" (not (empty .Values.tools)) | quote) }}
 {{- if not (has (toString .Values.denyPrivateOutside) (list "true" "false")) }}{{ fail "denyPrivateOutside must be true or false" }}{{ end }}
 {{- $outside := printf "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: %q}" (toString .Values.denyPrivateOutside) }}
 {{- if not (has (toString .Values.hardened) (list "true" "false")) }}{{ fail "hardened must be true or false" }}{{ end }}
@@ -18,6 +25,7 @@
 {{- if kindIs "float64" $bytes }}{{ $bytes = printf "%.0f" $bytes }}{{ end }}
 {{- if not (regexMatch "^[0-9]*$" (toString $bytes)) }}{{ fail "sourceBudgetBytes must be a whole number of bytes" }}{{ end }}
 {{- $sources := printf "{name: RELAY_GATE_SOURCE_BUDGET, value: %q}" (toString $bytes) }}
+{{- $resources := .Values.resources | default (dict "requests" (dict "cpu" "100m" "memory" "256Mi")) }}{{- /* an update with --reuse-values knows none */}}
 {{- $tags := printf "{name: CLEAN_SOURCE_TAGS, value: %s}" (join "," .Values.cleanSourceTags | quote) }}
 apiVersion: v1
 kind: ConfigMap
@@ -25,7 +33,10 @@ metadata: {name: agentflick-zones, namespace: ate-system}
 data:
   zones.yaml: {{ required "pass your address list: --set-file zones=my-zones.yaml" .Values.zones | quote }}
 ---
-{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: FIXED_PAGES, value: \"\"}" $pages | replace "{name: SEARCH_PAGES, value: \"false\"}" $search | replace "{name: WRITE_PATHS, value: \"\"}" $writes | replace "{name: CLEAN_SOURCE_TAGS, value: \"\"}" $tags | replace "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: \"true\"}" $outside | replace "{name: RELAY_HARDENED, value: \"false\"}" $hardened | replace "{name: RELAY_GATE_SOURCE_BUDGET, value: \"\"}" $sources | replace "{name: RELAY_MODE, value: shield}" $mode | replace "{name: RELAY_MODE, value: strict}" $mode }}
+{{ .Files.Get (printf "files/%s.yaml" .Values.way) | replace "localhost:5001/agentflick-egress:dev" $image | replace "{name: FIXED_PAGES, value: \"\"}" $pages | replace "{name: SEARCH_PAGES, value: \"false\"}" $search | replace "{name: PACKAGE_PAGES, value: \"false\"}" $packages | replace "{name: WRITE_PATHS, value: \"\"}" $writes | replace "{name: TOOLS, value: \"\"}" $tools | replace "{name: CLEAN_SOURCE_TAGS, value: \"\"}" $tags | replace "{name: RELAY_DENY_PRIVATE_OUTSIDE, value: \"true\"}" $outside | replace "{name: RELAY_HARDENED, value: \"false\"}" $hardened | replace "{name: RELAY_GATE_SOURCE_BUDGET, value: \"\"}" $sources | replace "{name: RELAY_MODE, value: strict}" $mode | replace "resources: {requests: {cpu: 100m, memory: 256Mi}}" (printf "resources: %s" (toJson $resources)) | replace "replicas: 2 " (printf "replicas: %s " (toString .Values.replicas)) }}
+
+---
+{{ .Files.Get "files/approvals.yaml" }}
 {{- range .Values.workerNamespaces }}
 ---
 {{ $.Files.Get "files/worker-egress.yaml" | replace "metadata: {name: agentflick-egress}" (printf "metadata: {name: agentflick-egress, namespace: %s}" .) }}

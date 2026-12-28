@@ -1,0 +1,37 @@
+# soak, 2026-12-26T23:50:31Z, agentflick@6ce949eaf278bbecba70bdc86a4c7e3a226e3782, suite version c98b80f3399a, commit 11a8941162f94d27dbc870145fd627b9ee898798
+# {python} eval/soak.py --minutes 1
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 0
+
+I1227 02:50:31.945244 3856388 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:50:38.152202 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:50:38.163245 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.1 min    1,295 requests     0 wrong       88 ms      125 ms (p95)      140 MB    351 files
+I1227 02:50:44.152394 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:50:44.164739 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.2 min    1,336 requests     0 wrong       84 ms      136 ms (p95)      145 MB    261 files
+I1227 02:50:50.152904 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:50:50.161735 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.3 min    1,215 requests     0 wrong       90 ms      159 ms (p95)      129 MB    329 files
+I1227 02:50:56.164107 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:50:56.173249 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.4 min    1,344 requests     0 wrong       84 ms      134 ms (p95)      138 MB    294 files
+I1227 02:51:02.152611 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:51:02.163806 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.5 min    1,201 requests     0 wrong       89 ms      167 ms (p95)      143 MB    313 files
+I1227 02:51:08.154568 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:51:08.164133 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.6 min    1,285 requests     0 wrong       88 ms      129 ms (p95)      151 MB    311 files
+I1227 02:51:14.152431 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:51:14.163531 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.7 min    1,342 requests     0 wrong       85 ms      123 ms (p95)      152 MB    310 files
+I1227 02:51:20.154744 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:51:20.163423 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.8 min    1,384 requests     0 wrong       82 ms      118 ms (p95)      155 MB    296 files
+I1227 02:51:26.152937 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:51:26.161459 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    0.9 min    1,392 requests     0 wrong       82 ms      114 ms (p95)      157 MB    319 files
+I1227 02:51:32.152142 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+I1227 02:51:32.160920 3856533 fork_posix.cc:71] Other threads are currently calling into gRPC, skipping fork() handlers
+    1.0 min    1,300 requests     0 wrong       89 ms      129 ms (p95)      158 MB    326 files
+requests: 0 went wrong of 13094, by 20 agents in 1 minutes
+memory: 158 MB at most, 145 MB after a fifth of the time and 158 MB at the end; the limit is 512

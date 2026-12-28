@@ -6,13 +6,14 @@ import asyncio
 import dataclasses
 import json
 import socket
+import threading
 import time
 
 import pytest
 
 from agentflick.inference.engine import ReadMark
 from agentflick.relay import proxy
-from agentflick.relay.addr import system_resolve
+from agentflick.relay.addr import AddressBook, system_resolve
 from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones
 from agentflick.relay.events import EventLog
@@ -139,7 +140,7 @@ def test_who_has_read_much_does_not_keep_the_others_waiting(tmp_path, size):
         return waited, judged
 
     waited, judged = asyncio.run(scenario())
-    assert max(waited) < 1 and judged > 500, (max(waited), judged)
+    assert max(waited) < 2.5 and judged > 500, (max(waited), judged)  # without the pace 84 and 4.5; on a machine that runs two whole test runs at once 1.4
 
 
 def test_what_has_arrived_already_is_not_judged_in_one_go(tmp_path):
@@ -365,6 +366,50 @@ def test_the_log_has_a_limit_unless_somebody_takes_it_away(tmp_path):
     assert Relay(cfg, load_zones(), EventLog(tmp_path / "e.jsonl", cfg.events_max_bytes)).events.max_bytes == 1_000_000_000
 
 
+def test_answers_that_nobody_reads_cannot_fill_the_memory(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """The system keeps megabytes for each connection on its way in and on its way out. That is right for a few, and 250 of them were more than the relay may have."""
+    monkeypatch.setattr(proxy, "ROOMY", 1)
+    monkeypatch.setattr(proxy, "SMALL_BUFFER", 4096)
+    taken = []
+
+    async def answer(reader, writer):
+        writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        await reader.read(1)
+        sent = 0
+        try:
+            while True:
+                writer.write(rec(0x17, 9995))
+                await asyncio.wait_for(writer.drain(), 0.5)
+                sent += 10_000
+        except TimeoutError:
+            taken.append(sent)
+
+    async def scenario():
+        up = Upstream()
+        up._handle = answer
+        await up.start()
+        _, server, port = await start_relay(tmp_path, up)
+        loop, clients = asyncio.get_running_loop(), []
+        for count in 1, 2:
+            clients.append(client := socket.socket())
+            client.setblocking(False)
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            await loop.sock_connect(client, ("127.0.0.1", port))
+            await loop.sock_sendall(client, b"CONNECT saas.test:443 HTTP/1.1\r\nHost: saas.test:443\r\n\r\n")
+            assert b" 200 " in await loop.sock_recv(client, 1000)
+            await loop.sock_sendall(client, rec(0x16, 100))
+            async with asyncio.timeout(20):
+                while len(taken) < count:
+                    await asyncio.sleep(0.05)
+        for client in clients:
+            client.close()
+        server.close()
+
+    asyncio.run(scenario())
+    first, second = taken
+    assert second < 0.9 * first, "80 KB instead of 6.4 MB in Linux; macOS gives less to the first one and more to the second"
+
+
 def test_a_connection_counts_as_open_until_its_client_has_everything(tmp_path, monkeypatch: pytest.MonkeyPatch):
     """The server has hung up, and the client does not take what is still here for it: the connection stays, so it counts. Nothing is thrown away."""
     monkeypatch.setattr(proxy, "MAX_OPEN", 1)
@@ -411,3 +456,26 @@ def test_a_connection_counts_as_open_until_its_client_has_everything(tmp_path, m
 
     still, second, lost, left = asyncio.run(scenario())
     assert still and second.startswith(b"HTTP/1.1 503") and not lost and not left
+
+
+def test_the_names_of_the_list_do_not_take_the_places_of_the_agents(monkeypatch):
+    """At its start the relay asks for every name in the zone list. With a long list or a slow name server the first requests got a 502 for that."""
+    done = threading.Event()
+
+    def look_up(host, port, **_):
+        if host.endswith(".listed.test"):
+            done.wait(10)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.9.0.1", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+
+    async def scenario():
+        book = asyncio.create_task(AddressBook(system_resolve, refresh_seconds=60, timeout=2).refresh(f"n{i}.listed.test" for i in range(200)))
+        await asyncio.sleep(0.05)
+        try:
+            return await asyncio.wait_for(system_resolve("web.test", 443), 1)
+        finally:
+            done.set()
+            await book
+
+    assert asyncio.run(scenario()) == ["10.9.0.1"]

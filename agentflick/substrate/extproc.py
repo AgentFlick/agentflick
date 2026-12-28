@@ -24,7 +24,9 @@ import asyncio
 import itertools
 import logging
 import os
+import time
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +36,15 @@ from envoy.service.ext_proc.v3 import external_processor_pb2_grpc as pb_grpc
 from envoy.type.v3 import http_status_pb2
 
 from agentflick.relay.config import load_config, load_zones, write_paths
-from agentflick.relay.ctl import serve_ctl
+from agentflick.relay.ctl import answer, serve_ctl
 from agentflick.relay.proxy import UNDECLARED, Relay
-from agentflick.relay.refusal import explain
+from agentflick.relay.refusal import NO_LENGTH, explain
 from agentflick.relay.sigma_detect import open_event_log
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
 from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, UnseenPaths, clean_source_tags
 from agentflick.substrate.policy import agents_keys, deciding_rules, normalize_hostname
+from agentflick.substrate.standby import Standby
 
 log = logging.getLogger("agentflick.substrate.extproc")
 
@@ -52,6 +55,8 @@ LONGEST_WAIT = 1.5
 
 
 def refusal(reason: str, text: str, status: int = http_status_pb2.Forbidden) -> pb.ProcessingResponse:
+    if reason == "control_plane_error":  # it passes by itself, and many clients ask again after a 503
+        status = http_status_pb2.ServiceUnavailable
     return pb.ProcessingResponse(immediate_response=pb.ImmediateResponse(
         status=http_status_pb2.HttpStatus(code=status), body=text.encode(),
         details=f"agentflick_{reason}"))
@@ -166,15 +171,21 @@ class ExtProcGate(pb_grpc.ExternalProcessorServicer):
                 return refusal("unseen_path", explain("unseen_path", host))
         if text := relay.refuse_write(session, host, (headers.get(":method", ""), headers.get(":path", ""), headers), conn_id=conn):
             return refusal("write_path", text)
-        dropped, in_address = agents_keys(deciding_rules(rules, host), headers, headers.get(":path", "")) if enforcing else ([], False)
+        deciding = deciding_rules(rules, host)
+        if any((rule.get("effects") or {}).get("replace_headers") for rule in deciding):
+            relay.sets_key(session, host)
+        dropped, in_address = agents_keys(deciding, headers, headers.get(":path", "")) if enforcing else ([], False)
         if in_address:
             log.info("%s: a key in the address of a request to %s, where a rule sets the key: refused", session, host)
             relay.stats.blocked.append(host)
             relay.emit(ev="close", conn=conn, dest=host, zone=zone, mode=relay.mode, decision="cut", reason="other_key", agent=session)
             return refusal("other_key", explain("other_key", host))
         sent, late = declared_size(request.request_headers.headers, request.request_headers.end_of_stream)
-        if reason := relay.judge(session, host, sent + late, agent=session, conn_id=conn, late=late):
-            return refusal(reason, relay.explain(session, host, zone, reason))
+        reason = relay.judge(session, host, sent + late, agent=session, conn_id=conn, late=late)
+        await relay.kept(session)
+        if reason:
+            unsaid = late == UNDECLARED and reason in ("gate_block", "source_budget") and relay.engine.can_admit(session, zone, sent, host, time.time())
+            return refusal(reason, relay.explain(session, host, zone, reason, detail=NO_LENGTH if unsaid else ""))
         return pb.ProcessingResponse(request_headers=pb.HeadersResponse(response=pb.CommonResponse(
             header_mutation=pb.HeaderMutation(remove_headers=dropped))))
 
@@ -203,13 +214,18 @@ async def main() -> None:
     cfg = load_config()
     relay = Relay(cfg, load_zones(), open_event_log(cfg))
     relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
-    directory = AteApiDirectory(env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"), env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"], LONGEST_WAIT)
+    api, clean, port = (env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"), env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"]), clean_source_tags(env), int(env.get("EXTPROC_PORT", "50051"))
+    standby = Standby(env, port, cfg.ctl_socket, linger=40)  # Envoy asks DNS every 5 seconds, and in many clusters DNS keeps an answer for 30
+    texts = await standby.turn()
+    gate = ExtProcGate(relay, AteApiDirectory(*api, LONGEST_WAIT), env.get("CALLER_SPIFFE_ID", CALLER), clean)
+    standby.begin(relay, gate.activations, texts)
     server = grpc.aio.server()
-    pb_grpc.add_ExternalProcessorServicer_to_server(ExtProcGate(relay, directory, env.get("CALLER_SPIFFE_ID", CALLER), clean_source_tags(env)), server)
-    port = server.add_secure_port(f"[::]:{env.get('EXTPROC_PORT', '50051')}", credentials(env["SERVING_BUNDLE"], env["CALLER_CA_FILE"]))
+    pb_grpc.add_ExternalProcessorServicer_to_server(gate, server)
+    port = server.add_secure_port(f"[::]:{port}", credentials(env["SERVING_BUNDLE"], env["CALLER_CA_FILE"]))
     await server.start()
     log.info("ext_proc listening on :%d, relay mode %s (gate only: no size sensor in this mode)", port, relay.mode)
-    ctl = await serve_ctl(relay, cfg.ctl_socket)
+    ctl = await serve_ctl(partial(answer, relay), cfg.ctl_socket)
+    standby.open(lambda: asyncio.ensure_future(server.stop(standby.linger)))
     async with ctl:
         await asyncio.gather(server.wait_for_termination(), ctl.serve_forever())
 

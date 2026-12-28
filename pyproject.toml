@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentflick"
-version = "0.0.3"
+version = "0.0.4"
 description = "A network shield that limits data leaks caused by prompt injection in AI agents; it does not decrypt TLS by default"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ classifiers = [
 dependencies = ["PyYAML>=6.0,!=6.0.4", "fastapi>=0.168.4", "uvicorn>=0.58"]
 
 [project.optional-dependencies]
-substrate = ["cryptography>=51", "grpcio>=1.86", "protobuf>=7", "xds-protos>=1.86"]
+substrate = ["cryptography>=51", "grpcio>=1.86", "h2>=4.4", "protobuf>=7", "xds-protos>=1.86"]
 
 [project.urls]
 Homepage = "https://agentflick.dev"
@@ -37,6 +37,6 @@ exclude = ["*.tests", "*.tests.*"]
 "agentflick.panel" = ["static/*.html", "static/fonts/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["agentflick/relay/tests", "agentflick/inference/tests", "agentflick/panel/tests", "agentflick/scanner/tests", "lab/tests", "eval/tests", "deploy/tests", "agentflick/substrate/tests", "examples/tests"]
+testpaths = ["agentflick/relay/tests", "agentflick/inference/tests", "agentflick/panel/tests", "agentflick/scanner/tests", "agentflick/report/tests", "lab/tests", "eval/tests", "deploy/tests", "agentflick/substrate/tests", "examples/tests"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib -q"

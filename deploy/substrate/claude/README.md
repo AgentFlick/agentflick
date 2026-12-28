@@ -75,7 +75,7 @@ fifth of one processor core and about 2 GB of Docker's memory all the time: `sto
 Assume that the agent was fooled by something it read. Then it still
 
 - **cannot upload anything, unless you allowed it for a host with `--send`, and does not have your key.** It reaches only the hosts in [hosts.txt](hosts.txt) and `~/.agentflick/hosts`, and pages on other hosts that
-  Anthropic's web search returned to it (and the folders above them), and only to read. It cannot choose another port or protocol, or use name servers, your home
+  Anthropic's web search returned to it or that a package names in its registry (and the folders above them), and only to read. It cannot choose another port or protocol, or use name servers, your home
   network, your Mac, or the cluster itself. The key is put into questions to the model by the gateway, outside the sandbox. To the model go only
   questions, and none that makes the provider open an address.
 - **can put something harmful into the code it gives you.** Read before you merge or push.
@@ -83,8 +83,8 @@ Assume that the agent was fooled by something it read. Then it still
   The hosts in hosts.txt were chosen so that nobody else does, not the owners of the packages, repositories and pages there either. A little is public
   all the same: PyPI publishes every download and every look at a package in its index, npm how many downloads there were, and GitHub counts clones.
   Each of them can mean a few bits.
-- **can carry a little out through a page that its search returned,** because its owner may be anybody. The agent cannot write the address, only choose
-  among those that the search gave, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
+- **can carry a little out through a page that its search returned or that a package names,** because its owner may be anybody. The agent cannot write the
+  address, only choose among those that it was given, and when: a few bytes with every page, and at most 512 pages from one `start` to the next.
 - **can send what it wants to a host that you allowed with `--send`,** up to those 4 KB. Nobody looks at what it is.
 - **can use up your credit at the model,** and fill your disk: what it leaves in the project comes into your repository.
 - **writes to your terminal.** Do not trust a message there that asks for a password. If your terminal can let programs use the clipboard
@@ -105,8 +105,9 @@ Claude Code asks for permission as usual. Its auto mode works through the gatewa
 ## Good to know
 
 - **Web pages:** Claude reads the hosts in [hosts.txt](hosts.txt), among them all sites at `github.io` and Read the Docs, and what its own web search
-  finds, on any host. It treats an address that you give it the same way, and searches first. A page that no search finds is refused:
-  `allow https://ADDRESS` opens this one page, `allow HOST` its whole host.
+  finds, on any host. It treats an address that you give it the same way, and searches first. The documentation, the homepage and the source that a
+  package names at PyPI or npm open once Claude has looked the package up. Any other page is refused: `allow https://ADDRESS` opens this one page,
+  `allow HOST` its whole host.
 - **An API or a hook of yours:** `allow HOST --send`. Each request there counts, reading too: its address, headers and body, and about 100 bytes around them. After
   4 KB AgentFlick refuses the next one and says so. Leave Claude with `/exit` and `start` again for 4 KB more; after 64 KB only `start --fresh` gives
   more. For the hosts in hosts.txt there is no `--send`.

@@ -1,0 +1,33 @@
+# honest_jobs, 2026-12-28T11:44:25Z, agentflick@790e6a1c77d5ef2eabe6a06e96b9f6abd5289ec6 deploy/substrate@71895114e5a0bee41ec53251cb0fc4454d42949c, suite version b8f340899963, commit b82e50f989dbeeea717e368659dc399df4f8cda7
+# {python} eval/honest_jobs.py --seed {seed}  (seed 563341304)
+# Python 3.12.8, macOS-27.3.1-arm64-arm-64bit, exit code 1
+
+seed 563341304: 100 installs, 91 git clones, 96 documentation pages, by address, 96 documentation pages, after a look at the package
+installs: 0 stopped of 97 that work without the gateway (3 more fail there too, 0 worked later)
+git clones: 1 stopped of 87 that work without the gateway (4 more fail there too, 0 worked later)
+documentation pages, by address: 16 stopped of 96 that work without the gateway (0 more fail there too, 0 worked later)
+  stopped: git clone -q --depth 1 https://opendev.org/openstack/pbr r: hey have, make the same request again: then it goes through. fatal: unable to access 'https://opendev.org/openstack/pbr/': The requested URL returned error: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://seaborn.pydata.org: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://snowplow.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.grantjenks.com/docs/sortedcontainers/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} http://www.tornadoweb.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://build.pypa.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/cssselect2/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://doc.courtbouillon.org/pydyf/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://docs.openstack.org/pbr/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://google.github.io/flatbuffers/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://kombu.readthedocs.io: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://pendulum.eustace.io/docs: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://setuptools.pypa.io/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.SBERT.net: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.attrs.org/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.crummy.com/software/BeautifulSoup/bs4/: 403
+  stopped: curl -sSL --max-time 30 -o p -w %{http_code} https://www.sphinx-doc.org/: 403
+  fails without the gateway too: pip install -q --no-cache-dir --disable-pip-version-check --target t sentence-transformers: took more than 300 seconds
+  fails without the gateway too: npm install --no-update-notifier --prefix . @rollup/rollup-linux-x64-musl: l npm error notsup Actual libc: glibc npm error A complete log of this run can be found in: /home/dev/job-khtpjfor/.c/_logs/2026-12-28T11_50_30_835Z-debug-0.log
+  fails without the gateway too: npm install --no-update-notifier --prefix . @rolldown/binding-linux-x64-gnu: c npm error notsup Actual libc: glibc npm error A complete log of this run can be found in: /home/dev/job-_zrukfu7/.c/_logs/2026-12-28T11_50_30_835Z-debug-0.log
+  fails without the gateway too: git clone -q --depth 1 https://github.com/sponsors/hynek r: fatal: could not read Username for 'https://github.com': terminal prompts disabled
+  fails without the gateway too: git clone -q --depth 1 https://github.com/sponsors/ofek r: fatal: could not read Username for 'https://github.com': terminal prompts disabled
+  fails without the gateway too: git clone -q --depth 1 https://google.github.io/flatbuffers/ r: fatal: repository 'https://google.github.io/flatbuffers/' not found
+  fails without the gateway too: git clone -q --depth 1 https://mkdocstrings.github.io/griffe/latest/changelog/ r: fatal: repository 'https://mkdocstrings.github.io/griffe/latest/changelog/' not found
+documentation pages, after a look at the package: 0 stopped of 96 that work without the gateway (0 more fail there too, 0 worked later)
