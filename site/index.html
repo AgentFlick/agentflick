@@ -222,7 +222,7 @@
           <div><h3>Checked against the live actor</h3><p>Each connection asks ate-api whether the actor exists, is running and still has the same UID. If the API does not answer, the connection is refused.</p></div>
           <div><h3>Name from the handshake</h3><p>atunnel sends only <code>IP:port</code>. The PEP reads the real host from the TLS ClientHello and dials that name, so policy applies to names.</p></div>
           <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
-          <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
+          <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> with the gateway's address and identity. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
           <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP opens TLS and adds the API key itself, so the agent never holds it.</p></div>
           <div><h3>Tool calls wait for a yes</h3><p>Once an agent has read something from outside, a call to an MCP tool that does something waits for a person. Each question is an object in Kubernetes, which keeps who answered it. Only where AgentFlick replaces the gateway.</p></div>
           <div><h3>A second gateway stands by</h3><p>It knows what every agent has read and takes over within seconds when the first one crashes, freezes, loses its node or is updated.</p></div>
@@ -293,7 +293,7 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
       <div class="steps">
         <div class="step"><h3>Gate</h3><p>One session may combine two of these: fetch untrusted content, read sensitive data, send data out. With the third, nothing more goes to a host an attacker may own (one first page request excepted), and an allowed one gets at most a few KB.</p></div>
         <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
-        <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner looks for known signs of hidden instructions in downloaded skills and scripts. It is a first filter, not proof.</p></div>
+        <div class="step"><h3>Agent-side checks</h3><p>The agents in the lab also have a tool policy, which limits the tools they can run, and a skill scanner, which looks for known signs of hidden instructions in downloaded skills and scripts. A first filter, not proof.</p></div>
       </div>
       <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (a trial: sensor only), <code>strict</code> (gate and sensor, the default).</p>
     </div>
