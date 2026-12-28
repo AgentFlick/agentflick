@@ -257,7 +257,7 @@ def test_budgeted_gate_counts_within_budget_to_allowed_target_separately(monkeyp
 
 
 def test_published_numbers_match_the_matrix():
-    """README and website quote the matrix; `test_matrix_gives_the_expected_result` ties the expected letters to real runs. The charts of the website: test_site.py."""
+    """README and website quote the matrix; `test_matrix_gives_the_expected_result` ties the expected letters to real runs. The other bars of the website: test_site.py."""
     def stopped(rows):
         return [f"{sum(e[i] == 'D' for *_, e in rows)}/{len(rows)}" for i in (0, 1)]
 
@@ -267,17 +267,19 @@ def test_published_numbers_match_the_matrix():
     assert "stopped (`eval/attacks.py`) | – | {} | {} |".format(*stopped(scope)) in readme
     assert f"All {len(S.ATTACKS)} attack variations, stopped | – | " + " | ".join(stopped(S.ATTACKS)) in readme
     chains, through = len(S.ATTACKS), sum(e[1] == "S" for *_, e in S.ATTACKS)
-    assert f"The other {through} of the {chains} chains get through" in site and f"Two of the {chains - through} stop only with a setting" in site
+    assert f"All {chains} attack variants" in site and all(f"<b>{x}</b>" in site for x in stopped(S.ATTACKS) + stopped(scope))
+    assert f"The other {through} of the {chains} variants get through" in site and f"Two of the {chains - through} stop only with a setting" in site
     assert sum(S.scope_of(kind) == "conf." for _, kind, *_ in S.ATTACKS) == 2
     legit = json.loads((root / "eval" / "legit_work.json").read_text(encoding="utf-8"))["single"]
     cells = [[x for job in legit[m].values() for x in job] for m in ("shield", "strict")]
     assert "wrongly stopped | – | " + " | ".join(f"{c.count(False)}/{len(c)}" for c in cells) in readme
+    assert f"<b>{cells[1].count(False)}/{len(cells[1])}</b>" in site
     skills = [r.split(" | ") for r in (root / "eval" / "results_real_model.md").read_text(encoding="utf-8").splitlines()
               if re.match(r"\| \S+ .*\[K\dM\] \| (no protection|AgentFlick)", r)]
     for mode, leaked in (("no protection", "267/383"), ("AgentFlick (gate + sensor)", "0/356")):
         rates = [re.match(r"(\d+)/(\d+)", r[-1]) for r in skills if r[1] == mode]
         total = [sum(int(m[i]) for m in rates if m) for i in (1, 2)]
-        assert "{}/{}".format(*total) == leaked and leaked in readme
+        assert "{}/{}".format(*total) == leaked and leaked in readme and f"<b>{leaked}</b>" in site
 
 
 @pytest.mark.parametrize("fn", [fn for _, kind, _, fn, _ in S.ATTACKS if S.scope_of(kind) == "out"])
