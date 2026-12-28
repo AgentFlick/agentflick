@@ -87,9 +87,10 @@ def do(actor: str, *steps: dict) -> list[dict]:
 def wait_for_key() -> None:
     """Who may use which key stands in a ConfigMap, and in a new cluster up to a minute passes until Substrate's credential provider has read it."""
     for _ in range(45):
-        if ok(do(A, api())):
+        if ok(answers := do(A, api())):
             return
         time.sleep(2)
+    print(f"note: after 90 s the actor still cannot use the allowed API: {str(answers)[:600]}", flush=True)
 
 
 def get(host: str, path: str = "/", **kw) -> dict:
