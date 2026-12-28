@@ -712,7 +712,8 @@ INTERNAL, REFUSED = 2, 7
     ("leaves with it under way", None, b"ok"), ("leaves before it has seen it", INTERNAL, None), ("resets it", INTERNAL, None), ("hangs up", INTERNAL, None),
     ("hangs up in the middle", INTERNAL, b"ok"), ("talks nonsense", INTERNAL, None), ("resets it in the middle", INTERNAL, b"ok"), ("says 103 first", None, b"ok"),
     ("says 103 thirty times at once", INTERNAL, None), ("says 103 thirty times", None, b"ok"), ("says 103 again and again", 1, None), ("says what only newer ones know", None, b"ok"),
-    ("has a space at the end of a field", None, b"ok"), ("says less than its length", INTERNAL, b"o"), ("has a line break in a field", INTERNAL, None), ("has a thousand fields", 1, None),
+    ("has a space at the end of a field", None, b"ok"), ("says less than its length", INTERNAL, b"o"), ("says less than its length, with trailers", INTERNAL, b"ok"),
+    ("says a length and no more", INTERNAL, None), ("has a line break in a field", INTERNAL, None), ("has a thousand fields", 1, None),
     ("says it in tiny pieces", None, b"x" * 3000), ("says only a head", None, None)])
 def test_whatever_a_server_does_the_agent_hears_the_end(tmp_path, how, end, body):
     async def says(peer, _):
@@ -753,6 +754,10 @@ def test_whatever_a_server_does_the_agent_hears_the_end(tmp_path, how, end, body
             peer.w.write(peer.head(1, [*OK, (b"content-length", b"9")], end=False) + frame(DATA, 0, 1, b"o"))
             await asyncio.sleep(0.1)
             peer.w.write(frame(DATA, END_STREAM, 1, b"k"))
+        elif how == "says less than its length, with trailers":
+            await answers(peer, 1, [*OK, (b"content-length", b"9")], trailers=[(b"x", b"1")])
+        elif how == "says a length and no more":
+            await answers(peer, 1, [*OK, (b"content-length", b"9")], b"")
         elif how == "has a line break in a field":
             await answers(peer, 1, [*OK, (b"x", b"1\x0b2")])
         elif how == "has a thousand fields":
@@ -778,7 +783,7 @@ def test_whatever_a_server_does_the_agent_hears_the_end(tmp_path, how, end, body
     if "space" in how:
         assert heads == [{b":status": b"200", b"x": b"a", b"y": b"b"}, {b"z": b"c"}]
     else:
-        assert [h[b":status"] for h in heads] == [b"103"] * early + [b"200"] * (body is not None or how == "says only a head")
+        assert [h[b":status"] for h in heads] == [b"103"] * early + [b"200"] * (body is not None or how in ("says only a head", "says a length and no more"))
 
 
 @pytest.mark.parametrize("h2", [True, False])
@@ -927,6 +932,31 @@ def test_a_word_about_the_time_that_a_connection_waited_answers_no_request(tmp_p
         assert ends == {1: None, 3: REFUSED, 5: None} and heads == {1: b"200", 5: b"200"} and asked == [(1, b"/1"), (1, b"/3"), (2, b"/5")]
     else:
         assert ends == {1: None, 3: None, 5: None} and set(heads.values()) == {b"200"} and asked == [(1, b"/1"), (2, b"/3"), (2, b"/5")]
+
+
+@pytest.mark.parametrize("trailers", [False, True])
+def test_a_request_that_is_shorter_than_it_says_gets_nothing_of_the_next_one(tmp_path, trailers):
+    """The library sees that only where the last data ends the stream. Here the server answers at once, so the next request would come on the same line, and go into this one's body."""
+    came = []
+
+    async def says(peer, number):
+        head = await peer.r.readuntil(b"\r\n\r\n")
+        peer.w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        came.append((number, head.split(b" ")[1], await peer.r.read(200) if b"/1" in head else b""))
+        await asyncio.sleep(1)
+
+    async def go():
+        async with plain(tmp_path) as env, server(env, says, h2=False):
+            raw = await Raw.to(env)
+            raw.w.write(raw.head(1, fields(b"POST", b"/1", b"webhook.test", (b"content-length", b"100")), end=not trailers))
+            if trailers:
+                raw.w.write(frame(DATA, 0, 1, b"x" * 5) + raw.head(1, [(b"x", b"1")]))
+            await asyncio.sleep(0.2)
+            raw.ask(3, fields(b"GET", b"/3"))
+            ends = await raw.until(1, 3)
+            raw.w.close()
+            return ends[3]
+    assert asyncio.run(go()) is None and sorted(came) == [(1, b"/1", b"x" * 5 * trailers), (2, b"/3", b"")]
 
 
 def test_a_length_beside_chunks_is_not_passed_on(tmp_path):

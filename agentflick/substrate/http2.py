@@ -393,10 +393,11 @@ class Front(Side):
         line, asking, code = None, None, ErrorCodes.INTERNAL_ERROR
         try:
             method, head, grpc = _request(fields)
+            length = dict(fields).get(b"content-length")
             if (line := await self._line()) is None:
                 code = await (self._say(sid, 14, BUSY) if grpc else self._head_only(sid, [(b":status", b"503"), (b"retry-after", b"1")]))
                 return
-            asking = asyncio.create_task(self._ask(sid, stream, line, method, head))
+            asking = asyncio.create_task(self._ask(sid, stream, line, method, head, length))
             code = await self._answer(sid, line, method, grpc)
             if line.again and stream.over and asking.done() and not line.text.buf:
                 line.timer = asyncio.get_running_loop().call_later(IDLE, self._drop, line)
@@ -467,12 +468,12 @@ class Front(Side):
         self.idle.remove(line)
         line.hang_up()
 
-    async def _ask(self, sid: int, stream: Stream, line: Outer, method: bytes, head: bytes) -> None:
-        """Writes the request: with its length if that is known, else in chunks."""
+    async def _ask(self, sid: int, stream: Stream, line: Outer, method: bytes, head: bytes, length: bytes | None) -> None:
+        """Writes the request: with its length if that is known, else in chunks. `length`: what it says itself."""
         with contextlib.suppress(OSError):  # the answer came first
             if method in (b"GET", b"HEAD"):  # some clients say with an empty frame that nothing follows
                 await stream.until(lambda: stream.data)
-            chunked = False
+            chunked, sent = False, 0
             if b"\r\ncontent-length:" not in head:
                 if chunked := not stream.over or bool(stream.trailers):
                     head += b"Transfer-Encoding: chunked\r\n"
@@ -481,10 +482,11 @@ class Front(Side):
             line.w.write(head + b"\r\n")
             async for data in stream.pieces(partial(self.took, sid)):
                 if data:
+                    sent += len(data)
                     line.w.write(b"%X\r\n%s\r\n" % (len(data), data) if chunked else data)
                     await line.w.drain()
-            if not stream.over:
-                line.hang_up()  # the agent has broken it off, so its end never comes
+            if not stream.over or length is not None and int(length) != sent:  # broken off, or not as long as it says, which the library sees only where the last data ends it
+                line.hang_up()  # its end never comes
             elif chunked:
                 try:
                     line.w.write(b"0\r\n%s\r\n" % _lines(stream.trailers))
@@ -670,20 +672,22 @@ class Origin(Side):
             if status < 200:
                 self.w.write(b"HTTP/1.1 %d \r\n%s\r\n" % (status, _lines(fields)))
                 await self.w.drain()
-        said, chunked = dict(fields), False
+        said, chunked, sent = dict(fields), False, 0
         none = method == b"HEAD" or status in (204, 304)
+        length = None if none else said.get(b"content-length")
         if not none:
             none = stream.over and not stream.owed and not stream.trailers  # it was its head only, as an error of gRPC's
-            chunked = not none and (b"content-length" not in said or GRPC.fullmatch(said.get(b"content-type", b"")) is not None)
+            chunked = not none and (length is None or GRPC.fullmatch(said.get(b"content-type", b"")) is not None)
             if none or chunked:
-                fields = [*(field for field in fields if field[0] != b"content-length"), (b"transfer-encoding", b"chunked") if chunked else (b"content-length", b"0")]
+                fields = [*(field for field in fields if field[0] != b"content-length"), (b"transfer-encoding", b"chunked") if chunked else (b"content-length", length or b"0")]
         self.w.write(b"HTTP/1.1 %d \r\n%s\r\n" % (status, _lines(fields)))
         await self.w.drain()
         async for data in stream.pieces(partial(self.took, sid)):
             if data and not none:
+                sent += len(data)
                 self.w.write(b"%X\r\n%s\r\n" % (len(data), data) if chunked else data)
                 await self.w.drain()
-        if not stream.over:
+        if not stream.over or length is not None and int(length) != sent:  # the library sees a wrong length only where the last data ends the stream
             return False
         if chunked:
             self.w.write(b"0\r\n%s\r\n" % _lines(_passes(stream.trailers)))
