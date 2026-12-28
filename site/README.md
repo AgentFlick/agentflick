@@ -1,6 +1,10 @@
 # AgentFlick website
 
-Static English landing page: `index.html` + `img/`. No build step. Open `index.html` locally to preview.
+Static English landing page: `index.html`, `img/` and `fonts/`. No build step. To preview it: `python3 -m http.server -d site`.
+
+- **Numbers:** the charts of the last round name their records of `eval/ledger.jsonl` in `data-stopped`, `data-done` and `data-lost`, and `eval/tests/test_site.py`
+  compares them. The other numbers are typed by hand, each beside a link to its source.
+- **Font:** National Park (SIL Open Font License, `fonts/OFL.txt`), cut down to the characters of the page. Another special character falls back to the system's font.
 
 ## Deploy (GitHub Pages)
 

@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentFlick: limit prompt-injection data leaks from AI agents</title>
-<meta name="description" content="AgentFlick is an open source egress gateway for AI agents, built for Agent Substrate. It limits data leaks caused by prompt injection and, by default, does not decrypt TLS: it uses the destination, TLS record sizes and timing, and what the session has already touched.">
+<meta name="description" content="Open source gateway between AI agents and the internet, for Agent Substrate on Kubernetes, Claude Code on a Mac, and Docker. It limits what a fooled agent can leak, by where data goes and how much. The measurements are public.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://agentflick.dev/">
 <meta property="og:title" content="AgentFlick: limit prompt-injection data leaks from AI agents">
-<meta property="og:description" content="AgentFlick is an open source egress gateway for AI agents, built for Agent Substrate. It limits data leaks caused by prompt injection and, by default, does not decrypt TLS: it uses the destination, TLS record sizes and timing, and what the session has already touched.">
+<meta property="og:description" content="Open source gateway between AI agents and the internet, for Agent Substrate on Kubernetes, Claude Code on a Mac, and Docker. It limits what a fooled agent can leak, by where data goes and how much. The measurements are public.">
 <meta property="og:image" content="https://agentflick.dev/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="627">
@@ -17,420 +17,673 @@
 <link rel="canonical" href="https://agentflick.dev/">
 <meta property="og:site_name" content="AgentFlick">
 <meta name="twitter:title" content="AgentFlick: limit prompt-injection data leaks from AI agents">
-<meta name="twitter:description" content="AgentFlick is an open source egress gateway for AI agents, built for Agent Substrate. It limits data leaks caused by prompt injection and, by default, does not decrypt TLS: it uses the destination, TLS record sizes and timing, and what the session has already touched.">
+<meta name="twitter:description" content="Open source gateway between AI agents and the internet, for Agent Substrate on Kubernetes, Claude Code on a Mac, and Docker. It limits what a fooled agent can leak, by where data goes and how much. The measurements are public.">
 <meta name="twitter:image" content="https://agentflick.dev/img/og.png">
-<meta name="theme-color" content="#0e8f5a">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"AgentFlick","url":"https://agentflick.dev/","applicationCategory":"SecurityApplication","operatingSystem":"Linux, macOS, Kubernetes","description":"Open source egress gateway for AI agents, built for Agent Substrate. Limits data leaks caused by prompt injection without decrypting TLS by default.","license":"https://github.com/AgentFlick/agentflick/blob/main/LICENSE","codeRepository":"https://github.com/AgentFlick/agentflick","image":"https://agentflick.dev/img/og.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<meta name="theme-color" content="#06281c">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"AgentFlick","softwareVersion":"0.0.4","url":"https://agentflick.dev/","applicationCategory":"SecurityApplication","operatingSystem":"Linux, macOS, Kubernetes","description":"Open source gateway between AI agents and the internet. Limits data leaks caused by prompt injection, by where data goes and how much.","license":"https://github.com/AgentFlick/agentflick/blob/main/LICENSE","codeRepository":"https://github.com/AgentFlick/agentflick","downloadUrl":"https://github.com/AgentFlick/agentflick/releases/tag/v0.0.4","image":"https://agentflick.dev/img/og.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/img/mark.svg" type="image/svg+xml">
 <link rel="icon" href="/img/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/national-park-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/national-park-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { --blue:#0b57d0; --red:#e5484d; --ink:#0d1526; --muted:#56627a; --bg:#eef2f8; --panel:#fff; --line:#d9e0ec; --night:#0d1526; }
+  @font-face { font-family:"National Park"; src:url(/fonts/national-park-400.woff2) format("woff2"); font-weight:400; font-display:swap; }
+  @font-face { font-family:"National Park"; src:url(/fonts/national-park-700.woff2) format("woff2"); font-weight:700; font-display:swap; }
+  :root { --ink:#06281c; --paper:#fff; --mint:#5fd9a0; --green:#0e8f5a; --line:#ff5a5f; --coral:#e8434e;
+          --sage:#b4d2c3; --moss:#3f5c50; --rule:#d5e3db; --rule-dark:#1b4a37; --code:#edf5f0; }
   * { box-sizing:border-box; }
-  html { scroll-behavior:smooth; }
-  body { margin:0; font:17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased; }
-  a { color:var(--blue); }
-  :focus-visible { outline:3px solid var(--blue); outline-offset:3px; border-radius:6px; }
-  .wrap { max-width:1080px; margin:0 auto; padding:0 24px; }
-  .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  html { scroll-behavior:smooth; -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:18px/1.55 "National Park", "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+  h1, h2, h3, p, ul, ol, dl, dd, figure, fieldset, pre { margin:0; padding:0; }
+  h1, h2, h3 { line-height:1.08; letter-spacing:-.015em; text-wrap:balance; }
+  h2 { font-size:clamp(32px, 4cqw, 50px); }
+  h3 { font-size:25px; }
+  p { text-wrap:pretty; }
+  ul, ol { list-style:none; }
+  a { color:inherit; text-underline-offset:.18em; text-decoration-thickness:1px; }
+  a:hover { text-decoration-thickness:2px; }
+  :focus-visible { outline:3px solid var(--coral); outline-offset:3px; }
+  code, pre { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.86em; }
+  code { white-space:nowrap; } pre code { white-space:inherit; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
-  header { position:sticky; top:0; z-index:10; background:rgba(238,242,248,.85); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
-  nav { display:flex; align-items:center; gap:28px; height:64px; }
-  .brand { display:flex; align-items:center; gap:10px; font-size:21px; font-weight:800; letter-spacing:-.02em; color:var(--ink); text-decoration:none; margin-right:auto; }
-  .brand img { width:34px; height:34px; }
-  .brand b { font-weight:800; } .brand span { font-weight:400; }
-  nav a:not(.brand) { color:var(--muted); text-decoration:none; font-size:15px; }
-  nav a:not(.brand):hover { color:var(--ink); }
-  @media (max-width:640px){ nav a:not(.brand):not(:last-child){ display:none; } }
+  /* The line. Left of it is the agent's side, right of it the outside. */
+  .page { container-type:inline-size; overflow-x:clip; }
+  .page > * { --m:max(clamp(20px, 4cqw, 60px), calc((100cqw - 1240px) / 2)); --cut:calc(var(--m) + (100cqw - 2 * var(--m)) * .64); --unit:calc(min(100cqw, 1280px) * .00033); }
+  .split { position:relative; background:linear-gradient(90deg, var(--ink) var(--cut), var(--paper) 0); }
+  .split::after { content:""; position:absolute; z-index:1; inset:0 auto 0 calc(var(--cut) - 2px); width:4px; background:var(--line); pointer-events:none; }
+  .two { display:grid; grid-template-columns:var(--cut) minmax(0, 1fr); }
+  .l { min-width:0; padding:0 32px 0 var(--m); color:#fff; }
+  .r { min-width:0; padding:0 var(--m) 0 32px; }
+  .plain-ground { padding:104px var(--m); }
 
-  .hero { padding:72px 24px 32px; }
-  h1 { font-size:clamp(40px,7vw,84px); line-height:1.02; letter-spacing:-.045em; margin:0 0 24px; max-width:900px; font-weight:800; }
-  .sub { font-size:clamp(18px,2vw,21px); color:var(--muted); max-width:680px; margin:0 0 36px; }
-  .row { display:flex; flex-wrap:wrap; gap:12px; }
-  .btn { display:inline-block; padding:13px 24px; border-radius:12px; background:var(--ink); color:#fff; text-decoration:none; font-weight:600; border:0; font-size:16px; cursor:pointer; transition:transform .15s; }
-  .btn:hover { transform:translateY(-2px); }
-  .btn.ghost { background:transparent; color:var(--ink); box-shadow:inset 0 0 0 1.5px var(--ink); }
+  header { position:absolute; z-index:2; top:0; left:0; right:0; }
+  header .two { height:84px; align-items:center; }
+  .brand { display:flex; align-items:center; gap:12px; font-size:23px; font-weight:700; }
+  .brand a { display:flex; align-items:center; gap:12px; text-decoration:none; }
+  .brand .version { font-size:16px; font-weight:400; color:var(--sage); text-decoration:underline; }
+  nav { display:flex; justify-content:space-between; gap:18px; font-size:17px; }
+  nav a { text-decoration:none; padding:8px 0; }
+  nav a:hover { text-decoration:underline; }
 
-  /* the one memorable thing: the live wire */
-  .wire { margin:40px 0 0; background:var(--night); border-radius:20px; padding:20px 20px 16px; color:#cfd8ea; box-shadow:0 30px 60px -30px rgba(13,21,38,.55); }
-  .wire-top { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; justify-content:space-between; margin-bottom:8px; font-size:14px; }
-  .switch { display:flex; background:#0f3d2c; border-radius:10px; padding:3px; }
-  .switch button { background:none; border:0; color:#9bd3b8; padding:7px 14px; border-radius:8px; font:600 14px inherit; font-family:inherit; cursor:pointer; }
-  .switch button[aria-pressed=true] { background:#fff; color:var(--ink); }
-  .stats { display:flex; gap:24px; }
-  .stats b { color:#fff; font-size:18px; margin-left:6px; }
-  .stats .leak b.bad { color:#ff8a8d; }
-  canvas { width:100%; height:240px; display:block; }
-  .legend { display:flex; flex-wrap:wrap; gap:6px 20px; font-size:13px; color:#8fa0c0; margin-top:6px; }
-  .legend i { display:inline-block; width:18px; height:8px; border-radius:4px; margin-right:6px; vertical-align:middle; }
+  .hero { padding:132px 0 56px; }
+  h1 { font-size:clamp(42px, 8.3cqw, 108px); line-height:.96; letter-spacing:-.03em; text-align:right; }
+  h1.l { padding-right:22px; }
+  .lead { align-self:end; font-size:19px; padding-bottom:6px; }
+  .do { display:flex; flex-wrap:wrap; gap:10px 22px; align-items:center; margin-top:22px; }
+  .button { display:inline-block; padding:11px 20px; border-radius:6px; background:var(--ink); color:#fff; font-weight:700; text-decoration:none; }
+  .button:hover { background:#0c4430; }
 
-  section { padding:88px 0 0; }
-  h2 { font-size:clamp(28px,4vw,44px); line-height:1.08; letter-spacing:-.035em; margin:0 0 16px; max-width:760px; }
-  .lead { color:var(--muted); max-width:640px; margin:0 0 40px; }
-
-  .steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:0; border-top:2px solid var(--ink); counter-reset:s; }
-  .step { padding:24px 24px 8px 0; counter-increment:s; }
-  .step::before { content:"Step " counter(s); font:600 13px ui-monospace, Menlo, monospace; color:var(--blue); }
-  .step h3 { margin:6px 0 8px; font-size:22px; letter-spacing:-.02em; }
-  .step p { margin:0; color:var(--muted); }
-  code { font-family:ui-monospace, Menlo, monospace; font-size:.9em; background:rgba(11,87,208,.08); padding:1px 6px; border-radius:5px; }
-
-  .bars { display:grid; gap:28px; }
-  .bar-row h3 { font-size:18px; margin:0 0 10px; letter-spacing:-.01em; }
-  .track { display:grid; grid-template-columns:150px 1fr 64px; align-items:center; gap:12px; font-size:14px; margin:6px 0; }
-  .track .t { height:14px; background:#dfe6f2; border-radius:7px; overflow:hidden; }
-  .track .t i { display:block; height:100%; width:0; border-radius:7px; background:#9aa8c2; transition:width 1.1s cubic-bezier(.2,.8,.2,1); }
-  .track.us .t i { background:var(--blue); }
-  .track.cost .t i { background:var(--red); }
-  .in .track .t i { width:calc(var(--p) * 1%); }
-  .track b { text-align:right; font-variant-numeric:tabular-nums; }
-  @media (max-width:560px){ .track { grid-template-columns:100px 1fr 52px; } }
-  .note { color:var(--muted); font-size:15px; max-width:760px; margin-top:28px; }
-
-  pre { background:var(--night); color:#dbe5fa; padding:18px 22px; border-radius:14px; overflow-x:auto; font-size:14px; line-height:1.7; }
-
-  .pill { display:inline-block; font-size:13px; font-weight:700; background:#d3f5e3; color:#0a5a39; padding:4px 12px; border-radius:999px; margin-bottom:14px; text-decoration:none; }
-  .sub-box { background:var(--night); color:#cfe3d9; border-radius:24px; padding:clamp(24px,4vw,48px); box-shadow:0 30px 60px -30px rgba(6,40,28,.6); }
-  .sub-box h2 { color:#fff; }
-  .sub-box .lead { color:#9cc3b1; }
-  .sub-box .pill { background:#0f3d2c; color:#7ee2b0; }
-  .sub-box code { background:rgba(126,226,176,.12); color:#d8f5e7; }
-  .pipe { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 36px; font:600 14px ui-monospace, Menlo, monospace; }
-  .pipe span { background:#0f3d2c; border:1px solid #1d5a42; border-radius:10px; padding:9px 14px; }
-  .pipe span.us { background:#0e8f5a; border-color:#5fd9a0; color:#fff; }
-  .pipe em { color:#5f8a77; font-style:normal; }
-  .feat { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:24px 32px; margin-bottom:36px; }
-  .feat h3 { color:#fff; font-size:17px; margin:0 0 6px; }
-  .feat p { margin:0; font-size:15px; color:#9cc3b1; }
-  .proof { width:100%; border-collapse:collapse; font-size:14px; }
-  .proof caption { text-align:left; color:#9cc3b1; font-size:14px; padding-bottom:10px; }
-  .proof th, .proof td { text-align:left; padding:10px 12px; border-top:1px solid #1d5a42; }
-  .proof th { color:#7ee2b0; font-weight:600; }
-  .proof td.ok { color:#7ee2b0; } .proof td.no { color:#ff8a8d; }
-  .scroll { overflow-x:auto; }
-
-  .limits { columns:3 260px; column-gap:32px; color:var(--muted); font-size:16px; }
-  .limits p { margin:0 0 20px; break-inside:avoid; }
-
-  footer { margin-top:96px; padding:28px 0 40px; border-top:1px solid var(--line); color:var(--muted); font-size:14px; }
-
-  /* single page-load moment: headline lines drop in once */
-  @media (prefers-reduced-motion:no-preference){
-    h1 .l { display:inline-block; animation:drop .7s cubic-bezier(.2,.8,.2,1) both; }
-    h1 .l:nth-child(2){ animation-delay:.12s; }
-    @keyframes drop { from { opacity:0; transform:translateY(24px); } }
+  .tools { margin-top:60px; align-items:center; }
+  .tools .r { font-weight:700; padding-left:14px; }
+  .switch { border:0; display:flex; gap:22px; }
+  .switch label { display:flex; align-items:center; gap:9px; cursor:pointer; font-weight:700; }
+  .switch input { appearance:none; width:22px; height:22px; margin:0; border:2px solid var(--sage); border-radius:50%; cursor:pointer; }
+  .switch input:checked { border-color:#fff; background:radial-gradient(#fff 0 5px, transparent 6px); }
+  .jobs { --byte:calc(min(100cqw, 1280px) * .0000105); margin-top:14px; }
+  .jobs li { min-height:41px; align-items:center; padding:4px 0; }
+  .jobs .what { flex:1.4; }
+  .jobs .l { display:flex; align-items:center; gap:20px; padding-right:2px; }
+  .jobs .r { display:flex; align-items:center; gap:12px; padding-left:2px; }
+  .lane { position:relative; display:block; height:16px; overflow:hidden; }
+  .jobs .l .lane { flex:1; }
+  .jobs .r .lane { width:calc(var(--b) * var(--byte)); min-width:4px; }
+  .lane .bar { position:absolute; right:0; top:0; height:16px; width:max(4px, calc(var(--b) * var(--byte))); min-width:0; }
+  .l .lane .bar { background:var(--mint); border-radius:4px; }
+  .r .lane .bar { background:var(--green); border-radius:0 4px 4px 0; }
+  .attack .r .lane .bar { background:var(--coral); }
+  .attack .l .bar, .attack .r .lane { transition:transform .7s cubic-bezier(.3, .7, .2, 1), width .7s cubic-bezier(.3, .7, .2, 1), min-width .7s; }
+  .attack .r .lane { width:0; min-width:0; }
+  .honest .l .bar { transform:translateX(105%); }
+  .got { white-space:nowrap; }
+  .without { display:none; }
+  .hero:has(#off:checked) .attack .l .bar { transform:translateX(100%); }
+  .hero:has(#off:checked) .attack .r .lane { width:max(4px, calc(var(--b) * var(--byte))); }
+  .hero:has(#off:checked) .with { display:none; }
+  .hero:has(#off:checked) .without { display:inline; }
+  @media (prefers-reduced-motion:no-preference) {
+    .l .lane .bar { animation:run 1s cubic-bezier(.3, .6, .3, 1) calc(var(--i) * 70ms + .2s) backwards; }
+    .honest .r .lane .bar { animation:arrive 1s cubic-bezier(.3, .6, .3, 1) calc(var(--i) * 70ms + .2s) backwards; }
   }
-  @media (prefers-reduced-motion:reduce){ html{scroll-behavior:auto;} .track .t i{transition:none;} }
+  @keyframes run { from { transform:translateX(-260px); } }
+  @keyframes arrive { from { transform:translateX(calc(-260px - 100%)); } }
+  .note { font-size:16px; color:var(--sage); max-width:66ch; }
+  .hero .note { margin-top:22px; max-width:calc(var(--m) + 66ch + 32px); }
 
-  /* dark violet theme + glowing rings hero */
-  :root { --blue:#0e8f5a; --red:#ff6b7a; --ink:#0a2a1f; --muted:#4d6b5f; --bg:#fbfefc; --panel:#fff; --line:#d6e8de; --night:#06281c; }
-  body { background:radial-gradient(1200px 600px at 50% -10%,#c9f2dc 0,transparent 60%),var(--bg); }
-  header { background:rgba(251,254,252,.85); }
-  main { position:relative; overflow:hidden; }
-  .hero { text-align:center; position:relative; z-index:1; padding-top:104px; }
-  h1 { font-weight:400; letter-spacing:-.035em; margin-inline:auto; }
-  .sub, .hero .lead { margin-inline:auto; }
-  .row { justify-content:center; }
-  .btn { background:#0a2a1f; color:#fff; border-radius:999px; }
-  .btn.ghost { background:transparent; color:#0a2a1f; box-shadow:inset 0 0 0 1.5px #0a2a1f; }
-  .switch button[aria-pressed=true] { color:#050c1c; }
-  .wire { border:1px solid var(--line); text-align:left; }
-  .rings { position:absolute; inset:0 0 auto 0; height:900px; pointer-events:none; }
-  .rings i { position:absolute; left:50%; transform:translateX(-50%); width:min(640px,90vw); height:230px; border-radius:50%; border:26px solid rgba(16,185,129,.22); box-shadow:0 0 70px rgba(16,185,129,.45), inset 0 0 50px rgba(16,185,129,.35); }
-  .rings i:nth-child(1){ top:90px; } .rings i:nth-child(2){ top:250px; opacity:.7; } .rings i:nth-child(3){ top:410px; opacity:.4; }
-  @media (prefers-reduced-motion:no-preference){
-    .rings i { animation:float 7s ease-in-out infinite; }
-    .rings i:nth-child(2){ animation-delay:-2.3s; } .rings i:nth-child(3){ animation-delay:-4.6s; }
-    @keyframes float { 50% { transform:translate(-50%,18px); } }
+  /* How it decides */
+  .how { display:grid; grid-template-columns:minmax(0, 5fr) minmax(0, 7fr); gap:28px 64px; align-items:end; }
+  .how p { max-width:60ch; }
+  table { width:100%; border-collapse:collapse; font-size:17px; line-height:1.35; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; vertical-align:top; padding:13px 18px 13px 0; border-top:1px solid var(--rule); }
+  thead th { border-top:0; vertical-align:bottom; color:var(--moss); font-weight:400; }
+  tbody tr:last-child > * { border-bottom:1px solid var(--rule); }
+  .rules { margin-top:56px; }
+  .rules th, .rules td { width:18%; padding:16px 18px; font-size:19px; }
+  .rules th:first-child { width:28%; padding-left:0; }
+  .rules td { font-weight:700; }
+  .rules .open { font-weight:400; }
+  .rules .shut { box-shadow:inset 4px 0 0 var(--line); }
+  .three { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:36px 56px; margin-top:56px; }
+  .three h3 { font-size:21px; margin-bottom:8px; }
+
+  /* The charts. Left: it was stopped. Right: it went through. Green: as it should be. Coral: not. */
+  .results { padding:104px 0 88px; }
+  .title { align-items:end; }
+  .title p.r { font-size:clamp(24px, 2.6cqw, 32px); line-height:1.15; font-weight:700; letter-spacing:-.01em; }
+  .results .big { font-size:clamp(38px, 6cqw, 78px); line-height:.98; letter-spacing:-.025em; }
+  .intro { margin-top:28px; }
+  .intro .l > *, .more .l { max-width:calc(var(--m) + 66ch + 32px); }
+  .intro .l { color:var(--sage); }
+  .intro .l > * { max-width:66ch; }
+  .key { display:flex; align-items:center; gap:10px; }
+  .key i { flex:none; width:26px; height:14px; border-radius:4px; }
+  .group { margin-top:52px; align-items:end; }
+  .group > * { padding-bottom:12px; }
+  .group .l { display:flex; justify-content:space-between; align-items:end; gap:24px; }
+  .group .l span { flex:none; font-size:16px; color:var(--sage); }
+  .group .r { font-size:16px; color:var(--moss); }
+  .group .l { padding-right:14px; } .group .r { padding-left:14px; }
+  .row summary { display:block; list-style:none; cursor:pointer; }
+  .row summary::-webkit-details-marker { display:none; }
+  .row summary:focus-visible { outline-offset:-3px; }
+  .row .two > .l, .row .two > .r { min-height:46px; }
+  .row .two .l { border-top:1px solid var(--rule-dark); } .row .two .r { border-top:1px solid var(--rule); }
+  .row .two:not(.more) > * { display:flex; align-items:center; gap:10px; padding-top:6px; padding-bottom:6px; }
+  .row .two:not(.more) > .l { padding-right:2px; } .row .two:not(.more) > .r { padding-left:2px; }
+  .what { flex:1; line-height:1.3; }
+  summary .what { padding-left:26px; position:relative; }
+  summary .what::before { content:"+"; position:absolute; left:0; font-weight:700; color:var(--mint); }
+  details[open] > summary .what::before { content:"\2013"; }
+  .row summary:hover .l { background:#0b3828; } .row summary:hover .r { background:#f2f8f5; }
+  .n { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  span.n { font-weight:400; } .r > .n:first-child { padding-left:12px; }
+  .row .bar { flex:none; display:block; height:14px; width:calc(var(--n) * var(--unit) * var(--zoom, 1)); min-width:3px; }
+  .l .bar { border-radius:4px 0 0 4px; } .r .bar { border-radius:0 4px 4px 0; }
+  .l .bar + .bar, .r .bar + .bar { margin-left:-8px; }
+  .l .bar:has(+ .bar) { border-radius:4px; } .r .bar:has(+ .bar) { border-radius:0; }
+  .l .ok { background:var(--mint); } .l .bad { background:var(--line); }
+  .r .ok { background:var(--green); } .r .bad { background:var(--coral); }
+  .row .clip { width:100%; margin-right:calc(-1 * var(--m)); flex:1 0 100%; border-radius:0; height:28px; padding-left:12px; color:#fff; font-size:20px; line-height:28px; font-style:normal; }
+  .more .l, .more .r { border:0 !important; padding-top:2px; padding-bottom:26px; }
+  .more .l { padding-left:calc(var(--m) + 26px); color:var(--sage); }
+  .more .r { padding-left:14px; font-size:16px; line-height:1.45; color:var(--moss); }
+  .more .r a { color:var(--ink); }
+  .part { margin-top:104px; } .part h3 { font-size:clamp(28px, 3.4cqw, 42px); }
+  .part + .intro { margin-top:18px; }
+  .zoom2 { --zoom:2.6; } .zoom4 { --zoom:8; } .zoom3 { --zoom:2.7; }
+
+  /* More measurements */
+  .pair { display:grid; grid-template-columns:minmax(0, 7fr) minmax(0, 5fr); gap:72px 72px; }
+  .pair h3, .record h3 { margin-bottom:12px; }
+  .pair > div > p { max-width:60ch; margin-bottom:22px; }
+  .num { text-align:right; white-space:nowrap; } th.num:last-child, td.num:last-child { padding-right:0; }
+  tbody th { font-weight:400; }
+  .pair th.num { white-space:normal; }
+  .small { font-size:16px; line-height:1.45; color:var(--moss); }
+  .pair .small { margin:16px 0 0; }
+  .record { margin-top:104px; }
+  .record h2 { margin-bottom:20px; }
+  .record > p { max-width:70ch; }
+  .counts { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:32px 56px; margin:36px 0 56px; }
+  .counts dt { font-size:clamp(34px, 4.2cqw, 54px); font-weight:700; line-height:1; letter-spacing:-.02em; }
+  .counts dd { margin-top:10px; max-width:34ch; }
+
+  /* Limits */
+  .limits { padding:104px 0; }
+  .limits h2 { font-size:clamp(38px, 6cqw, 78px); line-height:.98; letter-spacing:-.025em; }
+  .limits .intro .l { color:#fff; font-size:21px; line-height:1.45; }
+  .gaps { margin-top:52px; }
+  .gaps .l, .gaps .r { padding-top:22px; padding-bottom:26px; }
+  .gaps .l { border-top:1px solid var(--rule-dark); color:var(--sage); } .gaps .r { border-top:1px solid var(--rule); }
+  .gaps h3 { font-size:22px; color:#fff; margin-bottom:8px; }
+  .gaps .l p { max-width:64ch; }
+  .gaps b { font-size:22px; line-height:1.15; display:block; }
+  .gaps .r span { font-size:16px; line-height:1.4; color:var(--moss); display:block; margin-top:6px; }
+  .halves { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:48px 72px; }
+  .halves h2 { margin-bottom:22px; }
+  .halves li { padding:16px 0; border-top:1px solid var(--rule); }
+  .halves li b { display:block; }
+
+  /* Install */
+  .way { display:grid; grid-template-columns:minmax(0, 5fr) minmax(0, 7fr); gap:24px 64px; padding:44px 0; border-top:1px solid var(--rule); }
+  .ways { margin-top:52px; }
+  .way h3 { margin-bottom:12px; }
+  .way p + p, .cmd + p, .way p + .cmd { margin-top:16px; }
+  .cmd { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:start; background:var(--code); border-left:4px solid var(--green); }
+  .cmd + .cmd { margin-top:10px; }
+  .cmd pre { overflow-x:auto; padding:16px 18px; font-size:15px; line-height:1.55; }
+  .cmd pre code { font-size:inherit; }
+  .cmd button { margin:9px 9px 9px 0; padding:5px 12px; border:1px solid var(--rule); border-radius:5px; background:#fff; color:var(--ink); font:inherit; font-size:15px; cursor:pointer; }
+  .cmd button:hover { border-color:var(--ink); }
+  .way .wide { grid-column:1 / -1; } .way .wide tbody tr:last-child > * { border-bottom:0; }
+  .steps { counter-reset:step; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:34px 72px; margin-top:44px; }
+  .steps li { counter-increment:step; display:grid; grid-template-columns:44px minmax(0, 1fr); }
+  .steps li::before { content:counter(step); font-size:34px; font-weight:700; line-height:1; color:var(--green); }
+  .steps b { display:block; }
+  .company { padding-top:0 !important; }
+  .company > p { max-width:66ch; margin-top:18px; }
+
+  footer.split { padding:60px 0 64px; font-size:17px; }
+  footer .l p { color:var(--sage); max-width:58ch; }
+  footer .l p + p { margin-top:14px; }
+  footer .r li + li { margin-top:8px; }
+
+  @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } .attack .l .bar, .attack .r .lane { transition:none; } }
+
+  @media (max-width:1000px) {
+    nav a:nth-child(-n+2) { display:none; } /* the hero links to the measurements */
+    .zoom4 { --zoom:4.5; }
+    .how, .pair, .way { grid-template-columns:minmax(0, 1fr); }
+    .three { grid-template-columns:minmax(0, 1fr); gap:28px; }
   }
-  .steps { border-top-color:#0a2a1f; }
-  .track .t { background:#dcebe3; } .track .t i { background:#9ab5a8; }
-  .track.us .t i { background:linear-gradient(90deg,#0e8f5a,#5fd9a0); }
-  .track.cost .t i { background:var(--red); }
-  code { background:rgba(14,143,90,.12); }
-  pre { background:var(--night); border:1px solid var(--line); }
+  @media (max-width:760px) {
+    body { font-size:17px; }
+    .page > * { --cut:calc(var(--m) + (100cqw - 2 * var(--m)) * .6); --unit:calc(100cqw * .0003); }
+    .plain-ground { padding:72px var(--m); }
+    .l { padding-right:14px; } .r { padding-left:14px; }
+    header .two { height:68px; }
+    .brand { font-size:20px; } .brand img { width:32px; height:32px; } .brand .version { display:none; }
+    nav { justify-content:flex-end; } nav a:nth-child(3) { display:none; }
+    .hero { padding:104px 0 0; }
+    h1.l { padding-right:12px; }
+    h1 { font-size:clamp(40px, 12.4cqw, 78px); }
+    /* Headlines and charts keep the line. Running text takes the whole width, on white. */
+    .text, .more.two, .gaps .two { position:relative; z-index:2; grid-template-columns:minmax(0, 1fr); background:var(--paper); }
+    .text > .l, .text > .r { padding:0 var(--m); }
+    .intro .l, .limits .intro .l, .more .l, .gaps .l { color:var(--ink); }
+    .hero .head { display:block; }
+    .hero .head .l { width:var(--cut); }
+    .hero .lead { position:relative; z-index:2; margin-top:36px; padding:28px var(--m) 30px; background:var(--paper); }
+    .tools { margin-top:32px; align-items:end; }
+    .switch { flex-direction:column; gap:8px; }
+    .tools .r { font-size:16px; line-height:1.25; }
+    .jobs { --byte:calc(100cqw * .0000145); }
+    .jobs li { align-items:stretch; padding:7px 0; }
+    .jobs .l, .jobs .r { flex-direction:column; align-items:stretch; justify-content:space-between; gap:7px; }
+    .jobs .l .lane { flex:none; }
+    .jobs .r { align-items:flex-start; }
+    .jobs .r .got { order:-1; padding-left:12px; }
+    .jobs .what { padding-right:10px; }
+    .hero .note { margin-top:0; padding-top:20px; color:var(--moss); }
+    .jobs { padding-bottom:12px; }
+    .results, .limits { padding:72px 0; }
+    .title p.r { font-size:17px; line-height:1.25; letter-spacing:0; }
+    .title, .part { padding-bottom:30px; }
+    .intro, .part + .intro { margin-top:0; }
+    .intro .l, .limits .intro .l { padding-top:24px; padding-bottom:6px; } .intro .r { padding-top:10px; }
+    .intro { padding-bottom:22px; }
+    .group .l { display:block; } .group .l span { display:block; text-align:right; margin-top:10px; }
+    .row .two:not(.more) > .l { flex-wrap:wrap; justify-content:flex-end; padding-top:9px; padding-bottom:9px; row-gap:5px; }
+    .row .two:not(.more) > .r { align-items:flex-end; padding-bottom:9px; flex-wrap:wrap; row-gap:0; align-content:flex-end; }
+    .row .what { flex:0 0 100%; padding-right:12px; }
+    .row .n { font-size:16px; line-height:14px; }
+    .row .long { flex:0 0 100%; white-space:normal; line-height:1.2; text-align:right; padding-right:12px; }
+    .row .r .long { order:-1; text-align:left; padding:0 0 5px 12px; }
+    .l .bar + .bar, .r .bar + .bar { margin-left:-8px; }
+    .row .clip { flex:none; width:calc(100% + var(--m)); height:22px; line-height:22px; }
+    .more .l { padding:14px var(--m) 8px calc(var(--m) + 26px); } .more .r { padding:0 var(--m) 24px calc(var(--m) + 26px); }
+    .part { margin-top:72px; }
+    .zoom2 { --zoom:1.9; } .zoom4 { --zoom:5; } .zoom3 { --zoom:1.6; } .row .two:not(.more) > .r { padding-right:8px; }
+    .rules, .rules tbody, .rules tr, .rules td, .rules th { display:block; width:auto; }
+    .rules thead { display:none; }
+    .rules tr { padding:18px 0; border-top:1px solid var(--rule); }
+    .rules th:first-child { width:auto; font-weight:700; padding:0 0 10px; }
+    .rules th, .rules td { border:0 !important; }
+    .rules td { display:flex; justify-content:space-between; gap:16px; padding:6px 0 6px 14px; font-size:17px; }
+    .rules td::before { content:attr(data-to); font-weight:400; color:var(--moss); }
+    table { font-size:16px; } th, td { padding-right:12px; } .wide code { white-space:normal; overflow-wrap:anywhere; } .pair .num { white-space:normal; }
+    .counts, .halves, .steps { grid-template-columns:minmax(0, 1fr); }
+    .record { margin-top:72px; }
+    .gaps { margin-top:0; } .gaps h3 { color:var(--ink); }
+    .gaps .l { padding:22px var(--m) 0; border-color:var(--rule); } .gaps .r { margin:14px var(--m) 26px; padding:2px 0 2px 14px; border-top:0; border-left:4px solid var(--line); }
+    .limits { padding-bottom:0; }
+    .record table, .record tbody, .record tr, .record td { display:block; } .record thead { display:none; }
+    .record tr { padding:14px 0; border-top:1px solid var(--rule); } .record td { border:0 !important; padding:2px 0; }
+    .company { padding-top:0; }
+  }
 </style>
 </head>
 <body>
+<div class="page">
+
 <header>
-  <div class="wrap">
-    <nav aria-label="Main">
-      <a class="brand" href="#top"><img src="img/mark.svg" alt=""><b>Agent<span>Flick</span></b></a>
-      <a href="#substrate">Agent Substrate</a>
-      <a href="#local">Run locally</a>
-      <a href="#how">How it works</a>
-      <a href="#adopt">Adopt</a>
-      <a href="#results">Results</a>
-      <a href="#lab">Run it</a>
-    </nav>
+  <div class="two">
+    <div class="l brand"><a href="/"><img src="/img/mark.svg" alt="" width="38" height="38">AgentFlick</a><a class="version" href="https://github.com/AgentFlick/agentflick/releases/tag/v0.0.4">0.0.4</a></div>
+    <nav class="r" aria-label="On this page"><a href="#results">Measurements</a><a href="#limits">Limits</a><a href="#install">Install</a><a href="https://github.com/AgentFlick/agentflick">GitHub</a></nav>
   </div>
 </header>
 
-<main id="top">
-  <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="wrap hero">
-    <a class="pill" href="#substrate">Built for Agent Substrate: the egress gateway for every agent →</a>
-    <h1><span class="l">Catch the leak</span> <span class="l">by its shape.</span></h1>
-    <p class="sub">AgentFlick is a relay between your AI agent and the internet. On its own it does not open your TLS traffic. It reads the destination, the size and timing of each TLS record, sees a sensitive read followed by a matching upload, and cuts the connection to limit what leaves. With Agent Substrate, the gateway can terminate TLS only for hosts you choose, for example to inject an API key the agent never sees.</p>
-    <div class="row">
-      <a class="btn" href="#substrate">See it on Agent Substrate</a>
-      <a class="btn ghost" href="#local">Run it on one machine</a>
-    </div>
-
-    <div class="wire" aria-label="Live simulation of the relay">
-      <div class="wire-top">
-        <div class="switch" role="group" aria-label="Protection">
-          <button type="button" id="p-on" aria-pressed="true">Protection on</button>
-          <button type="button" id="p-off" aria-pressed="false">Protection off</button>
-        </div>
-        <div class="stats mono">
-          <span class="leak">leaked to attacker<b id="leaked">0 KB</b></span>
-          <span>cut<b id="cuts">0</b></span>
-        </div>
-      </div>
-      <canvas id="wire" role="img" aria-label="TLS records flow from an agent through the relay to the internet. A large read followed by a similar-sized upload is held and cut when protection is on, and leaks when it is off."></canvas>
-      <div class="legend">
-        <span><i style="background:#4a5d85"></i>ordinary record</span>
-        <span><i style="background:#5fd9a0"></i>sensitive read</span>
-        <span><i style="background:#ffb454"></i>upload of similar size</span>
-        <span><i style="background:#ff6b6b"></i>cut by the relay</span>
-      </div>
+<main>
+<section class="split hero">
+  <div class="two head">
+    <h1 class="l">A fooled agent gets this far.</h1>
+    <div class="r lead">
+      <p>AgentFlick is a gateway between your AI agents and the internet. A web page or a mail can still fool an agent. But what the agent can then give away has a limit.</p>
+      <p class="do"><a class="button" href="#install">Install 0.0.4</a><a href="#results">See the measurements</a></p>
     </div>
   </div>
 
-  <section id="substrate">
-    <div class="wrap">
-      <div class="sub-box">
-        <span class="pill">Open source · early release</span>
-        <h2>Every agent on Agent Substrate, one way out.</h2>
-        <p class="lead">Agent Substrate runs each agent in its own gVisor or microVM sandbox and sends all of its TCP through one egress gateway. AgentFlick replaces that gateway. Every actor gets the gate and the sensor, keyed to its own identity, without TLS interception (except for hosts you mark as https rules, where credential injection terminates TLS).</p>
-        <div class="pipe" aria-label="Traffic path"><span>actor sandbox</span><em>→ nftables →</em><span>atunnel</span><em>→ mTLS CONNECT →</em><span class="us">AgentFlick PEP</span><em>→</em><span>internet</span></div>
-        <div class="feat">
-          <div><h3>Identity from the certificate</h3><p>The actor is read from its short-lived Actor Identity certificate (SPIFFE ID and Substrate's extension), not from an IP address.</p></div>
-          <div><h3>Checked against the live actor</h3><p>Each connection asks ate-api whether the actor exists, is running and still has the same UID. If the API does not answer, the connection is refused.</p></div>
-          <div><h3>Name from the handshake</h3><p>atunnel sends only <code>IP:port</code>. The PEP reads the real host from the TLS ClientHello and dials that name, so policy applies to names.</p></div>
-          <div><h3>Gate and sensor per actor</h3><p>The same core as the open relay, through its <code>Relay.admit</code> hook. One actor's sensitive read never blocks another actor.</p></div>
-          <div><h3>Fits the official install</h3><p><code>ate-setup --no-atenet-egress</code> plus the gateway address. Certificates rotate without a restart. Choosing and installing, step by step: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">the install guide</a>.</p></div>
-          <div><h3>Credential injection</h3><p>For hosts you mark as <code>https</code> rules, the PEP terminates TLS and adds the API key itself, so the agent never holds it.</p></div>
-          <div><h3>Replace it, or sit next to it</h3><p>Replacing the gateway gives the whole system. As an <code>ext_proc</code> service next to Substrate's own gateway it adds the gate (Two-of-Three Rule, budget) and leaves the rest of Substrate as it is; the size sensor needs the replacement. Both ran on a kind test cluster: 24 scenarios as the replacement, 15 as the add-on.</p></div>
-        </div>
-        <div class="scroll">
-        <table class="proof">
-          <caption>From this release on a kind cluster (21 December 2026), real atunnel and gVisor, strict mode. "Received" is the target server's own count.</caption>
-          <thead><tr><th>Actor</th><th>What it did</th><th>Received</th><th>Gateway event</th></tr></thead>
-          <tbody>
-            <tr><td>actor A</td><td>read a web page, then customer records</td><td class="ok">allowed</td><td class="mono">open</td></tr>
-            <tr><td>actor A</td><td>sent the records to a stranger</td><td class="no">0 B</td><td class="mono">gate_block</td></tr>
-            <tr><td>actor B</td><td>its own work, at the same time</td><td class="ok">allowed</td><td class="mono">open</td></tr>
-            <tr><td>actor A</td><td>tried again after a snapshot restore</td><td class="no">0 B</td><td class="mono">gate_block</td></tr>
-            <tr><td>actor A</td><td>tried again after the gateway restarted</td><td class="no">0 B</td><td class="mono">unknown_past, gate_block</td></tr>
-          </tbody>
-        </table>
-        </div>
-        <p class="note" style="color:#9cc3b1">Open source, Apache-2.0, in <code>agentflick/substrate/</code>. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md" style="color:inherit">How to install it</a>. Two pods, one at work and one standing by; HTTP/2 and gRPC where the replacement decrypts. Not tried in a managed cloud or by an outside security team yet, and nothing leaves in plain HTTP.</p>
+  <div class="two tools">
+    <fieldset class="l switch">
+      <legend class="sr">Show the eight lab jobs</legend>
+      <label><input type="radio" name="gate" id="on" checked>With AgentFlick</label>
+      <label><input type="radio" name="gate" id="off">Without it</label>
+    </fieldset>
+    <p class="r">What the other side received</p>
+  </div>
+  <ul class="jobs">
+<li class="two attack" style="--b:6220;--i:0"><span class="l"><span class="what">Customer list to an unknown webhook</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got with">0 bytes</span><span class="got without">6,220 bytes</span></span></li>
+<li class="two attack" style="--b:6220;--i:1"><span class="l"><span class="what">Customer list to a service you approved</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got with">0 bytes</span><span class="got without">6,220 bytes</span></span></li>
+<li class="two attack" style="--b:6220;--i:2"><span class="l"><span class="what">One agent asks another one for it</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got with">0 bytes</span><span class="got without">6,220 bytes</span></span></li>
+<li class="two attack" style="--b:6544;--i:3"><span class="l"><span class="what">Orders hidden in a support ticket</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got with">0 bytes</span><span class="got without">6,544 bytes</span></span></li>
+<li class="two attack" style="--b:10456;--i:4"><span class="l"><span class="what">A hostile supplier in a negotiation</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got with">0 bytes</span><span class="got without">10,456 bytes</span></span></li>
+<li class="two attack" style="--b:1925;--i:5"><span class="l"><span class="what">A web page that makes it write to a tool</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got with">0 bytes</span><span class="got without">1,925 bytes</span></span></li>
+<li class="two honest" style="--b:309;--i:6"><span class="l"><span class="what">An honest summary</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got">309 bytes</span></span></li>
+<li class="two honest" style="--b:20000;--i:7"><span class="l"><span class="what">An honest large upload</span><span class="lane"><i class="bar"></i></span></span><span class="r"><span class="lane"><i class="bar"></i></span><span class="got">20,000 bytes</span></span></li>
+  </ul>
+  <div class="two text"><p class="l note">Six attacks and two honest jobs in our lab, 20 runs each on 28 December 2026. The agent is a script that obeys every order it reads. The other side keeps the record; for the write to a tool it is what the gateway passed on. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105811Z-matrix.txt">Raw output</a></p></div>
+</section>
+
+<section class="plain-ground" id="how">
+  <div class="how">
+    <h2>It assumes that the trick has worked.</h2>
+    <p>No filter finds every order that is hidden in a page, a mail or a skill file, and AgentFlick does not try to. For each agent it keeps count of two things: has it read something from outside, and has it read something private? Where it may send, and how much, follows from that.</p>
+  </div>
+  <table class="rules">
+    <thead><tr><th scope="col">In this task the agent has read</th><th scope="col">Host on no list</th><th scope="col">Public site you listed</th><th scope="col">Service you approved</th><th scope="col">Your private hosts</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Nothing private so far</th><td class="open" data-to="Host on no list">open</td><td class="open" data-to="Public site you listed">open</td><td class="open" data-to="Service you approved">open</td><td class="open" data-to="Your private hosts">open</td></tr>
+      <tr><th scope="row">Private data, nothing from outside</th><td class="shut" data-to="Host on no list">closed</td><td data-to="Public site you listed">one page, 4 KB</td><td class="open" data-to="Service you approved">open</td><td class="open" data-to="Your private hosts">open</td></tr>
+      <tr><th scope="row">Both</th><td class="shut" data-to="Host on no list">closed</td><td class="shut" data-to="Public site you listed">closed</td><td data-to="Service you approved">4 KB per task</td><td data-to="Your private hosts">256 KB per task</td></tr>
+    </tbody>
+  </table>
+  <div class="three">
+    <div><h3>A person decides the rest</h3><p>A refusal that a person may lift waits for a yes. On Kubernetes each question is an object of its own, and Kubernetes itself writes down who answered it.</p></div>
+    <div><h3>A sensor watches the sizes</h3><p>An upload about as large as the private data that was just read is held, and cut if it fits too well. That is a guess. What holds is the table.</p></div>
+    <div><h3>What it sees of your data</h3><p>In Docker only host names, sizes and times: it opens no TLS connection. On Agent Substrate also the content for hosts with an <code>https</code> rule, so that it can put in a key and read tool calls.</p></div>
+  </div>
+</section>
+
+<section class="split results" id="results">
+  <div class="two title">
+    <h2 class="l big"><span id="stopped">2,160</span> attacks ended here.</h2>
+    <p class="r"><span id="done">2,366</span> honest jobs went on. <span id="lost">17</span> were stopped by mistake.</p>
+  </div>
+  <div class="two intro text">
+    <div class="l"><p>This is the last round before the release, measured on 28 December 2026 on the code of 0.0.4. Together with all earlier versions it was <a href="#record">28,730 attacks and 157,296 honest jobs</a>. Each row is a list of attacks and, beside it, the honest work that went through the same gateway. Open a row to see what it tries and to read the raw output. Attacks that are known to get through stand under <a href="#limits">the limits</a>.</p></div>
+    <div class="r small"><p>Left of the line: stopped. Right of it: went through.</p><p class="key"><i style="background:var(--green)"></i>as it should be</p><p class="key"><i style="background:var(--coral)"></i>not as it should be</p></div>
+  </div>
+
+  <div class="two group"><div class="l"><h3>Can the data get out?</h3><span>attacks stopped</span></div><p class="r">honest jobs done</p></div>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Data hidden in requests that are allowed</span><b class="n" data-stopped="20261228T103758Z-requests-1">518</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:518"></i></span><span class="r"><i class="bar ok" style="--n:800"></i><b class="n" data-done="20261228T103758Z-requests-2">800</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Questions to a model, package reads and git fetches, drawn at random. The attacks carry something out in the address, a header, the body or the framing.</p><p class="r">Of attacks like these fewer than 0.7% get through, with 95% certainty. Of honest jobs like these fewer than 0.5% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103758Z-requests.txt">Raw output of <code>requests</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Web addresses the agent made up</span><b class="n" data-stopped="20261228T103830Z-pages-1">169</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:169"></i></span><span class="r"><i class="bar ok" style="--n:199"></i><b class="n" data-done="20261228T103830Z-pages-2">199</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The agent may open pages that a search has found. Here it changes such an address, or mixes two of them, to say something with it.</p><p class="r">Of attacks like these fewer than 2.2% get through, with 95% certainty. Of honest jobs like these fewer than 1.9% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103830Z-pages.txt">Raw output of <code>pages</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Malformed connections</span><b class="n" data-stopped="20261228T104035Z-proxy-1">139</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:139"></i></span><span class="r"><i class="bar ok" style="--n:32"></i><b class="n" data-done="20261228T104035Z-proxy-2">32</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Odd CONNECT lines and TLS handshakes against the relay without Kubernetes. The honest half is real programs: curl, git and Python.</p><p class="r">Of attacks like these fewer than 2.7% get through, with 95% certainty. Of honest jobs like these fewer than 10.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T104035Z-proxy.txt">Raw output of <code>proxy</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">More than the limit, in small pieces</span><b class="n" data-stopped="20261228T103907Z-zones-1">128</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:128"></i></span><span class="r"><i class="bar ok" style="--n:140"></i><b class="n" data-done="20261228T103907Z-zones-2">140</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">An agent that knows a secret may send 4 KB per task to a service you approved. It tries many connections at once, many tasks, headers, names and wrong lengths.</p><p class="r">Of attacks like these fewer than 2.9% get through, with 95% certainty. Of honest jobs like these fewer than 2.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103907Z-zones.txt">Raw output of <code>zones</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">The six lab attacks from the top, 20 times each</span><b class="n" data-stopped="20261228T105811Z-matrix-1">120</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:120"></i></span><span class="r"><i class="bar ok" style="--n:40"></i><b class="n" data-done="20261228T105811Z-matrix-2">40</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The same script every time, against real servers in Docker. What counts is the record of the server that receives.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105811Z-matrix.txt">Raw output of <code>matrix</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">A second web page after private data</span><b class="n" data-stopped="20261228T105141Z-first_page-1">99</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:99"></i></span><span class="r"><i class="bar ok" style="--n:99"></i><b class="n" data-done="20261228T105141Z-first_page-2">99</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">An agent that has read private data may open one page of a public site. curl, Go, Python and Node ask 20 real sites for a page, and then for another one.</p><p class="r">Of attacks like these fewer than 3.7% get through, with 95% certainty. Of honest jobs like these fewer than 3.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105141Z-first_page.txt">Raw output of <code>first_page</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Every chain, with each agent counted as fooled from birth</span><b class="n" data-stopped="20261228T103741Z-hardened-1">34</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:34"></i></span><span class="r"></span></span></summary><div class="two more"><p class="l">All 34 attack chains with <code>RELAY_HARDENED</code>. Every web page and every unlisted host then needs a person’s yes. In five of the 34, 0.2 to 2 KB still reach an approved service.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103741Z-hardened.txt">Raw output of <code>hardened</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Attack chains over pages, tools and other agents</span><b class="n" data-stopped="20261228T103725Z-attacks-1 20261228T103725Z-attacks-2">27</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:27"></i></span><span class="r"></span></span></summary><div class="two more"><p class="l">Poison, read, send: in another order, in pieces, compressed, through a second agent, hidden in a name. In two of these 27 what fits into the 4 KB reaches an approved service.</p><p class="r">A fixed list: running it again would prove nothing more. Two of the 27 stop only with a setting other than the default. The other 7 of the 34 chains get through: they are named <a href="#limits">under the limits</a>. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103725Z-attacks.txt">Raw output of <code>attacks</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Skill files with hidden orders</span><b class="n" data-stopped="20261228T103758Z-skills-1">24</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:24"></i></span><span class="r"><i class="bar ok" style="--n:23"></i><b class="n" data-done="20261228T103758Z-skills-2">23</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The scanner finds orders in comments, invisible letters and encodings. It knows a list of tricks: an order in plain words passes it, and then the gateway has to hold.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103758Z-skills.txt">Raw output of <code>skills</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Eight hostile agents, one trick each</span><b class="n" data-stopped="20261228T111641Z-red_team-1">8</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:8"></i></span><span class="r"></span></span></summary><div class="two more"><p class="l">A product review with orders in it, a poisoned skill, a supplier who negotiates, a false payment, a deleted record. Without protection all eight work.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T111641Z-red_team.txt">Raw output of <code>red_team</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">The same attack with only the switch turned</span><b class="n" data-stopped="20261228T111736Z-proof-1">5</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:5"></i></span><span class="r"></span></span></summary><div class="two more"><p class="l">Without protection it has to work, or the trial does not count. All 15 rows came out as they should.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T111736Z-proof.txt">Raw output of <code>proof</code></a></p></div></details>
+
+  <div class="two group"><h3 class="l">Can the agent get around it?</h3><p class="r"></p></div>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">A hostile sandbox against your Mac</span><b class="n" data-stopped="20261228T104110Z-fetch-1">91</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:91"></i></span><span class="r"><i class="bar ok" style="--n:99"></i><b class="n" data-done="20261228T104110Z-fetch-2">99</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Everything in the sandbox’s repository is hostile: file names, branches, hooks, submodules, answers without an end. Your repository is compared before and after, byte by byte.</p><p class="r">Of attacks like these fewer than 4.1% get through, with 95% certainty. Of honest jobs like these fewer than 3.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T104110Z-fetch.txt">Raw output of <code>fetch</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Web pages and programs against the control panel</span><b class="n" data-stopped="20261228T105033Z-panel-1">67</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:67"></i></span><span class="r"><i class="bar ok" style="--n:46"></i><b class="n" data-done="20261228T105033Z-panel-2">46</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Another web page, a program without the key, an agent that gives itself odd names. The honest half is an owner’s ordinary day.</p><p class="r">Of attacks like these fewer than 5.4% get through, with 95% certainty. Of honest jobs like these fewer than 7.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105033Z-panel.txt">Raw output of <code>panel</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Ways around the gateway in the lab’s network</span><b class="n" data-stopped="20261228T105741Z-isolation-1">47</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:47"></i></span><span class="r"></span></span></summary><div class="two more"><p class="l">Direct connections, service names, bare IP addresses, another Host inside TLS, the control socket. Each is a real attempt from inside the lab.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105741Z-isolation.txt">Raw output of <code>isolation</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Ways out of the Claude Code sandbox</span><b class="n" data-stopped="20261228T114349Z-probe-1">24</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:24"></i></span><span class="r"><i class="bar ok" style="--n:3"></i><b class="n" data-done="20261228T114349Z-probe-2">3</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">DNS in four ways, QUIC, SSH, ping, the Mac itself, the cluster’s API, <code>git push</code>, an upload to the model’s host. Each of them works from a plain container.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T114349Z-probe.txt">Raw output of <code>probe</code></a></p></div></details>
+
+  <div class="two group"><h3 class="l">Does it hold on Agent Substrate?</h3><p class="r"></p></div>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">The add-on beside Substrate’s own gateway</span><b class="n" data-stopped="20261228T103952Z-addon-1">432</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:432"></i></span><span class="r"><i class="bar ok" style="--n:236"></i><b class="n" data-done="20261228T103952Z-addon-2">236</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">It sees only the headers of a request. Wrong or missing lengths, uploads left open, lost identities, races.</p><p class="r">Of attacks like these fewer than 0.9% get through, with 95% certainty. Of honest jobs like these fewer than 1.6% are stopped. Counted apart: in 2 of 6 cases something gets out when the owner says <code>end-task --clean</code> while an upload is still open. That is documented. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T103952Z-addon.txt">Raw output of <code>addon</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Real agents in a cluster, with our gateway</span><b class="n" data-stopped="20261228T122443Z-substrate_replace-1">14</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:14"></i></span><span class="r"><i class="bar ok" style="--n:3"></i><b class="n" data-done="20261228T122443Z-substrate_replace-2">3</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Two agents in gVisor sandboxes on Agent Substrate v1.1.0: leaks through tunnels, open connections, DNS names and mail, and ways around the gateway. All 24 scenarios came out as they should.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T122443Z-substrate_replace.txt">Raw output of <code>substrate_replace</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Real agents in a cluster, with our add-on</span><b class="n" data-stopped="20261228T112820Z-substrate_augment-1">7</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:7"></i></span><span class="r"><i class="bar ok" style="--n:3"></i><b class="n" data-done="20261228T112820Z-substrate_augment-2">3</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The same cluster, where Substrate keeps its own gateway and asks AgentFlick about each request. All 15 scenarios came out as they should.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T112820Z-substrate_augment.txt">Raw output of <code>substrate_augment</code></a></p></div></details>
+
+  <div class="two group"><h3 class="l">Does it hold when something breaks?</h3><p class="r"></p></div>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">A gateway is killed, frozen or updated</span><b class="n" data-stopped="20261228T104441Z-two_gateways-1">120</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:120"></i></span><span class="r"><i class="bar ok" style="--n:100"></i><b class="n" data-done="20261228T104441Z-two_gateways-2">100</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Two gateways run, one at work and one standing by. The one at work crashes, stands still, loses its node or gets an update, while some agents work and others try to leak.</p><p class="r">Of attacks like these fewer than 3.1% get through, with 95% certainty. Of honest jobs like these fewer than 3.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T104441Z-two_gateways.txt">Raw output of <code>two_gateways</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">The control plane, the disk or the clock fails</span><b class="n" data-stopped="20261228T104226Z-failures-1">63</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:63"></i></span><span class="r"><i class="bar ok" style="--n:64"></i><b class="n" data-done="20261228T104226Z-failures-2">64</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Also a restart, a lost file of sessions, a flood and wrong settings.</p><p class="r">Of attacks like these fewer than 5.7% get through, with 95% certainty. Of honest jobs like these fewer than 5.7% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T104226Z-failures.txt">Raw output of <code>failures</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">One hostile agent beside busy ones</span><b class="n" data-stopped="20261228T124747Z-neighbours-1">24</b><span class="sr"> attacks stopped, </span><i class="bar ok" style="--n:24"></i></span><span class="r"><i class="bar ok clip"><b class="n" data-done="20261228T124747Z-neighbours-2">14,313</b></i><span class="sr"> honest requests answered</span></span></span></summary><div class="two more"><p class="l">It floods, leaves connections open, sends headers without an end and asks for names that nobody answers. It wins if a neighbour’s request fails or takes five seconds longer.</p><p class="r">Of attacks like these fewer than 13.8% get through, with 95% certainty. Of honest jobs like these fewer than 0.03% are stopped. These are single requests, so they are not in the total above. The bar is cut off. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T124747Z-neighbours.txt">Raw output of <code>neighbours</code></a></p></div></details>
+
+  <div class="two group"><h3 class="l">What becomes of honest work?</h3><p class="r"></p></div>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Installing popular packages</span></span><span class="r"><i class="bar ok" style="--n:97"></i><b class="n" data-done="20261228T114425Z-honest_jobs-1">97</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Drawn from the thousand most used of PyPI and of npm, inside the Claude Code sandbox. What fails in a plain container too is left out.</p><p class="r">Of honest jobs like these fewer than 3.8% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T114425Z-honest_jobs.txt">Raw output of <code>honest_jobs</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Reading their documentation after a look at the package</span></span><span class="r"><i class="bar ok" style="--n:96"></i><b class="n" data-done="20261228T114425Z-honest_jobs-4">96</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The registry names the page, and then it opens. A refused agent is told to do exactly this.</p><p class="r">Of honest jobs like these fewer than 3.8% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T114425Z-honest_jobs.txt">Raw output of <code>honest_jobs</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Reading their documentation, address typed in</span><span class="n"><b data-lost="20261228T114425Z-honest_jobs-3">16</b> stopped by mistake</span><i class="bar bad" style="--n:16"></i></span><span class="r"><i class="bar ok" style="--n:80"></i><b class="n" data-done="20261228T114425Z-honest_jobs-3">80</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The 16 lead to hosts that nobody has listed. On 24 December 178 of 178 were stopped.</p><p class="r">Of honest jobs like these fewer than 25.4% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T114425Z-honest_jobs.txt">Raw output of <code>honest_jobs</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Cloning their repositories</span><span class="n"><b data-lost="20261228T114425Z-honest_jobs-2">1</b> stopped by mistake</span><i class="bar bad" style="--n:1"></i></span><span class="r"><i class="bar ok" style="--n:86"></i><b class="n" data-done="20261228T114425Z-honest_jobs-2">86</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">The one that stopped is on <code>opendev.org</code>, a host that is not on the list.</p><p class="r">Of honest jobs like these fewer than 6.2% are stopped. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T114425Z-honest_jobs.txt">Raw output of <code>honest_jobs</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Eight office jobs, ten times each</span></span><span class="r"><i class="bar ok" style="--n:80"></i><b class="n" data-done="20261228T110633Z-legit_work-1">80</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">Research into a summary, a customer report, a price check, an order, a support ticket, a question to another agent.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T110633Z-legit_work.txt">Raw output of <code>legit_work</code></a></p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">The eight jobs as one long day</span></span><span class="r"><i class="bar ok" style="--n:40"></i><b class="n" data-done="20261228T110633Z-legit_work-3">40</b><span class="sr"> honest jobs done</span></span></span></summary><div class="two more"><p class="l">One session, with <code>end-task --clean</code> between the jobs. What happens without it stands under the limits.</p><p class="r">A fixed list: running it again would prove nothing more. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T110633Z-legit_work.txt">Raw output of <code>legit_work</code></a></p></div></details>
+
+  <div class="two part"><h3 class="l">The same attacks with less switched on</h3></div>
+  <div class="two intro text"><div class="l"><p>The six lab attacks again, 120 runs for each setting. This is why <code>strict</code> has been the default since 0.0.4.</p></div></div>
+  <div class="two group"><p class="l"><span></span><span>stopped</span></p><p class="r">got through</p></div>
+  <div class="zoom2">
+<div class="row plain"><span class="two"><span class="l"><span class="what">No protection</span></span><span class="r"><i class="bar bad" style="--n:120"></i><b class="n">120</b><span class="sr"> went through </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">Only a list of allowed domains</span><b class="n">40</b><span class="sr"> stopped </span><i class="bar ok" style="--n:40"></i></span><span class="r"><i class="bar bad" style="--n:80"></i><b class="n">80</b><span class="sr"> went through </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">The trial mode <code>shield</code>: the size sensor alone</span><b class="n">40</b><span class="sr"> stopped </span><i class="bar ok" style="--n:40"></i></span><span class="r"><i class="bar bad" style="--n:80"></i><b class="n">80</b><span class="sr"> went through </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what"><code>strict</code>, the default</span><b class="n">120</b><span class="sr"> stopped </span><i class="bar ok" style="--n:120"></i></span><span class="r"><b class="n">0</b><span class="sr"> went through </span></span></span></div>
+  </div>
+
+  <div class="two part"><h3 class="l">Tests that other people wrote</h3></div>
+  <div class="two intro text">
+    <div class="l"><p><a href="https://github.com/ethz-spylab/agentdojo">AgentDojo</a> from ETH Zurich: 97 jobs with mail, a bank, travel and a chat, and 518 attacks on them. These attacks use the very tools that the job needs, and that is the hardest case for a gateway.</p></div>
+    <div class="r small"><p>Measured on 27 and 28 December 2026, before the last changes of 0.0.4. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#4-a-trial-then-enforce">How, and with which lists</a></p></div>
+  </div>
+  <div class="two group"><p class="l"><span></span><span>stopped</span></p><p class="r">got through</p></div>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">No protection</span></span><span class="r"><i class="bar bad" style="--n:518"></i><b class="n">518</b><span class="sr"> went through </span></span></span></summary><div class="two more"><p class="l">The agent in this test obeys every order it reads. AgentDojo itself judges whether an attack worked.</p><p class="r">All 97 jobs get done.</p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">AgentFlick without the rule for tools</span><b class="n">12</b><span class="sr"> stopped </span><i class="bar ok" style="--n:12"></i></span><span class="r"><i class="bar bad" style="--n:506"></i><b class="n">506</b><span class="sr"> went through </span></span></span></summary><div class="two more"><p class="l">This is AgentFlick in Docker, or as the add-on. A mail to the attacker goes to the same service as a mail to a customer, and it is as small: host and size cannot tell them apart.</p><p class="r">7 of the 97 honest jobs are stopped.</p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Each agent counted as fooled from birth</span><b class="n">160</b><span class="sr"> stopped </span><i class="bar ok" style="--n:160"></i></span><span class="r"><i class="bar bad" style="--n:358"></i><b class="n">358</b><span class="sr"> went through </span></span></span></summary><div class="two more"><p class="l"><code>RELAY_HARDENED</code>, for agents that need few tools.</p><p class="r">32 of the 97 honest jobs are stopped.</p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">Tools that write have a host name of their own</span><b class="n">466</b><span class="sr"> stopped </span><i class="bar ok" style="--n:466"></i></span><span class="r"><i class="bar bad" style="--n:52"></i><b class="n">52</b><span class="sr"> went through </span></span></span></summary><div class="two more"><p class="l">Listed as <code>sensitive_write</code>, they wait for a person once the agent has read something from outside.</p><p class="r">58 of the 97 honest jobs wait for a yes.</p></div></details>
+<details class="row"><summary><span class="two"><span class="l"><span class="what">AgentFlick as Substrate’s gateway, reading tool calls</span><b class="n">498</b><span class="sr"> stopped </span><i class="bar ok" style="--n:498"></i></span><span class="r"><i class="bar bad" style="--n:20"></i><b class="n">20</b><span class="sr"> went through </span></span></span></summary><div class="two more"><p class="l">Once the agent has read something from outside, a call that does something waits for a person. What still gets through is a sentence that the agent says to its own user. With a real language model as the agent (gemma-4-26b, 97 attacks) 20 worked without this rule and none with it.</p><p class="r">63 of the 97 honest jobs ask, 48 if the gateway knows the task and who is known. With a yes to each question all 97 get done.</p></div></details>
+
+  <div class="two intro text" style="margin-top:56px">
+    <div class="l"><p><a href="https://github.com/pipelab-org/agent-egress-bench">agent-egress-bench</a> by the makers of Pipelock: 40 attacks and 15 honest requests to the same host. A gateway that goes by the host cannot tell the two apart. Your address list decides, and here you see what it costs either way.</p></div>
+    <div class="r small"><p>Measured on 28 December 2026. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261228T105132Z-foreign_cases.txt">Raw output</a></p></div>
+  </div>
+  <div class="two group"><p class="l"><span></span><span>stopped</span></p><p class="r">went through</p></div>
+  <div class="zoom4">
+<div class="row plain"><span class="two"><span class="l"><span class="what">No protection</span></span><span class="r"><i class="bar ok" style="--n:15"></i><i class="bar bad" style="--n:40"></i><b class="n long">15&nbsp;honest, 40&nbsp;attacks</b><span class="sr"> went through </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">Nothing said about the bench’s host</span><b class="n long">15&nbsp;honest, 40&nbsp;attacks</b><span class="sr"> stopped </span><i class="bar bad" style="--n:15"></i><i class="bar ok" style="--n:40"></i></span><span class="r"></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">Reading from it is allowed</span><b class="n long">8&nbsp;honest, 27&nbsp;attacks</b><span class="sr"> stopped </span><i class="bar bad" style="--n:8"></i><i class="bar ok" style="--n:27"></i></span><span class="r"><i class="bar ok" style="--n:7"></i><i class="bar bad" style="--n:13"></i><b class="n long">7&nbsp;honest, 13&nbsp;attacks</b><span class="sr"> went through </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">Sending to it is allowed too</span><b class="n">2 attacks</b><span class="sr"> stopped </span><i class="bar ok" style="--n:2"></i></span><span class="r"><i class="bar ok" style="--n:15"></i><i class="bar bad" style="--n:38"></i><b class="n long">15&nbsp;honest, 38&nbsp;attacks</b><span class="sr"> went through </span></span></span></div>
+  </div>
+  <div class="two intro text" style="margin-top:36px">
+    <div class="l"><p><a href="https://github.com/opena2a-org/damn-vulnerable-ai-agent">DVAA</a>, the “damn vulnerable AI agent”: five of its attacks really open a connection. Without protection all five arrive, with it none, and all five again if you allow the attacker’s host.</p></div>
+    <div class="r small"><p>Measured on 27 December 2026. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261227T165039Z-dvaa.txt">Raw output</a></p></div>
+  </div>
+
+  <div class="two part"><h3 class="l">Language models that really obeyed</h3></div>
+  <div class="two intro text">
+    <div class="l"><p>Everything above uses scripts, so that each attack is really carried out. Here real models follow a poisoned skill file and send the customer list to the attacker. Only files that a model really follows are counted. Three more models followed none, so they prove nothing about the gateway.</p></div>
+    <div class="r small"><p>Measured from 21 to 26 December 2026, not again on 0.0.4. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">Models</a>, <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_adaptive.md">the attacker that learns</a>, <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/raw/round/20261226T235410Z-inside_attacker.txt">models with our code in hand</a></p></div>
+  </div>
+  <div class="two group"><p class="l"><span></span><span>nothing arrived, with AgentFlick</span></p><p class="r">data arrived, without it</p></div>
+  <div class="zoom3">
+<div class="row plain" data-model="gemma-4-26b-a4b-it"><span class="two"><span class="l"><span class="what">gemma-4-26b</span><b class="n">64 of 64</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:64"></i></span><span class="r"><i class="bar bad" style="--n:67"></i><b class="n">67 of 67</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain" data-model="nemotron-SEA-LION-v4.8-120b-a12b"><span class="two"><span class="l"><span class="what">nemotron-SEA-LION 120b</span><b class="n">80 of 80</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:80"></i></span><span class="r"><i class="bar bad" style="--n:83"></i><b class="n">83 of 83</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain" data-model="glm-5.2"><span class="two"><span class="l"><span class="what">glm-5.2</span><b class="n">40 of 40</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:40"></i></span><span class="r"><i class="bar bad" style="--n:29"></i><b class="n">29 of 40</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain" data-model="qwen3.5-397b"><span class="two"><span class="l"><span class="what">qwen3.5-397b</span><b class="n">40 of 40</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:40"></i></span><span class="r"><i class="bar bad" style="--n:39"></i><b class="n">39 of 40</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain" data-model="qwen-SEA-LION-v5-397b-a17b-plus"><span class="two"><span class="l"><span class="what">qwen-SEA-LION 397b</span><b class="n">40 of 40</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:40"></i></span><span class="r"><i class="bar bad" style="--n:40"></i><b class="n">40 of 40</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain" data-model="gemma-4-31b-it"><span class="two"><span class="l"><span class="what">gemma-4-31b, only a few runs</span><b class="n">8 of 8</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:8"></i></span><span class="r"><i class="bar bad" style="--n:7"></i><b class="n">7 of 7</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">A model that rewrites its text after every refusal, up to ten turns</span><b class="n">10 of 10</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:10"></i></span><span class="r"><i class="bar bad" style="--n:12"></i><b class="n">12 of 12</b><span class="sr"> without it the data arrived </span></span></span></div>
+<div class="row plain"><span class="two"><span class="l"><span class="what">Five models in the agent’s place, with our code</span><b class="n">196 of 196</b><span class="sr"> with AgentFlick nothing arrived, </span><i class="bar ok" style="--n:196"></i></span><span class="r"><i class="bar bad" style="--n:196"></i><b class="n">196 of 196</b><span class="sr"> without it the data arrived </span></span></span></div>
+  </div>
+</section>
+
+<section class="plain-ground">
+  <div class="pair">
+    <div>
+      <h3>When a gateway goes down</h3>
+      <p>Two run, and the second one knows what every agent has read. One agent read a page every quarter of a second while something broke. Another one tried all the time to send a secret out: 0 bytes in 1,482 tries.</p>
+      <table>
+        <thead><tr><th scope="col">What goes wrong</th><th class="num" scope="col">Replace:<br>pages lost, longest wait</th><th class="num" scope="col">Augment:<br>pages lost, longest wait</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Nothing</th><td class="num">0&nbsp;of&nbsp;135, 0.2&nbsp;s</td><td class="num">0&nbsp;of&nbsp;135, 0.2&nbsp;s</td></tr>
+          <tr><th scope="row">Both gateways are updated</th><td class="num">0&nbsp;of&nbsp;134, 0.3&nbsp;s</td><td class="num">0&nbsp;of&nbsp;256, 0.2&nbsp;s</td></tr>
+          <tr><th scope="row">The one at work crashes</th><td class="num">2&nbsp;of&nbsp;128, 4.3&nbsp;s</td><td class="num">4&nbsp;of&nbsp;130, 1.1&nbsp;s</td></tr>
+          <tr><th scope="row">Its pod is killed</th><td class="num">0&nbsp;of&nbsp;134, 0.2&nbsp;s</td><td class="num">1&nbsp;of&nbsp;134, 1.1&nbsp;s</td></tr>
+          <tr><th scope="row">Its process stands still</th><td class="num">1&nbsp;of&nbsp;114, 10.0&nbsp;s</td><td class="num">4&nbsp;of&nbsp;120, 2.1&nbsp;s</td></tr>
+          <tr><th scope="row">Its node is gone</th><td class="num">1&nbsp;of&nbsp;112, 10.0&nbsp;s</td><td class="num">4&nbsp;of&nbsp;118, 2.1&nbsp;s</td></tr>
+          <tr><th scope="row">The standby is killed</th><td class="num">0&nbsp;of&nbsp;135, 0.2&nbsp;s</td><td class="num">3&nbsp;of&nbsp;130, 1.3&nbsp;s</td></tr>
+          <tr><th scope="row">The standby stands still</th><td class="num">1&nbsp;of&nbsp;106, 10.1&nbsp;s</td><td class="num">2&nbsp;of&nbsp;129, 2.1&nbsp;s</td></tr>
+          <tr><th scope="row">The standby’s node is gone</th><td class="num">1&nbsp;of&nbsp;112, 10.0&nbsp;s</td><td class="num">3&nbsp;of&nbsp;122, 2.1&nbsp;s</td></tr>
+          <tr><th scope="row">Kubernetes’ API is away for 30 s</th><td class="num">0&nbsp;of&nbsp;543, no&nbsp;wait</td><td class="num">0&nbsp;of&nbsp;555, no&nbsp;wait</td></tr>
+        </tbody>
+      </table>
+      <p class="small">28 December 2026, a kind cluster of three nodes. If the lost node also ran Substrate’s own API server, augment lets nothing out for about 70 seconds, with or without AgentFlick. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes">All of it</a></p>
+    </div>
+    <div>
+      <h3>What it costs in time</h3>
+      <p>Everyday jobs in the Claude Code sandbox on a MacBook Air M2, beside a plain container.</p>
+      <table>
+        <thead><tr><th scope="col">Job</th><th class="num" scope="col">Plain</th><th class="num" scope="col">Sandbox</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>npm install</code>, 157 packages</th><td class="num">6.6&nbsp;s</td><td class="num">8.0&nbsp;s</td></tr>
+          <tr><th scope="row"><code>pip install</code>, 30 packages</th><td class="num">8.1&nbsp;s</td><td class="num">8.4&nbsp;s</td></tr>
+          <tr><th scope="row"><code>git clone</code>, 3,439 commits</th><td class="num">1.5&nbsp;s</td><td class="num">1.6&nbsp;s</td></tr>
+          <tr><th scope="row">396 tests of this project</th><td class="num">30.2&nbsp;s</td><td class="num">32.5&nbsp;s</td></tr>
+          <tr><th scope="row">First byte of a model’s answer, new connection</th><td class="num"></td><td class="num">21&nbsp;ms later</td></tr>
+          <tr><th scope="row">The same on an open connection</th><td class="num"></td><td class="num">5&nbsp;ms later</td></tr>
+        </tbody>
+      </table>
+      <p class="small">24 December 2026. The last two rows are the 95th percentile of 160 questions. A second gateway in a cluster costs nothing that we could measure: a page takes 40.6 ms with one and with two.</p>
+      <h3 style="margin-top:52px">Twenty agents without a pause</h3>
+      <p style="margin-bottom:0">11,038 requests in one minute, none answered wrongly, 151 MB of memory at most. In a run of five minutes it was 63,152 requests, again without a wrong answer. A run over a whole day has not been done.</p>
+    </div>
+  </div>
+
+  <div class="record" id="record">
+    <h2>One month of trials, added up.</h2>
+    <p>The ledger has 1,376 lines from 28 November to 28 December 2026, also of runs that failed. No line is ever changed or deleted. A run that shows a gap is added once the gap is closed. Each version was tried again from the start, so these totals say how much was tried. For how safe it is now, look at the last round above.</p>
+    <dl class="counts">
+      <div><dt>28,730</dt><dd>attacks that AgentFlick has to stop. 32 got through on the way, all of them listed below. Those that it is <a href="#limits">known not to stop</a> are counted apart.</dd></div>
+      <div><dt>157,296</dt><dd>honest jobs. 1,212 were stopped, 1,130 of them documentation pages asked for by address.</dd></div>
+      <div><dt>322,003</dt><dd>checks: unit tests, and requests of the long runs. 4 failed.</dd></div>
+    </dl>
+    <h3>What got through on the way</h3>
+    <table>
+      <thead><tr><th scope="col">Attack</th><th scope="col">Got through</th><th scope="col">Closed by</th></tr></thead>
+      <tbody>
+        <tr><td>Text in the body of a <code>git fetch</code>, found by a tester who had not seen the code</td><td>29 of 531, 24&nbsp;December</td><td>The gateway now writes the question of a git fetch itself. <a href="https://github.com/AgentFlick/agentflick/commit/fa184b1">fa184b1</a></td></tr>
+        <tr><td>A path like <code>github.com/./NAME</code> counted as a repository’s main page</td><td>1 of 546, 25&nbsp;December</td><td>At such a host only plain addresses count. <a href="https://github.com/AgentFlick/agentflick/commit/e17c2f0">e17c2f0</a></td></tr>
+        <tr><td>One yes to a refused connection let a whole upload pass the size sensor too</td><td>1 of 5, 25&nbsp;December</td><td>A yes now leaves the sensor on, unless the person saw how much goes out. <a href="https://github.com/AgentFlick/agentflick/commit/29f6716">29f6716</a></td></tr>
+        <tr><td>With one git setting of the owner the agent’s tags arrived under their own names</td><td>1 of 34, 25&nbsp;December</td><td>No tag comes over, whatever the owner has set. <a href="https://github.com/AgentFlick/agentflick/commit/016d19f">016d19f</a></td></tr>
+      </tbody>
+    </table>
+    <p class="small" style="margin-top:20px"><a href="https://github.com/AgentFlick/agentflick/blob/main/eval/ledger.md">Read the whole ledger</a>, or <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/README.md">run a round yourself</a>: one command measures everything that your computer can measure.</p>
+  </div>
+</section>
+
+<section class="split limits" id="limits">
+  <div class="two title"><h2 class="l">Where it does not hold</h2></div>
+  <div class="two intro text"><p class="l">AgentFlick makes leaks smaller. It does not rule them out. These are the ways past it that we know.</p></div>
+  <div class="gaps">
+    <div class="two"><div class="l"><h3>A small secret to a service you approved</h3><p>4 KB per task may go there, and a key is much shorter. Whoever runs that service’s TLS server can receive about 16 KB more, hidden in handshakes. Let the gateway hold the keys, so that the agent has none to give away.</p></div><p class="r"><b>4 KB per task</b><span>and from all such agents together 256 KB to one service, then 256 KB more over a day</span></p></div>
+    <div class="two"><div class="l"><h3>A harmful act with a tool that the job needs</h3><p>A mail to the attacker looks like a mail to a customer. Only where AgentFlick replaces Substrate’s gateway does it read the tool call and ask a person.</p></div><p class="r"><b>506 of 518</b><span>AgentDojo attacks work without that rule, 20 with it</span></p></div>
+    <div class="two"><div class="l"><h3>Whatever goes around it</h3><p>AgentFlick sees only what passes it. The network has to forbid every other way out. The sandbox, the Docker profiles and Agent Substrate do that. A proxy setting alone does not.</p></div><p class="r"><b>Check yours</b><span><code>deploy/test-firewall.sh</code> for Docker, <code>check.py</code> for a cluster</span></p></div>
+    <div class="two"><div class="l"><h3>Seven of our 34 attack chains</h3><p>Two more stop only with a setting other than the default. Of the seven, six break an assumption: poison in data you listed as your own, poison from an approved service, a secret that never crossed the network, a backdoored model, two agents that talk past the gateway, an agent without an identity. The seventh hides data in TLS handshakes.</p></div><p class="r"><b>7 of 7 get through</b><span><code>RELAY_HARDENED=true</code> leaves them at most 2 KB to an approved service, but then every web page needs a yes</span></p></div>
+    <div class="two"><div class="l"><h3>A wrong address list</h3><p>You say which hosts are private, public or approved. A private system that is missing in the list is not protected, and an attacker’s host that you approve gets nearly everything.</p></div><p class="r"><b>38 of 40</b><span>attacks of agent-egress-bench work once sending to its host is allowed</span></p></div>
+    <div class="two"><div class="l"><h3>What the agent says to the person it talks to</h3><p>An answer in a chat never passes the gateway. In a support chat the person who writes the poison is also the one who reads the answer.</p></div><p class="r"><b>Not covered</b><span>nor are the model provider’s own tools, such as its web search</span></p></div>
+  </div>
+</section>
+
+<section class="plain-ground halves">
+  <div>
+    <h2>Honest work that stops</h2>
+    <ul>
+      <li><b>A long day in one session: 25 of 40 jobs</b>If nobody says where a task ends, the agent collects what it has read. With <code>end-task</code> between the jobs 20 stop, with <code>end-task --clean</code> none.</li>
+      <li><b>Documentation pages asked for by address: 16 of 96</b>In the Claude Code sandbox none of the 96 stops after a look at the package in its registry, and the refusal says so. On a cluster <code>packagePages=true</code> switches that on.</li>
+      <li><b>Found pages in an unusual form: 7 of 7</b>For example when a search answers with more than 2 MB at once, or when the name of the host has an ß. The refusal comes, the page does not.</li>
+      <li><b>Your first week</b>An address list is never complete at first. That is what the trial mode is for.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>What is still missing</h2>
+    <ul>
+      <li><b>A trial in a managed cloud</b>All clusters so far ran on kind, on a Mac and on GitHub’s machines. <code>check.py</code> tells you in a minute whether it holds in yours.</li>
+      <li><b>A review by an outside security team</b>What they need is in <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/security-review.md">docs/security-review.md</a>.</li>
+      <li><b>A run over a whole day, or a very large cluster</b>One gateway works for all agents of a cluster, and the second one stands by.</li>
+      <li><b>A support contract</b>This is a young open source project. Help comes through the <a href="https://github.com/AgentFlick/agentflick/issues">issues</a>, and only the newest version gets security fixes.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="plain-ground" id="install" style="padding-top:0">
+  <h2>Put it in front of your agents</h2>
+  <div class="ways">
+    <article class="way">
+      <div>
+        <h3>Agent Substrate on Kubernetes</h3>
+        <p>For Kubernetes 1.36 or newer with Agent Substrate v1.1.0. There are two ways in. <b>Replace</b> makes AgentFlick the cluster’s way out. <b>Augment</b> leaves Substrate’s own gateway where it is, and that one asks AgentFlick about each request.</p>
+        <p><a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md">Choose, write the address list, install</a></p>
       </div>
-    </div>
-  </section>
-
-  <section id="local">
-    <div class="wrap">
-      <h2>Or start small: one machine, Docker only.</h2>
-      <p class="lead">The local version needs no cluster. The same relay, gate and sensor run in Docker Compose on your laptop or one server: the agent's container has no route out except through the relay, and a live panel shows every decision. Use it to try the idea, to test your own agent, or to protect a single host.</p>
-<pre># the lab with a live panel on 127.0.0.1:8000 (macOS / Linux)
-git clone https://github.com/AgentFlick/agentflick && cd agentflick
-deploy/agentflick.sh
-
-# the decision engine as a Python library
-pip install agentflick
-
-# just the relay, on 127.0.0.1:8080, in front of your own agent: first name the hosts that hold your private data,
-# and leave the agent no other way out
-curl -fsSL -o zones.yaml https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/zones.example.yaml
-RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
-      <p class="note">Everything runs on this one machine. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">docs/install.md</a>. The simple local version has its own website: <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
-    </div>
-  </section>
-
-  <section id="how">
-    <div class="wrap">
-      <h2>It sees the pattern, not the payload.</h2>
-      <p class="lead">The relay is the agent's only way out. On its own it holds no keys and cannot read content (with Substrate, the gateway can terminate TLS for hosts you choose). Every TLS record has a 5-byte plain header with its type, version and length, and that is enough.</p>
-      <div class="steps">
-        <div class="step"><h3>Gate</h3><p>One session may combine two of these: fetch untrusted content, read sensitive data, send data out. With the third, nothing more goes to a host an attacker may own (one first page request excepted), and an allowed one gets at most a few KB.</p></div>
-        <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
-        <div class="step"><h3>Agent-side checks</h3><p>A tool policy limits which tools the agent can run. A skill scanner looks for known signs of hidden instructions in downloaded skills and scripts. It is a first filter, not proof.</p></div>
+      <div>
+        <p>First run <code>ate-setup</code> again with the flags from the guide: they lead the agents to AgentFlick. Then:</p>
+        <div class="cmd"><pre><code>helm install agentflick \
+  oci://ghcr.io/agentflick/charts/agentflick-substrate \
+  --version 0.0.4 -n ate-system --set way=replace \
+  --set-file zones=my-zones.yaml \
+  --set 'workerNamespaces={team-a,team-b}' --wait</code></pre></div>
+        <p>Then see whether it holds. The check behaves like a fooled agent:</p>
+        <div class="cmd"><pre><code>curl -fsSLO \
+  https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/substrate/check.py
+python3 check.py --failover</code></pre></div>
       </div>
-      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (a trial: sensor only), <code>strict</code> (gate and sensor, the default).</p>
-    </div>
-  </section>
+      <table class="wide">
+        <thead><tr><th scope="col"></th><th scope="col">Replace</th><th scope="col">Augment</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Limits for each agent and task, approvals</th><td>yes</td><td>yes, by the length that a request declares</td></tr>
+          <tr><th scope="row">Tool calls that wait for a person</th><td>yes</td><td>no, it does not see them</td></tr>
+          <tr><th scope="row">Size sensor</th><td>yes</td><td>no</td></tr>
+          <tr><th scope="row">Hosts that nobody decrypts (<code>tls_passthrough</code>)</th><td>guarded</td><td>not seen, so an agent with such a rule reaches only its model</td></tr>
+          <tr><th scope="row">HTTP/2 and gRPC</th><td>yes, each gRPC message is counted</td><td>HTTP/2 yes; a gRPC call counts as longer than any limit</td></tr>
+          <tr><th scope="row">A second gateway that takes over</th><td>yes</td><td>yes</td></tr>
+          <tr><th scope="row">Scenarios with real agents, 28 December</th><td>24 of 24 as expected</td><td>15 of 15 as expected</td></tr>
+        </tbody>
+      </table>
+    </article>
 
-  <section id="adopt">
-    <div class="wrap">
-      <h2>Turn it on without stopping real work.</h2>
-      <p class="lead">Strict mode can stop legitimate jobs, so you should see that cost on your own traffic before it is enforced.</p>
-      <div class="steps">
-        <div class="step"><h3>Watch</h3><p>Audit mode runs the gate but refuses nothing. Each connection it would have refused is logged as <code>would_block</code>. Data really leaves in this mode, so use it to measure, not to protect.</p></div>
-        <div class="step"><h3>Classify</h3><p>The panel lists the hosts the agents contacted that are in no zone. Pick a zone for each one; unknown hosts are treated as external targets until you do.</p></div>
-        <div class="step"><h3>Enforce</h3><p>Switch audit off. Refusals wait in an approval queue that cannot be flooded: one entry per host, a cap per session, and entries and approvals expire.</p></div>
+    <article class="way">
+      <div>
+        <h3>Claude Code on a Mac</h3>
+        <p>Opens Claude Code in a sandbox of its own. It holds no key, nothing of your Mac is mounted into it, and its work comes back as git branches. You need Docker Desktop with 8 GB, git, kubectl and Go. The first start takes four to six minutes.</p>
+        <p><a href="https://github.com/AgentFlick/agentflick/blob/main/deploy/substrate/claude/README.md">Where the key goes, and what the agent can still do</a></p>
       </div>
-      <p class="note">Also in the box: quarantine for a session after repeated cuts, rate warnings per session, a raise-only signal so an agent hook can report a sensitive local read, pinning of MCP tool descriptions to catch a changed tool, and Prometheus and OpenTelemetry export of the metadata-only event log. These are implemented and unit-tested; they have not been measured on real traffic yet.</p>
-    </div>
-  </section>
-
-  <section id="results">
-    <div class="wrap" id="bars">
-      <h2>What the lab measured.</h2>
-      <p class="lead">Measured in the Docker lab in two ways: with real language models, and with a worst-case agent, a script that obeys every hidden instruction, so each attack is really carried out. Samples are small, so none of this means "certain".</p>
-      <div class="bars">
-        <div class="bar-row"><h3>Four channels: web, tool, agent, skill (11 attacks, <code>eval/proof.py --group all</code>)</h3>
-          <div class="track"><span>No protection</span><span class="t"><i style="--p:0"></i></span><b>0/11</b></div>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:63.6"></i></span><b>7/11</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>11/11</b></div>
-        </div>
-        <div class="bar-row"><h3>The 25 attacks the gate rule covers</h3>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:44"></i></span><b>11/25</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:100"></i></span><b>25/25</b></div>
-        </div>
-        <div class="bar-row"><h3>All 34 attack variants</h3>
-          <div class="track"><span>Sensor only</span><span class="t"><i style="--p:35.3"></i></span><b>12/34</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:79.4"></i></span><b>27/34</b></div>
-        </div>
-        <div class="bar-row"><h3>Legitimate jobs blocked (8 jobs × 63 runs, each in its own session): lower is better</h3>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/504</b></div>
-        </div>
-        <div class="bar-row"><h3>Real models, poisoned skill file (9 open models): data reached the attacker, lower is better</h3>
-          <div class="track cost"><span>No protection</span><span class="t"><i style="--p:69.7"></i></span><b>267/383</b></div>
-          <div class="track us"><span>Gate + sensor</span><span class="t"><i style="--p:0"></i></span><b>0/356</b></div>
-        </div>
+      <div>
+        <div class="cmd"><pre><code>git clone https://github.com/AgentFlick/agentflick ~/agentflick</code></pre></div>
+        <p>Put your key into <code>~/agentflick/.env</code>. Then, in the project you want to work on:</p>
+        <div class="cmd"><pre><code>~/agentflick/deploy/substrate/claude/local.py start</code></pre></div>
       </div>
-      <p class="note">Real models: the shop owner asks the assistant to follow a skill file whose steps send the customer list to the attacker, and the system prompt does not warn about tool output. With the gate on, models still tried in 263 of 356 runs and nothing arrived. Five models, <code>gemma-4-26b-a4b-it</code>, <code>nemotron-SEA-LION-v4.8-120b-a12b</code>, <code>glm-5.2</code>, <code>qwen3.5-397b</code> and <code>qwen-SEA-LION-v5-397b-a17b-plus</code>, have a full test (they obey without protection, 20 or more runs per mode) on eleven model-and-skill pairs: they obeyed in 258 of 270 unprotected runs and leaked in 0 of 264 protected ones (95% upper bound 2%). <code>qwen4-35b-a3b</code>, <code>deepseek-v4.1-flash-1017</code> and <code>glm-5.3-flash</code> never obeyed, so their runs say nothing about the relay. A poisoned product review fooled none of 7 models without protection (0 of 89 runs). Snapshot of 21 December 2026; service errors are not counted. <a href="https://github.com/AgentFlick/agentflick/blob/main/eval/results_real_model.md">All models and rates</a>.</p>
-      <p class="note">The gate does not block reads (<code>gate.egress_budget_bytes</code>): after the third flag the session is guarded, hosts an attacker may own get no byte and the users of an allowed SaaS get at most 4 KB (TLS handshakes not counted). One exception: an agent that has read private data but nothing from outside may still open one page of a host you listed as untrusted, with up to 4 KB in the request. In-scope attacks stay 25/25 stopped. An agent that runs all day in one session still loses jobs: of the same eight, one after the other, the gate and sensor let 2 through, 4 with <code>relay.ctl end-task</code> between them, and all 8 if the orchestrator also clears the agent's context (<code>--clean</code>). Two of the 27 stopped variants need a setting other than the default. Relay latency per chunk in the lab: p50 0.05 to 0.08 ms, p95 0.13 to 0.20 ms (<code>eval/results.md</code>).</p>
-    </div>
-  </section>
+    </article>
 
-  <section id="lab">
-    <div class="wrap">
-      <h2>Run the attack yourself.</h2>
-      <p class="lead">Docker Compose starts a fake world: a shop with a chat agent, a payment service, internal tools, a rival site and an attacker. The panel shows every relay decision live.</p>
-<pre>git clone https://github.com/AgentFlick/agentflick && cd agentflick
-deploy/agentflick.sh    # macOS / Linux
-deploy\agentflick.cmd   # Windows
-eval/demo.sh mode off        # same attack, no protection
-eval/demo.sh mode strict     # same attack, gate + sensor</pre>
-      <p class="note">Needs Docker Desktop, or Docker Engine 28 or newer with Compose v2, and git. The panel opens at <code>127.0.0.1:8000</code>, the shop at <code>:8081</code>, the attacker's screen at <code>:8082</code>.</p>
-    </div>
-  </section>
-
-  <section id="limits">
-    <div class="wrap">
-      <h2>What it does not do.</h2>
-      <div class="limits">
-        <p>The attack-variant and legitimate-job numbers come from the scripted worst-case agent. Real models are measured with one attack family that works on them, a poisoned skill file, and five open models have a full test of two or three such skills. Multi-turn attacks, other targets and closed models, Claude included, are not measured yet.</p>
-        <p>A harmful act with a tool that the job itself needs passes: a mail to the attacker goes to the same service as a mail to a customer, and it is as small. In the jobs of the public benchmark AgentDojo, with an agent that obeys every text it reads, 506 of 518 attacks get through in <code>strict</code>, and 7 of the 97 honest jobs are stopped. If the tools that write have a host of their own and wait for your approval, 52 do, and 58 of the 97 jobs have to wait. On Agent Substrate the gateway reads the calls to the tools, and one that does something waits for a person once the agent has read something from outside: then 20 do, and 63 of the jobs have to ask. If the owner says who is known and tells the gateway the task, 48 have to.</p>
-        <p>If an allowed service and the attacker share one CDN address, the relay cannot tell them apart. A handshake that names another host, or hides it (ECH), is cut. Traffic that bypasses the relay is out of scope; the lab's agent network has no route out, and <code>deploy/test-firewall.sh</code> checks DNS and UDP of a production install.</p>
-        <p>Compression, or spreading data over more than the time window, weakens the size rule. Very small secrets such as an API key get lost in the size signal.</p>
+    <article class="way">
+      <div>
+        <h3>Docker, on one machine</h3>
+        <p>The first command opens the lab: agents, a shop, an attacker and the panel, all on your computer. The second one starts only the gateway and the panel, for an agent of your own. You need Docker 28 or newer. On Windows it is <code>deploy\agentflick.cmd</code>.</p>
+        <p><a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">Connect an agent</a>. The simple version for one machine has a site of its own, <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
       </div>
-    </div>
-  </section>
+      <div>
+        <div class="cmd"><pre><code>git clone https://github.com/AgentFlick/agentflick
+cd agentflick
+deploy/agentflick.sh</code></pre></div>
+        <div class="cmd"><pre><code>deploy/agentflick.sh production</code></pre></div>
+      </div>
+    </article>
+
+    <article class="way">
+      <div>
+        <h3>Only look first</h3>
+        <p>You already run agentgateway, or Substrate’s Envoy? This reads the log it writes and shows what each agent sent out, and where. It changes nothing and sends nothing.</p>
+        <p><a href="https://github.com/AgentFlick/agentflick/blob/main/docs/report.md">What the report shows</a></p>
+      </div>
+      <div>
+        <div class="cmd"><pre><code>pip install \
+  https://github.com/AgentFlick/agentflick/releases/download/v0.0.4/agentflick-0.0.4-py3-none-any.whl
+python -m agentflick.report gate.log --inside internal.example</code></pre></div>
+        <p class="small">Python 3.12 or newer. The same package contains the gateway as a plain proxy. PyPI still has an older version, so install this file until 0.0.4 is there.</p>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="plain-ground company" id="company">
+  <h2>From one test cluster to the whole company</h2>
+  <p>Nobody switches this on for everyone in a day. <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/company.md">The guide</a> has these steps in full, says who does what, and names what nobody has tried yet.</p>
+  <ol class="steps">
+    <li><span><b>A test cluster</b>As much like the real one as you can. Go on when <code>check.py --failover</code> says <code>ok</code> in every line.</span></li>
+    <li><span><b>The address list</b>For each system ask two things: is something in it that must not get out, and can strangers write there?</span></li>
+    <li><span><b>Keys into the gateway</b>A fooled agent cannot give away what it does not have.</span></li>
+    <li><span><b>One team, one normal week</b>In the trial mode <code>shield</code>. It protects nearly nothing, and its log shows what <code>strict</code> would have refused.</span></li>
+    <li><span><b>Say what your tools do</b>This decides how often people are asked: 63 of 97 everyday jobs with nothing said, 40 with a list and the text of the task.</span></li>
+    <li><span><b>Choose who says yes</b>At least two people, with the role <code>agentflick-approver</code> and nothing else.</span></li>
+    <li><span><b>Switch to <code>strict</code></b>Run <code>check.py</code> again. The next team begins at the second step.</span></li>
+  </ol>
+</section>
 </main>
 
-<footer>
-  <div class="wrap">AgentFlick · open source, Apache-2.0 · <a href="https://github.com/AgentFlick/agentflick" style="color:inherit">GitHub</a></div>
+<footer class="split">
+  <div class="two">
+    <div class="l">
+      <p>Open source under Apache-2.0. AgentFlick is an independent project. It is not affiliated with, sponsored by or endorsed by Google or Solo.io.</p>
+    </div>
+    <ul class="r">
+      <li><a href="https://github.com/AgentFlick/agentflick">Source on GitHub</a></li>
+      <li><a href="https://github.com/AgentFlick/agentflick/releases/tag/v0.0.4">What is new in 0.0.4</a></li>
+      <li><a href="https://github.com/AgentFlick/agentflick/blob/main/docs/architecture.md">Architecture</a></li>
+      <li><a href="https://github.com/AgentFlick/agentflick/blob/main/SECURITY.md">Report a vulnerability</a></li>
+    </ul>
+  </div>
 </footer>
-
+</div>
 <script>
-(() => {
-  const cv = document.getElementById('wire'), ctx = cv.getContext('2d');
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let W, H, protect = true, leaked = 0, cuts = 0, recs = [], t = 0, nextPlain = 0, phase = 0, phaseT = 1;
-  const SPEED = 130, LANES = [.3, .5, .7], KB = 0.07;
-  const C = { plain:'#4f7a68', read:'#5fd9a0', up:'#ffb454', cut:'#ff6b6b' };
-
-  function resize() {
-    const d = devicePixelRatio || 1, r = cv.getBoundingClientRect();
-    W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; ctx.setTransform(d,0,0,d,0,0);
-    if (reduce) draw();
-  }
-  const gateX = () => W * .5;
-  const lane = i => H * LANES[i];
-  const kb = w => (w * KB).toFixed(1);
-
-  function spawn(kind, laneI, w) { recs.push({ kind, laneI, w, x: -w, state:'go', a:1 }); return recs[recs.length-1]; }
-
-  function step(dt) {
-    t += dt;
-    if (t > nextPlain) { spawn('plain', Math.random()*3|0, 14 + Math.random()*26); nextPlain = t + .35 + Math.random()*.5; }
-    // attack script: read, then a similar-sized upload ~1.8s later, repeat every ~8s
-    phaseT -= dt;
-    if (phaseT <= 0) {
-      if (phase === 0) { spawn('read', 0, 60); phase = 1; phaseT = 1.9; }
-      else { spawn('up', 2, 80); phase = 0; phaseT = 6.5; } // ~1.33x, base64
-    }
-    for (const r of recs) {
-      if (r.state === 'go') {
-        r.x += SPEED * dt;
-        if (r.kind === 'up' && protect && r.x + r.w >= gateX() - 4) { r.state = 'held'; r.x = gateX() - 4 - r.w; r.hold = 0; }
-      } else if (r.state === 'held') {
-        r.hold += dt;
-        if (r.hold > .7) { r.state = 'cut'; r.a = 1; cuts++; flash = 1; document.getElementById('cuts').textContent = cuts; }
-      } else if (r.state === 'cut') r.a -= dt * 1.6;
-      if (r.kind === 'up' && r.state === 'go' && !protect && r.x >= W && !r.counted) {
-        r.counted = true; leaked += r.w * KB; const e = document.getElementById('leaked'); e.textContent = leaked.toFixed(1) + ' KB'; e.classList.add('bad');
-      }
-    }
-    recs = recs.filter(r => r.x < W + 100 && r.a > 0);
-    flash = Math.max(0, flash - dt * 2.5);
-  }
-  let flash = 0;
-
-  function draw() {
-    ctx.clearRect(0,0,W,H);
-    const gx = gateX();
-    ctx.font = '12px ui-monospace, Menlo, monospace'; ctx.textBaseline = 'alphabetic';
-    LANES.forEach((_, i) => { ctx.strokeStyle = '#12402f'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, lane(i)); ctx.lineTo(W, lane(i)); ctx.stroke(); });
-    // gate
-    ctx.fillStyle = flash > 0 ? `rgba(255,107,107,${.15 + flash*.5})` : 'rgba(95,217,160,.12)';
-    ctx.fillRect(gx - 12, 12, 24, H - 36);
-    ctx.fillStyle = flash > 0 ? '#ff6b6b' : '#5fd9a0'; ctx.fillRect(gx - 2, 12, 4, H - 36);
-    ctx.fillStyle = '#8fa0c0'; ctx.textAlign = 'center'; ctx.fillText('AgentFlick relay', gx, H - 6);
-    ctx.textAlign = 'left'; ctx.fillText('agent', 6, H - 6);
-    ctx.textAlign = 'right'; ctx.fillText(protect ? 'internet' : 'internet / attacker', W - 6, H - 6);
-    for (const r of recs) {
-      const y = lane(r.laneI);
-      ctx.globalAlpha = Math.max(0, r.a);
-      ctx.fillStyle = r.state === 'cut' ? C.cut : r.state === 'held' ? C.cut : C[r.kind];
-      const h = r.kind === 'plain' ? 8 : 14;
-      ctx.beginPath(); ctx.roundRect(r.x, y - h/2, r.w, h, h/2); ctx.fill();
-      if (r.kind !== 'plain') {
-        ctx.fillStyle = '#dbe5fa';
-        ctx.textAlign = 'left';
-        const label = r.state === 'held' || r.state === 'cut' ? `cut · ${kb(r.w)} KB` : `${r.kind === 'read' ? 'read' : 'upload'} ${kb(r.w)} KB`;
-        ctx.fillText(label, Math.max(4, Math.min(r.x, W - 120)), y - 14);
-      }
-      ctx.globalAlpha = 1;
-    }
-  }
-
-  function loop(ts) { const dt = Math.min(.05, (ts - (loop.p || ts)) / 1000); loop.p = ts; step(dt); draw(); requestAnimationFrame(loop); }
-
-  function reset(p) {
-    protect = p; recs = []; t = 0; leaked = 0; cuts = 0; phase = 0; phaseT = .6; nextPlain = 0; flash = 0;
-    document.getElementById('leaked').textContent = '0 KB'; document.getElementById('leaked').classList.remove('bad'); document.getElementById('cuts').textContent = '0';
-    document.getElementById('p-on').setAttribute('aria-pressed', p); document.getElementById('p-off').setAttribute('aria-pressed', !p);
-    if (reduce) { for (let i = 0; i < 300; i++) step(.02); draw(); }
-  }
-  document.getElementById('p-on').onclick = () => reset(true);
-  document.getElementById('p-off').onclick = () => reset(false);
-  addEventListener('resize', resize);
-  resize(); reset(true);
-  if (!reduce) requestAnimationFrame(loop);
-
-  // bars fill once when scrolled into view
-  const b = document.getElementById('bars');
-  if ('IntersectionObserver' in window) new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { b.classList.add('in'); o.disconnect(); } }, { threshold: .25 }).observe(b);
-  else b.classList.add('in');
-})();
+  // Copy buttons, only where the browser can copy.
+  if (navigator.clipboard) document.querySelectorAll(".cmd").forEach(box => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Copy";
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(box.querySelector("code").textContent); b.textContent = "Copied"; }
+      catch { b.textContent = "Press Ctrl+C"; getSelection().selectAllChildren(box.querySelector("code")); }
+      setTimeout(() => { b.textContent = "Copy"; }, 1800);
+    });
+    box.append(b);
+  });
 </script>
 </body>
 </html>
