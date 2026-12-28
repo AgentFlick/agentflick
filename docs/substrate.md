@@ -651,6 +651,9 @@ lost its clean state. An ordinary page took 90 ms.
 The agents and the cluster's DNS were on other nodes than the one that was lost. An agent on that node is gone with it until Kubernetes gives the node up, and where both
 pods of the DNS had run there no name could be looked up for half a minute, whatever the gateways did.
 
+**A node that has run out of memory** is noticed later than one that is gone, because its programs still move a little. On a trial node with 750 MB the gateway at work stood
+still for 37 s, and the other one took over after 23 s. Nothing leaked. Give both nodes memory to spare: 4 GB or more.
+
 **A lost node that also had a copy of Substrate's API server** (`ate-api-server`) costs more, because each request is judged by what that server knows. Replace: 1 of 1,500 pages
 failed, the longest wait was 12 s, and in the first minute a few pages waited 2 to 4 s, because Substrate also asks that server before it looks up a name. Augment: nothing
 leaves for 70 s, with or without AgentFlick: only then does Substrate's own gateway notice that its connection is dead.
