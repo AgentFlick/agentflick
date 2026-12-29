@@ -277,7 +277,7 @@ deploy/agentflick.sh production
 ~/agentflick/deploy/substrate/claude/local.py start
 
 # the Python package (3.12 or newer)
-pip install https://github.com/AgentFlick/agentflick/releases/download/v0.0.4/agentflick-0.0.4-py3-none-any.whl
+pip install agentflick
 
 # only look first: what did each agent send out? Reads the log of agentgateway or of Substrate's Envoy
 python -m agentflick.report gate.log --inside internal.example
@@ -286,7 +286,7 @@ python -m agentflick.report gate.log --inside internal.example
 # and leave the agent no other way out
 curl -fsSL -o zones.yaml https://raw.githubusercontent.com/AgentFlick/agentflick/main/deploy/zones.example.yaml
 RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock python -m agentflick.relay.main</pre>
-      <p class="note">Everything runs on this one machine. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">connect an agent</a>, <a href="https://github.com/AgentFlick/agentflick/blob/main/deploy/substrate/claude/README.md">Claude Code on a Mac</a>, <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/report.md">what the report shows</a>. The sandbox for Claude Code sets up a small cluster in Docker by itself and also needs kubectl and Go. PyPI still has an older version. The simple local version has its own website: <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
+      <p class="note">Everything runs on this one machine. Details: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/install.md">connect an agent</a>, <a href="https://github.com/AgentFlick/agentflick/blob/main/deploy/substrate/claude/README.md">Claude Code on a Mac</a>, <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/report.md">what the report shows</a>. The sandbox for Claude Code sets up a small cluster in Docker by itself and also needs kubectl and Go. The simple local version has its own website: <a href="https://agentbyte.tech">agentbyte.tech</a>.</p>
     </div>
   </section>
 
