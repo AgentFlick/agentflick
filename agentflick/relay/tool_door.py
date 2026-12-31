@@ -160,7 +160,7 @@ def split(url: str, zones: Zones, gate: GateParams, zone: Zone, doors: dict[str,
         log.warning(NOTHING_SENSITIVE)
     paths = doors.setdefault(host, {})
     said = paths.get(path := target.rstrip("/")) or Tools(to={}, watch=any(other.watch for other in paths.values()))
-    paths[path] = replace(said, free=(*said.free, *ASKS), reads={ask: frozenset({"sensitive"}) for ask in ASKS if _said_of(said.reads, ask) is None} | dict(said.reads or {}),
+    paths[path] = replace(said, free=(*said.free, *ASKS), reads=said.reads or {},  # not a word on the three: then all counts that `zone` says, and of what the gateway writes only that it may be private
                           own={ask: shape for ask, shape in ASKS.items() if _said_of(said.own, ask) is None} | dict(said.own or {}))
     return zones.with_host(host, zone)
 
@@ -275,7 +275,10 @@ def brings(message: bytes, tools: Tools) -> tuple[frozenset[str] | None, str, st
     method, name, number = said.get("method") or "", (said.get("params") or {}).get("name"), said.get("id")
     if method != "tools/call":
         return frozenset() if tools.reads is not None and QUIET.fullmatch(method) else None, method, None, number
-    return _said_of(tools.reads, name), _place(name, []), _said_of(tools.own, name) if type(number) in (int, str) else None, number
+    holds, how = _said_of(tools.reads, name), _said_of(tools.own, name)
+    if holds is not None and how is not None:  # `reads` speaks of the answer that the gateway writes. One that passes as it came (`watch`, `shield`, no cleaner) may hold a stranger's words
+        holds |= {"untrusted"}  # Relay.brings() takes it out again where the gateway does write it
+    return holds, _place(name, []), how if type(number) in (int, str) else None, number
 
 
 def fits(text: str, shape: str | Between | frozenset[str]) -> bool:

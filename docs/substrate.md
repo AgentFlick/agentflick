@@ -509,8 +509,9 @@ tools:
   https://reader.example.com/mcp:
     free: ["ask_*"]
     only: {ask_number: number 0..5000, ask_color: [red, blue]}   # a number between two others, or a list of the words that may come back
-    reads: {ask_color: [private]}                                # the answer itself may be private
 ```
+
+What comes back counts as private. Say `reads: {ask_number: []}` if it cannot be.
 
 The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. `unknown` may come back too: the reader cannot tell. If the answer is anything else, the agent is told
 so and not what it was, and the log has a line (`anomaly`, reason `answer_shape`): the reader may have been fooled. [`examples/reader_tool.py`](../examples/reader_tool.py) is such a server: it starts a command
@@ -548,7 +549,7 @@ read: a call that gives something to somebody whom neither `known` nor the task 
 name in `to` each argument that says who gets something, an account number and a new password too. **What the cleaner overlooks is counted nowhere:** a fooled agent then deletes a file or changes an entry
 without a question, and a host in `allowed` takes any amount from it, as from a session that has read nothing from outside. Do not clean the answers of a server where that would hurt. Private data in the text goes to the cleaner as well.
 
-`only` and `clean` work in `strict` for servers that you have named. They bring `reads` with them: the connection alone counts for nothing then. With `watch: true` and in `shield` the answers pass as they are, and count.
+`only` and `clean` work in `strict` for servers that you have named. They bring `reads` with them: the connection alone counts for nothing then. With `watch: true` and in `shield` the answers pass as they are, and count as outside text, whatever `reads` says of the tool: so a trial shows more questions than you will have.
 
 **For all servers that you have not named** `"*"` stands in place of the address: `"*": {known: ["@example.com"]}` lets a mail inside the company pass everywhere.
 With `"*": {watch: true}` nothing waits there, and the log has a `would_block` line for each call that would have, with the tool and the receivers: a trial for

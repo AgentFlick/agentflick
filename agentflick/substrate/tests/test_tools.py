@@ -646,6 +646,20 @@ def test_a_number_that_is_too_large_is_held_back(tmp_path):
     assert [e["tool"] for e in env.events() if e.get("reason") == "answer_shape"] == ["ask_number"]
 
 
+@pytest.mark.parametrize("by_hand", [None, {"ask_number": ["private"]}, {"ask_*": []}])
+@pytest.mark.parametrize("why, said, number", [
+    ("watch", {"watch": True}, 7), ("shield", {}, 7), ("audit", {}, 7), ("a cleaner that is gone", {"clean": {"ask_number": "http://127.0.0.1:9/"}}, 7), ("a number that no answer has", {}, 1.5)])
+def test_a_sentence_from_the_reader_that_passes_counts_as_outside(tmp_path, why, said, number, by_hand):
+    """Where the gateway does not write the answer itself, the agent has read a stranger's words, whatever SPLIT or `reads` says of this tool."""
+    def prepare(relay) -> None:
+        relay.mode, relay.audit = "shield" if why == "shield" else "strict", why == "audit"
+        relay.tools = tool_doors(json.dumps({f"https://{HOST}/mcp": said | ({} if by_hand is None else {"reads": by_hand})}))
+        relay.zones = split(f"https://{HOST}/mcp", Zones({}, "untrusted_content"), relay.cfg.gate, "shared_store", relay.tools)
+    back, _, env = owned(tmp_path, {"ask_number": http(says(WORDS))}, post(call("ask_number", {}, number=number)), prepare=prepare)
+    assert WORDS.encode() not in back[0] or "untrusted" in flags(env)
+    assert WORDS.encode() in back[0] or why == "a number that no answer has"
+
+
 def test_a_fourth_tool_of_the_reader_may_bring_a_sentence(tmp_path):
     back, _, env = owned(tmp_path, {"ask_anything": http(says(WORDS))}, post(call("ask_anything", {}, number=7)), prepare=the_reader)
     assert WORDS.encode() in back[0] and flags(env) == {"untrusted", "sensitive"}

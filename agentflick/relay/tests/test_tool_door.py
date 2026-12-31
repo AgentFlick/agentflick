@@ -357,8 +357,7 @@ def test_one_word_names_the_reader(url):
     doors = tool_doors(json.dumps(SAID))
     zones = split(url, HOME, GATE, "shared_store", doors)
     assert zones.zone_of("reader.example.test") == "shared_store" and zones.zone_of("example.test") == "allowed" and "reader.example.test" not in HOME.hosts
-    by_hand = {"free": ["ask_number", "ask_date", "ask_yes_no"], "only": {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"},
-               "reads": {"ask_number": ["private"], "ask_date": ["private"], "ask_yes_no": ["private"]}}
+    by_hand = {"free": ["ask_number", "ask_date", "ask_yes_no"], "only": {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"}}
     assert doors == tool_doors(json.dumps(SAID | {"https://reader.example.test/mcp": by_hand}))
     door = doors["reader.example.test"]["/mcp"]
     assert brings(json.dumps(message("ask_anything", {})).encode(), door)[0::2] == (None, None)  # a fourth tool may say anything, so it counts as anything
@@ -372,7 +371,7 @@ def test_what_the_owner_says_of_the_reader_goes_first():
         split(url, HOME, GATE, "shared_store", doors)
         door = doors["reader.test"]["/mcp"]
         flags, _, shape, _ = brings(json.dumps(message("ask_number", {})).encode(), door)
-        assert flags == set() and str(shape) == "number 0..5000" and door.known == {"bob@a.test"} and doors["reader.test"]["/other"] == Tools(to={})
+        assert flags == {"untrusted"} and str(shape) == "number 0..5000" and door.known == {"bob@a.test"} and doors["reader.test"]["/other"] == Tools(to={})
     assert door.own == {"ask_*": shape} and brings(json.dumps(message("ask_date", {})).encode(), door)[2] == shape
     watched = tool_doors(json.dumps({"https://reader.test/other": {"watch": True}}))
     split(url, HOME, GATE, "shared_store", watched)
