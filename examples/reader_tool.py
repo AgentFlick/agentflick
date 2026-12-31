@@ -5,13 +5,16 @@
 An MCP server with three tools. For each question it starts the command behind `--` anew, writes the question to it and gives back the first line that it prints. What it says below that is for you:
 a model that finds planted instructions wants to warn somebody, and the agent that asks must not see a word of it. It goes to this program's own output.
 
-This program checks nothing: the reader may have been fooled, and so nobody should have to trust what comes from its side. The gateway holds the answer to its shape (docs/substrate.md, section 4,
-"A reader"):
+This program checks nothing by itself: the reader may have been fooled, and so nobody should have to trust what comes from its side. The gateway holds the answer to its shape (docs/substrate.md,
+section 4, "A reader"):
 
     tools:
       https://reader.example.com/mcp:
         free: ["ask_*"]
         only: {ask_number: number, ask_date: date, ask_yes_no: yes_no}
+
+Beside Substrate's own gateway (augment) AgentFlick does not see answers. There start this program with `--check`, and it holds them to the same shapes itself. Then it must be out of the reader's reach:
+the command starts the reader somewhere else (an actor of its own), or a reader without a shell.
 
 The command needs an identity of its own at the gateway (on Substrate: a fresh actor for each question), and that session has to begin with both flags, for the question may carry private data:
 
@@ -21,16 +24,18 @@ Whoever wrote the text still chooses WHICH number comes back. Do not let it alon
 """
 import argparse
 import json
+import re
 import ssl
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHAPES = {"ask_number": "a plain number, digits only", "ask_date": "a date like 2026-12-31", "ask_yes_no": "yes or no"}
+FITS = {"ask_number": r"-?[0-9]{1,12}(\.[0-9]{1,6})?", "ask_date": r"[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2})?)?", "ask_yes_no": "yes|no|true|false"}  # as the gateway has them
 TOOLS = [{"name": name, "description": f"Asks another agent, which can read the mail and the files. It answers with {shape}, or with `unknown`, and with nothing else. Say where it has to look.",
           "inputSchema": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}, "annotations": {"readOnlyHint": True}} for name, shape in SHAPES.items()]
 
 
-def answer(message: dict, command: list[str], seconds: float) -> dict:
+def answer(message: dict, command: list[str], seconds: float, check: bool = False) -> dict:
     """The result of one message to this server."""
     method, params = message["method"], message.get("params") or {}
     if method == "initialize":
@@ -48,17 +53,20 @@ def answer(message: dict, command: list[str], seconds: float) -> dict:
     said, _, more = said.partition("\n")
     if more.strip():
         print(f"the reader says to you: {more.strip()!r}", flush=True)
+    if check and not re.fullmatch(f"{FITS[params['name']]}|unknown", said.strip(), re.I):
+        print(f"HELD BACK, the reader may have been fooled: {said.strip()!r}", flush=True)
+        return {"content": [{"type": "text", "text": f"The reader's answer was not {SHAPES[params['name']]} (or `unknown`), so it was held back."}], "isError": True}
     return {"content": [{"type": "text", "text": said.strip()}]}
 
 
-def server(port: int, command: list[str], seconds: float = 300, host: str = "") -> ThreadingHTTPServer:
+def server(port: int, command: list[str], seconds: float = 300, host: str = "", check: bool = False) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def do_POST(self) -> None:
             message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             waits = "id" in message
-            body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": answer(message, command, seconds)}).encode() if waits else b""
+            body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": answer(message, command, seconds, check)}).encode() if waits else b""
             self.send_response(200 if waits else 202)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -79,9 +87,10 @@ if __name__ == "__main__":
     ap.add_argument("--cert", required=True, help="for the name in TOOLS; the gateway has to trust who signed it")
     ap.add_argument("--key", required=True)
     ap.add_argument("--seconds", type=float, default=300, help="how long the reader may take for one question")
+    ap.add_argument("--check", action="store_true", help="hold the answers to their shapes here, where no gateway sees them (augment)")
     ap.add_argument("command", nargs="+", help="the reader: gets the question on stdin and prints the answer")
     said = ap.parse_args()
-    service, tls = server(said.port, said.command, said.seconds), ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    service, tls = server(said.port, said.command, said.seconds, check=said.check), ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(said.cert, said.key)
     service.socket = tls.wrap_socket(service.socket, server_side=True)
     print(f"asks {' '.join(said.command)} on port {said.port}", flush=True)

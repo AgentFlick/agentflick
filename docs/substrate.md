@@ -514,6 +514,15 @@ of yours for each question, gives back the first line of what it says, and shows
 - **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
   about a payment or a deletion.
 
+**The reader in augment.** `tools`, and so `only`, is for replace alone: Substrate's Envoy shows AgentFlick the headers of a request and nothing of an answer. The separation itself works there too, with three
+things that you set up:
+
+1. **Substrate keeps the agent that asks from reading.** Its EgressPolicy lists the reader's server and the services it acts on, and no host with strangers' text. (Do that in replace as well: it holds whatever the agent is told.)
+2. **The reader's server is in `allowed`,** so asking it does not count as reading outside text.
+3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`. AgentFlick cannot do it here, and a sentence would come through. So keep that program out of the reader's reach.
+
+What you gain there is smaller, for in augment AgentFlick does not know one tool from another: the agent that asks is not held to the 4 KB for `allowed` services.
+
 **A cleaner: a text comes through without the instructions in it** (`clean`, after 0.0.4, off unless you name one). Where a number is not enough, a program of yours can go over the text first, usually a model that
 is told to take out every instruction:
 
@@ -787,6 +796,8 @@ gateway has made itself.
 
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
+- 31 December 2026, Substrate v1.1.0, one node, the chart, from an empty cluster: 16 scenarios for augment, 25 for replace. New: another agent reads (section 4),
+  and in augment `examples/reader_tool.py --check` too. One scenario for augment, the service at work is killed, was corrected and then run by itself: for up to five seconds Envoy answered every other request with an error.
 - 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
   (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3
   and back again.
