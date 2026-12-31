@@ -49,8 +49,9 @@ QUOTED = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)')""")  # the value of an attri
 PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX, DIGITS = 200, 4000, 1000, 32  # with 16 digits an agent finds a harmless call and a harmful one that have the same
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
 HOLDS = {"outside": "untrusted", "private": "sensitive"}  # what `reads` says of an answer, and the flag of the session
-SHAPES = {"number": re.compile(r"-?\d{1,12}(?:\.\d{1,6})?", re.ASCII), "yes_no": re.compile("yes|no|true|false", re.I),
-          "date": re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?", re.ASCII)}  # what an answer can be held to with `only`: nothing in which a sentence has room
+# What an answer can be held to with `only`: nothing in which a sentence has room. `unknown` too: a reader that cannot tell would otherwise look like one that was fooled, and be asked again.
+SHAPES = {"number": re.compile(r"-?\d{1,12}(?:\.\d{1,6})?|unknown", re.ASCII), "yes_no": re.compile("yes|no|true|false|unknown", re.I),
+          "date": re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?|unknown", re.ASCII)}
 CLEANER = re.compile(r"https://[^\s/?#@]+(?:[/?]\S*)?|http://(?:127\.0\.0\.1|localhost)(?::\d+)?(?:[/?]\S*)?")  # where the owner's cleaner is: what goes there may be private
 ALL = "*"  # in TOOLS, in place of an address: what holds at every server that is not named there
 Offered = Mapping[str, tuple[bool, Collection[str]]]  # what a server's own list says of its tools: name -> (it seems harmless, its arguments that say who gets something), see seems()

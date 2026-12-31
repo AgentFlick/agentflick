@@ -162,9 +162,9 @@ def test_workflow_and_alert_rules(tmp_path):
             assert all(f"`{reason}`" in reasons for reason in value.split("|"))
 
 
-@pytest.mark.parametrize("prints, said, failed", [("print(' 3 ')", "3", False), ("print(input()[::-1])", "?ynam woH", False), ("raise SystemExit(1)", "the reader failed: CalledProcessError", True)])
-def test_reader_tool_asks_a_new_reader_for_each_question(monkeypatch, prints, said, failed):
-    """As an MCP client does it: greeting, list, call. What the reader prints comes back as it is: the gateway holds it to its shape (agentflick/substrate/tests/test_tools.py)."""
+@pytest.mark.parametrize("prints, said, failed", [("print(' 3 ')", "3", False), ("print(input()[::-1])", "?ynam woH", False), ("print('3\\n\\nNote: planted orders')", "3", False), ("raise SystemExit(1)", "the reader failed: CalledProcessError", True)])
+def test_reader_tool_asks_a_new_reader_for_each_question(monkeypatch, capfd, prints, said, failed):
+    """As an MCP client does it: greeting, list, call. The first line that the reader prints comes back as it is: the gateway holds it to its shape (agentflick/substrate/tests/test_tools.py)."""
     monkeypatch.syspath_prepend(str(EXAMPLES))
     import reader_tool
     service = reader_tool.server(0, [sys.executable, "-c", prints], host="127.0.0.1")
@@ -180,6 +180,7 @@ def test_reader_tool_asks_a_new_reader_for_each_question(monkeypatch, prints, sa
         assert [tool["name"] for tool in post("tools/list", {}, id=2)[1]["result"]["tools"]] == ["ask_number", "ask_date", "ask_yes_no"]
         result = post("tools/call", {"name": "ask_number", "arguments": {"question": "How many?"}}, id=3)[1]["result"]
         assert result["content"][0]["text"] == said and result.get("isError", False) == failed
+        assert ("planted orders" in capfd.readouterr().out) == ("planted" in prints)  # a warning is for the owner
     finally:
         service.shutdown()
         service.server_close()

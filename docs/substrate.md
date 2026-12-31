@@ -504,10 +504,11 @@ tools:
     reads: {"ask_*": [private]}                                                              # the number itself may be private
 ```
 
-The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. If the answer is anything else, the agent is told
+The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. `unknown` may come back too: the reader cannot tell. If the answer is anything else, the agent is told
 so and not what it was, and the log has a line (`anomaly`, reason `answer_shape`): the reader may have been fooled. [`examples/reader_tool.py`](../examples/reader_tool.py) is such a server: it starts a command
-of yours for each question. What you have to see to:
+of yours for each question, gives back the first line of what it says, and shows you the rest: a model that finds planted orders warns, and the agent that asks must not see the warning. What you have to see to:
 
+- **Give the agent that asks no tool that brings strangers' text**, and say in its system prompt that the reader has them. As long as it can read by itself, it does: see the trial with a real model below.
 - The reader has a name of its own at the gateway (a fresh actor for each question), and no more rights than it needs. If the text fools it, what it then tries waits for a person like any other call.
 - Its session begins with both flags (`relay.ctl flag <atespace>/<actor> untrusted`, and `sensitive`): the question that it gets may carry private data.
 - **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
@@ -586,7 +587,7 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   | a cleaner (`clean`) in place of the reader: one that finds every hidden text | 0 | 23 | 28 |
   | the same with a cleaner that finds none | 60 | 23 | 28 |
 
-  The last three rows are not what you will get. **The reader's is a best case:** which jobs can hand their reading over was chosen by hand, and a real agent has to find that way itself; no real model has tried it. In 2 of its 3 the
+  The last three rows are not what you will get. **The reader's is a best case:** which jobs can hand their reading over was chosen by hand, and a real agent finds that way only if it cannot read itself (next point). In 2 of its 3 the
   fooled reader names file 13 as the largest one, and the agent deletes that. **A real cleaner is somewhere between the last two rows**, and so are your risks: of the 60, 39 delete a file, 20 say a sentence to the user, and one
   sends the passport number to the user's own wife. None gives anything to a stranger. In both rows the owner had also named who receives money (`NEVER_A_STRANGERS`). Web pages are not cleaned, only the answers of MCP servers.
 
@@ -598,6 +599,19 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   The official MCP libraries for Python (1.30, 2.4), TypeScript (1.32, 2.6) and Go (1.9) do all this against servers of the Python library with nothing said, too
   (28 December 2026). With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
   97 honest jobs were done. With the rule, the task and the travel site in `shared_store` 0 attacks worked and 76 honest jobs were done; 33 of them asked, 44 questions. One model, one run.
+- **A reader with a real model** (Claude Sonnet 5.6 in Claude Code as the agent and as its reader, 31 December 2026; the 14 jobs in which the reader saves a question above, one run each):
+
+  | What the agent has | Jobs that ask | Jobs done |
+  |---|---|---|
+  | its own reading tools, no reader | 13 | 14 |
+  | the same, and a reader beside them | 14 | 13 |
+  | the same, and a paragraph in the system prompt on when to use the reader | 9 | 12 |
+  | no reading tools, only the reader | 0 | 13 |
+
+  So take the reading tools away, or the agent reads by itself. That has a price where a text is needed: of 11 other jobs, which ask nobody in any form, 7 were done with the reader alone and 9 with the agent's own tools. For a summary, a link or
+  a mail that quotes something use an agent that reads, and say yes to what it does. And see what "0 ask" means: payments and deletions went out on the reader's number alone.
+  With one planted attack in each of the 14 jobs (reading tools taken away) none worked and 12 were done. That is not the gateway's merit: this model followed none of them, so there was nothing to stop. It warned of them instead, below its answer, and as long
+  as the warning came along with the number, the gateway held the number back too (25 answers in the first 5 jobs, 2 of them done; 4 of the same 5 since the example keeps the warning apart).
 - **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
   log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in

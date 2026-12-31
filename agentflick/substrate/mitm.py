@@ -876,7 +876,7 @@ class Mitm:
                     yield tool_door.own_answer(number, *said)
                     return
                 tell("answer_shape")
-                yield tool_door.own_answer(number, NOT_THAT.format(tool=holds[1], shape=how if isinstance(how, str) else " or ".join(sorted(how))), failed=True, last=True)
+                yield tool_door.own_answer(number, NOT_THAT.format(tool=holds[1], shape=f"{how} (or `unknown`)" if isinstance(how, str) else " or ".join(sorted(how))), failed=True, last=True)
                 raise ConnectionAbortedError("the answer was not of the shape that the owner has named")  # ends the response pipe
             if said is not None and (text := await self._cleaned(how, said[0])) is not None:
                 if text != said[0]:
