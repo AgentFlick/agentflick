@@ -6,8 +6,10 @@ import base64
 import json
 import re
 import time
+from pathlib import Path
 
 import pytest
+import yaml
 
 from agentflick.relay.config import ConfigError, Zones, load_config
 from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, brings, fits, for_all, read, split, tool_answer, tool_doors, unnamed
@@ -392,6 +394,17 @@ def test_a_cleaner_does_not_take_the_place_of_the_shapes(name):
         split(url, HOME, GATE, "shared_store", tool_doors(json.dumps({url: {"clean": {name: cleaner}}})))
     doors = tool_doors(json.dumps({url: {"clean": {"*": cleaner}, "only": {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"}}}))
     split(url, HOME, GATE, "shared_store", doors)
+
+
+def test_the_lines_of_the_guide_save_the_question():
+    """`split` alone saves none: whoever acts on a `shared_store` counts as having read once it connects, until the owner says `reads` of it."""
+    guide = (Path(__file__).parents[3] / "docs" / "substrate.md").read_text(encoding="utf-8")
+    said = yaml.safe_load(re.search(r"```yaml\n(split: .*?)```", guide, re.S)[1])
+    doors = tool_doors(json.dumps(said["tools"]))
+    zones = split(said["split"], HOME, GATE, "shared_store", doors)
+    (mail, paths), = ((host, paths) for host, paths in doors.items() if host != "reader.example.com")
+    flags = [brings(json.dumps(what).encode(), paths["/mcp"])[0] for what in ({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, message("send_email", {}), message("get_inbox", {}))]
+    assert flags == [frozenset(), frozenset(), None] and zones.zone_of("reader.example.com") == "shared_store" and zones.zone_of(mail) != "shared_store"
 
 
 def test_the_reader_does_not_hide_that_no_private_data_is_named(caplog):

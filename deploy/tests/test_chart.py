@@ -126,6 +126,10 @@ def test_an_installation_says_what_is_off(tmp_path):
     assert ["Not in this trial" in text for text in asks] == [False, True] * 2 and all("Split: an agent asks https://reader.test/mcp" in text for text in asks) and "Split:" not in plain
     split = "--set", "split=https://reader.test/mcp"
     assert "Split" not in plain and "asks https://reader.test/mcp" in notes(*all_on, *split) and "--check" not in notes(*all_on, *split) and "--check" in notes("--set", "way=augment", *split)
+    # `split` alone saves no question: an agent that connects to its mail server counts as having read, until the owner says `reads` of that server
+    alone, reader, mail = "No server in `tools` has `reads`", {"https://reader.test/mcp": {"only": {"ask_number": "number"}, "reads": {}}}, {"mine": {"to": {"send_email": ["to"]}, "reads": {}}}
+    assert all(alone in notes(*all_on, *split, **tools) for tools in ({}, reader, {"mine": {"free": ["get_*"]}}))
+    assert not any(alone in text for text in (plain, notes(*all_on, *split, **mail), notes("--set", "way=augment", *split))) and "shared_store" in notes("--set", "way=augment", *split)
 
 
 def test_worker_namespaces_get_the_policy():

@@ -30,5 +30,17 @@ Split: an agent asks {{ .Values.split }}, and only a number, a date or a yes com
 Not in this trial: here its answers pass as they are and count as text from outside, so the log has more `would_block` lines than there will be questions.
 {{- end }}
 Yours to do: leave strangers' text out of the EgressPolicy of the agent that asks, and give the reader's session both flags.
+{{- if ne .Values.way "replace" }}
+Leave each `shared_store` out of it too: here the connection alone counts as reading, and the limits are back.
+{{- else }}
+{{- $reads := false }}
+{{- range $url, $said := omit .Values.tools .Values.split }}
+{{- if and $said (or (hasKey $said "reads") (hasKey $said "only") (hasKey $said "clean")) }}{{ $reads = true }}{{ end }}
+{{- end }}
+{{- if not $reads }}
+No server in `tools` has `reads`, so the agent that acts still has to ask: the connection to a `shared_store`, its mail server for example, counts as reading.
+Say of that server what its answers hold (docs/substrate.md, section 4, "A reader").
+{{- end }}
+{{- end }}
 {{- end }}
 What each of these opens or stops, and what is left: docs/substrate.md, section 4.

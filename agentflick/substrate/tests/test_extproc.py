@@ -134,11 +134,12 @@ def test_the_third_flag_is_refused_whatever_the_size(tmp_path):
 @pytest.mark.parametrize("steps, passes", [
     ([("tools.test", "GET", None), ("reader.test", "POST", 60), ("saas.test", "POST", 5000)], [True, True, True]),    # it has read nothing from outside: no limit, no question
     ([("reader.test", "POST", 60), ("web.test", "GET", None), ("webhook.test", "POST", 40)], [True, True, False]),   # what the reader said may be private
-    ([("web.test", "GET", None), ("reader.test", "POST", 60), ("saas.test", "POST", 5000)], [True, True, False])])
+    ([("web.test", "GET", None), ("reader.test", "POST", 60), ("saas.test", "POST", 5000)], [True, True, False]),
+    ([("reader.test", "POST", 60), ("mail.test", "POST", 60), ("saas.test", "POST", 5000)], [True, True, False])])   # a `shared_store` counts from the connection on: here nobody can say `reads`
 def test_an_agent_that_asks_a_reader_goes_on_without_a_question(tmp_path, steps, passes):
     """SPLIT beside Envoy, where nobody but the reader's own server sees what comes back."""
     async def scenario(svc):
-        svc.relay.zones = split("https://reader.test/mcp", svc.relay.zones, svc.relay.cfg.gate, "sensitive_source", {})
+        svc.relay.zones = split("https://reader.test/mcp", svc.relay.zones.with_host("mail.test", "shared_store"), svc.relay.cfg.gate, "sensitive_source", {})
         return [await svc.ask(*step) for step in steps]
     _, answers = run(tmp_path, scenario)
     assert [allowed(a) for a in answers] == passes

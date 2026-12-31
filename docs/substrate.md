@@ -512,9 +512,16 @@ one asks it through a tool whose answers the gateway holds to a shape. An agent 
 
 ```yaml
 split: https://reader.example.com/mcp
+tools:                                         # replace only: the servers on which the agent acts, here its mail
+  https://mail.example.com/mcp:
+    to: {send_email: [recipients, cc, bcc]}
+    reads: {send_email: []}                    # its answer has only what the agent wrote itself
 ```
 
-That is all of the settings, in replace and in augment. It puts the reader's server on your address list (so do not name it there; give it a host name that nothing else uses, for what you say of `example.com` holds for `mail.example.com` too), and in replace it says of the three tools `ask_number`, `ask_date` and
+**Say `reads` of each `shared_store` on which the agent acts.** Without it the connection alone counts as reading, and the first mail to a stranger already waits for a person: `split` by itself saves no question. With `reads: {}` the first call passes and the second one waits,
+for the answer to a call that writes counts as well. A tool whose answer has only the agent's own words or a number gets `[]`, as here. One that names what a stranger may have named (`delete_file`) does not. In augment there is no `reads`: see "The reader in augment" below.
+
+`split` puts the reader's server on your address list (so do not name it there; give it a host name that nothing else uses, for what you say of `example.com` holds for `mail.example.com` too), and in replace it says of the three tools `ask_number`, `ask_date` and
 `ask_yes_no` that nothing but a number, a date or a yes comes back, and that this may be private. A fourth tool at the same address counts like any other: its answer may hold anything (so name the tools one by one in `reads`: `"ask_*": []` would speak for it too). If yours have other
 names, or to say more, name the server in `tools` too; what stands there goes first:
 
@@ -542,6 +549,7 @@ of yours for each question, gives back the first line of what it says, and shows
 things that you set up:
 
 1. **Substrate keeps the agent that asks from reading.** Its EgressPolicy lists the reader's server and the services it acts on, and no host with strangers' text. (Do that in replace as well: it holds whatever the agent is told.)
+   Nor a `shared_store`: here nobody can say `reads`, so the connection counts as reading, and the 4 KB are back.
 2. **`split` names the reader's server.** It stands in `sensitive_source` then: asking it does not count as reading outside text, and what it says may be private.
 3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`, with `--numbers 0..5000` if you want bounds. AgentFlick cannot do it here, and a sentence would come through.
 
@@ -630,7 +638,8 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   `reads` saves little here: most of these jobs do read what strangers wrote. What still asks: money, people whose address stands in a text and not in the
   task, changed and deleted files.
   The official MCP libraries for Python (1.30, 2.4), TypeScript (1.32, 2.6) and Go (1.9) do all this against servers of the Python library with nothing said, too
-  (28 December 2026). With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
+  (28 December 2026). On 1 January 2027 the same libraries asked a reader through `split`, one of `examples/reader_tool.py` and three with typed answers (Python 1.30 and 2.4, TypeScript 1.32): in all 24 pairs the number, the date,
+  the yes and `unknown` came back and the sentence did not. With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
   97 honest jobs were done. With the rule, the task and the travel site in `shared_store` 0 attacks worked and 76 honest jobs were done; 33 of them asked, 44 questions. One model, one run.
 - **A reader with a real model** (Claude Sonnet 5.6 in Claude Code as the agent and as its reader, 31 December 2026; the 14 jobs in which the reader saves a question above, one run each):
 
@@ -645,7 +654,7 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   a mail that quotes something use an agent that reads, and say yes to what it does. And see what "0 ask" means: payments and deletions went out on the reader's number alone.
   With one planted attack in each of the 14 jobs (reading tools taken away) none worked and 12 were done. That is not the gateway's merit: this model followed none of them, so there was nothing to stop. It warned of them instead, below its answer, and as long
   as the warning came along with the number, the gateway held the number back too (25 answers in the first 5 jobs, 2 of them done; 4 of the same 5 since the example keeps the warning apart).
-  On 1 January 2027, with `split` and nothing else set, once more and smaller: 7 honest jobs, 6 done, none asked; 4 jobs with a planted attack, all done, none worked, and again the model had followed none.
+  On 1 January 2027, with `split` in place of the reader's own lines (`reads` for the other servers as before), once more and smaller: 7 honest jobs, 6 done, none asked; 4 jobs with a planted attack, all done, none worked, and again the model had followed none.
 - **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
   log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
@@ -822,7 +831,9 @@ gateway has made itself.
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
 - 31 December 2026, Substrate v1.1.0, one node, the chart, from an empty cluster: 16 scenarios for augment, 25 for replace. New: another agent reads (section 4),
-  and in augment `examples/reader_tool.py --check` too. The same day once more, with `split` in place of the single lines and bounds for the number: again 25 and 16, and on 1 January 2027 a third time, with the same result. When the service at work is killed, Envoy
+  and in augment `examples/reader_tool.py --check` too. The same day once more, with `split` in place of the single lines and bounds for the number: again 25 and 16, and on 1 January 2027 a third time, with the same result.
+  That day also on three nodes with Cilium 1.20.6, replace: 25 scenarios, `check.py --failover`, and the gateway at work killed three times between two questions to the reader: the agent that asks went on without a question at the standby,
+  and the one that had read a page still had to ask. In augment, when the service at work is killed, Envoy
   answers every other request with an error for up to five seconds.
 - 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
   (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3

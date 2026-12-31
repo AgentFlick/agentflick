@@ -52,7 +52,8 @@ tools: {}
 
 # Two agents instead of one: one reads what strangers wrote, the other one acts and asks it through this MCP server, and only a number, a date or a yes comes back. So the
 # one that acts has read nothing from outside, and goes on without a question: https://reader.example.com/mcp (examples/reader_tool.py is such a server; what else it takes:
-# docs/substrate.md, section 4). It is put on your address list for you, so do not name it there.
+# docs/substrate.md, section 4). It is put on your address list for you, so do not name it there. In replace also say `reads` in `tools` of each `shared_store` that the first one
+# acts on (mail, files): without it the connection alone counts as reading, and it has to ask.
 split: ""
 
 # replace only: a host in a zone for outside hosts (untrusted_content, external_sink, allowed, shared_saas) may not lead to a private address.
