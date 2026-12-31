@@ -334,7 +334,7 @@ def test_the_gateway_writes_the_answers_that_the_owner_has_named():
 
     def own(name: str, method: str = "tools/call"):
         return brings(json.dumps(message(name, {}, method)).encode(), door)
-    assert own("ask_size")[:3] == (None, "ask_size", "number") and own("ask_day")[2] == {"monday", "friday"} and own("get_reviews")[2] == "http://127.0.0.1:9000/"
+    assert own("ask_size")[:3] == (None, "ask_size", "number") and own("ask_day")[2] == {"monday", "friday", "unknown"} and own("get_reviews")[2] == "http://127.0.0.1:9000/"
     assert own("send_mail")[2] is None and own("ask_size", "prompts/get")[2] is None and own("", "tools/list")[0] == set()             # the connection alone brings nothing here either
     assert brings(b'{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "ask_size"}}', door)[2] is None                         # nobody waits for an answer
 
@@ -385,6 +385,15 @@ def test_a_wrong_reader_stops_the_start(url):
         split(url, HOME, GATE, "shared_store", {})
 
 
+@pytest.mark.parametrize("name", ["*", "ask_*", "ask_date"])
+def test_a_cleaner_does_not_take_the_place_of_the_shapes(name):
+    url, cleaner = "https://reader.test/mcp", "http://127.0.0.1:9/"
+    with pytest.raises(ConfigError, match="covers ask_"):
+        split(url, HOME, GATE, "shared_store", tool_doors(json.dumps({url: {"clean": {name: cleaner}}})))
+    doors = tool_doors(json.dumps({url: {"clean": {"*": cleaner}, "only": {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"}}}))
+    split(url, HOME, GATE, "shared_store", doors)
+
+
 def test_the_reader_does_not_hide_that_no_private_data_is_named(caplog):
     split("https://reader.test/mcp", HOME, GATE, "shared_store", {})
     assert not caplog.records
@@ -394,9 +403,9 @@ def test_the_reader_does_not_hide_that_no_private_data_is_named(caplog):
 
 @pytest.mark.parametrize("url, said", [
     ("https://a.test/mcp", {"only": {"x": "text"}}), ("https://a.test/mcp", {"only": {"x": [1]}}), ("https://a.test/mcp", {"only": ["x"]}), ("https://a.test/mcp", {"only": {"*x": "date"}}),
-    ("https://a.test/mcp", {"clean": ["x"]}), ("https://a.test/mcp", {"clean": {"x": "http://cleaner.test/"}}), ("https://a.test/mcp", {"clean": {"x": "https://u:p@cleaner.test/"}}),
+    ("https://a.test/mcp", {"clean": ["x"]}), ("https://a.test/mcp", {"clean": {"x": "http://cleaner.test/"}}), ("https://a.test/mcp", {"clean": {"x": "https://[::1"}}), ("https://a.test/mcp", {"clean": {"x": "https://u:p@cleaner.test/"}}),
     ("https://a.test/mcp", {"clean": {"x": "http://127.0.0.1.evil.test/"}}), ("https://a.test/mcp", {"clean": {"": "http://localhost:9/"}}),
     ("https://a.test/mcp", {"only": {"x": "date"}, "clean": {"x": "http://localhost:9/"}}), ("*", {"only": {"x": "date"}}), ("*", {"clean": {"x": "http://localhost:9/"}})])
 def test_a_wrong_word_about_the_gateways_own_answers_stops_the_start(url, said):
-    with pytest.raises(ConfigError, match="only|clean"):
+    with pytest.raises(ConfigError, match="only|clean|IPv6"):
         tool_doors(json.dumps({url: said}))

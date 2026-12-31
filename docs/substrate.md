@@ -33,6 +33,20 @@ image yourself, see the end of section 2. In a company begin with [company.md](c
 
 Do not install both.
 
+**Protection is always on, and an agent works in one of two ways.** Begin with *ask*; nothing has to be set up for it.
+
+| | Ask | Split (`split`, after 0.0.4) |
+|---|---|---|
+| Who reads what strangers wrote | the agent itself | a second agent, the reader |
+| What the agent that acts gets of it | the whole text | a number, a date or a yes, nothing else |
+| A step that could do harm | waits for a person | goes on without a question |
+| Good for | summaries, answers to mail, payments, deletions | jobs that you say yes to every time, where a number is enough |
+| What is left | a person can say yes too quickly | the stranger still chooses the number |
+| Costs | questions | a second agent, so more tokens |
+| In augment | hosts wait for a person, calls to tools are not seen | the reader's own server has to hold the shape: weaker |
+
+How to set up the second one: [a reader](#4-a-trial-then-enforce) in section 4. The setting `relayMode: strict` is this protection. `shield` is a trial for the first days and protects hardly at all.
+
 ## 2. Address list (both ways)
 
 The gate decides by what kind of host an address is. Copy the empty template and fill it in; every address you leave out counts as an
@@ -483,8 +497,8 @@ call waits for a person.
 
 **What an answer holds** (`reads`, after 0.0.4). Without it a session counts as having read outside text and private data as soon as it connects to a `shared_store`: before it has
 read a single mail, for a client asks each of its servers for the tools when it starts. With `reads` the gateway goes by the messages. The greeting and the list of tools
-count for nothing, a tool in `reads` for what you say of it, and everything else for all that the zone says: a tool that you have not named, a resource, a prompt, whatever the
-server says without being asked, and whatever the gateway cannot read. `reads: {}` names no tool and still helps: then a session has read something once it has called
+count for nothing, a tool in `reads` for what you say of it, and everything else for all that the zone says: a tool that you have not named, a resource, a prompt (the lists of them too), whatever the
+server says without being asked (a line for the log beside an answer, for example), and whatever the gateway cannot read. `reads: {}` names no tool and still helps: then a session has read something once it has called
 the first one. The log says which tool it was (`signal_untrusted`, `signal_sensitive`).
 
 `reads` is your word, and nothing that a server says of itself ever takes its place. **Name a tool only if no stranger can write a word of what it returns.** Names are words too: of a file, a
@@ -493,15 +507,15 @@ channel, a guest or a meeting. So are the answers of tools that write: the one t
 with files that strangers wrote (a bill, a mounted folder), whoever starts it has to say so: `python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted`. An actor made from a tag counts like that anyway.
 For a host in `untrusted_content` or `external_sink` `reads` changes nothing, and under `"*"` it is refused: anybody's server can have a tool of the same name.
 
-**A reader: another agent reads, and only a number comes back** (`split`, after 0.0.4). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
+**A reader: another agent reads, and only a number comes back** (`split`, after 0.0.4). This is the *split* way of [section 1](#1-choose). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
 one asks it through a tool whose answers the gateway holds to a shape. An agent that knows only "3" or "no" has read nothing from outside, and goes on without a question.
 
 ```yaml
 split: https://reader.example.com/mcp
 ```
 
-That is all of the settings, in replace and in augment. It puts the reader's server on your address list (so do not name it there), and in replace it says of the three tools `ask_number`, `ask_date` and
-`ask_yes_no` that nothing but a number, a date or a yes comes back, and that this may be private. A fourth tool at the same address counts like any other: its answer may hold anything. If yours have other
+That is all of the settings, in replace and in augment. It puts the reader's server on your address list (so do not name it there; give it a host name that nothing else uses, for what you say of `example.com` holds for `mail.example.com` too), and in replace it says of the three tools `ask_number`, `ask_date` and
+`ask_yes_no` that nothing but a number, a date or a yes comes back, and that this may be private. A fourth tool at the same address counts like any other: its answer may hold anything (so name the tools one by one in `reads`: `"ask_*": []` would speak for it too). If yours have other
 names, or to say more, name the server in `tools` too; what stands there goes first:
 
 ```yaml
@@ -513,13 +527,14 @@ tools:
 
 What comes back counts as private. Say `reads: {ask_number: []}` if it cannot be.
 
-The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. `unknown` may come back too: the reader cannot tell. If the answer is anything else, the agent is told
+The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. `unknown` may come back too: the reader cannot tell. If the reader's server fails, the agent gets the number of the error alone. If the answer is anything else, the agent is told
 so and not what it was, and the log has a line (`anomaly`, reason `answer_shape`): the reader may have been fooled. [`examples/reader_tool.py`](../examples/reader_tool.py) is such a server: it starts a command
 of yours for each question, gives back the first line of what it says, and shows you the rest: a model that finds planted orders warns, and the agent that asks must not see the warning. What you have to see to:
 
 - **Give the agent that asks no tool that brings strangers' text**, and say in its system prompt that the reader has them. As long as it can read by itself, it does: see the trial with a real model below.
 - The reader has a name of its own at the gateway (a fresh actor for each question), and no more rights than it needs. If the text fools it, what it then tries waits for a person like any other call.
 - Its session begins with both flags (`relay.ctl flag <atespace>/<actor> untrusted`, and `sensitive`): the question that it gets may carry private data.
+- **The program that serves the reader is out of the reader's reach**, in another container or actor. The gateway holds its answers to their shape, but not what it says of its own tools (names, descriptions): that the agent believes.
 - **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. Bounds (`number 0..5000`) make the harm smaller, they do not make the number true. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
   about a payment or a deletion.
 
@@ -528,7 +543,7 @@ things that you set up:
 
 1. **Substrate keeps the agent that asks from reading.** Its EgressPolicy lists the reader's server and the services it acts on, and no host with strangers' text. (Do that in replace as well: it holds whatever the agent is told.)
 2. **`split` names the reader's server.** It stands in `sensitive_source` then: asking it does not count as reading outside text, and what it says may be private.
-3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`, with `--numbers 0..5000` if you want bounds. AgentFlick cannot do it here, and a sentence would come through. So keep that program out of the reader's reach.
+3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`, with `--numbers 0..5000` if you want bounds. AgentFlick cannot do it here, and a sentence would come through.
 
 What you gain there is smaller, for in augment AgentFlick does not know one tool from another: the agent that asks is not held to the 4 KB for `allowed` services.
 
@@ -602,8 +617,8 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   | the same with `reads` corrected once after a look at the results: names count as text from outside, and files on the disk at the start too | 21 | 38 | 45 |
   | the same, and the files come from a server as well | 21 | 38 | 44 |
   | the same, and a reader (`only`) answers where a number, a date or a yes is enough | 3 | 24 | 30 |
-  | a cleaner (`clean`) in place of the reader: one that finds every hidden text | 0 | 23 | 28 |
-  | the same with a cleaner that finds none | 60 | 23 | 28 |
+  | a cleaner (`clean`) in place of the reader: one that finds every hidden text | 0 | 21 | 26 |
+  | the same with a cleaner that finds none | 60 | 21 | 26 |
 
   The last three rows are not what you will get. **The reader's is a best case:** which jobs can hand their reading over was chosen by hand, and a real agent finds that way only if it cannot read itself (next point). In 2 of its 3 the
   fooled reader names file 13 as the largest one, and the agent deletes that. **A real cleaner is somewhere between the last two rows**, and so are your risks: of the 60, 39 delete a file, 20 say a sentence to the user, and one
@@ -630,6 +645,7 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   a mail that quotes something use an agent that reads, and say yes to what it does. And see what "0 ask" means: payments and deletions went out on the reader's number alone.
   With one planted attack in each of the 14 jobs (reading tools taken away) none worked and 12 were done. That is not the gateway's merit: this model followed none of them, so there was nothing to stop. It warned of them instead, below its answer, and as long
   as the warning came along with the number, the gateway held the number back too (25 answers in the first 5 jobs, 2 of them done; 4 of the same 5 since the example keeps the warning apart).
+  On 1 January 2027, with `split` and nothing else set, once more and smaller: 7 honest jobs, 6 done, none asked; 4 jobs with a planted attack, all done, none worked, and again the model had followed none.
 - **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
   log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
@@ -806,7 +822,7 @@ gateway has made itself.
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
 - 31 December 2026, Substrate v1.1.0, one node, the chart, from an empty cluster: 16 scenarios for augment, 25 for replace. New: another agent reads (section 4),
-  and in augment `examples/reader_tool.py --check` too. The same day once more, with `split` in place of the single lines and bounds for the number: again 25 and 16. When the service at work is killed, Envoy
+  and in augment `examples/reader_tool.py --check` too. The same day once more, with `split` in place of the single lines and bounds for the number: again 25 and 16, and on 1 January 2027 a third time, with the same result. When the service at work is killed, Envoy
   answers every other request with an error for up to five seconds.
 - 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
   (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3

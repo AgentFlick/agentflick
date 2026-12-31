@@ -122,6 +122,8 @@ def test_an_installation_says_what_is_off(tmp_path):
     assert "Off" not in on and "Only watched: the tools of https://a.test/mcp" in on and "relay.ctl tools" not in on
     assert "servers that you have not named" in notes(*all_on, others={"watch": True}) and "Off:" in notes(*all_on, others={"free": ["*"]}, mine={"free": ["get_*"]})
     assert "relayMode=strict" in notes("--set", "way=replace,relayMode=shield") and "Off in this way" in notes("--set", "way=augment")
+    asks = [notes("--set", f"way={way},relayMode={mode},split=https://reader.test/mcp") for way in ("replace", "augment") for mode in ("strict", "shield")]
+    assert ["Not in this trial" in text for text in asks] == [False, True] * 2 and all("Split: an agent asks https://reader.test/mcp" in text for text in asks) and "Split:" not in plain
     split = "--set", "split=https://reader.test/mcp"
     assert "Split" not in plain and "asks https://reader.test/mcp" in notes(*all_on, *split) and "--check" not in notes(*all_on, *split) and "--check" in notes("--set", "way=augment", *split)
 

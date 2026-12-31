@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import json
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -624,7 +625,7 @@ def test_a_number_comes_back_from_a_reader_and_nothing_else(tmp_path, answer, va
     said = result(back[1])
     assert said["content"][0]["text"] in ("3", "-2.5") and said.get("structuredContent") == (None if value is None else {"result": value}) and not said["isError"]
     assert WORDS.encode() not in back[1] and b"x-said" not in back[1].lower() and flags(env) == {"sensitive"}                          # the zone says that a number may be private
-    assert b"accept-encoding: identity" in got[1][0].lower()
+    assert b"accept-encoding" not in got[1][0].lower()
 
 
 def the_reader(relay) -> None:
@@ -648,7 +649,7 @@ def test_a_number_that_is_too_large_is_held_back(tmp_path):
 
 @pytest.mark.parametrize("by_hand", [None, {"ask_number": ["private"]}, {"ask_*": []}])
 @pytest.mark.parametrize("why, said, number", [
-    ("watch", {"watch": True}, 7), ("shield", {}, 7), ("audit", {}, 7), ("a cleaner that is gone", {"clean": {"ask_number": "http://127.0.0.1:9/"}}, 7), ("a number that no answer has", {}, 1.5)])
+    ("watch", {"watch": True}, 7), ("shield", {}, 7), ("audit", {}, 7), ("a number that no answer has", {}, 1.5)])
 def test_a_sentence_from_the_reader_that_passes_counts_as_outside(tmp_path, why, said, number, by_hand):
     """Where the gateway does not write the answer itself, the agent has read a stranger's words, whatever SPLIT or `reads` says of this tool."""
     def prepare(relay) -> None:
@@ -667,7 +668,7 @@ def test_a_fourth_tool_of_the_reader_may_bring_a_sentence(tmp_path):
 
 @pytest.mark.parametrize("answer", [
     http(says(WORDS)), http(says("3. " + WORDS)), http(says("3", WORDS)), http(says("3", structuredContent={"result": 3, "note": WORDS})), http(says("3", structuredContent={"result": WORDS})),
-    http(says("3", structuredContent={"note": WORDS})), http(says("3", isError=True)), http(says("3", number=8)), http(says()), http(says("3"), b"500 Internal Server Error"),
+    http(says("3", structuredContent={"note": WORDS})), http(says("3", isError=True)), http(says("3", number=8)), http(says()),
     http(json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": 1, "message": WORDS}}).encode()), http(says("3")[:-1]), http(b"[" + says("3") + b"]"), http(WORDS.encode()),
     http(says("3"), b"200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip"), events(says(WORDS)), events(), WORDS.encode(),
     http(json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"content": [{"type": "image", "data": WORDS}]}}).encode())])
@@ -721,7 +722,7 @@ def test_who_asks_before_the_last_answer_is_there_gets_no_uncounted_word(tmp_pat
         env.server.close()
         return all_of_it, flags(env)
     got, raised = asyncio.run(go())
-    assert (WORDS.encode() in got) == comes and raised == (BOTH if comes else {"sensitive"})
+    assert (WORDS.encode() in got) == comes and (raised == BOTH if comes else raised >= {"sensitive"})  # more may count here than has come
 
 
 @pytest.mark.parametrize("tool", ["ask_number", "get_reviews"])
@@ -794,3 +795,130 @@ def test_with_a_cleaner_a_stranger_gets_nothing_without_a_yes(tmp_path, tool, as
     back, got, env = owned(tmp_path, {}, post(call(tool, asked, number=7)), **rules)
     assert (b"lets a program clean what this session reads" in back[0]) == (b"REFUSED" in back[0]) and b"has read something from outside" not in back[0]
     assert (b"REFUSED" in back[0]) == (waits and cleaner) == (not got) and [p["flags"] for p in env.relay.snapshot()["pending"]] == [[]] * (waits and cleaner)
+
+
+def by_steps(tmp_path, *steps, wait: float = 1.0, **said):
+    """steps: (what the agent writes, the pieces that the server answers once it has read that), all on one connection. -> (what the agent has after each step, env)"""
+    async def go():
+        env, back = await Env(tmp_path, NO_KEY).start(), []
+
+        async def handle(reader, writer) -> None:
+            with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
+                for _, pieces in steps:
+                    head = await reader.readuntil(b"\r\n\r\n")
+                    if length := re.search(rb"(?i)content-length: (\d+)", head):
+                        await reader.readexactly(int(length[1]))
+                    for piece in pieces:
+                        writer.write(piece)
+                        await writer.drain()
+                        await asyncio.sleep(0.02)
+                await reader.read()
+        env.origin.server.close()
+        env.origin.server = await asyncio.start_server(handle, "127.0.0.1", 0, ssl=env.origin.ctx)
+        rules = {"free": ["get_*", "ask_*"], "reads": {"get_day": [], "get_iban": ["private"]}, "only": {"ask_number": "number"}} | said
+        env.relay.mode, env.relay.zones, env.relay.tools = "strict", env.relay.zones.with_host(HOST, "shared_store"), tool_doors(json.dumps({f"https://{HOST}/mcp": rules}))
+        r, w = await env.actor_tls(HOST)
+        for sent, pieces in steps:
+            got = b""
+            w.write(sent)
+            with contextlib.suppress(TimeoutError, ConnectionError):
+                async with asyncio.timeout(wait):
+                    while data := await r.read(65536):
+                        got += data
+                        if pieces and got.endswith(pieces[-1]):
+                            break
+            back.append(got)
+        env.server.close()
+        return back, env
+    return asyncio.run(go())
+
+
+CHUNKED = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+
+def chunk(message: bytes) -> bytes:
+    event = b"event: message\r\ndata: " + message + b"\r\n\r\n"
+    return b"%x\r\n%s\r\n" % (len(event), event)
+
+
+def note(method: str = "notifications/message", **params) -> bytes:
+    return json.dumps({"jsonrpc": "2.0", "method": method, "params": params}).encode()
+
+
+END = b"0\r\n\r\n"
+DONE = json.dumps({"jsonrpc": "2.0", "id": 7, "result": {}}).encode()
+
+
+@pytest.mark.parametrize("asks", [post(call("get_day", {}, number=7)), post(call("", {}, number=7, method="ping")), post(call("", {}, number=7, method="tools/list"))])
+@pytest.mark.parametrize("pieces, counts", [
+    ([CHUNKED, chunk(note(level="info", data=WORDS)), chunk(DONE) + END], True), ([CHUNKED + chunk(note(level="info", data=WORDS)) + chunk(DONE) + END], True),
+    ([b"HTTP/1.1 103 Early Hints\r\n\r\n", CHUNKED, chunk(note(data=WORDS)), chunk(DONE) + END], True),
+    ([CHUNKED, chunk(note("sampling/createMessage", messages=[WORDS])), chunk(DONE) + END], True),
+    ([CHUNKED, chunk(note("notifications/progress", progressToken="a", progress=1, message=WORDS)), chunk(DONE) + END], True),
+    ([CHUNKED, chunk(note("notifications/progress", progressToken="a", progress=1, total=3)), chunk(DONE) + END], False), ([CHUNKED, chunk(DONE) + END], False),
+    ([CHUNKED, chunk(json.dumps({"jsonrpc": "2.0", "id": 7, "result": {"tools": [{"name": "x", "inputSchema": {"properties": {"method": {"type": "string"}}}}]}}).encode()) + END], False),
+    ([http(b"[" + note(data=WORDS) + b"," + DONE + b"]")], True), ([http(DONE)], False), ([b"HTTP/1.1 202 Accepted\r\n\r\n"], False)])
+def test_what_a_server_says_beside_its_answer_counts_in_full(tmp_path, asks, pieces, counts):
+    back, env = by_steps(tmp_path, (asks, pieces))
+    assert b"".join(pieces)[-20:] in back[0] and flags(env) == (BOTH if counts else set())
+
+
+def test_after_an_answer_in_a_stream_the_next_question_counts_as_it_should(tmp_path):
+    three = [http(says("3"))]
+    assert flags(by_steps(tmp_path, (post(call("get_day", {}, number=7)), [CHUNKED, chunk(DONE) + END]), (ASK, three))[1]) == {"sensitive"}
+
+
+def test_after_a_stream_that_ended_without_a_word_nothing_counts(tmp_path):
+    assert flags(by_steps(tmp_path, (STREAM, [CHUNKED, b"8\r\n: bye\r\n\n\r\n", END]), (ASK, [http(says("3"))]))[1]) == {"sensitive"}
+
+
+def test_a_stream_that_is_asked_for_before_the_last_answer_is_there_counts(tmp_path):
+    ping = post(call("", {}, number=7, method="ping"))
+    back, env = by_steps(tmp_path, (ping + STREAM, [b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n", CHUNKED + chunk(note(data=WORDS))]))
+    assert flags(env) == BOTH or WORDS.encode() not in back[0]
+
+
+@pytest.mark.parametrize("pieces", [
+    [CHUNKED, chunk(says("3"))], [CHUNKED, chunk(says("3")) + chunk(note(data=WORDS))], [CHUNKED + chunk(says("3")) + b"000\r\n\r\n"], [CHUNKED + chunk(says("3")) + b"0\r\nX: y\r\n\r\n"],
+    [b"HTTP/1.1 103 Early Hints\r\nLink: <a>\r\n\r\n" + http(says("3"))], [b"HTT", http(says("3"))[3:]], [b"HTTP/1.1 103 Early Hints\r\n\r\n", CHUNKED, chunk(says("3"))]])
+def test_the_number_comes_as_soon_as_it_is_there_and_nothing_behind_it(tmp_path, pieces):
+    back, env = by_steps(tmp_path, (ASK, [*pieces, *[chunk(note(data=WORDS))] * (CHUNKED in b"".join(pieces))]), wait=2)  # it would wait for OWN_TIME
+    assert result(back[0])["content"][0]["text"] == "3" and WORDS.encode() not in back[0] and flags(env) == {"sensitive"}
+
+
+@pytest.mark.parametrize("status, comes", [(b"404 " + WORDS.encode(), b"404 Not Found"), (b"503 no", b"503 Service Unavailable"), (b"401 no", b"401 Unauthorized"), (b"599 no", b"502 Bad Gateway")])
+def test_a_failed_reader_is_no_fooled_one(tmp_path, status, comes):
+    """With 404 a client begins a new session, as the protocol wants it."""
+    back, _, env = owned(tmp_path, {"ask_number": http(WORDS.encode(), status)}, ASK)
+    assert back[0].startswith(b"HTTP/1.1 " + comes + b"\r\n") and WORDS.encode() not in back[0] and flags(env) == {"sensitive"}
+    assert not [e for e in env.events() if e.get("reason") == "answer_shape"]
+
+
+def test_without_a_budget_the_third_flag_waits_too(tmp_path):
+    """The connection to the store is open, one to a stranger as well, and only then the agent asks for private data."""
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        env.relay.cfg = replace(env.relay.cfg, gate=replace(env.relay.cfg.gate, egress_budget_bytes=0))
+        env.relay.engine.gate = env.relay.cfg.gate
+        env.relay.mode, env.relay.zones = "strict", env.relay.zones.with_host(HOST, "shared_store")
+        env.relay.tools = tool_doors(json.dumps({f"https://{HOST}/mcp": {"free": ["get_*"], "reads": {"get_day": [], "get_iban": ["private"]}}}))
+        r, w = await env.actor_tls(HOST)
+        first = await ask(r, w, DAY)
+        env.relay.engine.raise_flag(f"{NS}/{NAME}", "untrusted")
+        env.relay.engine.raise_flag(f"{NS}/{NAME}", "egress")
+        w.write(IBAN)
+        second = await asyncio.wait_for(r.read(65536), 5)
+        env.server.close()
+        return first, second, env
+    first, second, env = asyncio.run(go())
+    assert b"auth_sha" in b"".join(x for x in first if isinstance(x, bytes)) and b"auth_sha" not in second and "sensitive" not in flags(env)
+
+
+@pytest.mark.parametrize("sent, leaves", [(b"", None), (b"Accept-Encoding: gzip, br\r\n", b"identity")])
+@pytest.mark.parametrize("asks", [DAY, ASK])
+def test_the_gateway_asks_for_a_plain_answer_and_adds_no_line_of_its_own(tmp_path, asks, sent, leaves):
+    """What it adds would come out of the agent's budget: two honest jobs of AgentDojo had to ask because of it."""
+    first, _, rest = asks.partition(b"\r\n")
+    _, got, _ = owned(tmp_path, {"ask_number": http(says("3"))}, first + b"\r\n" + sent + rest, reads={"get_day": []})
+    lines = re.findall(rb"(?i)accept-encoding: *([^\r]*)", got[0][0])
+    assert lines == ([leaves] if leaves else [])

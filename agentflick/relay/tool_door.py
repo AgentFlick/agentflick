@@ -16,7 +16,7 @@ from collections.abc import Callable, Collection, Container, Iterable, Iterator,
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from agentflick.inference.params import GateParams
 from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, Zone, Zones, parse_page, zone_name
@@ -55,7 +55,7 @@ PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX, DIGITS = 200, 4000, 1000, 32  # with 16 digi
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
 HOLDS = {"outside": "untrusted", "private": "sensitive"}  # what `reads` says of an answer, and the flag of the session
 # What an answer can be held to with `only`: nothing in which a sentence has room. `unknown` too: a reader that cannot tell would otherwise look like one that was fooled, and be asked again.
-SHAPES = {"number": re.compile(r"-?\d{1,12}(?:\.\d{1,6})?|unknown", re.ASCII), "yes_no": re.compile("yes|no|true|false|unknown", re.I),
+SHAPES = {"number": re.compile(r"-?\d{1,12}(?:\.\d{1,6})?|unknown", re.ASCII), "yes_no": re.compile("yes|no|true|false|unknown", re.I | re.ASCII),
           "date": re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?|unknown", re.ASCII)}
 BOUNDS = re.compile(r"number (-?\d{1,12}(?:\.\d{1,6})?)\.\.(-?\d{1,12}(?:\.\d{1,6})?)", re.ASCII)
 ASKS = {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"}  # the tools of a reader (SPLIT), as examples/reader_tool.py has them
@@ -123,7 +123,7 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
                 raise ConfigError(f"{url}: `reads` has for each tool a list of what its answer can hold, `outside`, `private`, both or nothing, and is said of one server only")
             if not isinstance(only, dict) or not all(isinstance(shape, list) or _shape(shape) for shape in only.values()):
                 raise ConfigError(f"{url}: `only` has for each tool {', '.join(f'`{shape}`' for shape in SHAPES)}, a number between two others (`number 0..5000`) or a list of the words that may come back")
-            if not isinstance(clean, dict) or not all(isinstance(at, str) and CLEANER.fullmatch(at) for at in clean.values()):
+            if not isinstance(clean, dict) or not all(isinstance(at, str) and CLEANER.fullmatch(at) and urlsplit(at).hostname for at in clean.values()):
                 raise ConfigError(f"{url}: `clean` has for each tool the address of your cleaner: https, or http on this machine (127.0.0.1)")
             for names in (free, known, *to.values(), *(shape for shape in only.values() if isinstance(shape, list))):
                 if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
@@ -136,7 +136,7 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
                 raise ConfigError(f"{host}: `watch` for all its addresses, or for none")
             out.setdefault(host, {})[target.rstrip("/")] = Tools(tuple(free), {tool: frozenset(map(_plain, names)) for tool, names in to.items()}, frozenset(map(str.lower, known)), watch,
                                                                  (None if not only and not clean else {}) if reads is ... else {tool: frozenset(HOLDS[what] for what in holds) for tool, holds in reads.items()},
-                                                                 clean | {tool: frozenset(shape) if isinstance(shape, list) else _shape(shape) for tool, shape in only.items()} or None)
+                                                                 clean | {tool: frozenset(shape) | {"unknown"} if isinstance(shape, list) else _shape(shape) for tool, shape in only.items()} or None)
     except (ValueError, AttributeError) as exc:  # a ConfigError is a ValueError
         raise ConfigError(f"TOOLS: {exc}") from exc
     return out
@@ -160,6 +160,8 @@ def split(url: str, zones: Zones, gate: GateParams, zone: Zone, doors: dict[str,
         log.warning(NOTHING_SENSITIVE)
     paths = doors.setdefault(host, {})
     said = paths.get(path := target.rstrip("/")) or Tools(to={}, watch=any(other.watch for other in paths.values()))
+    if bad := next((ask for ask in ASKS if isinstance(how := _said_of(said.own, ask), str) and how not in SHAPES), None):
+        raise ConfigError(f"SPLIT: `clean` for {url} covers {bad}, and then any text could come back from it. Name the tools that it is for")
     paths[path] = replace(said, free=(*said.free, *ASKS), reads=said.reads or {},  # not a word on the three: then all counts that `zone` says, and of what the gateway writes only that it may be private
                           own={ask: shape for ask, shape in ASKS.items() if _said_of(said.own, ask) is None} | dict(said.own or {}))
     return zones.with_host(host, zone)

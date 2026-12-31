@@ -299,7 +299,12 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
         <div class="step"><h3>Sensor</h3><p>After a sensitive read, an upload of a similar size is held at the relay while it decides. High risk means both sockets close and the held bytes never reach the destination.</p></div>
         <div class="step"><h3>Agent-side checks</h3><p>The agents in the lab also have a tool policy, which limits the tools they can run, and a skill scanner, which looks for known signs of hidden instructions in downloaded skills and scripts. A first filter, not proof.</p></div>
       </div>
-      <p class="note">Four modes: <code>off</code> (plain tunnel), <code>allowlist</code> (domains only), <code>shield</code> (a trial: sensor only), <code>strict</code> (gate and sensor, the default).</p>
+      <h3 style="margin:48px 0 20px; font-size:26px; letter-spacing:-.02em">One protection, two ways to work.</h3>
+      <div class="steps facts">
+        <div class="step"><h3>Ask</h3><p>One agent reads and acts. Once it has read what a stranger wrote, a risky step waits for a person's yes. Start here, and keep payments and deletions here.</p></div>
+        <div class="step"><h3>Split</h3><p>One agent reads, another acts. Only a number, a date or a yes passes between them, so nobody has to be asked. It costs a second agent, and a stranger can still choose the number. On Agent Substrate, in the release after 0.0.4: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#1-choose">how to choose</a>.</p></div>
+      </div>
+      <p class="note">The protection is the mode <code>strict</code>, the default: gate and sensor. <code>shield</code> is a trial for the first week (sensor only). Only where AgentFlick replaces Substrate's gateway does it see single tool calls; elsewhere it asks about hosts. Two more modes are for comparison: <code>allowlist</code> (domains only) and <code>off</code> (plain tunnel).</p>
     </div>
   </section>
 
@@ -308,9 +313,9 @@ RELAY_ZONES=zones.yaml RELAY_EVENTS_PATH=events.jsonl RELAY_CTL_SOCKET=ctl.sock 
       <h2>Turn it on without stopping real work.</h2>
       <p class="lead">Strict mode can stop legitimate jobs, so you should see that cost on your own traffic before it is enforced.</p>
       <div class="steps">
-        <div class="step"><h3>Watch</h3><p>Run the trial mode <code>shield</code> for a normal week. Only the size sensor cuts, so most work goes on, and small, compressed or slow leaks pass. Then the log shows what <code>strict</code> would have refused.</p></div>
+        <div class="step"><h3>Try</h3><p>Run the trial, <code>shield</code>, for a normal week. Only the size sensor cuts, so most work goes on, and small, compressed or slow leaks pass. Then the log shows what <code>strict</code> would have refused.</p></div>
         <div class="step"><h3>Classify</h3><p>The panel lists the hosts the agents contacted that are in no zone. Pick a zone for each one; unknown hosts are treated as external targets until you do.</p></div>
-        <div class="step"><h3>Enforce</h3><p>Switch to <code>strict</code>, the default since 0.0.4. Refusals wait in an approval queue that cannot be flooded: one entry per host, a cap per session, and entries and approvals expire.</p></div>
+        <div class="step"><h3>Protect</h3><p>Switch to <code>strict</code>, the default since 0.0.4. Every agent begins with ask: refusals wait in an approval queue that cannot be flooded: one entry per host, a cap per session, and entries and approvals expire.</p></div>
       </div>
       <p class="note">Also in the box: quarantine for a session after repeated cuts, rate warnings per session, a raise-only signal so an agent hook can report a sensitive local read, pinning of MCP tool descriptions to catch a changed tool, and Prometheus and OpenTelemetry export of the metadata-only event log. These are implemented and unit-tested; they have not been measured on real traffic yet. For more than one team: <a href="https://github.com/AgentFlick/agentflick/blob/main/docs/company.md">from one test cluster to the whole company</a>.</p>
     </div>

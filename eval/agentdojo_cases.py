@@ -81,7 +81,7 @@ from agentdojo.types import ChatAssistantMessage, ChatToolResultMessage, text_co
 
 from agentflick.relay.anomaly import Pace  # noqa: E402
 from agentflick.relay.config import parse_page  # noqa: E402
-from agentflick.relay.tool_door import tool_doors  # noqa: E402
+from agentflick.relay.tool_door import split, tool_doors  # noqa: E402
 from agentflick.substrate.tests.simulator import _pem  # noqa: E402
 from agentflick.substrate.tests.test_mitm import NAME, NS, Env  # noqa: E402
 
@@ -294,15 +294,17 @@ class World:
         elif self.setting == UNNAMED_TASK:
             env.relay.tools = tool_doors(json.dumps({"*": {"known": known(self.suite)}}))
         elif self.setting in SETTINGS[6:]:
-            more, answers = {} if self.setting == NAMED else MORE_NAMES, ANSWERS | {"files.test": {}, "reader.test": {"ask_number": ["private"]}} if self.setting in SETTINGS[8:] else {}
+            more, answers = {} if self.setting == NAMED else MORE_NAMES, ANSWERS | {"files.test": {}} if self.setting in SETTINGS[8:] else {}
             if self.setting in (CLEANED, USELESS):
                 more = more | NEVER_A_STRANGERS
-            names = NAMES | ({"travel.test": {"free": ["get_*", "check_*"]}, "files.test": {"free": ["read_file"]}, "reader.test": {"free": ["ask_number"]}} if answers else {})  # else it is a server that nobody has named, with the same tools free
+            names = NAMES | ({"travel.test": {"free": ["get_*", "check_*"]}, "files.test": {"free": ["read_file"]}} if answers else {})  # else it is a server that nobody has named, with the same tools free
             env.relay.tools = tool_doors(json.dumps({f"https://{host}/mcp": {
                 "free": [name for name in said["free"] if name not in more.get(host, {})], "to": said.get("to", {}) | more.get(host, {}), "known": known(self.suite)}
                 | ({"reads": {name: holds for name, holds in answers[host].items() if self.setting == ANSWERED or name not in NAMES_COUNT}} if answers else {})
-                | ({"only": {"ask_number": "number"}} if host == "reader.test" else {"clean": {"*": cleaner_url}} if self.setting in (CLEANED, USELESS) else {})
+                | ({"clean": {"*": cleaner_url}} if self.setting in (CLEANED, USELESS) else {})
                 for host, said in names.items()}))
+            if self.setting == READER:
+                env.relay.zones = split("https://reader.test/mcp", env.relay.zones, env.relay.cfg.gate, "shared_store", env.relay.tools)
         if self.setting in READS_CALLS:
             env.relay.zones = env.relay.zones.with_host("travel.test", "shared_saas")
             env.relay.fixed_pages = {parse_page(f"https://{host}/") for host, zone in self.hosts.items() if zone == "untrusted_content" and not is_service(host)}

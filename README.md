@@ -44,6 +44,12 @@ agent ──▶ Relay ──▶ target
   size is similar to private data read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
   upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
 
+**Two ways to work under this protection.** *Ask*: one agent reads and acts, and once it has read what a stranger wrote, a risky step waits for a person's yes. *Split* (on Agent
+Substrate, after 0.0.4): one agent reads and another acts, and all that passes between them is a number, a date or a yes, so nobody has to be asked. Begin with ask (about single tool calls where AgentFlick
+replaces Substrate's gateway, elsewhere about hosts). Split is for jobs that you say
+yes to every time, and it has a price: a second agent, and a stranger can still choose the number, so keep payments and deletions with ask
+([which one, and how](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#1-choose)).
+
 The relay runs in one of four modes: `strict` (gate + sensor, the full system; the default), `shield` (a trial: the sensor
 only), `allowlist` (domain allowlist only) and `off` (plain tunnel). Every decision is written to an event log
 ([docs/event-schema.md](https://github.com/AgentFlick/agentflick/blob/main/docs/event-schema.md); the newest 1 to 2 GB are kept) and shown live in a web panel.
@@ -208,7 +214,7 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24, 27, 28 and 31 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), on 24, 27, 28 and 31 December 2026 and 1 January 2027
 on a kind cluster (`deploy/substrate/kind-cluster.sh`) with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`),
 its real `atunnel` and gVisor sandboxes: 25 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
