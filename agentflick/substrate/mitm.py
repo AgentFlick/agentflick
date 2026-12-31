@@ -1344,7 +1344,7 @@ def _is_whole(answer: bytearray) -> bool:
         return False
     if not answer.startswith(b"HTTP/1.") or (end := answer.find(b"\r\n\r\n") + 4) < 4:
         return not answer.startswith(b"HTTP/1.")
-    if length := re.search(rb"(?i)\r\ncontent-length:[ \t]*(\d{1,15})\r", answer[:end]):
+    if length := re.search(rb"(?i)\r\ncontent-length:[ \t]*(\d{1,15})[ \t]*\r", answer[:end]):
         return len(answer) >= end + int(length[1])
     return re.search(rb"(?i)\r\ntransfer-encoding:", answer[:end]) is not None and answer.endswith(b"\r\n0\r\n\r\n")
 
@@ -1433,7 +1433,7 @@ def _json_to_read(head: bytes) -> int:
     return min(length, MAX_BODY) if length <= tool_door.MESSAGE_MAX or "text/event-stream" in sent.get("accept", "").lower() else 0
 
 
-SAYS_ITS_END = re.compile(rb"(?i)\r\n(?:content-length|transfer-encoding):")
+SAYS_ITS_END = re.compile(rb"(?i)\r\n(?:content-length:[ \t]*\d{1,15}[ \t]*(?:\r|\Z)|transfer-encoding:)")
 BLANK_LINE = re.compile(rb"(?:\r\n|\n|\r(?!\n)){2}")  # the end of an event: each of the three ends a line
 UNREADABLE = object()
 
@@ -1444,17 +1444,21 @@ def messages(answer: bytes) -> Iterator[Any]:
     head, _, body = answer.partition(b"\r\n\r\n")
     if re.search(rb"(?i)\r\ncontent-encoding:(?![ \t]*identity[ \t]*(?:\r|\Z))", head):
         return
+    stream = re.search(rb"(?i)\r\ncontent-type:[ \t]*text/event-stream", head)
+    over = _is_whole(bytearray(answer)) or not (stream or SAYS_ITS_END.search(head))
     if re.search(rb"(?i)\r\ntransfer-encoding:", head):
-        body = unchunked(body, partly=True)
+        try:
+            body, over = unchunked(body), True
+        except ValueError:  # the last chunk is not here yet
+            body, over = unchunked(body, partly=True), False
     if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         return
-    stream = re.search(rb"(?i)\r\ncontent-type:[ \t]*text/event-stream", head)
     parts = [b"\n".join(re.findall(rb"(?:\A|[\r\n])data: ?([^\r\n]*)", event)) for event in BLANK_LINE.split(body.removeprefix(codecs.BOM_UTF8))] if stream else [body]
     for left, said in zip(range(len(parts))[::-1], parts):
         try:
             yield json.loads(said.decode(errors="replace"))  # as the clients do: a byte that is no UTF-8 hides nothing from them
         except (ValueError, RecursionError):
-            yield UNREADABLE if said.strip() and (left or _is_whole(bytearray(answer)) or not (stream or SAYS_ITS_END.search(head))) else None
+            yield UNREADABLE if said.strip() and (left or over) else None
 
 
 def one_text(answer: bytes, number: Any) -> tuple[str, Any, bool] | None:
@@ -1473,21 +1477,20 @@ def one_text(answer: bytes, number: Any) -> tuple[str, Any, bool] | None:
 
 
 def speaks_aside(answer: bytes) -> bool:
-    """Whether a server says something in its answer that is no answer: a line for the log, a question. The numbers of a progress are no text. Of what cannot be read: yes, but for a
-    401, which comes before the server has looked at anything, and many servers explain it in a line of text."""
+    """Whether a server says something in its answer that is no answer: a line for the log, a question, a text that is no message of the protocol. The numbers of a progress are no text.
+    With 202 and 401 many servers send a line of their own (`Accepted`, `invalid_token`). The first is shown to nobody, the second comes before the server has looked at the question."""
     head, _, body = answer.partition(b"\r\n\r\n")
-    if re.match(rb"HTTP/1\.[01] 401 ", head):
-        return False
     if re.search(rb"(?i)\r\ncontent-encoding:(?![ \t]*identity[ \t]*(?:\r|\Z))", head) or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         return True
+    own_line = re.match(rb"HTTP/1\.[01] (?:202|401) ", head) and len(body) <= 1000
     for said in messages(answer):
-        if said is UNREADABLE:
-            return True
         for m in said if isinstance(said, list) else [said]:
             if isinstance(m, dict) and "method" in m:
                 params = m.get("params") or {}
                 if not isinstance(params, dict) or any(name != "progressToken" and not isinstance(value, int | float | None) for name, value in params.items()):
                     return True
+            elif m and not own_line and not (isinstance(m, dict) and m.keys() <= {"jsonrpc", "id", "result", "error"}):
+                return True
     return False
 
 

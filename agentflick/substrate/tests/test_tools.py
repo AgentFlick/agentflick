@@ -879,6 +879,7 @@ def raw_chunk(data: bytes) -> bytes:
     return b"%x\r\n%s\r\n" % (len(data), data)
 
 
+TEXT = b"HTTP/1.1 500 no\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n"
 FAILED = json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "no such day"}}).encode()
 
 
@@ -888,7 +889,12 @@ FAILED = json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "messa
     ([CHUNKED.replace(b"200 OK", b"201 Created"), chunk(note(data=WORDS)), chunk(DONE) + END], True), ([http(WORDS.encode(), b"400 Bad Request\r\nContent-Type: text/plain")], True),
     ([http(WORDS.encode(), b"500 Internal Server Error")], True), ([http(b"<a>" + WORDS.encode(), b"307 Temporary Redirect")], True),
     ([b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", note(data=WORDS)], True), ([b"HTTP/1.0 500 no\r\n\r\n", WORDS.encode()], True),
+    ([http(json.dumps({"detail": WORDS}).encode(), b"400 Bad Request")], True), ([http(json.dumps(WORDS).encode(), b"500 Internal Server Error")], True), ([http(json.dumps({"detail": WORDS}).encode())], True),
+    ([http(DONE[:-1] + b', "note": "x"}')], True), ([http(note(data=WORDS), b"401 Unauthorized")], True), ([http(b"<p>" * 400 + WORDS.encode(), b"401 Unauthorized")], True),
+    *(([TEXT, raw_chunk(WORDS.encode()) + last], True) for last in (END, b"000\r\n\r\n", b"0;a=b\r\n\r\n", b"0\r\nX: y\r\n\r\n")), ([http(WORDS.encode(), b"500 no").replace(b"Length: 39", b"Length: 39 ")], True),
+    ([http(WORDS.encode(), b"500 no").replace(b"Length: 39", b"Length: 39, 39")], True),
     # what servers in use say, and no stranger's word is in it
+    ([http(b"Accepted", b"202 Accepted")], False), ([http(b'{"error": "invalid_token", "error_description": "Token expired"}', b"401 Unauthorized")], False), ([http(b"{}")], False), ([http(b"null")], False),
     ([CHUNKED, raw_chunk(b"id: 1\ndata: \n\n"), raw_chunk(b": ping\r\n\r\n"), raw_chunk(b"retry: 3000\n\n"), chunk(DONE) + END], False),
     ([CHUNKED, raw_chunk(b"event: message\r\ndata: " + DONE[:20]), raw_chunk(DONE[20:] + b"\r"), raw_chunk(b"\n\r\n") + END], False), ([http(DONE)[:-20], http(DONE)[-20:]], False),
     ([CHUNKED, raw_chunk(b"data: " + DONE[:-1] + b"\ndata: }\n\n") + END], False), ([http(DONE, b"201 Created")], False), ([http(FAILED, b"400 Bad Request")], False),
