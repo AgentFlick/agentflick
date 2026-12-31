@@ -19,7 +19,7 @@ it may send and to whom has a limit then, and where no rule can tell, a person i
 | How many agents can it carry? | One process does the work for all actors of a cluster. On a laptop (M2) 20 agents asked 63,152 times in five minutes, without a wrong answer |
 | How much memory? | Each of the two pods asks for 256 MiB and has no limit; its node should have 4 GB or more. If your cluster wants one: `--set resources.limits.memory=2Gi`. With less an agent may have fewer connections open at the same time, so that one alone cannot use it up ([how much](architecture.md#one-agents-share-of-the-relay)) |
 | Which protocols? | HTTP/1.1, HTTP/2 and gRPC, always over TLS. For gRPC with private data take the way that is called replace ([why](substrate.md#grpc-in-augment)) |
-| Has it run in a managed cloud? | **No.** All trials were on kind clusters of one and three nodes, the amd64 image only under emulation. What is known to be different on Amazon's network is taken care of but not tried. Step 1 below shows in a minute whether it holds in yours |
+| Has it run in a managed cloud? | **No.** All trials were on kind clusters of one and three nodes, the amd64 image under emulation and, on one node, on GitHub's machines. What is known to be different on Amazon's network is taken care of but not tried. Step 1 below shows in a minute whether it holds in yours |
 | Has a security team from outside looked at it? | **No.** What they need is in [security-review.md](security-review.md) |
 | Who helps? | The [issues](https://github.com/AgentFlick/agentflick/issues) of the repository. This is a young open-source project without a support contract, and only the newest version gets security fixes ([SECURITY.md](../SECURITY.md)) |
 

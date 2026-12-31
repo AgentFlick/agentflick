@@ -35,7 +35,7 @@ Do not install both.
 
 **Protection is always on, and an agent works in one of two ways.** Begin with *ask*; nothing has to be set up for it.
 
-| | Ask | Split (`split`, after 0.0.4) |
+| | Ask | Split (`split`, since 0.0.5) |
 |---|---|---|
 | Who reads what strangers wrote | the agent itself | a second agent, the reader |
 | What the agent that acts gets of it | the whole text | a number, a date or a yes, nothing else |
@@ -119,13 +119,13 @@ a private address on purpose, like a cloud provider's private endpoint: `--set d
 **The image is signed.** The chart names it by its content, not only by its tag. This shows that the release workflow of this repository built it:
 
 ```bash
-gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.4 -R AgentFlick/agentflick
+gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.5 -R AgentFlick/agentflick
 ```
 
 and this lists everything in it:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.4 --format '{{json .SBOM}}'
+docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.5 --format '{{json .SBOM}}'
 ```
 
 **Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
@@ -146,7 +146,7 @@ chart renders these files. Replace also needs `deploy/substrate/worker-egress.ya
 Start the service before Substrate needs it:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
 It enforces from the first request on (`strict`). If agents are at work already, begin with a trial, which only logs what it would refuse: add `--set relayMode=shield`
@@ -210,7 +210,7 @@ From here until AgentFlick runs, actors have no way out. This removes Substrate'
 installs one for AgentFlick). Then:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 ```
 
 `workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
@@ -285,13 +285,13 @@ An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zo
 If the list holds only what you want stopped:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set relayMode=strict
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --reuse-values --set relayMode=strict
 ```
 
 **Changing the address list.** Edit `my-zones.yaml`, then:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set-file zones=my-zones.yaml
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
 kubectl -n ate-system rollout restart sts/agentflick-egress   # augment: sts/agentflick-extproc
@@ -495,7 +495,7 @@ Once a session has read something from outside, a call to a server on the list p
 `to` lists and everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other
 call waits for a person.
 
-**What an answer holds** (`reads`, after 0.0.4). Without it a session counts as having read outside text and private data as soon as it connects to a `shared_store`: before it has
+**What an answer holds** (`reads`, since 0.0.5). Without it a session counts as having read outside text and private data as soon as it connects to a `shared_store`: before it has
 read a single mail, for a client asks each of its servers for the tools when it starts. With `reads` the gateway goes by the messages. The greeting and the list of tools
 count for nothing, a tool in `reads` for what you say of it, and everything else for all that the zone says: a tool that you have not named, a resource, a prompt (the lists of them too), whatever the
 server says without being asked (a line for the log beside an answer, for example), and whatever the gateway cannot read. `reads: {}` names no tool and still helps: then a session has read something once it has called
@@ -507,7 +507,7 @@ channel, a guest or a meeting. So are the answers of tools that write: the one t
 with files that strangers wrote (a bill, a mounted folder), whoever starts it has to say so: `python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted`. An actor made from a tag counts like that anyway.
 For a host in `untrusted_content` or `external_sink` `reads` changes nothing, and under `"*"` it is refused: anybody's server can have a tool of the same name.
 
-**A reader: another agent reads, and only a number comes back** (`split`, after 0.0.4). This is the *split* way of [section 1](#1-choose). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
+**A reader: another agent reads, and only a number comes back** (`split`, since 0.0.5). This is the *split* way of [section 1](#1-choose). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
 one asks it through a tool whose answers the gateway holds to a shape. An agent that knows only "3" or "no" has read nothing from outside, and goes on without a question.
 
 ```yaml
@@ -555,7 +555,7 @@ things that you set up:
 
 What you gain there is smaller, for in augment AgentFlick does not know one tool from another: the agent that asks is not held to the 4 KB for `allowed` services.
 
-**A cleaner: a text comes through without the instructions in it** (`clean`, after 0.0.4, off unless you name one). Where a number is not enough, a program of yours can go over the text first, usually a model that
+**A cleaner: a text comes through without the instructions in it** (`clean`, since 0.0.5, off unless you name one). Where a number is not enough, a program of yours can go over the text first, usually a model that
 is told to take out every instruction:
 
 ```yaml

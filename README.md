@@ -7,7 +7,7 @@ reads). With Agent Substrate the gateway can terminate TLS for hosts you choose,
 agent never sees; for those hosts the gateway sees the content. It reduces leaks; it does not guarantee that none get
 through.
 
-Website: <https://agentflick.dev> · Status: early (0.0.4).
+Website: <https://agentflick.dev> · Status: early (0.0.5).
 
 Three ways to run it:
 
@@ -45,7 +45,7 @@ agent ──▶ Relay ──▶ target
   upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
 
 **Two ways to work under this protection.** *Ask*: one agent reads and acts, and once it has read what a stranger wrote, a risky step waits for a person's yes. *Split* (on Agent
-Substrate, after 0.0.4): one agent reads and another acts, and all that passes between them is a number, a date or a yes, so nobody has to be asked. Begin with ask (about single tool calls where AgentFlick
+Substrate, since 0.0.5): one agent reads and another acts, and all that passes between them is a number, a date or a yes, so nobody has to be asked. Begin with ask (about single tool calls where AgentFlick
 replaces Substrate's gateway, elsewhere about hosts). Split is for jobs that you say
 yes to every time, and it has a price: a second agent, and a stranger can still choose the number, so keep payments and deletions with ask
 ([which one, and how](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#1-choose)).
