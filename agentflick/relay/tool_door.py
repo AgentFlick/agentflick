@@ -251,16 +251,16 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools | Callable[[str, 
     else:
         name, said, fields = named, {k: v for k, v in params.items() if k != "name"}, (tools.to or {}).get(named)
         free = any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free)
-    who = []
+    got, who = set(_receivers(said, fields or ())), []
+    new = {w for w, _ in got if not _known(w, tools) and not _in_task(w, task)}
     if fields is not None:
-        got = set(_receivers(said, fields))
-        who = sorted({w for w, _ in got if not _known(w, tools) and not _in_task(w, task)} | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
+        who = sorted(new | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
         if not who and any(field for _, field in got):
             return written, Call(number, _place(name, sorted({w for w, _ in got})), passes=True)
         free = free and not who  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
     if free:
         return written, None
-    return written, Call(number, f"{_place(name, who)} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said), strange=bool(who))
+    return written, Call(number, f"{_place(name, who)} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said), strange=bool(who or new))
 
 
 def _said_of(names: Mapping[str, Any] | None, name: Any) -> Any:

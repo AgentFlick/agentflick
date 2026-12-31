@@ -1107,8 +1107,8 @@ class Relay:
         The text for the agent, or None: it may go."""
         if call is None or self.mode not in ("shield", "strict"):
             return None
-        if call.why and host not in self.tools and self.engine.why_not(session, "sensitive_write") is None:
-            return None  # nobody has said that only messages which can be read may go there
+        if call.why and host not in self.tools and self.engine.why_not(session, "sensitive_write") is None and not believes(self.tools):
+            return None  # nobody has said that only messages which can be read may go there. With a cleaner it may give something to a stranger, and that waits in every session
         if call.passes:
             self.emit(ev="tool", conn=f"{conn_id}t", dest=host, zone=self.effective_zone(host), agent=session, tool=call.place, bytes=cost)
             return None

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import contextlib
 import datetime as dt
 import itertools
@@ -938,7 +939,7 @@ class Mitm:
         if fresh := b"\r\n\r\n" not in so_far:
             so_far += data
         head, whole, first = so_far.partition(b"\r\n\r\n")
-        if re.match(rb"HTTP/1\.1 [45]", head):
+        if re.match(rb"HTTP/1\.1 [45]", head):  # most servers have no such stream and say so. No official client shows the text of that to a model
             return True
         over = _is_whole(so_far) if fresh else re.search(rb"(?i)\r\ntransfer-encoding:", head) is not None and (b"\r\n" + data).endswith(b"\r\n0\r\n\r\n")
         said = first if fresh else data
@@ -953,10 +954,10 @@ class Mitm:
         so_far += data
         _final(so_far)
         head, there, _ = so_far.partition(b"\r\n\r\n")
-        if not there or not head.startswith((b"HTTP/1.1 200 ", b"HTTP/1.0 200 ")):  # of any other answer a client's library takes no message
-            return bool(there)
+        if not there:
+            return False
         whole = _is_whole(so_far)
-        if (whole or b"\n" in data) and (len(so_far) > tool_door.MESSAGE_MAX or next(tries) > 1000 or await self._look_through(relay, agent, host, speaks_aside, bytes(so_far))):
+        if (whole or b"\n" in data or b"\r" in data or not SAYS_ITS_END.search(head)) and (len(so_far) > tool_door.MESSAGE_MAX or next(tries) > 1000 or await self._look_through(relay, agent, host, speaks_aside, bytes(so_far))):
             relay.brings(agent, host, None)
             await relay.kept(agent)
             return True
@@ -974,7 +975,7 @@ class Mitm:
                                                                lambda name: relay.effective_zone(name) in STRANGERS, relay.task_texts.get(agent, ""))
         if text := relay.refuse_call(agent, host, call, len(body), conn_id=conn):
             return forward, raw, tool_door.tool_answer(call, text), None
-        if calls and relay.mode == "strict" and not relay.audit and not for_all.watch and relay.engine.why_not(agent, "sensitive_write") is not None:
+        if calls and relay.mode == "strict" and not relay.audit and not for_all.watch and (relay.engine.why_not(agent, "sensitive_write") is not None or tool_door.believes(relay.tools)):
             return _with_length(forward, written), written, None, None
         return _in_plain(forward) if lists else forward, raw, None, path if lists else None
 
@@ -1432,21 +1433,28 @@ def _json_to_read(head: bytes) -> int:
     return min(length, MAX_BODY) if length <= tool_door.MESSAGE_MAX or "text/event-stream" in sent.get("accept", "").lower() else 0
 
 
+SAYS_ITS_END = re.compile(rb"(?i)\r\n(?:content-length|transfer-encoding):")
+BLANK_LINE = re.compile(rb"(?:\r\n|\n|\r(?!\n)){2}")  # the end of an event: each of the three ends a line
+UNREADABLE = object()
+
+
 def messages(answer: bytes) -> Iterator[Any]:
-    """What has come so far of an MCP server's answer in HTTP: one message in JSON, or those in the events of a stream. None for each part that is not whole yet, or something else."""
+    """What has come so far of an MCP server's answer in HTTP: one message in JSON, or those in the events of a stream. None for each part that is empty or not whole yet,
+    UNREADABLE for one that is whole and no JSON: a client may see something in it. Whatever the status is, because the clients take a message with 201 too, and an error with 400."""
     head, _, body = answer.partition(b"\r\n\r\n")
-    if not re.match(rb"HTTP/1\.[01] 200 ", head) or re.search(rb"(?i)\r\ncontent-encoding:(?![ \t]*identity[ \t]*(?:\r|\Z))", head):
+    if re.search(rb"(?i)\r\ncontent-encoding:(?![ \t]*identity[ \t]*(?:\r|\Z))", head):
         return
     if re.search(rb"(?i)\r\ntransfer-encoding:", head):
         body = unchunked(body, partly=True)
     if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         return
     stream = re.search(rb"(?i)\r\ncontent-type:[ \t]*text/event-stream", head)
-    for said in (b"".join(re.findall(rb"(?m)^data: ?(.*?)\r?$", event)) for event in re.split(rb"\r?\n\r?\n", body)) if stream else [body]:
+    parts = [b"\n".join(re.findall(rb"(?:\A|[\r\n])data: ?([^\r\n]*)", event)) for event in BLANK_LINE.split(body.removeprefix(codecs.BOM_UTF8))] if stream else [body]
+    for left, said in zip(range(len(parts))[::-1], parts):
         try:
-            yield json.loads(said)
+            yield json.loads(said.decode(errors="replace"))  # as the clients do: a byte that is no UTF-8 hides nothing from them
         except (ValueError, RecursionError):
-            yield None
+            yield UNREADABLE if said.strip() and (left or _is_whole(bytearray(answer)) or not (stream or SAYS_ITS_END.search(head))) else None
 
 
 def one_text(answer: bytes, number: Any) -> tuple[str, Any, bool] | None:
@@ -1465,11 +1473,16 @@ def one_text(answer: bytes, number: Any) -> tuple[str, Any, bool] | None:
 
 
 def speaks_aside(answer: bytes) -> bool:
-    """Whether a server says something in its answer that is no answer: a line for the log, a question. The numbers of a progress are no text. Of what cannot be read: yes."""
+    """Whether a server says something in its answer that is no answer: a line for the log, a question. The numbers of a progress are no text. Of what cannot be read: yes, but for a
+    401, which comes before the server has looked at anything, and many servers explain it in a line of text."""
     head, _, body = answer.partition(b"\r\n\r\n")
+    if re.match(rb"HTTP/1\.[01] 401 ", head):
+        return False
     if re.search(rb"(?i)\r\ncontent-encoding:(?![ \t]*identity[ \t]*(?:\r|\Z))", head) or sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         return True
     for said in messages(answer):
+        if said is UNREADABLE:
+            return True
         for m in said if isinstance(said, list) else [said]:
             if isinstance(m, dict) and "method" in m:
                 params = m.get("params") or {}

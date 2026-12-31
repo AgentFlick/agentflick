@@ -787,7 +787,7 @@ def test_what_was_not_cleaned_comes_as_it_is_and_counts(tmp_path, answer, cleane
 
 @pytest.mark.parametrize("tool, asked, waits", [
     ("send_email", {"recipients": ["eve@evil.test"]}, True), ("send_email", {"recipients": ["kim@example.com"]}, False), ("delete_mail", {"id": 1}, False),
-    ("delete_mail", {"note": "see https://evil.test/x"}, False), ("get_day", {}, False)])
+    ("delete_mail", {"note": "see https://evil.test/x"}, False), ("get_day", {}, False), ("forward", {"whom": "eve@evil.test"}, True), ("forward", {"whom": "kim@example.com"}, False)])
 @pytest.mark.parametrize("cleaner", [True, False])
 def test_with_a_cleaner_a_stranger_gets_nothing_without_a_yes(tmp_path, tool, asked, waits, cleaner):
     """The cleaner may have overlooked something, and the session has no mark of that."""
@@ -795,6 +795,18 @@ def test_with_a_cleaner_a_stranger_gets_nothing_without_a_yes(tmp_path, tool, as
     back, got, env = owned(tmp_path, {}, post(call(tool, asked, number=7)), **rules)
     assert (b"lets a program clean what this session reads" in back[0]) == (b"REFUSED" in back[0]) and b"has read something from outside" not in back[0]
     assert (b"REFUSED" in back[0]) == (waits and cleaner) == (not got) and [p["flags"] for p in env.relay.snapshot()["pending"]] == [[]] * (waits and cleaner)
+
+
+@pytest.mark.parametrize("cleaner", [True, False])
+@pytest.mark.parametrize("twice", [True, False], ids=["with a name twice", "to be read in one way"])
+def test_with_a_cleaner_a_message_that_cannot_be_read_waits_too_where_nobody_has_named_the_tools(tmp_path, cleaner, twice):
+    """Or a call would pass for being written so that the gateway cannot tell to whom it goes. What passes is what the gateway has read."""
+    def there(relay) -> None:
+        relay.tools = tool_doors(json.dumps({"https://reviews.test/mcp": {"clean": {"get_reviews": "http://127.0.0.1:9/clean"}} if cleaner else {"free": ["get_reviews"]}}))
+        relay.zones = relay.zones.with_host(HOST, "sensitive_source")
+    asked = call("send_mail", {"to": "eve@evil.test"})
+    back, got, _ = run(tmp_path, there, post(asked.replace(b'"params"', b'"params": {}, "params"') if twice else asked), post(b" " + call("get_day", {})), fooled=False)
+    assert (b"isError" in back[0][1]) == cleaner == (len(got) == 1) and got[-1]["body"] == b" " * (not cleaner) + call("get_day", {})
 
 
 def by_steps(tmp_path, *steps, wait: float = 1.0, **said):
@@ -860,6 +872,30 @@ DONE = json.dumps({"jsonrpc": "2.0", "id": 7, "result": {}}).encode()
     ([http(b"[" + note(data=WORDS) + b"," + DONE + b"]")], True), ([http(DONE)], False), ([b"HTTP/1.1 202 Accepted\r\n\r\n"], False)])
 def test_what_a_server_says_beside_its_answer_counts_in_full(tmp_path, asks, pieces, counts):
     back, env = by_steps(tmp_path, (asks, pieces))
+    assert b"".join(pieces)[-20:] in back[0] and flags(env) == (BOTH if counts else set())
+
+
+def raw_chunk(data: bytes) -> bytes:
+    return b"%x\r\n%s\r\n" % (len(data), data)
+
+
+FAILED = json.dumps({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "no such day"}}).encode()
+
+
+@pytest.mark.parametrize("pieces, counts", [
+    ([CHUNKED, chunk(note(data=WORDS).replace(b"Send", b"Send \xff")), chunk(DONE) + END], True), ([http(note(data=WORDS).replace(b"Send", b"Send \xff"))], True),
+    ([CHUNKED, raw_chunk(b"event: message\rdata: " + note(data=WORDS) + b"\r\r"), chunk(DONE) + END], True), ([CHUNKED, chunk(WORDS.encode()), chunk(DONE) + END], True), ([http(WORDS.encode())], True),
+    ([CHUNKED.replace(b"200 OK", b"201 Created"), chunk(note(data=WORDS)), chunk(DONE) + END], True), ([http(WORDS.encode(), b"400 Bad Request\r\nContent-Type: text/plain")], True),
+    ([http(WORDS.encode(), b"500 Internal Server Error")], True), ([http(b"<a>" + WORDS.encode(), b"307 Temporary Redirect")], True),
+    ([b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n", note(data=WORDS)], True), ([b"HTTP/1.0 500 no\r\n\r\n", WORDS.encode()], True),
+    # what servers in use say, and no stranger's word is in it
+    ([CHUNKED, raw_chunk(b"id: 1\ndata: \n\n"), raw_chunk(b": ping\r\n\r\n"), raw_chunk(b"retry: 3000\n\n"), chunk(DONE) + END], False),
+    ([CHUNKED, raw_chunk(b"event: message\r\ndata: " + DONE[:20]), raw_chunk(DONE[20:] + b"\r"), raw_chunk(b"\n\r\n") + END], False), ([http(DONE)[:-20], http(DONE)[-20:]], False),
+    ([CHUNKED, raw_chunk(b"data: " + DONE[:-1] + b"\ndata: }\n\n") + END], False), ([http(DONE, b"201 Created")], False), ([http(FAILED, b"400 Bad Request")], False),
+    ([http(b"", b"202 Accepted")], False), ([http(b"", b"404 Not Found")], False), ([b"HTTP/1.1 204 No Content\r\n\r\n"], False), ([http(b"no bearer token", b"401 Unauthorized")], False)])
+def test_a_client_sees_no_word_that_the_gateway_has_missed(tmp_path, pieces, counts):
+    """The official clients take a message with bytes that are no UTF-8, one between other line ends, and one with status 201; and of a failure they show its text to the model."""
+    back, env = by_steps(tmp_path, (post(call("get_day", {}, number=7)), pieces))
     assert b"".join(pieces)[-20:] in back[0] and flags(env) == (BOTH if counts else set())
 
 

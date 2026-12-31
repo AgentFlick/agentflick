@@ -498,7 +498,7 @@ call waits for a person.
 **What an answer holds** (`reads`, since 0.0.5). Without it a session counts as having read outside text and private data as soon as it connects to a `shared_store`: before it has
 read a single mail, for a client asks each of its servers for the tools when it starts. With `reads` the gateway goes by the messages. The greeting and the list of tools
 count for nothing, a tool in `reads` for what you say of it, and everything else for all that the zone says: a tool that you have not named, a resource, a prompt (the lists of them too), whatever the
-server says without being asked (a line for the log beside an answer, for example), and whatever the gateway cannot read. `reads: {}` names no tool and still helps: then a session has read something once it has called
+server says without being asked (a line for the log beside an answer, for example), and whatever the gateway cannot read: a failure in plain text too, but for a 401. `reads: {}` names no tool and still helps: then a session has read something once it has called
 the first one. The log says which tool it was (`signal_untrusted`, `signal_sensitive`).
 
 `reads` is your word, and nothing that a server says of itself ever takes its place. **Name a tool only if no stranger can write a word of what it returns.** Names are words too: of a file, a
