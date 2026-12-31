@@ -56,6 +56,7 @@ class Tunnel:
         grant: Grant | None = None,
         no_limit: str | None = None,
         ours: bool = False,
+        quiet: bool = False,
     ) -> None:
         self.relay = relay
         self.prefix = prefix  # bytes already read from the client, the first outbound data
@@ -63,6 +64,7 @@ class Tunnel:
         self.approved = approved or no_limit is not None  # human approval: no budget cut
         self.paid = paid  # charged with gate.connection_cost_bytes: the budget does not count its TLS opening
         self.ours = ours  # the TLS opening is the front end's own
+        self.quiet = quiet  # the front end says of each message what its answer holds
         self.grant = grant        # the approval itself: it may carry its own byte and time limit
         self.conn = conn_id
         self.session = session
@@ -103,7 +105,7 @@ class Tunnel:
             self.relay.engine.open(self.conn, self.session, self.dest, self.gate_zone, approved=self.approved, paid=self.paid, ours=self.ours,
                                    known=self.grant.known if self.grant is not None and self.no_limit is None else None)
         self.relay.emit(ev="open", conn=self.conn, dest=self.dest, zone=self.zone, mode=self.mode, agent=self.agent,
-                        reason=self.no_limit)
+                        reason=self.no_limit or ("by_message" if self.quiet else None))
         try:
             await asyncio.gather(
                 self._pump("out", self.client_reader, self.up_writer),

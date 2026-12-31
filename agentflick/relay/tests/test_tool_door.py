@@ -10,7 +10,7 @@ import time
 import pytest
 
 from agentflick.relay.config import ConfigError, Zones
-from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, for_all, read, tool_answer, tool_doors, unnamed
+from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, brings, for_all, read, tool_answer, tool_doors, unnamed
 
 SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail", "add_event"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
                                   "known": ["@Example.com", "bob@partner.test", "#general"]}}
@@ -294,3 +294,32 @@ def test_what_holds_for_every_server():
     assert waits(message("list_and_send"), {}, for_all(said)) is None and waits(message("post", {"channel": "#general"}), {}, for_all(said)) is None
     assert waits(message("post", {"channel": "#all"}), {}, for_all(said)) == "post to #all"
     assert for_all({}) == Tools() and for_all(tool_doors('{"*": {"free": ["*"]}}')) is None                # switched off
+
+
+READS = {"get_day": [], "get_*": ["private"], "get_reviews_*": ["outside"], "search_all": ["private", "outside"]}
+
+
+@pytest.mark.parametrize("method, name, flags", [
+    ("tools/call", "get_day", []), ("tools/call", "get_iban", ["sensitive"]), ("tools/call", "get_reviews_hotel", ["untrusted"]), ("tools/call", "search_all", ["sensitive", "untrusted"]),
+    ("tools/call", "get_day_events", ["sensitive"]), ("tools/call", "Get_day", None), ("tools/call", "delete_mail", None),                      # the owner has not said it: what the zone says
+    ("initialize", "", []), ("ping", "", []), ("tools/list", "", []), ("notifications/initialized", "", []), ("logging/setLevel", "", []),         # the server's own words
+    ("resources/list", "", None), ("resources/read", "get_day", None), ("prompts/get", "get_day", None), ("completion/complete", "", None), ("tasks/result", "", None)])
+def test_what_an_answer_brings_is_the_owners_word(method, name, flags):
+    door = tool_doors(json.dumps({"https://a.test/mcp": {"reads": READS}}))["a.test"]["/mcp"]
+    got, what = brings(json.dumps(message(name, {}, method)).encode(), door)
+    assert got == (None if flags is None else frozenset(flags)) and what == (name if method == "tools/call" else method)
+    assert brings(json.dumps(message(name, {}, method)).encode(), Tools()) == (None, what)                                                       # no `reads`: as before
+
+
+def test_the_answer_to_a_question_of_the_servers_counts_in_full():
+    door = tool_doors(json.dumps({"https://a.test/mcp": {"reads": READS}}))["a.test"]["/mcp"]
+    assert brings(b'{"jsonrpc": "2.0", "id": 1, "result": {}}', door) == (None, "")
+
+
+@pytest.mark.parametrize("url, reads", [
+    ("https://a.test/mcp", {"x": ["strangers"]}), ("https://a.test/mcp", {"x": "outside"}), ("https://a.test/mcp", {"x": None}), ("https://a.test/mcp", {"*x": []}), ("https://a.test/mcp", ["x"]),
+    ("https://a.test/mcp", {"": []}), ("https://a.test/mcp", None),
+    ("*", {"get_day": []})])                                                                                                                   # anybody's server can have a tool of that name
+def test_a_wrong_word_about_answers_stops_the_start(url, reads):
+    with pytest.raises(ConfigError, match="reads"):
+        tool_doors(json.dumps({url: {"reads": reads}}))

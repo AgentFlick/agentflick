@@ -1566,7 +1566,7 @@ function describeAdmin(e) {
     case "quarantine": return `Session quarantined${e.agent ? `: ${e.agent}` : ""} (${e.actor})`;
     case "quarantine_lift": return `Quarantine lifted${e.agent ? `: ${e.agent}` : ""}`;
     case "task": return `The task of ${e.agent ?? "a session"} was named: whom it names may get something by a tool`;
-    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `${e.actor === "gateway" ? `Asked ${e.dest} for something stored there` : "Agent reported"} flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
+    case "signal_sensitive": case "signal_untrusted": case "signal_egress": return `${e.tool ? `Called ${e.tool} at ${e.dest}` : e.actor === "gateway" ? `Asked ${e.dest} for something stored there` : "Agent reported"} flag: ${e.reason.slice(7)}${e.agent ? ` (${e.agent})` : ""}`;
     case "gate_approve": return `${e.minutes ? `Approval for ${e.minutes} minutes` : "One-time approval"}${e.limit ? `, ${upTo(e.limit)}` : ""}: ${e.agent ? `${e.agent} → ` : ""}${e.dest}${e.tool ? ` ${e.tool}` : ""} (${zoneName(e.zone)})`;
     case "gate_deny": return `No to ${e.agent ? `${e.agent} → ` : ""}${e.dest}${e.tool ? ` ${e.tool}` : ""}`;
     default: return e.reason ?? "change";

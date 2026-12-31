@@ -1195,6 +1195,12 @@ class Relay:
             log.info("%s: `%s` names something stored at %s: it counts as private data", session, field, host)
             self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason="signal_sensitive")
 
+    def brings(self, session: str, host: str, flags: Iterable[str] | None, what: str | None = None) -> None:
+        """The answer of this host may hold this (tool_door.brings()): for a connection that was opened `quiet`, before the agent can have the answer. None: all that the zone says."""
+        for flag in sorted(self.cfg.gate.flags.get(self.effective_zone(host), frozenset()) - {"egress"} if flags is None else flags):
+            if self.engine.raise_flag(session, flag, host):
+                self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason=f"signal_{flag}", tool=what)
+
     def sets_key(self, session: str, host: str) -> None:
         """The gateway puts the owner's key into requests to this host: it has most likely the owner's data, and in no zone nobody notices a read.
         Only said: which zone is right depends on who else can write and read there, and a wrong one either stops honest work or lets data out."""
@@ -1537,7 +1543,7 @@ class Relay:
     async def admit(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int, *,
                     agent: str | None, source: str, prefix: bytes = b"", established: bool = False,
                     on_refusal: Callable[[str], Awaitable[None]] | None = None, conn_id: str | None = None,
-                    fixed_page: bool = False, reads_requests: bool = False) -> None:
+                    fixed_page: bool = False, reads_requests: bool = False, quiet: bool = False) -> None:
         """Sends an identified connection through the gate, the address check and the sensor.
 
         `handle_client` finds the identity in Proxy-Authorization and comes here. Another front end (e.g. an
@@ -1549,6 +1555,7 @@ class Relay:
         is_fixed_page() accepted; not a byte of it is the agent's, so the session pays a flat price and no record is held to the budget.
         `reads_requests`: the caller holds each request to what the host's zone takes (REQUEST_ZONES); any other connection there is refused.
         It speaks TLS with the host itself, so the TLS opening is not the agent's and takes nothing from a budget.
+        `quiet`: the caller says for each request what its answer holds (brings()): the connection alone brings nothing.
         """
         _ESTABLISHED.set(established)
         _ON_REFUSAL.set(on_refusal)
@@ -1657,7 +1664,7 @@ class Relay:
         asked |= {"t": time.time()}
         state = self.engine.session(session)
         before = frozenset(state.flags)
-        if not self.engine.admit(session, gate_zone, force=granted, paid=name is not None, **asked) and mode == "strict":
+        if not self.engine.admit(session, gate_zone, force=granted, paid=name is not None, quiet=quiet, **asked) and mode == "strict":
             await self._gate_block(writer, conn_id, session, host, zone, agent, self.engine.why_not(session, gate_zone, **asked) or "gate_block")
             return
         raised = {flag: state.sources[flag] for flag in state.flags - before}
@@ -1720,7 +1727,7 @@ class Relay:
         no_limit = ("fixed_page" if fixed_page else zone if zone in REQUEST_ZONES and reads_requests
                     else "write_paths" if named and "egress" not in self.cfg.gate.flags.get(zone, ()) else None)
         tunnel = Tunnel(self, conn_id, session, host, port, zone, mode, reader, writer, up_reader, up_writer,
-                        agent=agent, prefix=prefix, approved=granted, paid=paid, grant=grant, no_limit=no_limit, ours=reads_requests)
+                        agent=agent, prefix=prefix, approved=granted, paid=paid, grant=grant, no_limit=no_limit, ours=reads_requests, quiet=quiet)
         self.tunnels.add(tunnel)
         try:
             if not established:

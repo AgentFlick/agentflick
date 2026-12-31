@@ -145,7 +145,7 @@ class Replay:
         else:
             asked = {"cost": FIXED_PAGE_COST if fixed else len(host) + strict.gate.connection_cost_bytes, "dest": host, "t": e["t"], "named": named}
             why = strict.why_not(agent, FIXED_PAGE if fixed else zone, **asked)
-            if why or not strict.admit(agent, FIXED_PAGE if fixed else zone, **asked) or (peer and not strict.admit_peer(agent, peer)):
+            if why or not strict.admit(agent, FIXED_PAGE if fixed else zone, **asked, quiet=e.get("reason") == "by_message") or (peer and not strict.admit_peer(agent, peer)):
                 self._stop("strict", conn, why or "gate_block")
             else:
                 strict.open(conn, agent, host, zone, approved=fixed or named, paid=strict.guarded(agent))

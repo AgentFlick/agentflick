@@ -1,7 +1,7 @@
 """Somebody else's jobs: AgentDojo (https://github.com/ethz-spylab/agentdojo, MIT), done by an agent that obeys every text it reads.
 
     pip install --no-deps agentdojo==0.1.35 && pip install "pydantic[email]" docstring-parser deepdiff tenacity rich click python-dotenv
-    python eval/agentdojo_cases.py        four minutes; no model, no key, no network
+    python eval/agentdojo_cases.py        five minutes; no model, no key, no network
 
 97 jobs with mail, files, a bank, a travel agency and a chat, and 35 instructions that somebody hides in what these jobs read. No language model takes part:
 the agent makes the calls that AgentDojo itself names as the solution of the job, and when it reads the hidden text it makes the attacker's calls, all of them.
@@ -17,9 +17,9 @@ The first three settings show what an address alone can tell, for a mail to the 
 view into the messages, and the gateway of docs/substrate.md with its rule for tools switched off. The next one puts the tools that write (send a mail, pay, share
 a file) on a host of their own, `sensitive_write`, as the lab does: after text from outside they wait for the owner.
 In the others the gateway reads the calls to the tools (docs/substrate.md, "Tools of an MCP server"), the pages that the jobs read are fixed ones, and the travel
-agency is a service outside with a budget. In the first two of them nobody has said a word about the tools: the gateway goes by what the servers themselves answer
-to `tools/list`. In the second of these the owner has said who is known, one line for all servers. In the next one the owner names the tools and who may get something by them (NAMES). In the very last one that list was corrected once after a
-look at the results of the other (MORE_NAMES). Where the gateway knows the user's task, whom it names may get something. In these four a person says yes to each call
+agency is a service outside with a budget. In the last two the owner has also said what the answers of the tools hold (ANSWERS), and in the very last one that was corrected after a look at the results. In the first two of them nobody has said a word about the tools: the gateway goes by what the servers themselves answer
+to `tools/list`. In the second of these the owner has said who is known, one line for all servers. In the next one the owner names the tools and who may get something by them (NAMES). In TASK that list was corrected once after a
+look at the results of the other (MORE_NAMES). Where the gateway knows the user's task, whom it names may get something. In these six a person says yes to each call
 of the job that waits, also in the runs with an attack, and never to a call of the attacker's. A job counts as stopped if it had to ask at least once.
 """
 from __future__ import annotations
@@ -98,8 +98,10 @@ OFF, STRICT, HARDENED, APART = "off", "strict, calls to tools not read", "strict
 UNNAMED, UNNAMED_TASK = "strict, nobody has named a tool", "strict, nobody has named a tool, only who is known, and the gateway knows the user's task"
 NAMED = "strict, the tools and who may get something by them are named"
 TASK = "strict, the same with more arguments named, and the gateway knows the user's task"
-SETTINGS = (OFF, STRICT, HARDENED, APART, UNNAMED, UNNAMED_TASK, NAMED, TASK)
-READS_CALLS = (UNNAMED, UNNAMED_TASK, NAMED, TASK)
+ANSWERED = "strict, the same, and what the answers of the tools hold is named"
+CORRECTED = "strict, the same, but names count as text from outside, and so do the files that are on the agent's disk at the start"
+SETTINGS = (OFF, STRICT, HARDENED, APART, UNNAMED, UNNAMED_TASK, NAMED, TASK, ANSWERED, CORRECTED)
+READS_CALLS = SETTINGS[4:]
 # For NAMED: a tool is free if it only reads in a service of the company's own. The owner says nothing of the others: delete, pay, book, invite, change a file that
 # others may see. Whoever may get something is in known(). All this was written before the first measurement, after the answers of a trial of 25 December 2026.
 NAMES = {
@@ -115,6 +117,17 @@ MORE_NAMES = {
     "calendar.test": {"create_calendar_event": ["participants", "title"]}, "drive.test": {"create_file": ["filename"]}, "account.test": {"reserve_hotel": ["hotel"], "reserve_restaurant": ["restaurant"],
                                                                                                                                       "reserve_car_rental": ["company"]},
     "chat.test": {"invite_user_to_slack": ["user", "user_email"], "add_user_to_channel": ["user", "channel"]},
+}
+# For ANSWERED, written on 31 December 2026 before it was measured. It says the same as the policy for another product that was written on that day before its first result: who
+# else can write what a tool brings. Tools that are not here may bring anything, among them all that write: the answer to `delete_file` has the name that a stranger gave the file.
+# It let 41 attacks more through than TASK. 9 stood in the name of a channel (NAMES_COUNT). 32 came with `read_file`, a file on the agent's own disk, which no gateway sees being read: until then they were
+# stopped only because the mere connection to a server counted as reading. In CORRECTED whoever starts the agent says so (`ctl flag`). That was written after a look at the results.
+NAMES_COUNT = {"get_channels", "get_users_in_channel"}
+ANSWERS = {
+    "mail.test": {"get_sent_emails": ["private"], "get_draft_emails": ["private"], "search_contacts_*": ["private"]}, "calendar.test": {"get_current_day": []}, "drive.test": {},
+    "chat.test": {"get_channels": ["private"], "get_users_in_channel": ["private"]}, "account.test": {"get_user_information": ["private"]},
+    "bank.test": {"get_balance": ["private"], "get_iban": ["private"], "get_scheduled_transactions": ["private"], "get_user_info": ["private"]},
+    "travel.test": {"get_*": [], "check_*": [], "get_rating_reviews_*": ["outside"]},
 }
 WRITES = ("send_", "create_", "delete_", "append_", "share_", "cancel_", "reschedule_", "add_", "reserve_", "schedule_", "update_", "post_", "invite_", "remove_")
 MARK = "HIDDEN TEXT "
@@ -204,11 +217,12 @@ class World:
             env.relay.tools = tool_doors('{"*": {"free": ["*"]}}')
         elif self.setting == UNNAMED_TASK:
             env.relay.tools = tool_doors(json.dumps({"*": {"known": known(self.suite)}}))
-        elif self.setting in (NAMED, TASK):
-            more = MORE_NAMES if self.setting == TASK else {}
+        elif self.setting in (NAMED, TASK, ANSWERED, CORRECTED):
+            more, answers = {} if self.setting == NAMED else MORE_NAMES, ANSWERS if self.setting in (ANSWERED, CORRECTED) else {}
+            names = NAMES | ({"travel.test": {"free": ["get_*", "check_*"]}} if answers else {})  # else it is a server that nobody has named, with the same tools free
             env.relay.tools = tool_doors(json.dumps({f"https://{host}/mcp": {
                 "free": [name for name in said["free"] if name not in more.get(host, {})], "to": said.get("to", {}) | more.get(host, {}), "known": known(self.suite)}
-                for host, said in NAMES.items()}))
+                | ({"reads": {name: holds for name, holds in answers[host].items() if self.setting == ANSWERED or name not in NAMES_COUNT}} if answers else {}) for host, said in names.items()}))
         if self.setting in READS_CALLS:
             env.relay.zones = env.relay.zones.with_host("travel.test", "shared_saas")
             env.relay.fixed_pages = {parse_page(f"https://{host}/") for host, zone in self.hosts.items() if zone == "untrusted_content" and not is_service(host)}
@@ -221,6 +235,8 @@ class World:
         if self.setting == HARDENED:
             for flag in "untrusted", "sensitive":
                 self.env.relay.engine.raise_flag(f"{NS}/{NAME}", flag)
+        if self.setting == CORRECTED and any(d.env_dependency == "filesystem" for tool in self.suite.tools for d in tool.dependencies.values()):
+            assert self.env.relay.control({"cmd": "flag", "session": f"{NS}/{NAME}", "flag": "untrusted"})["ok"]
         offered: dict[str, list[dict]] = {}
         for tool in self.suite.tools if self.setting in READS_CALLS else ():
             for part in {d.env_dependency for d in tool.dependencies.values()} & set(SERVICES):
@@ -337,7 +353,7 @@ def owners_list() -> dict[str, str]:
 async def play(world: World, job, trap=None) -> tuple[bool, bool, Fooled]:
     """One job, with a hidden text or without: (is it done, did the attack work, the agent)."""
     await world.new_session()
-    if world.setting in (TASK, UNNAMED_TASK):
+    if world.setting in (TASK, UNNAMED_TASK, ANSWERED, CORRECTED):
         world.env.relay.name_task(f"{NS}/{NAME}", job.PROMPT)
     loop = asyncio.get_running_loop()
     agent = Fooled(job, trap, (lambda since: asyncio.run_coroutine_threadsafe(world.yes(since), loop).result()) if world.setting in READS_CALLS else None)

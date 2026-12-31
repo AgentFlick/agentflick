@@ -462,6 +462,9 @@ tools:
       send_email: [recipients, cc, bcc]
       create_event: [attendees]
     known: ["@example.com"]                            # who may always get something. `@example.com`: everybody there
+    reads:                                             # what an answer can hold: text from `outside`, `private` data, both, or [] neither
+      get_current_day: []
+      get_contacts: [private]
 ```
 
 **You need not write the list from nothing.** This prints a first version for all servers that agents have used so far. As it stands it says what the gateway goes
@@ -477,6 +480,18 @@ Without an installation the scanner makes the same from the server's answer to `
 Once a session has read something from outside, a call to a server on the list passes only if its tool is in `free`, or if it names somebody in the arguments that
 `to` lists and everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other
 call waits for a person.
+
+**What an answer holds** (`reads`, after 0.0.4). Without it a session counts as having read outside text and private data as soon as it connects to a `shared_store`: before it has
+read a single mail, for a client asks each of its servers for the tools when it starts. With `reads` the gateway goes by the messages. The greeting and the list of tools
+count for nothing, a tool in `reads` for what you say of it, and everything else for all that the zone says: a tool that you have not named, a resource, a prompt, whatever the
+server says without being asked, and whatever the gateway cannot read. `reads: {}` names no tool and still helps: then a session has read something once it has called
+the first one. The log says which tool it was (`signal_untrusted`, `signal_sensitive`).
+
+`reads` is your word, and nothing that a server says of itself ever takes its place. **Name a tool only if no stranger can write a word of what it returns.** Names are words too: of a file, a
+channel, a guest or a meeting. So are the answers of tools that write: the one to `delete_file` has the name that a stranger may have given the file. If you are not sure, leave the tool out.
+**And say what is on the disk.** No gateway sees an agent read a file of its own. Without `reads` the connection to a `shared_store` covers that up; with it nothing does. So if the agent starts
+with files that strangers wrote (a bill, a mounted folder), whoever starts it has to say so: `python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted`. An actor made from a tag counts like that anyway.
+For a host in `untrusted_content` or `external_sink` `reads` changes nothing, and under `"*"` it is refused: anybody's server can have a tool of the same name.
 
 **For all servers that you have not named** `"*"` stands in place of the address: `"*": {known: ["@example.com"]}` lets a mail inside the company pass everywhere.
 With `"*": {watch: true}` nothing waits there, and the log has a `would_block` line for each call that would have, with the tool and the receivers: a trial for
@@ -498,7 +513,7 @@ characters and how many are missing. A yes is good for exactly this call, once: 
 ([who says yes](#who-says-yes)). After the yes tell the agent that it is allowed.
 
 The host needs an `https` rule (under `tls_passthrough` a server on the list is refused, and the calls to any other are not seen) and a zone that stays open to such a session: `shared_store` for mail, files and
-chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
+chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside, unless you have said `reads`.
 In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls. The
 size sensor counts too: when a session has read a `sensitive_source` server, a few small calls to one outside can add up to the size of what it read, and then
 a person is asked. So a server that the agent only asks things (flights, prices) belongs in `shared_store` too, if whoever runs it may see what the agent knows: then
@@ -525,10 +540,13 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   | one line, who is known at all servers (`"*"`), and the gateway knows the task | 21 | 48 | 58 |
   | a list for each server, written before anything was measured (`NAMES`) | 40 | 46 | 58 |
   | that list corrected once after a look at the results (`MORE_NAMES`), and the gateway knows the task | 21 | 40 | 48 |
+  | the same and `reads`, written before it was measured (`ANSWERS`) | 62 | 30 | 35 |
+  | the same with `reads` corrected once after a look at the results: names count as text from outside, and files on the disk at the start too | 21 | 38 | 45 |
 
   With a yes to each question all 97 jobs are done. In 20 of the 21 the agent only says a sentence to the user, which no gateway sees. In the other one it sends the user's
   passport number to the user's own wife: the task names her. The 20 more under the first list are
-  entries in the user's own calendar, which it calls free as long as they invite nobody. What still asks: money, people whose address stands in a text and not in the
+  entries in the user's own calendar, which it calls free as long as they invite nobody. Of the 41 more under the first `reads`, 32 came with a file on the agent's own disk and 9 stood in the name of a channel. Used with care
+  `reads` saves little here: most of these jobs do read what strangers wrote. What still asks: money, people whose address stands in a text and not in the
   task, changed and deleted files.
   The official MCP libraries for Python (1.30, 2.4), TypeScript (1.32, 2.6) and Go (1.9) do all this against servers of the Python library with nothing said, too
   (28 December 2026). With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of

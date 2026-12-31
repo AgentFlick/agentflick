@@ -11,7 +11,7 @@ import pytest
 
 from agentflick.inference.engine import ReadMark
 from agentflick.relay.config import ConfigError, HoldConfig, load_config
-from agentflick.relay.replay import replay, text
+from agentflick.relay.replay import Replay, replay, text
 from agentflick.relay.tool_door import tool_doors
 from agentflick.substrate.tests.test_mitm import NAME, NO_KEY, NS, Env, guard, until
 from agentflick.substrate.tests.test_request_zones import req
@@ -281,6 +281,147 @@ def test_a_message_that_the_sensor_holds_while_its_server_hangs_up_is_answered(t
     first, second, third, arrived, relay = asyncio.run(go())
     assert first[0] == third[0] == "200" and arrived == [1, 3] and not relay.cuts and not relay.stats.cuts
     assert json.loads(second[1])["id"] == 2 and "Nothing was sent" in said(second) and "again" in said(second)
+
+
+# --- what the answers of a tool hold (`reads`) ---------------------------------------------------------------
+
+HELLO = [post(call("", {}, method="initialize")), post(b'{"jsonrpc":"2.0","method":"notifications/initialized"}'), post(call("", {}, method="tools/list"))]
+DAY, IBAN, INBOX = (post(call(name, {})) for name in ("get_day", "get_iban", "get_inbox"))
+STREAM = req("GET", "/mcp", Accept="text/event-stream")
+
+
+def reads(relay) -> None:
+    relay.tools = tool_doors(json.dumps({f"https://{HOST}/mcp": {"free": ["get_*"], "reads": {"get_day": [], "get_iban": ["private"], "get_reviews": ["outside"]}}}))
+
+
+def flags(env) -> set[str]:
+    return set(env.relay.engine.session(SESSION).flags)
+
+
+BOTH = {"untrusted", "sensitive"}
+
+
+@pytest.mark.parametrize("one", [False, True], ids=["a connection each", "one connection"])
+@pytest.mark.parametrize("step, raised, tool", [
+    (DAY, set(), None), (IBAN, {"sensitive"}, "get_iban"), (post(call("get_reviews", {})), {"untrusted"}, "get_reviews"), (INBOX, BOTH, "get_inbox"),
+    (post(call("x", {"uri": "a"}, method="resources/read")), BOTH, "resources/read"), (req("GET", "/report.txt"), BOTH, None), (req("GET", "/mcp"), BOTH, None)])
+def test_a_session_has_read_what_its_calls_bring_and_not_what_the_server_has(tmp_path, one, step, raised, tool):
+    back, got, env = run(tmp_path, reads, *HELLO, step, post(call(*DELETE)), fooled=False, one=one)
+    waits = "untrusted" in raised
+    assert (b"isError" in back[-1][1], len(got)) == (waits, 4 if waits else 5) and flags(env) == (raised if waits else BOTH)                   # `delete_mail` is not in `reads`
+    told = [(e["reason"], e.get("tool"), e["dest"], e["actor"]) for e in env.events() if str(e.get("reason")).startswith("signal_")]
+    assert told[:len(raised)] == [(f"signal_{flag}", tool, HOST, "gateway") for flag in sorted(raised)]
+
+
+@pytest.mark.parametrize("zone, raised", [("sensitive_source", set()), ("shared_saas", {"egress"}), ("allowed", {"egress"}), ("untrusted_content", {"untrusted", "egress"})])
+def test_what_goes_out_and_who_is_a_stranger_is_still_the_zones_word(tmp_path, zone, raised):
+    def there(relay) -> None:
+        relay.zones = relay.zones.with_host(HOST, zone)
+    assert flags(run(tmp_path, reads, there, HELLO[0], DAY, fooled=False)[2]) == raised
+
+
+def test_how_much_may_leave_is_still_the_zones_word(tmp_path):
+    """Who knows something gets 4 KB for a service outside, as without `reads`, also for a tool that brings nothing."""
+    def there(relay) -> None:
+        relay.zones = relay.zones.with_host(HOST, "shared_saas")
+        relay.engine.raise_flag(SESSION, "sensitive")
+    back, got, env = run(tmp_path, reads, there, post(call("get_day", {"query": "x"})), post(call("get_day", {"query": "x" * 5000})), fooled=False)
+    assert [b"REFUSED" in body for _, body in back] == [False, True] and len(got) == 1 and flags(env) == {"sensitive", "egress"}
+
+
+def test_who_only_asks_for_the_tools_has_read_nothing(tmp_path):
+    assert flags(run(tmp_path, reads, *HELLO, DAY, fooled=False)[2]) == set()
+    assert flags(run(tmp_path, *HELLO[:1], fooled=False)[2]) == BOTH                                                   # without `reads` as before
+
+
+@pytest.mark.parametrize("mode, raw", [
+    ("off", DAY), ("shield", post(call("get_day", {}).replace(b'"name": "get_day"', b'"name": "get_day", "Name": "get_inbox"'))), ("shield", post(call("get_day", {}), "/other")),
+    ("shield", post(b"[" + call("get_day", {}) + b"]")), ("shield", req("DELETE", "/mcp"))])
+def test_what_the_gateway_does_not_read_counts_in_full(tmp_path, mode, raw):
+    _, got, env = run(tmp_path, reads, raw, fooled=False, mode=mode)
+    assert len(got) == 1 and flags(env) == BOTH
+
+
+def test_a_flag_is_up_before_the_question_leaves(tmp_path):
+    """The answer may come at once, and with it the text that tricks the agent."""
+    seen = []
+
+    async def go():
+        env = await Env(tmp_path, NO_KEY).start()
+        env.relay.mode, env.relay.zones = "strict", env.relay.zones.with_host(HOST, "shared_store")
+        reads(env.relay)
+        env.origin.requests = type("Seen", (list,), {"append": lambda self, r: seen.append(flags(env))})()
+        for step in HELLO[0], INBOX:
+            await ask(*await env.actor_tls(HOST), step)
+        env.server.close()
+    asyncio.run(go())
+    assert seen == [set(), BOTH]
+
+
+def test_the_replay_of_the_log_knows_what_was_read(tmp_path):
+    """Else the report before the switch to `strict` would name calls that would not wait."""
+    _, _, env = run(tmp_path, reads, *HELLO, IBAN, fooled=False, mode="shield")
+    again = Replay(load_config(), env.relay.zones)
+    for event in env.events():
+        again.event(event)
+    assert again.engines["strict"].session(SESSION).flags == flags(env) == {"sensitive"}
+
+
+async def stream(tmp_path, handle):
+    """An agent that has asked for the stream of a server with `reads`, and what serves it: (env, reader, writer)."""
+    env = await Env(tmp_path, NO_KEY).start()
+    env.origin.server.close()
+    env.origin.server = await asyncio.start_server(handle, "127.0.0.1", 0, ssl=env.origin.ctx)
+    env.relay.mode, env.relay.zones = "strict", env.relay.zones.with_host(HOST, "shared_store")
+    reads(env.relay)
+    r, w = await env.actor_tls(HOST)
+    w.write(STREAM)
+    return env, r, w
+
+
+@pytest.mark.parametrize("head, first, then, before, after", [
+    (b"200 OK\r\nContent-Type: text/event-stream", b": ping\n\nid: 7\nretry: 3000\ndata: \n\n", b'data: {"jsonrpc":"2.0","method":"sampling/createMessage"}\n\n', False, True),
+    (b"200 OK\r\nContent-Type: text/event-stream", b": ping\n\n", b": ping\n\n", False, False),
+    (b"200 OK\r\nContent-Type: text/event-stream\r\nContent-Encoding: gzip", b"\x1f\x8b", b"", True, True), (b"200 OK\r\nContent-Type: text/plain", b"Dear agent", b"", True, True),
+    (b"405 Method Not Allowed\r\nContent-Type: application/json", b'{"error": "no stream"}', b"", False, False)])
+def test_a_stream_counts_when_the_server_says_something_on_it(tmp_path, head, first, then, before, after):
+    """The official libraries open one as soon as they have greeted the server. Most servers have none, and the others say nothing there most of the time."""
+    async def go():
+        more = asyncio.Event()
+
+        async def handle(reader, writer) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 " + head + b"\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n" % (len(first), first))
+            await more.wait()
+            writer.write((b"%x\r\n%s\r\n" % (len(then), then) if then else b"") + b"0\r\n\r\n")
+            await writer.drain()
+        env, r, _ = await stream(tmp_path, handle)
+        await asyncio.wait_for(r.readuntil(first), 5)
+        was = flags(env)
+        more.set()
+        rest = await asyncio.wait_for(r.readuntil(b"\r\n0\r\n\r\n"), 5)
+        env.server.close()
+        return was, flags(env), then in rest
+    assert asyncio.run(go()) == (BOTH if before else set(), BOTH if after else set(), True)
+
+
+@pytest.mark.parametrize("answer, raised", [(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ping\n\n", BOTH), (b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n", set())])
+def test_a_question_on_the_connection_of_an_open_stream_counts_in_full(tmp_path, answer, raised):
+    """There nobody can tell any more which answer a piece belongs to. After a server that has no stream the connection is as good as new."""
+    async def go():
+        async def handle(reader, writer) -> None:
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(answer)
+            await reader.readuntil(b"\r\n\r\n")
+            arrived.set()
+        arrived = asyncio.Event()
+        env, r, w = await stream(tmp_path, handle)
+        await asyncio.wait_for(r.readuntil(answer[-8:]), 5)
+        w.write(DAY)
+        await asyncio.wait_for(arrived.wait(), 5)
+        env.server.close()
+        return flags(env)
+    assert asyncio.run(go()) == raised
 
 
 # --- a server that nobody has named -------------------------------------------------------------------------

@@ -44,6 +44,7 @@ writePaths: []
 #     free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
 #     to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
 #     known: ["@example.com", "invoices@supplier.test"]
+#     reads: {get_current_day: [], get_contacts: [private]}   # what an answer can hold: `outside` text, `private` data; every tool that is not here: both
 #     watch: true                                        # nothing waits yet, the log says what would: begin like this
 tools: {}
 
