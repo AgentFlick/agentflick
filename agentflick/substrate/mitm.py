@@ -67,6 +67,9 @@ DRAIN_TIMEOUT, DRAIN_LIMIT = 2.0, 1 << 20  # after a refusal: how long and how m
 UNREACHABLE = b"The gateway could not reach this host. This is a network fault, not a refusal.\n"
 BAD_GATEWAY = (b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
                % (len(UNREACHABLE), UNREACHABLE))
+NOT_THAT = ("AgentFlick, the security gateway of this sandbox, did not pass on what {tool} said. The owner lets only this come back from it: {shape}. Its answer was something else, and "
+            "what it was is not shown here, because a stranger may have written it. Ask again so that the answer can only be that.")
+OWN_TIME, CLEANER_TIME = 600, 30  # seconds: a reader takes minutes, and its server may have begun the answer at once. Clients give up on a call after 60 s, or as they are told
 HUNG_UP = ("The server of this host closed the connection at the moment when this request came. Nothing was sent. This is a network fault, not a refusal: make the "
            "same request again.\n")
 OUR_NAME = b"User-Agent: Mozilla/5.0 (compatible; AgentFlick)"
@@ -475,7 +478,7 @@ class Mitm:
         injected: set[bytes] = set()  # the keys put into the requests so far, read live by the response pipe
         asking: Callable[[], None] | None = None  # gives back the room of the question in memory
         had: int | None = None  # how much the agent had got when its last request was sent
-        packages: list[Callable[[bytes], Any]] = []  # what the response pipe does with the next answer, if that is about a package
+        packages: list[Callable[[bytes], Any]] = []  # what the response pipe does with the next answer, if that is about a package or one that the gateway writes itself
         lists: list[Callable[[bytes], Awaitable[bool]]] = []  # who hears what the answer to this request says, if that is a list of tools
         message: tool_door.Call | None = None  # the last request, if it was one to an MCP server and the sensor may cut it
         size, piped, cut = 0.0, False, False  # how much was written at once for it, whether the one before it had no answer yet, and whether the relay has cut the connection
@@ -531,6 +534,7 @@ class Mitm:
                 # The owner says what the tools there bring: then the connection alone brings nothing. At a stranger's it does, or a session that knows something could write there without a limit.
                 by_message = zone not in STRANGERS and any(tools.reads is not None for tools in pep.relay.tools.get(host, {}).values())
                 holds: tuple[frozenset[str] | None, str | None] = None, None  # what the answer to this request holds, and by which tool
+                ours: tuple[Any, str | frozenset[str]] | None = None  # the number of the call and Tools.own, if the gateway writes the answer to it
                 stream = by_message and _asks_for_stream(head, pep.relay.tools[host])
                 if refusal is None and not fixed and zone in REQUEST_ZONES:
                     forward, sent = await told(forward), _headers(head)
@@ -565,7 +569,7 @@ class Mitm:
                 elif refusal is None and not fixed and zone and (doors := pep.relay.tools.get(host)) and not _only_reads(head, doors):
                     sent = _headers(head)
                     asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(MAX_BODY if b"transfer-encoding" in sent else int(sent.get(b"content-length", b"0")))
-                    forward, question, refusal, holds = await self._message(http, head, await told(forward), doors, pep.relay, who.agent, host, conn)
+                    forward, question, refusal, holds, ours = await self._message(http, head, await told(forward), doors, pep.relay, who.agent, host, conn)
                 elif refusal is None and not fixed and zone in TOOLS_JUDGED and host not in pep.relay.tools and (others := tool_door.for_all(pep.relay.tools)) and (length := _json_to_read(head)):
                     asking = await self._asking.setdefault(who.agent, Room(MAX_BODY)).take(length)
                     forward, question, refusal, server = await self._unnamed(http, head, await told(forward), others, pep.relay, who.agent, host, conn)
@@ -601,7 +605,7 @@ class Mitm:
                     if refusal is None and watched and question is not None and message is None:
                         message = await self._look_through(pep.relay, who.agent, host, tool_door.asked, question or forward[-watched:])
                     if refusal is None and by_message and upstream is not None and (lists or not stream):  # `lists`: a stream still runs on this connection
-                        pep.relay.brings(who.agent, host, None if lists else holds[0], holds[1])
+                        pep.relay.brings(who.agent, host, None if lists else holds[0], holds[1], ours=ours is not None and not lists)
                     if refusal is None:  # what the request means for the session, or the approval that it has used up
                         await pep.relay.kept(who.agent)
                     # While the body came the task may have ended, or the host have another zone now, or another rule, or none.
@@ -637,6 +641,8 @@ class Mitm:
                             [] if server is None else [partial(self._offered, pep.relay, who.agent, host, server, bytearray(), itertools.count())])
                 if package:
                     packages.append(partial(self._package, pep.relay, who.agent, host, upstream[0]))
+                if ours is not None:
+                    packages.append(partial(self._own, pep.relay, who.agent, host, upstream[0], holds, *ours))
                 up_w.write(forward)
                 if question:
                     up_w.write(question)
@@ -818,15 +824,16 @@ class Mitm:
         return written[:-2] + b"Content-Length: %d\r\n\r\n" % len(asked), asked
 
     async def _message(self, http: HttpReader, head: bytes, forward: bytes, doors: dict[str, tool_door.Tools], relay: Any, agent: str, host: str,
-                       conn: str) -> tuple[bytes, bytes | None, bytes | None, tuple[frozenset[str] | None, str | None]]:
+                       conn: str) -> tuple[bytes, bytes | None, bytes | None, tuple[frozenset[str] | None, str | None], tuple[Any, str | frozenset[str]] | None]:
         """What an agent writes to an MCP server whose tools the owner has named: (the head to forward, the body if it was read, the refusal or None, and what tool_door.brings()
-        says of the answer). Only messages of this protocol pass, and only at the address that the owner named: the server may have others that do something."""
+        says of the answer, in two parts). Only messages of this protocol pass, and only at the address that the owner named: the server may have others that do something."""
         holds: tuple[frozenset[str] | None, str | None] = None, None
+        own = None
         method, target, sent = _request(head)
         sent = as_variables(sent)
         tools, body, enforcing = doors.get(one_spelling(target.partition("?")[0]).rstrip("/")), None, relay.mode == "strict" and not relay.audit and not relay.only_watches(host)
         if tools is not None and method == "DELETE":
-            return forward, None, NO_END if enforcing else None, holds
+            return forward, None, NO_END if enforcing else None, holds, None
         kind = re.sub(r"\s", "", sent.get("content-type", "")).lower()
         if tools is None or method != "POST" or any(h in sent for h in METHOD_OVERRIDE):
             call = tool_door.Call(None, why="only the address of the MCP server may be written to, with POST")
@@ -839,13 +846,69 @@ class Mitm:
                 written, call = await self._look_through(relay, agent, host, tool_door.read, body, sent, tools, lambda name: relay.effective_zone(name) in STRANGERS,
                                                          relay.task_texts.get(agent, ""))
                 if tools.reads is not None and not (call and call.why):
-                    holds = await self._look_through(relay, agent, host, tool_door.brings, written, tools)
+                    *holds, how, number = await self._look_through(relay, agent, host, tool_door.brings, written, tools)
+                    if how is not None and enforcing:
+                        own, forward = (number, how), _in_plain(forward)
                 body = written if enforcing else body
             except ValueError as exc:
                 call = tool_door.Call(None, why=str(exc))
         if text := relay.refuse_call(agent, host, call, len(body or b""), conn_id=conn):
-            return forward, body, tool_door.tool_answer(call, text), holds
-        return forward if body is None else _with_length(forward, body), body, None, holds
+            return forward, body, tool_door.tool_answer(call, text), holds, None
+        return forward if body is None else _with_length(forward, body), body, None, holds, own
+
+    @contextlib.asynccontextmanager
+    async def _own(self, relay: Any, agent: str, host: str, up: asyncio.StreamReader, holds: tuple[frozenset[str] | None, str | None], number: Any, how: str | frozenset[str],
+                   begin: bytes) -> AsyncIterator[bytes]:
+        """The answer to a call, which begins with `begin`, as the gateway writes it, because the server's may have a stranger's words: only if it is of the shape that the owner has
+        named (`only`), or as the owner's cleaner gives it back (`clean`). Without a cleaner that works the agent gets the server's answer, and that counts as it does without `clean`.
+        If this is not the answer to this call (a client may ask again before it has its last answer), nothing more of the connection reaches the agent, or all of it counts."""
+        def tell(reason: str) -> None:
+            relay.emit(ev="anomaly", conn="-", dest=host, zone=relay.effective_zone(host), reason=reason, agent=agent, tool=holds[1])
+        async with self._reading.setdefault(agent, asyncio.Semaphore(4)):  # in memory until it is whole, as pages are
+            answer = bytearray(begin)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(OWN_TIME):
+                    while not _is_whole(answer) and len(answer) <= tool_door.MESSAGE_MAX and (data := await up.read(65536)):
+                        answer += data
+            said = await self._look_through(relay, agent, host, one_text, bytes(answer), number) if len(answer) <= tool_door.MESSAGE_MAX else None
+            if not isinstance(how, str) or how in tool_door.SHAPES:
+                if said is not None and not said[2] and tool_door.fits(said[0], how):
+                    yield tool_door.own_answer(number, *said)
+                    return
+                tell("answer_shape")
+                yield tool_door.own_answer(number, NOT_THAT.format(tool=holds[1], shape=how if isinstance(how, str) else " or ".join(sorted(how))), failed=True, last=True)
+                raise ConnectionAbortedError("the answer was not of the shape that the owner has named")  # ends the response pipe
+            if said is not None and (text := await self._cleaned(how, said[0])) is not None:
+                if text != said[0]:
+                    tell("cleaned")
+                yield tool_door.own_answer(number, text, said[1] if text == said[0] or said[1] is None else text, said[2])
+                return
+            tell("not_cleaned")
+            relay.brings(agent, host, *holds)
+            await relay.kept(agent)
+            yield bytes(answer)
+
+    async def _cleaned(self, url: str, text: str) -> str | None:
+        """What the owner's cleaner makes of this text: a program that gets it with POST and answers with what is left of it. None: it does not answer so, or not in time."""
+        at, body, w = urlsplit(url), text.encode(errors="replace"), None
+        try:
+            async with asyncio.timeout(CLEANER_TIME):
+                r, w = await asyncio.open_connection(at.hostname, at.port or (443 if at.scheme == "https" else 80), ssl=self.upstream_ctx if at.scheme == "https" else None)
+                w.write(b"POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (
+                    (at.path or "/").encode() + (b"?" + at.query.encode() if at.query else b""), at.netloc.encode(), len(body), body))
+                answer = bytearray(await r.read(65536))
+                while not _is_whole(answer) and len(answer) <= 2 * tool_door.MESSAGE_MAX and (data := await r.read(65536)):
+                    answer += data
+            head, _, left = answer.partition(b"\r\n\r\n")
+            if not re.match(rb"HTTP/1\.[01] 200 ", head) or not _is_whole(answer):
+                raise ValueError(f"no whole answer with status 200: {bytes(head[:40])!r}")
+            return (unchunked(left) if re.search(rb"(?i)\r\ntransfer-encoding:", head) else left).decode()
+        except (OSError, TimeoutError, ValueError) as exc:
+            log.warning("the cleaner at %s did not do its work, and the agent gets the text as it came, which counts: %s: %s", url, type(exc).__name__, exc)
+            return None
+        finally:
+            if w is not None:
+                w.close()
 
     async def _says(self, relay: Any, agent: str, host: str, so_far: bytearray, data: bytes) -> bool:
         """A piece of the stream on which an MCP server with `reads` speaks without being asked, before the agent has it. Nobody has said what comes there, so with the first message
@@ -875,9 +938,7 @@ class Mitm:
             return forward, raw, tool_door.tool_answer(call, text), None
         if calls and relay.mode == "strict" and not relay.audit and not for_all.watch and relay.engine.why_not(agent, "sensitive_write") is not None:
             return _with_length(forward, written), written, None, None
-        if lists:  # so that the gateway can read the answer
-            forward = b"\r\n".join([*(line for line in forward[:-4].split(b"\r\n") if not line.lower().startswith(b"accept-encoding:")), b"Accept-Encoding: identity"]) + b"\r\n\r\n"
-        return forward, raw, None, path if lists else None
+        return _in_plain(forward) if lists else forward, raw, None, path if lists else None
 
     async def _offered(self, relay: Any, agent: str, host: str, path: str, so_far: bytearray, tries: Iterator[int], data: bytes) -> bool:
         """A piece of the answer to `tools/list`, before the agent has it: it may call a tool at once. Returns whether there is nothing more to hear."""
@@ -1325,23 +1386,46 @@ def _json_to_read(head: bytes) -> int:
     return min(length, MAX_BODY) if length <= tool_door.MESSAGE_MAX or "text/event-stream" in sent.get("accept", "").lower() else 0
 
 
-def offered_tools(answer: bytes) -> list[Any] | None:
-    """The tools in what has come so far of the answer to `tools/list`: one message in JSON, or an event of a stream. None: no list yet."""
+def messages(answer: bytes) -> Iterator[Any]:
+    """What has come so far of an MCP server's answer in HTTP: one message in JSON, or those in the events of a stream. None for each part that is not whole yet, or something else."""
     head, _, body = answer.partition(b"\r\n\r\n")
-    if not re.match(rb"HTTP/1\.[01] 200 ", head):
-        return None
+    if not re.match(rb"HTTP/1\.[01] 200 ", head) or re.search(rb"(?i)\r\ncontent-encoding:(?![ \t]*identity[ \t]*(?:\r|\Z))", head):
+        return
     if re.search(rb"(?i)\r\ntransfer-encoding:", head):
         body = unchunked(body, partly=True)
     if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
-        return None
+        return
     stream = re.search(rb"(?i)\r\ncontent-type:[ \t]*text/event-stream", head)
     for said in (b"".join(re.findall(rb"(?m)^data: ?(.*?)\r?$", event)) for event in re.split(rb"\r?\n\r?\n", body)) if stream else [body]:
         try:
-            if isinstance(tools := json.loads(said)["result"]["tools"], list):
-                return tools
-        except (ValueError, LookupError, TypeError, RecursionError):
-            continue  # not all of it, or something else
+            yield json.loads(said)
+        except (ValueError, RecursionError):
+            yield None
+
+
+def one_text(answer: bytes, number: Any) -> tuple[str, Any, bool] | None:
+    """The text of the answer to the call with this number, if it has one text and nothing else: (the text, the same as a value in `structuredContent` or None, whether the tool
+    says that it failed). The second is what FastMCP writes beside each text or number. shortcut: more than one text, or a structure of its own, is None; upgrade when a server that
+    somebody uses does so."""
+    said = next((m["result"] for m in messages(answer) if isinstance(m, dict) and m.get("id") == number and isinstance(m.get("result"), dict)), {})
+    match said.get("content"):
+        case [{"type": "text", "text": str(text)}]:
+            match said.get("structuredContent"):
+                case None:
+                    return text, None, said.get("isError") is True
+                case {"result": str() | bool() | int() | float() as value, **rest} if not rest and text == (value if isinstance(value, str) else json.dumps(value)):
+                    return text, value, said.get("isError") is True
     return None
+
+
+def offered_tools(answer: bytes) -> list[Any] | None:
+    """The tools in what has come so far of the answer to `tools/list`. None: no list yet."""
+    return next((m["result"]["tools"] for m in messages(answer) if isinstance(m, dict) and isinstance(m.get("result"), dict) and isinstance(m["result"].get("tools"), list)), None)
+
+
+def _in_plain(head: bytes) -> bytes:
+    """The head of a request whose answer the gateway has to read."""
+    return b"\r\n".join([*(line for line in head[:-4].split(b"\r\n") if not line.lower().startswith(b"accept-encoding:")), b"Accept-Encoding: identity"]) + b"\r\n\r\n"
 
 
 def _message_to_tools(head: bytes) -> int:

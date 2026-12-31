@@ -48,7 +48,7 @@ from agentflick.relay.config import (MODES, NOTHING_SENSITIVE, OUTSIDE_ZONES, OW
                           normalize_host, one_spelling, parse_page, readings, save_zones, target_name, write_atomically, zone_name)
 from agentflick.relay.events import Event, EventLog
 from agentflick.relay.refusal import DONE_ONCE, TLS_ACCESS_DENIED, explain, page
-from agentflick.relay.tool_door import ALL, Call, Tools
+from agentflick.relay.tool_door import ALL, Call, Tools, believes
 from agentflick.relay.tunnel import Tunnel
 from agentflick.scanner.mcp import draft, seems
 
@@ -1114,7 +1114,7 @@ class Relay:
             return None
         place, cost = normalize_host(f"{host} {call.place}"), max(cost, 1)
         if not call.why:
-            if self.engine.why_not(session, "sensitive_write") is None:
+            if self.engine.why_not(session, "sensitive_write") is None and not (call.strange and believes(self.tools)):
                 return None
             if self.mode == "strict" and (grant := self._has_grant(session, place)) is not None and grant.covers(cost):
                 self._take_grant(session, place)
@@ -1130,7 +1130,8 @@ class Relay:
             self._remember_refusal(session, place, "sensitive_write", session, cost, shown=call.shown)
         self.stats.blocked.append(host)
         self.emit(ev="close", decision="cut", **seen)
-        return explain(reason, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""),
+        words = "tool_stranger" if not call.why and self.engine.why_not(session, "sensitive_write") is None else reason
+        return explain(words, host, detail=call.why or call.place + (f". And {DONE_ONCE}" if place in self.done_once.get(session, ()) else ""),
                        said_no=self._said_no(session, place), unseen=self._unseen(session))
 
     def only_watches(self, host: str) -> bool:
@@ -1195,9 +1196,10 @@ class Relay:
             log.info("%s: `%s` names something stored at %s: it counts as private data", session, field, host)
             self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason="signal_sensitive")
 
-    def brings(self, session: str, host: str, flags: Iterable[str] | None, what: str | None = None) -> None:
-        """The answer of this host may hold this (tool_door.brings()): for a connection that was opened `quiet`, before the agent can have the answer. None: all that the zone says."""
-        for flag in sorted(self.cfg.gate.flags.get(self.effective_zone(host), frozenset()) - {"egress"} if flags is None else flags):
+    def brings(self, session: str, host: str, flags: Iterable[str] | None, what: str | None = None, ours: bool = False) -> None:
+        """The answer of this host may hold this (tool_door.brings()): for a connection that was opened `quiet`, before the agent can have the answer. None: all that the zone says.
+        `ours`: the gateway writes the answer (Tools.own), and no text from outside gets through."""
+        for flag in sorted({*(self.cfg.gate.flags.get(self.effective_zone(host), frozenset()) - {"egress"} if flags is None else flags)} - ({"untrusted"} if ours else set())):
             if self.engine.raise_flag(session, flag, host):
                 self.emit(ev="admin", conn="-", dest=host, actor="gateway", agent=self._label(session), reason=f"signal_{flag}", tool=what)
 

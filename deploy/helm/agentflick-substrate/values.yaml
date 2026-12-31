@@ -45,6 +45,8 @@ writePaths: []
 #     to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
 #     known: ["@example.com", "invoices@supplier.test"]
 #     reads: {get_current_day: [], get_contacts: [private]}   # what an answer can hold: `outside` text, `private` data; every tool that is not here: both
+#     only: {ask_number: number}                         # the gateway lets nothing else back: number, date, yes_no or a list of words (for a reader agent)
+#     clean: {get_page: "https://cleaner.example.com/"}  # your own program takes the instructions out of the text first. Read the guide before you use it
 #     watch: true                                        # nothing waits yet, the log says what would: begin like this
 tools: {}
 

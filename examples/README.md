@@ -9,6 +9,7 @@ Every example here runs offline and is checked by `examples/tests`. Run them fro
 | [`leak_demo.py`](leak_demo.py) | An ordinary Python program behind the relay: the same leak with protection off, with the sensor, with the gate |
 | [`task_boundary.py`](task_boundary.py) | Telling the relay where one task ends, so that a long-running agent does not collect flags |
 | [`reader.py`](reader.py) | A throwaway reader: the agent with the secrets gets a checked answer about a page (yes/no, a number, a choice), never its text |
+| [`reader_tool.py`](reader_tool.py) | The same for an agent behind the gateway on Substrate: another agent as a tool (MCP), whose answers the gateway holds to a number, a date or a yes. Needs a certificate and a command that is the reader |
 | [`zones/`](zones) | Zone files for a support agent, a coding agent, a research agent and Claude Code (`deploy/try-claude-code.sh` runs it behind the relay on your own computer and counts what the gate stops) |
 | [`skills/`](skills) | Skill files to try the scanner on: one clean, four that hide something |
 | [`mcp/`](mcp) | The same MCP server before and after a "rug pull" |

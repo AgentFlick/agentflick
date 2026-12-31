@@ -67,6 +67,7 @@ The output of the pods has a line of JSON for each event ([event-schema.md](even
 | `"reason": "canary"`, `"quarantine"` | an agent has touched a bait, or was cut again and again | look at what it has read; its session stays closed until you lift that |
 | `"ev": "anomaly"` with `refusals`, `new_hosts`, `bytes` | an agent does something it does not usually do | the same |
 | `"ev": "anomaly"` with `unlisted_key`, `unnamed_tools`, `write_paths_unset` | a host, a tool or a git server is missing in your settings | add it |
+| `"ev": "anomaly"` with `answer_shape`, `cleaned` | a reader agent said more than it may, or your cleaner took something out: a stranger's text may hold instructions | look at the text at its source; `not_cleaned` means that the cleaner does not work |
 | `kubectl -n ate-system get questions` shows old ones | nobody answers, and the agents wait | see step 6 |
 
 After every update of Kubernetes, Substrate, the network or AgentFlick: `check.py`.

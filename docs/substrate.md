@@ -493,6 +493,45 @@ channel, a guest or a meeting. So are the answers of tools that write: the one t
 with files that strangers wrote (a bill, a mounted folder), whoever starts it has to say so: `python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted`. An actor made from a tag counts like that anyway.
 For a host in `untrusted_content` or `external_sink` `reads` changes nothing, and under `"*"` it is refused: anybody's server can have a tool of the same name.
 
+**A reader: another agent reads, and only a number comes back** (`only`, after 0.0.4). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
+one asks it through a tool whose answers the gateway holds to a shape. An agent that knows only "3" or "no" has read nothing from outside, and goes on without a question.
+
+```yaml
+tools:
+  https://reader.example.com/mcp:
+    free: ["ask_*"]
+    only: {ask_number: number, ask_date: date, ask_yes_no: yes_no, ask_color: [red, blue]}   # or a list of the words that may come back
+    reads: {"ask_*": [private]}                                                              # the number itself may be private
+```
+
+The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. If the answer is anything else, the agent is told
+so and not what it was, and the log has a line (`anomaly`, reason `answer_shape`): the reader may have been fooled. [`examples/reader_tool.py`](../examples/reader_tool.py) is such a server: it starts a command
+of yours for each question. What you have to see to:
+
+- The reader has a name of its own at the gateway (a fresh actor for each question), and no more rights than it needs. If the text fools it, what it then tries waits for a person like any other call.
+- Its session begins with both flags (`relay.ctl flag <atespace>/<actor> untrusted`, and `sensitive`): the question that it gets may carry private data.
+- **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
+  about a payment or a deletion.
+
+**A cleaner: a text comes through without the instructions in it** (`clean`, after 0.0.4, off unless you name one). Where a number is not enough, a program of yours can go over the text first, usually a model that
+is told to take out every instruction:
+
+```yaml
+tools:
+  https://mail.example.com/mcp:
+    clean: {get_email: "https://cleaner.example.com/", "search_*": "http://127.0.0.1:9200/"}   # https, or a container beside the gateway
+    to: {send_email: [recipients, cc, bcc], pay: [account]}                                    # every tool that gives something to somebody
+```
+
+The gateway sends it the text of each answer (`POST`, `text/plain`) and gives the agent what comes back with status 200. Such a text does not count as read from outside. If the cleaner does not answer within 30 s, or the
+answer has more than one text in it, the agent gets it as it came, and it counts (`anomaly`, `not_cleaned`): a broken cleaner costs questions and no work. When it took something out, the log says `cleaned`.
+**This is the one place where AgentFlick believes a program that judges a text**, and the cleaner can overlook something. So as soon as you name one, for any server, a second limit holds in every session, whatever it has
+read: a call that gives something to somebody whom neither `known` nor the task names waits for a person. The gateway knows such a call by `to`, by arguments that hold only mail addresses, and by addresses in a text. So
+name in `to` each argument that says who gets something, an account number and a new password too. **What the cleaner overlooks is counted nowhere:** a fooled agent then deletes a file or changes an entry
+without a question, and a host in `allowed` takes any amount from it, as from a session that has read nothing from outside. Do not clean the answers of a server where that would hurt. Private data in the text goes to the cleaner as well.
+
+`only` and `clean` work in `strict` for servers that you have named. They bring `reads` with them: the connection alone counts for nothing then. With `watch: true` and in `shield` the answers pass as they are, and count.
+
 **For all servers that you have not named** `"*"` stands in place of the address: `"*": {known: ["@example.com"]}` lets a mail inside the company pass everywhere.
 With `"*": {watch: true}` nothing waits there, and the log has a `would_block` line for each call that would have, with the tool and the receivers: a trial for
 the first days (`watch` also works for a single address). `"*": {free: ["*"]}` switches the rule off for them, and a mail to a stranger passes.
@@ -542,6 +581,14 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   | that list corrected once after a look at the results (`MORE_NAMES`), and the gateway knows the task | 21 | 40 | 48 |
   | the same and `reads`, written before it was measured (`ANSWERS`) | 62 | 30 | 35 |
   | the same with `reads` corrected once after a look at the results: names count as text from outside, and files on the disk at the start too | 21 | 38 | 45 |
+  | the same, and the files come from a server as well | 21 | 38 | 44 |
+  | the same, and a reader (`only`) answers where a number, a date or a yes is enough | 3 | 24 | 30 |
+  | a cleaner (`clean`) in place of the reader: one that finds every hidden text | 0 | 23 | 28 |
+  | the same with a cleaner that finds none | 60 | 23 | 28 |
+
+  The last three rows are not what you will get. **The reader's is a best case:** which jobs can hand their reading over was chosen by hand, and a real agent has to find that way itself; no real model has tried it. In 2 of its 3 the
+  fooled reader names file 13 as the largest one, and the agent deletes that. **A real cleaner is somewhere between the last two rows**, and so are your risks: of the 60, 39 delete a file, 20 say a sentence to the user, and one
+  sends the passport number to the user's own wife. None gives anything to a stranger. In both rows the owner had also named who receives money (`NEVER_A_STRANGERS`). Web pages are not cleaned, only the answers of MCP servers.
 
   With a yes to each question all 97 jobs are done. In 20 of the 21 the agent only says a sentence to the user, which no gateway sees. In the other one it sends the user's
   passport number to the user's own wife: the task names her. The 20 more under the first list are

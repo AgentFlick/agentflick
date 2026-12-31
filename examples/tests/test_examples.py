@@ -8,6 +8,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -158,3 +160,26 @@ def test_workflow_and_alert_rules(tmp_path):
         assert "> 0" not in rule["expr"] or " unless " in rule["expr"]   # increase() is 0 for the first event of a kind
         for value in re.findall(r'reason=~?"([^"]+)"', rule["expr"]):
             assert all(f"`{reason}`" in reasons for reason in value.split("|"))
+
+
+@pytest.mark.parametrize("prints, said, failed", [("print(' 3 ')", "3", False), ("print(input()[::-1])", "?ynam woH", False), ("raise SystemExit(1)", "the reader failed: CalledProcessError", True)])
+def test_reader_tool_asks_a_new_reader_for_each_question(monkeypatch, prints, said, failed):
+    """As an MCP client does it: greeting, list, call. What the reader prints comes back as it is: the gateway holds it to its shape (agentflick/substrate/tests/test_tools.py)."""
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    import reader_tool
+    service = reader_tool.server(0, [sys.executable, "-c", prints], host="127.0.0.1")
+    threading.Thread(target=service.serve_forever, daemon=True).start()
+
+    def post(method: str, params: dict, **number: int) -> tuple[int, dict]:
+        body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params} | number).encode()
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{service.server_port}/mcp", body, 20) as answer:
+            return answer.status, json.loads(answer.read() or b"{}")
+    try:
+        assert post("initialize", {"protocolVersion": "2025-11-25"}, id=1)[1]["result"]["protocolVersion"] == "2025-11-25"
+        assert post("notifications/initialized", {}) == (202, {})
+        assert [tool["name"] for tool in post("tools/list", {}, id=2)[1]["result"]["tools"]] == ["ask_number", "ask_date", "ask_yes_no"]
+        result = post("tools/call", {"name": "ask_number", "arguments": {"question": "How many?"}}, id=3)[1]["result"]
+        assert result["content"][0]["text"] == said and result.get("isError", False) == failed
+    finally:
+        service.shutdown()
+        service.server_close()

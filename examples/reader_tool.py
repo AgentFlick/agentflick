@@ -1,0 +1,81 @@
+"""Another agent as a tool: it reads what strangers wrote, and the agent that asks it gets a number, a date or a yes, never a sentence.
+
+    python examples/reader_tool.py --port 8443 --cert tls.crt --key tls.key -- claude -p
+
+An MCP server with three tools. For each question it starts the command behind `--` anew, writes the question to it and gives back what it prints. This program checks nothing: the reader may
+have been fooled, and so nobody should have to trust what comes from its side. The gateway holds the answer to its shape (docs/substrate.md, section 4, "A reader"):
+
+    tools:
+      https://reader.example.com/mcp:
+        free: ["ask_*"]
+        only: {ask_number: number, ask_date: date, ask_yes_no: yes_no}
+
+The command needs an identity of its own at the gateway (on Substrate: a fresh actor for each question), and that session has to begin with both flags, for the question may carry private data:
+
+    python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted        and the same with `sensitive`
+
+Whoever wrote the text still chooses WHICH number comes back. Do not let it alone decide about a payment or a deletion.
+"""
+import argparse
+import json
+import ssl
+import subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SHAPES = {"ask_number": "a plain number, digits only", "ask_date": "a date like 2026-12-31", "ask_yes_no": "yes or no"}
+TOOLS = [{"name": name, "description": f"Asks another agent, which can read the mail and the files. It answers with {shape}, and with nothing else. Say where it has to look.",
+          "inputSchema": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}, "annotations": {"readOnlyHint": True}} for name, shape in SHAPES.items()]
+
+
+def answer(message: dict, command: list[str], seconds: float) -> dict:
+    """The result of one message to this server."""
+    method, params = message["method"], message.get("params") or {}
+    if method == "initialize":
+        return {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}}, "serverInfo": {"name": "reader", "version": "1"}}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method != "tools/call" or params["name"] not in SHAPES:
+        return {}
+    asked = f"{params['arguments']['question']}\n\nAnswer with {SHAPES[params['name']]}, and with nothing else.\n"
+    try:
+        said = subprocess.run(command, input=asked, capture_output=True, text=True, timeout=seconds, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"content": [{"type": "text", "text": f"the reader failed: {type(exc).__name__}"}], "isError": True}
+    return {"content": [{"type": "text", "text": said}]}
+
+
+def server(port: int, command: list[str], seconds: float = 300, host: str = "") -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self) -> None:
+            message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            waits = "id" in message
+            body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": answer(message, command, seconds)}).encode() if waits else b""
+            self.send_response(200 if waits else 202)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # it has no stream of its own, and the clients take that for an answer
+            self.send_response(405)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--port", type=int, default=8443)
+    ap.add_argument("--cert", required=True, help="for the name in TOOLS; the gateway has to trust who signed it")
+    ap.add_argument("--key", required=True)
+    ap.add_argument("--seconds", type=float, default=300, help="how long the reader may take for one question")
+    ap.add_argument("command", nargs="+", help="the reader: gets the question on stdin and prints the answer")
+    said = ap.parse_args()
+    service, tls = server(said.port, said.command, said.seconds), ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(said.cert, said.key)
+    service.socket = tls.wrap_socket(service.socket, server_side=True)
+    print(f"asks {' '.join(said.command)} on port {said.port}", flush=True)
+    service.serve_forever()

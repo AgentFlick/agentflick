@@ -48,6 +48,9 @@ WHY = {
     "tool_call": "This session has read something from outside, which may have been written to mislead you. So a person has to allow each call that changes "
                  "something, or that gives something to somebody whom the policy does not name. When the person tells you that it is allowed, repeat exactly this "
                  "call, word for word: it goes through once. Do not try it with other words: each change is a new question to the person.",
+    "tool_stranger": "The owner lets a program clean what this session reads, and such a program can overlook something. So a person has to allow each call that gives "
+                     "something to somebody whom neither the policy nor the task names. When the person tells you that it is allowed, repeat exactly this call, word for "
+                     "word: it goes through once. Do not try it with other words: each change is a new question to the person.",
     "tool_message": "The gateway reads each message to this MCP server, and it cannot let this one through.",
     "package_pages": "This task has read as many pages as it may that only a package's entry in its registry names. Search the web for the page: what a search returns "
                      "can still be read.",

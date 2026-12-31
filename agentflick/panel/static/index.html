@@ -792,7 +792,7 @@ const REFUSED = {
   unseen_path: "The actor has a tls_passthrough rule that AgentFlick cannot watch: make it an https rule",
   model_request: "Model provider: only questions to the model pass, with the key of an https rule, and nothing that sends the provider to another address",
   read_only_request: "Read-only host: only GET, HEAD and git fetch pass",
-  tool_call: "A tool of an MCP server would change something, or give something to somebody who is not on the list, and the session has read outside content. Approve this one call, or name the tool or the receiver in TOOLS",
+  tool_call: "A tool of an MCP server would change something, or give something to somebody who is not on the list, and the session has read outside content, or text that only your cleaner (clean) has looked at. Approve this one call, or name the tool or the receiver in TOOLS",
   tool_message: "An MCP server whose tools are named in TOOLS: a message that the gateway cannot read or does not know, or a write to another address of this host",
   unread_requests: "The host's zone takes only certain requests, and this gateway cannot see them: it can only where it replaces Agent Substrate's own, with an https rule",
   open_requests: "A request the actor sent earlier may still be open and could carry this out: suspend and resume the actor, or approve",
