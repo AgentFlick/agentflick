@@ -24,4 +24,8 @@ Off in this way: the rule for tools of MCP servers, because Substrate's own gate
 Only watched: the tools of {{ $url | replace "*" "the MCP servers that you have not named" }}. No call to them waits for a person until you take `watch` out.
 {{- end }}
 {{- end }}
+{{- if .Values.split }}
+Split: an agent asks {{ .Values.split }}, and only a number, a date or a yes comes back{{ if ne .Values.way "replace" }}, if that server sees to it itself (`--check`): Substrate's own gateway does not show the answers{{ end }}.
+Yours to do: leave strangers' text out of the EgressPolicy of the agent that asks, and give the reader's session both flags.
+{{- end }}
 What each of these opens or stops, and what is left: docs/substrate.md, section 4.

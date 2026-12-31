@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from agentflick.relay.anomaly import Pace
 from agentflick.relay.config import load_config, load_zones, write_paths
 from agentflick.relay.events import EventLog
 from agentflick.relay.proxy import Relay
+from agentflick.relay.tool_door import split
 from agentflick.substrate import extproc
 from agentflick.substrate.pep import ActorStatus, StaticDirectory
 from agentflick.substrate.tests.control_plane import write_bundle
@@ -127,6 +129,19 @@ def test_the_third_flag_is_refused_whatever_the_size(tmp_path):
     assert b"REFUSED this request to webhook.test. Nothing was sent." in leak.immediate_response.body
     assert svc.events()[-1]["reason"] == "gate_block" and svc.events()[-1]["agent"] == f"{NS}/{NAME}"
     assert svc.relay.pending[(f"{NS}/{NAME}", "webhook.test")]["count"] == 1   # waits for a human, like the relay's refusals
+
+
+@pytest.mark.parametrize("steps, passes", [
+    ([("tools.test", "GET", None), ("reader.test", "POST", 60), ("saas.test", "POST", 5000)], [True, True, True]),    # it has read nothing from outside: no limit, no question
+    ([("reader.test", "POST", 60), ("web.test", "GET", None), ("webhook.test", "POST", 40)], [True, True, False]),   # what the reader said may be private
+    ([("web.test", "GET", None), ("reader.test", "POST", 60), ("saas.test", "POST", 5000)], [True, True, False])])
+def test_an_agent_that_asks_a_reader_goes_on_without_a_question(tmp_path, steps, passes):
+    """SPLIT beside Envoy, where nobody but the reader's own server sees what comes back."""
+    async def scenario(svc):
+        svc.relay.zones = split("https://reader.test/mcp", svc.relay.zones, svc.relay.cfg.gate, "sensitive_source", {})
+        return [await svc.ask(*step) for step in steps]
+    _, answers = run(tmp_path, scenario)
+    assert [allowed(a) for a in answers] == passes
 
 
 def test_a_guarded_session_may_send_its_budget_to_an_allowed_target_and_no_more(tmp_path):
@@ -413,12 +428,17 @@ def test_the_certificate_is_reloaded_when_the_files_change(tmp_path):
     assert all(map(allowed, run(tmp_path, scenario)[1]))
 
 
+async def answer_of(env: dict[str, str], *command: str) -> dict:
+    """What `python -m agentflick.relay.ctl` says to the gateway with these settings."""
+    ctl = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.relay.ctl", *command, env=env, stdout=asyncio.subprocess.PIPE)
+    return json.loads((await ctl.communicate())[0])
+
+
 def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
     """`python -m agentflick.substrate.extproc` with the variables of deploy/substrate/augment/extproc.yaml, against a stand-in for ate-api."""
     import os
     import socket
     import subprocess
-    import sys
 
     from agentflick.substrate.tests.control_plane import ControlPlane
 
@@ -432,7 +452,7 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
         ca = CA("podidentity-ca")
         env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")} | {
             "PYTHONPATH": str(root), "EXTPROC_PORT": str(port), "SERVING_BUNDLE": write_bundle(tmp_path / "serving.pem", ca, "agentflick-extproc"),
-            "CALLER_CA_FILE": _pem(tmp_path / "caller-ca.pem", ca.cert), "ATEAPI_ADDRESS": f"dns:///localhost:{api.port}",
+            "SPLIT": "https://reader.test/mcp", "CALLER_CA_FILE": _pem(tmp_path / "caller-ca.pem", ca.cert), "ATEAPI_ADDRESS": f"dns:///localhost:{api.port}",
             "ATEAPI_CA_FILE": api.ca_file, "ATEAPI_CLIENT_BUNDLE": api.bundle, "RELAY_MODE": "strict",
             "RELAY_CONFIG": str(root / "deploy/substrate/relay-config.yaml"), "RELAY_ZONES": str(root / "deploy/substrate/zones.yaml"),
             "RELAY_EVENTS_PATH": str(tmp_path / "events.jsonl"), "RELAY_CTL_SOCKET": f"/tmp/afx-{os.getpid()}.sock"}
@@ -450,19 +470,21 @@ def test_the_service_process_starts_as_the_manifest_starts_it(tmp_path):
             svc = Service.__new__(Service)
             svc.tmp, svc.ca, svc.bind = tmp_path, ca, "localhost"
             answers = [await svc.ask(host, channel=channel) for host in ("saas.test", "web.test")]
+            shown = await answer_of(env, "config")
             await api.server.stop(None)
             away = await asyncio.wait_for(svc.ask("saas.test", channel=channel), 2)  # Envoy waits no longer, and the agent would not learn why
             await channel.close(None)
             events = [json.loads(x) for x in (tmp_path / "events.jsonl").read_text().splitlines()]
-            return answers, away, events
+            return answers, away, events, shown
         finally:
             proc.terminate()
             log += (await proc.communicate())[0]
             Path(env["RELAY_CTL_SOCKET"]).unlink(missing_ok=True)
-            assert b"Traceback" not in log, log.decode()
+            assert b"Traceback" not in log and b"https://reader.test/mcp has to hold its answers" in log, log.decode()
             await api.server.stop(None)
 
-    answers, away, events = asyncio.run(asyncio.wait_for(scenario(), 60))
+    answers, away, events, shown = asyncio.run(asyncio.wait_for(scenario(), 60))
+    assert "reader.test" in shown["config"]["zones"]["sensitive_source"]
     assert all(map(allowed, answers)) and [e["dest"] for e in events if e["ev"] == "open"] == ["saas.test", "web.test"]
     assert refused_with(away, 503) == "agentflick_control_plane_error"
 

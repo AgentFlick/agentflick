@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-from agentflick.relay.config import ConfigError, Zones
-from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, brings, fits, for_all, read, tool_answer, tool_doors, unnamed
+from agentflick.relay.config import ConfigError, Zones, load_config
+from agentflick.relay.tool_door import MESSAGE_MAX, PLACE_MAX, Tools, brings, fits, for_all, read, split, tool_answer, tool_doors, unnamed
 
 SAID = {"https://mail.test/mcp": {"free": ["search_*", "get_mail", "add_event"], "to": {"send_mail": ["to", "cc"], "add_event": ["guests"], "post": ["channel"]},
                                   "known": ["@Example.com", "bob@partner.test", "#general"]}}
@@ -346,6 +346,51 @@ def test_the_gateway_writes_the_answers_that_the_owner_has_named():
     (frozenset({"red", "blue"}), ["red"], ["unknown", "Red", "red blue", "", "green"])])
 def test_what_comes_back_has_no_room_for_a_sentence(shape, yes, no):
     assert all(fits(text, shape) for text in yes) and not any(fits(text, shape) for text in no)
+
+
+GATE, HOME = load_config().gate, Zones({"crm.test": "sensitive_source", "example.test": "allowed"}, "untrusted_content")
+
+
+@pytest.mark.parametrize("url", ["https://reader.example.test/mcp", "https://READER.example.test/mcp/"])
+def test_one_word_names_the_reader(url):
+    """SPLIT: what else would stand in the address list and in TOOLS."""
+    doors = tool_doors(json.dumps(SAID))
+    zones = split(url, HOME, GATE, "shared_store", doors)
+    assert zones.zone_of("reader.example.test") == "shared_store" and zones.zone_of("example.test") == "allowed" and "reader.example.test" not in HOME.hosts
+    by_hand = {"free": ["ask_number", "ask_date", "ask_yes_no"], "only": {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"},
+               "reads": {"ask_number": ["private"], "ask_date": ["private"], "ask_yes_no": ["private"]}}
+    assert doors == tool_doors(json.dumps(SAID | {"https://reader.example.test/mcp": by_hand}))
+    door = doors["reader.example.test"]["/mcp"]
+    assert brings(json.dumps(message("ask_anything", {})).encode(), door)[0::2] == (None, None)  # a fourth tool may say anything, so it counts as anything
+    assert split("", HOME, GATE, "shared_store", doors) is HOME
+
+
+def test_what_the_owner_says_of_the_reader_goes_first():
+    url = "https://reader.test/mcp"
+    for name in "ask_number", "ask_*":
+        doors = tool_doors(json.dumps({url: {"only": {name: "number 0..5000"}, "reads": {name: []}, "known": ["bob@a.test"]}, "https://reader.test/other": {}}))
+        split(url, HOME, GATE, "shared_store", doors)
+        door = doors["reader.test"]["/mcp"]
+        flags, _, shape, _ = brings(json.dumps(message("ask_number", {})).encode(), door)
+        assert flags == set() and str(shape) == "number 0..5000" and door.known == {"bob@a.test"} and doors["reader.test"]["/other"] == Tools(to={})
+    assert door.own == {"ask_*": shape} and brings(json.dumps(message("ask_date", {})).encode(), door)[2] == shape
+    watched = tool_doors(json.dumps({"https://reader.test/other": {"watch": True}}))
+    split(url, HOME, GATE, "shared_store", watched)
+    assert watched["reader.test"]["/mcp"].watch
+
+
+@pytest.mark.parametrize("url", ["reader.test/mcp", "http://reader.test/mcp", "https://reader.test:8443/mcp", "https://reader.test/mcp?x=1", "https://*.reader.test/mcp", "https://crm.test/mcp",
+                                 "https://a.test/mcp https://b.test/mcp"])
+def test_a_wrong_reader_stops_the_start(url):
+    with pytest.raises(ConfigError, match="SPLIT: "):
+        split(url, HOME, GATE, "shared_store", {})
+
+
+def test_the_reader_does_not_hide_that_no_private_data_is_named(caplog):
+    split("https://reader.test/mcp", HOME, GATE, "shared_store", {})
+    assert not caplog.records
+    split("https://reader.test/mcp", Zones({}, "untrusted_content"), GATE, "shared_store", {})
+    assert "NOT PROTECTING" in caplog.text
 
 
 @pytest.mark.parametrize("url, said", [

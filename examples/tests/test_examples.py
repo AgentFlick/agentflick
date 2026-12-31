@@ -17,10 +17,10 @@ import yaml
 
 from agentflick.inference.engine import Engine
 from agentflick.panel.export import Counters
-from agentflick.relay.config import DEFAULT_CONFIG_PATH, load_zones, parse_config
+from agentflick.relay.config import DEFAULT_CONFIG_PATH, ConfigError, load_zones, parse_config
 from agentflick.relay.tests.test_ctl_cli import relay  # noqa: F401  (fixture)
 from agentflick.relay.tests.test_proxy import Lab, ReplyAfter, connect, rec, start_relay
-from agentflick.relay.tool_door import fits
+from agentflick.relay.tool_door import fits, tool_doors
 from agentflick.scanner import scan_paths
 from agentflick.scanner.__main__ import main as scan
 
@@ -199,3 +199,29 @@ def test_reader_tool_holds_the_answers_to_their_shapes_itself(monkeypatch, capfd
     assert said.get("isError", False) == (not comes) and "Eve" not in said["content"][0]["text"]
     assert ("HELD BACK" in capfd.readouterr().out) == (not comes)
     assert fits(prints.partition("\n")[0], tool.removeprefix("ask_")) == comes  # the gateway says the same; the program does not need its code
+
+
+@pytest.mark.parametrize("bounds, inside, outside", [("0..5000", ["0", "5000", "4999.5", "unknown"], ["-1", "5000.01", "99999", "5e2", ""]), ("-2.5..-1", ["-2.5", "-1"], ["0", "-3", "1"])])
+def test_reader_tool_holds_a_number_between_two_others(monkeypatch, capfd, bounds, inside, outside):
+    """`--numbers`, and `number 0..5000` at the gateway: both say the same."""
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    import reader_tool
+    between = tool_doors(json.dumps({"https://a.test/mcp": {"only": {"ask_number": f"number {bounds}"}}}))["a.test"]["/mcp"].own["ask_number"]
+    for number in inside + outside:
+        assert reader_tool.fits(number, "ask_number", reader_tool.bounds(bounds)) == fits(number, between) == (number in inside), number
+    assert reader_tool.fits("2026-12-31", "ask_date", reader_tool.bounds(bounds))  # said of numbers only
+    call = {"method": "tools/call", "params": {"name": "ask_number", "arguments": {"question": "?"}}}
+    echo = [sys.executable, "-c", "import sys; print(77777, file=sys.stdout); print(sys.stdin.read(), file=sys.stderr)"]
+    said = reader_tool.answer(call, echo, 20, check=True, numbers=reader_tool.bounds(bounds))
+    assert said["isError"] and f"from {bounds.replace('..', ' to ')}" in said["content"][0]["text"] and "77777" not in said["content"][0]["text"]
+    assert "HELD BACK" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("bounds", ["5..1", "0..", "..5", "0...5", "a..b", "0..5 ", "0-5", "", "0..5..9", "1e3..5"])
+def test_reader_tool_and_the_gateway_refuse_the_same_bounds(monkeypatch, bounds):
+    monkeypatch.syspath_prepend(str(EXAMPLES))
+    import reader_tool
+    with pytest.raises(ValueError):
+        reader_tool.bounds(bounds)
+    with pytest.raises(ConfigError, match="only"):
+        tool_doors(json.dumps({"https://a.test/mcp": {"only": {"ask_number": f"number {bounds}"}}}))

@@ -40,6 +40,7 @@ from agentflick.relay.ctl import answer, serve_ctl
 from agentflick.relay.proxy import UNDECLARED, Relay
 from agentflick.relay.refusal import NO_LENGTH, explain
 from agentflick.relay.sigma_detect import open_event_log
+from agentflick.relay.tool_door import split
 from agentflick.substrate.ateapi_client import AteApiDirectory, _split_bundle
 from agentflick.substrate.identity import IdentityError, _actor_from_san
 from agentflick.substrate.pep import LIVE_STATES, ActivationTracker, ActorDirectory, UnseenPaths, clean_source_tags
@@ -212,7 +213,10 @@ def credentials(bundle: str, client_ca: str):
 async def main() -> None:
     env = os.environ
     cfg = load_config()
-    relay = Relay(cfg, load_zones(), open_event_log(cfg))
+    # `sensitive_source`: the number that the reader gives back may be private, and here nobody sees that it is only a number (examples/reader_tool.py --check does).
+    relay = Relay(cfg, split(env.get("SPLIT", ""), load_zones(), cfg.gate, "sensitive_source", {}), open_event_log(cfg))
+    if reader := env.get("SPLIT"):
+        log.warning("%s has to hold its answers to a number, a date or a yes itself (examples/reader_tool.py --check): Envoy does not show them here, and a sentence would count as clean", reader)
     relay.write_paths = write_paths(env.get("WRITE_PATHS", ""))
     api, clean, port = (env.get("ATEAPI_ADDRESS", "dns:///api.ate-system.svc:443"), env["ATEAPI_CA_FILE"], env["ATEAPI_CLIENT_BUNDLE"]), clean_source_tags(env), int(env.get("EXTPROC_PORT", "50051"))
     standby = Standby(env, port, cfg.ctl_socket, linger=40)  # Envoy asks DNS every 5 seconds, and in many clusters DNS keeps an answer for 30

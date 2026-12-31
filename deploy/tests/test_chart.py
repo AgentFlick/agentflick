@@ -85,6 +85,16 @@ def test_write_paths_reach_the_container(way):
     assert env["WRITE_PATHS"] == "https://a.test/x.git https://b.test/y"
 
 
+@pytest.mark.parametrize("way", ["replace", "augment"])
+def test_the_reader_reaches_the_container(way):
+    """One setting for both ways: https://reader..."""
+    for args, value in (([], ""), (["--set", "split=https://reader.test/mcp"], "https://reader.test/mcp")):
+        done = helm("--set", f"way={way}", "--set-file", f"zones={ZONES}", *args)
+        deploy, = (d for d in objects(done.stdout).values() if d["kind"] == "StatefulSet")
+        env = {e["name"]: e.get("value") for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]}
+        assert env["SPLIT"] == value
+
+
 def test_the_tools_reach_the_container(tmp_path):
     said = {"https://a.test/mcp": {"free": ["get_*"], "to": {"send": ["to", "cc"]}, "known": ["@example.com", "Zoë \"Z\" <z@b.test>"]}}
     (tmp_path / "v.yaml").write_text(yaml.safe_dump({"tools": said}), encoding="utf-8")
@@ -112,6 +122,8 @@ def test_an_installation_says_what_is_off(tmp_path):
     assert "Off" not in on and "Only watched: the tools of https://a.test/mcp" in on and "relay.ctl tools" not in on
     assert "servers that you have not named" in notes(*all_on, others={"watch": True}) and "Off:" in notes(*all_on, others={"free": ["*"]}, mine={"free": ["get_*"]})
     assert "relayMode=strict" in notes("--set", "way=replace,relayMode=shield") and "Off in this way" in notes("--set", "way=augment")
+    split = "--set", "split=https://reader.test/mcp"
+    assert "Split" not in plain and "asks https://reader.test/mcp" in notes(*all_on, *split) and "--check" not in notes(*all_on, *split) and "--check" in notes("--set", "way=augment", *split)
 
 
 def test_worker_namespaces_get_the_policy():

@@ -246,7 +246,7 @@ def test_gateway_process_end_to_end(tmp_path):
             "ATEAPI_CLIENT_BUNDLE": api.bundle, "MITM_CA_POOL": pool_json(pki, CA("mitm")), "TMPDIR": str(tmp_path),
             "UPSTREAM_CA_FILE": str(tmp_path / "optional-configmap-that-is-not-there.crt"),
             "RELAY_CONFIG": str(root / "deploy/substrate/relay-config.yaml"), "RELAY_ZONES": str(root / "deploy/substrate/zones.yaml"),
-            "RELAY_EVENTS_PATH": str(events), "RELAY_CTL_SOCKET": f"/tmp/aft-{os.getpid()}.sock"}
+            "RELAY_EVENTS_PATH": str(events), "RELAY_CTL_SOCKET": f"/tmp/aft-{os.getpid()}.sock", "SPLIT": "https://reader.example/mcp"}
         proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.substrate", env=env, cwd=tmp_path,
                                                     stderr=asyncio.subprocess.STDOUT, stdout=asyncio.subprocess.PIPE)
         log = b""
@@ -275,6 +275,8 @@ def test_gateway_process_end_to_end(tmp_path):
             ctl = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.relay.ctl", "mode", env=env,
                                                        stdout=asyncio.subprocess.PIPE)
             assert json.loads((await ctl.communicate())[0]) == {"ok": True, "mode": "strict"}
+            ctl = await asyncio.create_subprocess_exec(sys.executable, "-m", "agentflick.relay.ctl", "config", env=env, stdout=asyncio.subprocess.PIPE)
+            assert "reader.example" in json.loads((await ctl.communicate())[0])["config"]["zones"]["shared_store"]
         finally:
             proc.terminate()
             log += (await proc.communicate())[0]

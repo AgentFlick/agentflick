@@ -12,9 +12,9 @@ import time
 import pytest
 
 from agentflick.inference.engine import ReadMark
-from agentflick.relay.config import ConfigError, HoldConfig, load_config
+from agentflick.relay.config import ConfigError, HoldConfig, Zones, load_config
 from agentflick.relay.replay import Replay, replay, text
-from agentflick.relay.tool_door import MESSAGE_MAX, tool_doors
+from agentflick.relay.tool_door import MESSAGE_MAX, split, tool_doors
 from agentflick.substrate.tests.test_mitm import NAME, NO_KEY, NS, Env, guard, until
 from agentflick.substrate.tests.test_request_zones import req
 
@@ -573,7 +573,7 @@ def events(*said: bytes) -> bytes:
     return b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
 
 
-def owned(tmp_path, answers: dict[str, bytes], *steps: bytes, cleaner=None, one: bool = False, **said: object):
+def owned(tmp_path, answers: dict[str, bytes], *steps: bytes, cleaner=None, one: bool = False, prepare=None, **said: object):
     """These steps at a server that gives these answers, by the name of the tool or the method. -> (the answers as the agent got them, what arrived, env)"""
     async def go():
         env, got = await Env(tmp_path, NO_KEY).start(), []
@@ -593,6 +593,8 @@ def owned(tmp_path, answers: dict[str, bytes], *steps: bytes, cleaner=None, one:
         rules = {"free": ["get_*", "ask_*"], "only": {"ask_number": "number", "ask_color": ["red", "blue"]},
                  "clean": {"get_reviews": f"http://127.0.0.1:{cleans.sockets[0].getsockname()[1]}/clean?for=me"}} | said
         env.relay.mode, env.relay.zones, env.relay.tools = "strict", env.relay.zones.with_host(HOST, "shared_store"), tool_doors(json.dumps({f"https://{HOST}/mcp": rules}))
+        if prepare:
+            prepare(env.relay)
         back, link = [], None
         for step in steps:
             link = link if one and link else await env.actor_tls(HOST)
@@ -623,6 +625,30 @@ def test_a_number_comes_back_from_a_reader_and_nothing_else(tmp_path, answer, va
     assert said["content"][0]["text"] in ("3", "-2.5") and said.get("structuredContent") == (None if value is None else {"result": value}) and not said["isError"]
     assert WORDS.encode() not in back[1] and b"x-said" not in back[1].lower() and flags(env) == {"sensitive"}                          # the zone says that a number may be private
     assert b"accept-encoding: identity" in got[1][0].lower()
+
+
+def the_reader(relay) -> None:
+    """SPLIT, with bounds for the number in TOOLS, and HOST on no list before."""
+    zones = Zones({host: zone for host, zone in relay.zones.hosts.items() if host != HOST}, relay.zones.default)
+    relay.tools = tool_doors(json.dumps({f"https://{HOST}/mcp": {"only": {"ask_number": "number 0..5000"}}}))
+    relay.zones = split(f"https://{HOST}/mcp", zones, relay.cfg.gate, "shared_store", relay.tools)
+
+
+def test_the_one_word_for_a_reader_lets_the_three_shapes_through(tmp_path):
+    answers = {"ask_number": "4999", "ask_date": "2026-12-31", "ask_yes_no": "no"}
+    back, _, env = owned(tmp_path, {name: http(says(text)) for name, text in answers.items()}, HELLO[0], *(post(call(name, {}, number=7)) for name in answers), prepare=the_reader)
+    assert [result(answer)["content"][0]["text"] for answer in back[1:]] == [*answers.values()] and flags(env) == {"sensitive"}
+
+
+def test_a_number_that_is_too_large_is_held_back(tmp_path):
+    back, _, env = owned(tmp_path, {"ask_number": http(says("5001"))}, ASK, prepare=the_reader)
+    assert result(back[0])["isError"] and b"5001" not in back[0] and b"number 0..5000 (or `unknown`)" in back[0] and flags(env) == {"sensitive"}
+    assert [e["tool"] for e in env.events() if e.get("reason") == "answer_shape"] == ["ask_number"]
+
+
+def test_a_fourth_tool_of_the_reader_may_bring_a_sentence(tmp_path):
+    back, _, env = owned(tmp_path, {"ask_anything": http(says(WORDS))}, post(call("ask_anything", {}, number=7)), prepare=the_reader)
+    assert WORDS.encode() in back[0] and flags(env) == {"untrusted", "sensitive"}
 
 
 @pytest.mark.parametrize("answer", [

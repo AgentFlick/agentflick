@@ -493,15 +493,23 @@ channel, a guest or a meeting. So are the answers of tools that write: the one t
 with files that strangers wrote (a bill, a mounted folder), whoever starts it has to say so: `python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted`. An actor made from a tag counts like that anyway.
 For a host in `untrusted_content` or `external_sink` `reads` changes nothing, and under `"*"` it is refused: anybody's server can have a tool of the same name.
 
-**A reader: another agent reads, and only a number comes back** (`only`, after 0.0.4). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
+**A reader: another agent reads, and only a number comes back** (`split`, after 0.0.4). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
 one asks it through a tool whose answers the gateway holds to a shape. An agent that knows only "3" or "no" has read nothing from outside, and goes on without a question.
+
+```yaml
+split: https://reader.example.com/mcp
+```
+
+That is all of the settings, in replace and in augment. It puts the reader's server on your address list (so do not name it there), and in replace it says of the three tools `ask_number`, `ask_date` and
+`ask_yes_no` that nothing but a number, a date or a yes comes back, and that this may be private. A fourth tool at the same address counts like any other: its answer may hold anything. If yours have other
+names, or to say more, name the server in `tools` too; what stands there goes first:
 
 ```yaml
 tools:
   https://reader.example.com/mcp:
     free: ["ask_*"]
-    only: {ask_number: number, ask_date: date, ask_yes_no: yes_no, ask_color: [red, blue]}   # or a list of the words that may come back
-    reads: {"ask_*": [private]}                                                              # the number itself may be private
+    only: {ask_number: number 0..5000, ask_color: [red, blue]}   # a number between two others, or a list of the words that may come back
+    reads: {ask_color: [private]}                                # the answer itself may be private
 ```
 
 The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. `unknown` may come back too: the reader cannot tell. If the answer is anything else, the agent is told
@@ -511,15 +519,15 @@ of yours for each question, gives back the first line of what it says, and shows
 - **Give the agent that asks no tool that brings strangers' text**, and say in its system prompt that the reader has them. As long as it can read by itself, it does: see the trial with a real model below.
 - The reader has a name of its own at the gateway (a fresh actor for each question), and no more rights than it needs. If the text fools it, what it then tries waits for a person like any other call.
 - Its session begins with both flags (`relay.ctl flag <atespace>/<actor> untrusted`, and `sensitive`): the question that it gets may carry private data.
-- **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
+- **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. Bounds (`number 0..5000`) make the harm smaller, they do not make the number true. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
   about a payment or a deletion.
 
 **The reader in augment.** `tools`, and so `only`, is for replace alone: Substrate's Envoy shows AgentFlick the headers of a request and nothing of an answer. The separation itself works there too, with three
 things that you set up:
 
 1. **Substrate keeps the agent that asks from reading.** Its EgressPolicy lists the reader's server and the services it acts on, and no host with strangers' text. (Do that in replace as well: it holds whatever the agent is told.)
-2. **The reader's server is in `allowed`,** so asking it does not count as reading outside text.
-3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`. AgentFlick cannot do it here, and a sentence would come through. So keep that program out of the reader's reach.
+2. **`split` names the reader's server.** It stands in `sensitive_source` then: asking it does not count as reading outside text, and what it says may be private.
+3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`, with `--numbers 0..5000` if you want bounds. AgentFlick cannot do it here, and a sentence would come through. So keep that program out of the reader's reach.
 
 What you gain there is smaller, for in augment AgentFlick does not know one tool from another: the agent that asks is not held to the 4 KB for `allowed` services.
 
@@ -797,7 +805,8 @@ gateway has made itself.
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
 - 31 December 2026, Substrate v1.1.0, one node, the chart, from an empty cluster: 16 scenarios for augment, 25 for replace. New: another agent reads (section 4),
-  and in augment `examples/reader_tool.py --check` too. One scenario for augment, the service at work is killed, was corrected and then run by itself: for up to five seconds Envoy answered every other request with an error.
+  and in augment `examples/reader_tool.py --check` too. The same day once more, with `split` in place of the single lines and bounds for the number: again 25 and 16. When the service at work is killed, Envoy
+  answers every other request with an error for up to five seconds.
 - 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
   (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3
   and back again.

@@ -78,6 +78,8 @@ spec:
         # outside content waits for a person. Of a server that is not named here its own list of tools decides; "*" in place of an address says what holds
         # for all those, and {"*": {"free": ["*"]}} switches it off for them. JSON (docs/substrate.md).
         - {name: TOOLS, value: ""}
+        # The MCP server through which an agent asks another one that reads for it, one whole https address: only a number, a date or a yes comes back (docs/substrate.md).
+        - {name: SPLIT, value: ""}
         # A name in a zone for outside hosts may not lead to a private address. "false" only if yours do on purpose (docs/substrate.md).
         - {name: RELAY_DENY_PRIVATE_OUTSIDE, value: "true"}
         # "true": strict trusts no actor's past (docs/substrate.md).

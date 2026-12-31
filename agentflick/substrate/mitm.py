@@ -534,7 +534,7 @@ class Mitm:
                 # The owner says what the tools there bring: then the connection alone brings nothing. At a stranger's it does, or a session that knows something could write there without a limit.
                 by_message = zone not in STRANGERS and any(tools.reads is not None for tools in pep.relay.tools.get(host, {}).values())
                 holds: tuple[frozenset[str] | None, str | None] = None, None  # what the answer to this request holds, and by which tool
-                ours: tuple[Any, str | frozenset[str]] | None = None  # the number of the call and Tools.own, if the gateway writes the answer to it
+                ours: tuple[Any, str | tool_door.Between | frozenset[str]] | None = None  # the number of the call and Tools.own, if the gateway writes the answer to it
                 stream = by_message and _asks_for_stream(head, pep.relay.tools[host])
                 if refusal is None and not fixed and zone in REQUEST_ZONES:
                     forward, sent = await told(forward), _headers(head)
@@ -857,7 +857,7 @@ class Mitm:
         return forward if body is None else _with_length(forward, body), body, None, holds, own
 
     @contextlib.asynccontextmanager
-    async def _own(self, relay: Any, agent: str, host: str, up: asyncio.StreamReader, holds: tuple[frozenset[str] | None, str | None], number: Any, how: str | frozenset[str],
+    async def _own(self, relay: Any, agent: str, host: str, up: asyncio.StreamReader, holds: tuple[frozenset[str] | None, str | None], number: Any, how: str | tool_door.Between | frozenset[str],
                    begin: bytes) -> AsyncIterator[bytes]:
         """The answer to a call, which begins with `begin`, as the gateway writes it, because the server's may have a stranger's words: only if it is of the shape that the owner has
         named (`only`), or as the owner's cleaner gives it back (`clean`). Without a cleaner that works the agent gets the server's answer, and that counts as it does without `clean`.
@@ -876,7 +876,7 @@ class Mitm:
                     yield tool_door.own_answer(number, *said)
                     return
                 tell("answer_shape")
-                yield tool_door.own_answer(number, NOT_THAT.format(tool=holds[1], shape=f"{how} (or `unknown`)" if isinstance(how, str) else " or ".join(sorted(how))), failed=True, last=True)
+                yield tool_door.own_answer(number, NOT_THAT.format(tool=holds[1], shape=" or ".join(sorted(how)) if isinstance(how, frozenset) else f"{how} (or `unknown`)"), failed=True, last=True)
                 raise ConnectionAbortedError("the answer was not of the shape that the owner has named")  # ends the response pipe
             if said is not None and (text := await self._cleaned(how, said[0])) is not None:
                 if text != said[0]:

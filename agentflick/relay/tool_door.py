@@ -9,18 +9,23 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import re
 import unicodedata
 from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any
 from urllib.parse import unquote
 
-from agentflick.relay.config import ConfigError, parse_page
+from agentflick.inference.params import GateParams
+from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, Zone, Zones, parse_page, zone_name
 from agentflick.relay.model_door import MAX_PARTS, once
 from agentflick.relay.refusal import page
 from agentflick.scanner.mcp import seems
 from agentflick.scanner.scan import printable
+
+log = logging.getLogger("relay.tool_door")
 
 # What a client says beside its calls. Reading a resource or a prompt is among it: the zone of the host says what may come back.
 TALK = re.compile(r"initialize|ping|server/discover|completion/complete|logging/setLevel|subscriptions/listen|notifications/.+|(?:tools|prompts|resources|resources/templates|roots|tasks)"
@@ -52,9 +57,25 @@ HOLDS = {"outside": "untrusted", "private": "sensitive"}  # what `reads` says of
 # What an answer can be held to with `only`: nothing in which a sentence has room. `unknown` too: a reader that cannot tell would otherwise look like one that was fooled, and be asked again.
 SHAPES = {"number": re.compile(r"-?\d{1,12}(?:\.\d{1,6})?|unknown", re.ASCII), "yes_no": re.compile("yes|no|true|false|unknown", re.I),
           "date": re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?|unknown", re.ASCII)}
+BOUNDS = re.compile(r"number (-?\d{1,12}(?:\.\d{1,6})?)\.\.(-?\d{1,12}(?:\.\d{1,6})?)", re.ASCII)
+ASKS = {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"}  # the tools of a reader (SPLIT), as examples/reader_tool.py has them
 CLEANER = re.compile(r"https://[^\s/?#@]+(?:[/?]\S*)?|http://(?:127\.0\.0\.1|localhost)(?::\d+)?(?:[/?]\S*)?")  # where the owner's cleaner is: what goes there may be private
 ALL = "*"  # in TOOLS, in place of an address: what holds at every server that is not named there
 Offered = Mapping[str, tuple[bool, Collection[str]]]  # what a server's own list says of its tools: name -> (it seems harmless, its arguments that say who gets something), see seems()
+
+
+@dataclass(frozen=True)
+class Between:
+    """`number 0..5000`: a number from the first to the last, or `unknown`. Whoever wrote the text still chooses it, but not how much harm it does."""
+
+    low: Decimal
+    high: Decimal
+
+    def __contains__(self, text: str) -> bool:
+        return text == "unknown" or fits(text, "number") and self.low <= Decimal(text) <= self.high
+
+    def __str__(self) -> str:
+        return f"number {self.low}..{self.high}"
 
 
 @dataclass(frozen=True)
@@ -66,7 +87,7 @@ class Tools:
     known: frozenset[str] = frozenset()  # receivers that need nobody's word, in lower case; `@example.com`: everybody there
     watch: bool = False  # nothing waits: the log says what would
     reads: Mapping[str, frozenset[str]] | None = None  # tool -> the flags that its answer raises; `*` at the end of a name stands for any ending. None: all that the zone of the host says
-    own: Mapping[str, str | frozenset[str]] | None = None  # tool -> a name in SHAPES, the only words that may come back, or the address of the cleaner: the gateway writes the answer itself
+    own: Mapping[str, str | Between | frozenset[str]] | None = None  # tool -> a name in SHAPES, the only numbers or words that may come back, or the address of the cleaner: the gateway writes the answer itself
 
 
 @dataclass(frozen=True)
@@ -81,6 +102,13 @@ class Call:
     strange: bool = False  # it names somebody whom neither the owner nor the task has named
 
 
+def _shape(said: Any) -> str | Between | None:
+    """What one word in `only` means. None: nothing."""
+    if isinstance(said, str) and (bounds := BOUNDS.fullmatch(said)) and Decimal(bounds[1]) <= Decimal(bounds[2]):
+        return Between(Decimal(bounds[1]), Decimal(bounds[2]))
+    return said if isinstance(said, str) and said in SHAPES else None
+
+
 def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
     """host -> path -> its tools, from {"https://mail.example.com/mcp": {"free": ["search_*"], "to": {"send_email": ["recipients", "cc"]}, "known": ["@example.com"]}}."""
     out: dict[str, dict[str, Tools]] = {}
@@ -93,8 +121,8 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
                 raise ConfigError(f"{url}: a whole https address without a port or a query, and below it only `free`, `to`, `known`, `reads`, `only`, `clean` and `watch` (true or false)")
             if reads is not ... and (url == ALL or not isinstance(reads, dict) or not all(isinstance(holds, list) and set(holds) <= set(HOLDS) for holds in reads.values())):
                 raise ConfigError(f"{url}: `reads` has for each tool a list of what its answer can hold, `outside`, `private`, both or nothing, and is said of one server only")
-            if not isinstance(only, dict) or not all(isinstance(shape, list) or isinstance(shape, str) and shape in SHAPES for shape in only.values()):
-                raise ConfigError(f"{url}: `only` has for each tool {', '.join(f'`{shape}`' for shape in SHAPES)} or a list of the words that may come back")
+            if not isinstance(only, dict) or not all(isinstance(shape, list) or _shape(shape) for shape in only.values()):
+                raise ConfigError(f"{url}: `only` has for each tool {', '.join(f'`{shape}`' for shape in SHAPES)}, a number between two others (`number 0..5000`) or a list of the words that may come back")
             if not isinstance(clean, dict) or not all(isinstance(at, str) and CLEANER.fullmatch(at) for at in clean.values()):
                 raise ConfigError(f"{url}: `clean` has for each tool the address of your cleaner: https, or http on this machine (127.0.0.1)")
             for names in (free, known, *to.values(), *(shape for shape in only.values() if isinstance(shape, list))):
@@ -108,10 +136,33 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
                 raise ConfigError(f"{host}: `watch` for all its addresses, or for none")
             out.setdefault(host, {})[target.rstrip("/")] = Tools(tuple(free), {tool: frozenset(map(_plain, names)) for tool, names in to.items()}, frozenset(map(str.lower, known)), watch,
                                                                  (None if not only and not clean else {}) if reads is ... else {tool: frozenset(HOLDS[what] for what in holds) for tool, holds in reads.items()},
-                                                                 clean | {tool: frozenset(shape) if isinstance(shape, list) else shape for tool, shape in only.items()} or None)
+                                                                 clean | {tool: frozenset(shape) if isinstance(shape, list) else _shape(shape) for tool, shape in only.items()} or None)
     except (ValueError, AttributeError) as exc:  # a ConfigError is a ValueError
         raise ConfigError(f"TOOLS: {exc}") from exc
     return out
+
+
+def split(url: str, zones: Zones, gate: GateParams, zone: Zone, doors: dict[str, dict[str, Tools]]) -> Zones:
+    """SPLIT, the address of the MCP server through which an agent asks its reader: one word for the lines that would otherwise stand in the address list and in TOOLS. Gives back the
+    address list with that server in `zone`, and names the tools of a reader in `doors`: only a number, a date or a yes comes back, and it may be private. Any other tool there counts as at
+    every server: its answer may hold anything. What TOOLS says of the same address goes first."""
+    if not url:
+        return zones
+    try:
+        host, port, target = parse_page(url)
+        if port != 443 or "?" in target:
+            raise ConfigError(f"{url}: a whole https address without a port or a query")
+    except ConfigError as exc:
+        raise ConfigError(f"SPLIT: {exc}") from exc
+    if (listed := zones.hosts.get(zone_name(host), zone)) != zone:
+        raise ConfigError(f"SPLIT: {host} is in `{listed}` in your address list. Take it out there: SPLIT puts it in `{zone}`")
+    if zones.nothing_sensitive(gate):  # the relay says it too, but not once the reader's server is on the list
+        log.warning(NOTHING_SENSITIVE)
+    paths = doors.setdefault(host, {})
+    said = paths.get(path := target.rstrip("/")) or Tools(to={}, watch=any(other.watch for other in paths.values()))
+    paths[path] = replace(said, free=(*said.free, *ASKS), reads={ask: frozenset({"sensitive"}) for ask in ASKS if _said_of(said.reads, ask) is None} | dict(said.reads or {}),
+                          own={ask: shape for ask, shape in ASKS.items() if _said_of(said.own, ask) is None} | dict(said.own or {}))
+    return zones.with_host(host, zone)
 
 
 def believes(doors: Mapping[str, Mapping[str, Tools]]) -> bool:
@@ -210,7 +261,13 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools | Callable[[str, 
     return written, Call(number, f"{_place(name, who)} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said), strange=bool(who))
 
 
-def brings(message: bytes, tools: Tools) -> tuple[frozenset[str] | None, str, str | frozenset[str] | None, Any]:
+def _said_of(names: Mapping[str, Any] | None, name: Any) -> Any:
+    """What the owner says of this tool: under its own name, or under the longest that ends with a `*`."""
+    fits = [tool for tool in names or () if tool == name or tool.endswith("*") and name.startswith(tool[:-1])]
+    return (names or {})[max(fits, key=lambda tool: (tool == name, len(tool)))] if fits else None
+
+
+def brings(message: bytes, tools: Tools) -> tuple[frozenset[str] | None, str, str | Between | frozenset[str] | None, Any]:
     """Of the answer to a message, as read() has written it: the flags that it raises by the owner's word (None: all that the zone of the host says), the tool or the kind of message,
     how the gateway writes the answer itself (Tools.own; None: it does not), and the number of the message.
     A tool that the owner has not named may bring anything. So may one that writes: the answer to `delete_file` has the name of the file, and a stranger may have chosen it."""
@@ -218,14 +275,10 @@ def brings(message: bytes, tools: Tools) -> tuple[frozenset[str] | None, str, st
     method, name, number = said.get("method") or "", (said.get("params") or {}).get("name"), said.get("id")
     if method != "tools/call":
         return frozenset() if tools.reads is not None and QUIET.fullmatch(method) else None, method, None, number
-
-    def of(names: Mapping[str, Any] | None) -> Any:
-        fits = [tool for tool in names or () if tool == name or tool.endswith("*") and name.startswith(tool[:-1])]
-        return (names or {})[max(fits, key=lambda tool: (tool == name, len(tool)))] if fits else None
-    return of(tools.reads), _place(name, []), of(tools.own) if type(number) in (int, str) else None, number
+    return _said_of(tools.reads, name), _place(name, []), _said_of(tools.own, name) if type(number) in (int, str) else None, number
 
 
-def fits(text: str, shape: str | frozenset[str]) -> bool:
+def fits(text: str, shape: str | Between | frozenset[str]) -> bool:
     """Whether an answer is exactly what the owner lets come back (`only`)."""
     return SHAPES[shape].fullmatch(text) is not None if isinstance(shape, str) else text in shape
 

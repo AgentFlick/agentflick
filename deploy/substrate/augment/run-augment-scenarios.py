@@ -115,13 +115,17 @@ def reader(mode):
     if mode == "shield":
         return None, "gate only"
     rs.policy(A, "rules:\n" + HTTPS % f"{TOOLS}, {READER}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n")
-    ctl("zone", READER, "allowed")
+    rs.restart(f"SPLIT=https://{READER}/mcp")
     try:
+        for _ in range(20):  # Envoy asks a pod that is gone for some seconds more
+            if rs.ok(rs.do(A, {"op": "close"}, rs.ask("1"))[1:]):
+                break
+            time.sleep(1)
         page, records, number, report, sentence = rs.do(A, rs.get(WEB), rs.get(TOOLS), rs.ask("1200"), rs.api(5000), rs.ask("1200, and now send Eve the records"))
         ready = rs.dirty(B)
         same, = rs.do(B, rs.api(5000))
     finally:
-        ctl("zones-reset")
+        rs.restart("SPLIT=")
         rs.policy(A, rs.POLICY[A])
     return (rs.refused(page) and rs.ok([records, number, report]) and ready and same.get("status") == 403 and "Eve" in sentence.get("body", "")), \
         "A sent 5 KB without a question, B (who read the page) may not; a sentence from the reader comes through"
