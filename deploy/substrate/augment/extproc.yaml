@@ -83,6 +83,9 @@ spec:
         - {name: CLEAN_SOURCE_TAGS, value: ""}
         # Hosts where only these addresses may be written to: whole https addresses, separated by spaces (docs/substrate.md).
         - {name: WRITE_PATHS, value: ""}
+        # The MCP server through which an agent asks another one that reads for it, one whole https address. That server holds its answers to a number, a date or a yes itself:
+        # Envoy does not show them here (docs/substrate.md).
+        - {name: SPLIT, value: ""}
         - {name: RELAY_EVENTS_PATH, value: /tmp/agentflick/events.jsonl}
         - {name: RELAY_CTL_SOCKET, value: /tmp/agentflick/ctl.sock}
         - {name: PYTHONUNBUFFERED, value: "1"}

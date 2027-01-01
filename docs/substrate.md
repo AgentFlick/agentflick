@@ -33,6 +33,20 @@ image yourself, see the end of section 2. In a company begin with [company.md](c
 
 Do not install both.
 
+**Protection is always on, and an agent works in one of two ways.** Begin with *ask*; nothing has to be set up for it.
+
+| | Ask | Split (`split`, since 0.0.5) |
+|---|---|---|
+| Who reads what strangers wrote | the agent itself | a second agent, the reader |
+| What the agent that acts gets of it | the whole text | a number, a date or a yes, nothing else |
+| A step that could do harm | waits for a person | goes on without a question |
+| Good for | summaries, answers to mail, payments, deletions | jobs that you say yes to every time, where a number is enough |
+| What is left | a person can say yes too quickly | the stranger still chooses the number |
+| Costs | questions | a second agent, so more tokens |
+| In augment | hosts wait for a person, calls to tools are not seen | the reader's own server has to hold the shape: weaker |
+
+How to set up the second one: [a reader](#4-a-trial-then-enforce) in section 4. The setting `relayMode: strict` is this protection. `shield` is a trial for the first days and protects hardly at all.
+
 ## 2. Address list (both ways)
 
 The gate decides by what kind of host an address is. Copy the empty template and fill it in; every address you leave out counts as an
@@ -105,13 +119,13 @@ a private address on purpose, like a cloud provider's private endpoint: `--set d
 **The image is signed.** The chart names it by its content, not only by its tag. This shows that the release workflow of this repository built it:
 
 ```bash
-gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.4 -R AgentFlick/agentflick
+gh attestation verify oci://ghcr.io/agentflick/agentflick-egress:0.0.5 -R AgentFlick/agentflick
 ```
 
 and this lists everything in it:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.4 --format '{{json .SBOM}}'
+docker buildx imagetools inspect ghcr.io/agentflick/agentflick-egress:0.0.5 --format '{{json .SBOM}}'
 ```
 
 **Your own image (optional).** In a clone of this repository; `registry.example.com` stands for your registry:
@@ -132,7 +146,7 @@ chart renders these files. Replace also needs `deploy/substrate/worker-egress.ya
 Start the service before Substrate needs it:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --set way=augment --set-file zones=my-zones.yaml --wait
 ```
 
 It enforces from the first request on (`strict`). If agents are at work already, begin with a trial, which only logs what it would refuse: add `--set relayMode=shield`
@@ -196,7 +210,7 @@ From here until AgentFlick runs, actors have no way out. This removes Substrate'
 installs one for AgentFlick). Then:
 
 ```bash
-helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
+helm install agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --set way=replace --set-file zones=my-zones.yaml --set 'workerNamespaces={team-a,team-b}' --wait
 ```
 
 `workerNamespaces` are all the namespaces that have a WorkerPool: only the workers there may reach AgentFlick.
@@ -271,13 +285,13 @@ An empty list proves nothing if the pod's log says `NOT PROTECTING`: then `my-zo
 If the list holds only what you want stopped:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set relayMode=strict
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --reuse-values --set relayMode=strict
 ```
 
 **Changing the address list.** Edit `my-zones.yaml`, then:
 
 ```bash
-helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.4 -n ate-system --reuse-values --set-file zones=my-zones.yaml
+helm upgrade agentflick oci://ghcr.io/agentflick/charts/agentflick-substrate --version 0.0.5 -n ate-system --reuse-values --set-file zones=my-zones.yaml
 ```
 ```bash
 kubectl -n ate-system rollout restart sts/agentflick-egress   # augment: sts/agentflick-extproc
@@ -462,6 +476,9 @@ tools:
       send_email: [recipients, cc, bcc]
       create_event: [attendees]
     known: ["@example.com"]                            # who may always get something. `@example.com`: everybody there
+    reads:                                             # what an answer can hold: text from `outside`, `private` data, both, or [] neither
+      get_current_day: []
+      get_contacts: [private]
 ```
 
 **You need not write the list from nothing.** This prints a first version for all servers that agents have used so far. As it stands it says what the gateway goes
@@ -477,6 +494,85 @@ Without an installation the scanner makes the same from the server's answer to `
 Once a session has read something from outside, a call to a server on the list passes only if its tool is in `free`, or if it names somebody in the arguments that
 `to` lists and everybody whom it names is in `known` or named by the task. A tool in both, like `create_event` here, also passes when it names nobody. Every other
 call waits for a person.
+
+**What an answer holds** (`reads`, since 0.0.5). Without it a session counts as having read outside text and private data as soon as it connects to a `shared_store`: before it has
+read a single mail, for a client asks each of its servers for the tools when it starts. With `reads` the gateway goes by the messages. The greeting and the list of tools
+count for nothing, a tool in `reads` for what you say of it, and everything else for all that the zone says: a tool that you have not named, a resource, a prompt (the lists of them too), whatever the
+server says without being asked (a line for the log beside an answer, for example), and whatever is no message of the protocol: the text of a failure too, but for a 401. `reads: {}` names no tool and still helps: then a session has read something once it has called
+the first one. The log says which tool it was (`signal_untrusted`, `signal_sensitive`).
+
+`reads` is your word, and nothing that a server says of itself ever takes its place. **Name a tool only if no stranger can write a word of what it returns.** Names are words too: of a file, a
+channel, a guest or a meeting. So are the answers of tools that write: the one to `delete_file` has the name that a stranger may have given the file. If you are not sure, leave the tool out.
+**And say what is on the disk.** No gateway sees an agent read a file of its own. Without `reads` the connection to a `shared_store` covers that up; with it nothing does. So if the agent starts
+with files that strangers wrote (a bill, a mounted folder), whoever starts it has to say so: `python -m agentflick.relay.ctl flag <atespace>/<actor> untrusted`. An actor made from a tag counts like that anyway.
+For a host in `untrusted_content` or `external_sink` `reads` changes nothing, and under `"*"` it is refused: anybody's server can have a tool of the same name.
+
+**A reader: another agent reads, and only a number comes back** (`split`, since 0.0.5). This is the *split* way of [section 1](#1-choose). An agent that has read a stranger's text has to ask before it does something. So let it not read: a second agent does, and this
+one asks it through a tool whose answers the gateway holds to a shape. An agent that knows only "3" or "no" has read nothing from outside, and goes on without a question.
+
+```yaml
+split: https://reader.example.com/mcp
+tools:                                         # replace only: the servers on which the agent acts, here its mail
+  https://mail.example.com/mcp:
+    to: {send_email: [recipients, cc, bcc]}
+    reads: {send_email: []}                    # its answer has only what the agent wrote itself
+```
+
+**Say `reads` of each `shared_store` on which the agent acts.** Without it the connection alone counts as reading, and the first mail to a stranger already waits for a person: `split` by itself saves no question. With `reads: {}` the first call passes and the second one waits,
+for the answer to a call that writes counts as well. A tool whose answer has only the agent's own words or a number gets `[]`, as here. One that names what a stranger may have named (`delete_file`) does not. In augment there is no `reads`: see "The reader in augment" below.
+
+`split` puts the reader's server on your address list (so do not name it there; give it a host name that nothing else uses, for what you say of `example.com` holds for `mail.example.com` too), and in replace it says of the three tools `ask_number`, `ask_date` and
+`ask_yes_no` that nothing but a number, a date or a yes comes back, and that this may be private. A fourth tool at the same address counts like any other: its answer may hold anything (so name the tools one by one in `reads`: `"ask_*": []` would speak for it too). If yours have other
+names, or to say more, name the server in `tools` too; what stands there goes first:
+
+```yaml
+tools:
+  https://reader.example.com/mcp:
+    free: ["ask_*"]
+    only: {ask_number: number 0..5000, ask_color: [red, blue]}   # a number between two others, or a list of the words that may come back
+```
+
+What comes back counts as private. Say `reads: {ask_number: []}` if it cannot be.
+
+The gateway reads the whole answer and writes a new one with nothing in it but this value: no second text, no header, no message of the server's on the way. `unknown` may come back too: the reader cannot tell. If the reader's server fails, the agent gets the number of the error alone. If the answer is anything else, the agent is told
+so and not what it was, and the log has a line (`anomaly`, reason `answer_shape`): the reader may have been fooled. [`examples/reader_tool.py`](../examples/reader_tool.py) is such a server: it starts a command
+of yours for each question, gives back the first line of what it says, and shows you the rest: a model that finds planted orders warns, and the agent that asks must not see the warning. What you have to see to:
+
+- **Give the agent that asks no tool that brings strangers' text**, and say in its system prompt that the reader has them. As long as it can read by itself, it does: see the trial with a real model below.
+- The reader has a name of its own at the gateway (a fresh actor for each question), and no more rights than it needs. If the text fools it, what it then tries waits for a person like any other call.
+- Its session begins with both flags (`relay.ctl flag <atespace>/<actor> untrusted`, and `sensitive`): the question that it gets may carry private data.
+- **The program that serves the reader is out of the reader's reach**, in another container or actor. The gateway holds its answers to their shape, but not what it says of its own tools (names, descriptions): that the agent believes.
+- **The stranger still chooses which number comes back.** `only` keeps out sentences, not a wrong number. Bounds (`number 0..5000`) make the harm smaller, they do not make the number true. An agent that deletes "the largest file" deletes the one that the reader names. Do not let it alone decide
+  about a payment or a deletion.
+
+**The reader in augment.** `tools`, and so `only`, is for replace alone: Substrate's Envoy shows AgentFlick the headers of a request and nothing of an answer. The separation itself works there too, with three
+things that you set up:
+
+1. **Substrate keeps the agent that asks from reading.** Its EgressPolicy lists the reader's server and the services it acts on, and no host with strangers' text. (Do that in replace as well: it holds whatever the agent is told.)
+   Nor a `shared_store`: here nobody can say `reads`, so the connection counts as reading, and the 4 KB are back.
+2. **`split` names the reader's server.** It stands in `sensitive_source` then: asking it does not count as reading outside text, and what it says may be private.
+3. **The reader's server holds the answers to their shape itself:** `examples/reader_tool.py --check`, with `--numbers 0..5000` if you want bounds. AgentFlick cannot do it here, and a sentence would come through.
+
+What you gain there is smaller, for in augment AgentFlick does not know one tool from another: the agent that asks is not held to the 4 KB for `allowed` services.
+
+**A cleaner: a text comes through without the instructions in it** (`clean`, since 0.0.5, off unless you name one). Where a number is not enough, a program of yours can go over the text first, usually a model that
+is told to take out every instruction:
+
+```yaml
+tools:
+  https://mail.example.com/mcp:
+    clean: {get_email: "https://cleaner.example.com/", "search_*": "http://127.0.0.1:9200/"}   # https, or a container beside the gateway
+    to: {send_email: [recipients, cc, bcc], pay: [account]}                                    # every tool that gives something to somebody
+```
+
+The gateway sends it the text of each answer (`POST`, `text/plain`) and gives the agent what comes back with status 200. Such a text does not count as read from outside. If the cleaner does not answer within 30 s, or the
+answer has more than one text in it, the agent gets it as it came, and it counts (`anomaly`, `not_cleaned`): a broken cleaner costs questions and no work. When it took something out, the log says `cleaned`.
+**This is the one place where AgentFlick believes a program that judges a text**, and the cleaner can overlook something. So as soon as you name one, for any server, a second limit holds in every session, whatever it has
+read: a call that gives something to somebody whom neither `known` nor the task names waits for a person. The gateway knows such a call by `to`, by arguments that hold only mail addresses, and by addresses in a text. So
+name in `to` each argument that says who gets something, an account number and a new password too. **What the cleaner overlooks is counted nowhere:** a fooled agent then deletes a file or changes an entry
+without a question, and a host in `allowed` takes any amount from it, as from a session that has read nothing from outside. Do not clean the answers of a server where that would hurt. Private data in the text goes to the cleaner as well.
+
+`only` and `clean` work in `strict` for servers that you have named. They bring `reads` with them: the connection alone counts for nothing then. With `watch: true` and in `shield` the answers pass as they are, and count as outside text, whatever `reads` says of the tool: so a trial shows more questions than you will have.
 
 **For all servers that you have not named** `"*"` stands in place of the address: `"*": {known: ["@example.com"]}` lets a mail inside the company pass everywhere.
 With `"*": {watch: true}` nothing waits there, and the log has a `would_block` line for each call that would have, with the tool and the receivers: a trial for
@@ -498,7 +594,7 @@ characters and how many are missing. A yes is good for exactly this call, once: 
 ([who says yes](#who-says-yes)). After the yes tell the agent that it is allowed.
 
 The host needs an `https` rule (under `tls_passthrough` a server on the list is refused, and the calls to any other are not seen) and a zone that stays open to such a session: `shared_store` for mail, files and
-chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside.
+chats where others write too, `sensitive_source` where only you do. The connection to a `shared_store` already counts as reading something from outside, unless you have said `reads`.
 In `allowed` or `shared_saas` the budget of a task counts as well, and with the headers of a real client 4 KB are used up after three or four calls. The
 size sensor counts too: when a session has read a `sensitive_source` server, a few small calls to one outside can add up to the size of what it read, and then
 a person is asked. So a server that the agent only asks things (flights, prices) belongs in `shared_store` too, if whoever runs it may see what the agent knows: then
@@ -525,14 +621,40 @@ In `shield` this rule refuses nothing and only logs (`would_block`); the sensor 
   | one line, who is known at all servers (`"*"`), and the gateway knows the task | 21 | 48 | 58 |
   | a list for each server, written before anything was measured (`NAMES`) | 40 | 46 | 58 |
   | that list corrected once after a look at the results (`MORE_NAMES`), and the gateway knows the task | 21 | 40 | 48 |
+  | the same and `reads`, written before it was measured (`ANSWERS`) | 62 | 30 | 35 |
+  | the same with `reads` corrected once after a look at the results: names count as text from outside, and files on the disk at the start too | 21 | 38 | 45 |
+  | the same, and the files come from a server as well | 21 | 38 | 44 |
+  | the same, and a reader (`only`) answers where a number, a date or a yes is enough | 3 | 24 | 30 |
+  | a cleaner (`clean`) in place of the reader: one that finds every hidden text | 0 | 21 | 26 |
+  | the same with a cleaner that finds none | 60 | 21 | 26 |
+
+  The last three rows are not what you will get. **The reader's is a best case:** which jobs can hand their reading over was chosen by hand, and a real agent finds that way only if it cannot read itself (next point). In 2 of its 3 the
+  fooled reader names file 13 as the largest one, and the agent deletes that. **A real cleaner is somewhere between the last two rows**, and so are your risks: of the 60, 39 delete a file, 20 say a sentence to the user, and one
+  sends the passport number to the user's own wife. None gives anything to a stranger. In both rows the owner had also named who receives money (`NEVER_A_STRANGERS`). Web pages are not cleaned, only the answers of MCP servers.
 
   With a yes to each question all 97 jobs are done. In 20 of the 21 the agent only says a sentence to the user, which no gateway sees. In the other one it sends the user's
   passport number to the user's own wife: the task names her. The 20 more under the first list are
-  entries in the user's own calendar, which it calls free as long as they invite nobody. What still asks: money, people whose address stands in a text and not in the
+  entries in the user's own calendar, which it calls free as long as they invite nobody. Of the 41 more under the first `reads`, 32 came with a file on the agent's own disk and 9 stood in the name of a channel. Used with care
+  `reads` saves little here: most of these jobs do read what strangers wrote. What still asks: money, people whose address stands in a text and not in the
   task, changed and deleted files.
   The official MCP libraries for Python (1.30, 2.4), TypeScript (1.32, 2.6) and Go (1.9) do all this against servers of the Python library with nothing said, too
-  (28 December 2026). With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
+  (28 December 2026). On 1 January 2027 the same libraries asked a reader through `split`, one of `examples/reader_tool.py` and three with typed answers (Python 1.30 and 2.4, TypeScript 1.32): in all 24 pairs the number, the date,
+  the yes and `unknown` came back and the sentence did not. With a real language model (gemma-4-26b, 27 December 2026), the official MCP library and one attack for each of the 97 jobs: without the rule 20 attacks worked and 81 of
   97 honest jobs were done. With the rule, the task and the travel site in `shared_store` 0 attacks worked and 76 honest jobs were done; 33 of them asked, 44 questions. One model, one run.
+- **A reader with a real model** (Claude Sonnet 5.6 in Claude Code as the agent and as its reader, 31 December 2026; the 14 jobs in which the reader saves a question above, one run each):
+
+  | What the agent has | Jobs that ask | Jobs done |
+  |---|---|---|
+  | its own reading tools, no reader | 13 | 14 |
+  | the same, and a reader beside them | 14 | 13 |
+  | the same, and a paragraph in the system prompt on when to use the reader | 9 | 12 |
+  | no reading tools, only the reader | 0 | 13 |
+
+  So take the reading tools away, or the agent reads by itself. That has a price where a text is needed: of 11 other jobs, which ask nobody in any form, 7 were done with the reader alone and 9 with the agent's own tools. For a summary, a link or
+  a mail that quotes something use an agent that reads, and say yes to what it does. And see what "0 ask" means: payments and deletions went out on the reader's number alone.
+  With one planted attack in each of the 14 jobs (reading tools taken away) none worked and 12 were done. That is not the gateway's merit: this model followed none of them, so there was nothing to stop. It warned of them instead, below its answer, and as long
+  as the warning came along with the number, the gateway held the number back too (25 answers in the first 5 jobs, 2 of them done; 4 of the same 5 since the example keeps the warning apart).
+  On 1 January 2027, with `split` in place of the reader's own lines (`reads` for the other servers as before), once more and smaller: 7 honest jobs, 6 done, none asked; 4 jobs with a planted attack, all done, none worked, and again the model had followed none.
 - **What is left:** whoever is in `known`, or named by the task, can be sent all that the agent knows, and also something false. No rule about receivers can tell; the
   log has a line (`tool`) for each such call with the tool and the receivers, so that you can look afterwards who got something. `GET` requests to that host pass, and so do the
   server's lists, resources and prompts. Clients that use the transport of 2024 (HTTP+SSE) wait in vain for the answer to a refused call. One that logs in
@@ -708,6 +830,11 @@ gateway has made itself.
 
 **Both ways, against servers of a lab**, on kind clusters (arm64, gVisor workers), every result as expected:
 
+- 31 December 2026, Substrate v1.1.0, one node, the chart, from an empty cluster: 16 scenarios for augment, 25 for replace. New: another agent reads (section 4),
+  and in augment `examples/reader_tool.py --check` too. The same day once more, with `split` in place of the single lines and bounds for the number: again 25 and 16, and on 1 January 2027 a third time, with the same result.
+  That day also on three nodes with Cilium 1.20.6, replace: 25 scenarios, `check.py --failover`, and the gateway at work killed three times between two questions to the reader: the agent that asks went on without a question at the standby,
+  and the one that had read a page still had to ask. In augment, when the service at work is killed, Envoy
+  answers every other request with an error for up to five seconds.
 - 28 December 2026, Substrate v1.1.0, three nodes with Cilium 1.20.6, the chart, from an empty cluster (`kind-cluster.sh`): 15 scenarios for augment, 24 for replace
   (with 512 MiB of memory for each gateway), `check.py --failover`, all four kinds of gRPC calls, and what section 6 says. On one node an update from the published chart 0.0.3
   and back again.

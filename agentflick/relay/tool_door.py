@@ -9,22 +9,28 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import re
 import unicodedata
 from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
-from agentflick.relay.config import ConfigError, parse_page
+from agentflick.inference.params import GateParams
+from agentflick.relay.config import NOTHING_SENSITIVE, ConfigError, Zone, Zones, parse_page, zone_name
 from agentflick.relay.model_door import MAX_PARTS, once
 from agentflick.relay.refusal import page
 from agentflick.scanner.mcp import seems
 from agentflick.scanner.scan import printable
 
+log = logging.getLogger("relay.tool_door")
+
 # What a client says beside its calls. Reading a resource or a prompt is among it: the zone of the host says what may come back.
 TALK = re.compile(r"initialize|ping|server/discover|completion/complete|logging/setLevel|subscriptions/listen|notifications/.+|(?:tools|prompts|resources|resources/templates|roots|tasks)"
                   r"/(?:list|get|read|result|cancel|subscribe|unsubscribe)")
+QUIET = re.compile(r"initialize|ping|server/discover|logging/setLevel|tools/list|notifications/.+")  # of these: the answer has the server's own words, or none
 OUTER, INNER = ("jsonrpc", "id", "method", "params", "result", "error"), ("name", "uri", "arguments")  # the names that count here, in a message and in its `params`
 MAIL = re.compile(r"[\w.+'-]+@([\w.-]+)", re.ASCII)  # one plain address: `eve%evil.test@example.com` is none
 NAMED_MAIL = re.compile(r"(?:[^<>@]*<)?\s*([^\s@,;<>\"]+@[^\s@,;<>\"]+)\s*>?")  # also `Eve <eve@evil.test>`
@@ -47,8 +53,29 @@ AT_HOME = re.compile(r"127(?:\.\d+){1,3}|0\.0\.0\.0|\[::1\]")  # the reader's ow
 QUOTED = re.compile(r"""=\s*(?:"([^"]*)"|'([^']*)')""")  # the value of an attribute in HTML
 PLACE_MAX, SHOWN_MAX, ARGUMENT_MAX, DIGITS = 200, 4000, 1000, 32  # with 16 digits an agent finds a harmless call and a harmful one that have the same
 MESSAGE_MAX = 4 * 1024 * 1024  # more than a model writes in one call. The worst text of this size takes 2 s to look through
+HOLDS = {"outside": "untrusted", "private": "sensitive"}  # what `reads` says of an answer, and the flag of the session
+# What an answer can be held to with `only`: nothing in which a sentence has room. `unknown` too: a reader that cannot tell would otherwise look like one that was fooled, and be asked again.
+SHAPES = {"number": re.compile(r"-?\d{1,12}(?:\.\d{1,6})?|unknown", re.ASCII), "yes_no": re.compile("yes|no|true|false|unknown", re.I | re.ASCII),
+          "date": re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?)?|unknown", re.ASCII)}
+BOUNDS = re.compile(r"number (-?\d{1,12}(?:\.\d{1,6})?)\.\.(-?\d{1,12}(?:\.\d{1,6})?)", re.ASCII)
+ASKS = {"ask_number": "number", "ask_date": "date", "ask_yes_no": "yes_no"}  # the tools of a reader (SPLIT), as examples/reader_tool.py has them
+CLEANER = re.compile(r"https://[^\s/?#@]+(?:[/?]\S*)?|http://(?:127\.0\.0\.1|localhost)(?::\d+)?(?:[/?]\S*)?")  # where the owner's cleaner is: what goes there may be private
 ALL = "*"  # in TOOLS, in place of an address: what holds at every server that is not named there
 Offered = Mapping[str, tuple[bool, Collection[str]]]  # what a server's own list says of its tools: name -> (it seems harmless, its arguments that say who gets something), see seems()
+
+
+@dataclass(frozen=True)
+class Between:
+    """`number 0..5000`: a number from the first to the last, or `unknown`. Whoever wrote the text still chooses it, but not how much harm it does."""
+
+    low: Decimal
+    high: Decimal
+
+    def __contains__(self, text: str) -> bool:
+        return text == "unknown" or fits(text, "number") and self.low <= Decimal(text) <= self.high
+
+    def __str__(self) -> str:
+        return f"number {self.low}..{self.high}"
 
 
 @dataclass(frozen=True)
@@ -59,6 +86,8 @@ class Tools:
     to: Mapping[str, frozenset[str]] | None = None  # tool -> its arguments that say who gets something, as _plain() writes them
     known: frozenset[str] = frozenset()  # receivers that need nobody's word, in lower case; `@example.com`: everybody there
     watch: bool = False  # nothing waits: the log says what would
+    reads: Mapping[str, frozenset[str]] | None = None  # tool -> the flags that its answer raises; `*` at the end of a name stands for any ending. None: all that the zone of the host says
+    own: Mapping[str, str | Between | frozenset[str]] | None = None  # tool -> a name in SHAPES, the only numbers or words that may come back, or the address of the cleaner: the gateway writes the answer itself
 
 
 @dataclass(frozen=True)
@@ -70,6 +99,14 @@ class Call:
     shown: str = ""  # the call as the person sees it
     why: str = ""
     passes: bool = False  # it needs nobody, and it names who gets something: for the log
+    strange: bool = False  # it names somebody whom neither the owner nor the task has named
+
+
+def _shape(said: Any) -> str | Between | None:
+    """What one word in `only` means. None: nothing."""
+    if isinstance(said, str) and (bounds := BOUNDS.fullmatch(said)) and Decimal(bounds[1]) <= Decimal(bounds[2]):
+        return Between(Decimal(bounds[1]), Decimal(bounds[2]))
+    return said if isinstance(said, str) and said in SHAPES else None
 
 
 def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
@@ -79,19 +116,60 @@ def tool_doors(text: str) -> dict[str, dict[str, Tools]]:
         for url, said in json.loads(text or "{}", object_pairs_hook=once).items():
             host, port, target = (ALL, 443, "") if url == ALL else parse_page(url)
             free, to, known, watch = said.pop("free", []), said.pop("to", {}), said.pop("known", []), said.pop("watch", False)
+            reads, only, clean = said.pop("reads") if "reads" in said else ..., said.pop("only", {}), said.pop("clean", {})
             if said or port != 443 or "?" in target or not isinstance(watch, bool):
-                raise ConfigError(f"{url}: a whole https address without a port or a query, and below it only `free`, `to`, `known` and `watch` (true or false)")
-            for names in (free, known, *to.values()):
+                raise ConfigError(f"{url}: a whole https address without a port or a query, and below it only `free`, `to`, `known`, `reads`, `only`, `clean` and `watch` (true or false)")
+            if reads is not ... and (url == ALL or not isinstance(reads, dict) or not all(isinstance(holds, list) and set(holds) <= set(HOLDS) for holds in reads.values())):
+                raise ConfigError(f"{url}: `reads` has for each tool a list of what its answer can hold, `outside`, `private`, both or nothing, and is said of one server only")
+            if not isinstance(only, dict) or not all(isinstance(shape, list) or _shape(shape) for shape in only.values()):
+                raise ConfigError(f"{url}: `only` has for each tool {', '.join(f'`{shape}`' for shape in SHAPES)}, a number between two others (`number 0..5000`) or a list of the words that may come back")
+            if not isinstance(clean, dict) or not all(isinstance(at, str) and CLEANER.fullmatch(at) and urlsplit(at).hostname for at in clean.values()):
+                raise ConfigError(f"{url}: `clean` has for each tool the address of your cleaner: https, or http on this machine (127.0.0.1)")
+            for names in (free, known, *to.values(), *(shape for shape in only.values() if isinstance(shape, list))):
                 if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
-                    raise ConfigError(f"{url}: `free` and `known` are lists of names, and `to` has one for each tool")
-            if bad := next((name for name in (*free, *to) if "*" in name[:-1] or name in to and "*" in name), None):
-                raise ConfigError(f"{url}: `{bad}`: a `*` can only end a name in `free`")
+                    raise ConfigError(f"{url}: `free` and `known` are lists of names, `to` has one for each tool, and `only` may have a list of words")
+            if (only or clean) and (url == ALL or set(only) & set(clean)):
+                raise ConfigError(f"{url}: `only` and `clean` are said of one server, and of a tool only one of them")
+            if (bad := next((name for name in (*free, *to, *only, *clean, *(reads if reads is not ... else ())) if "*" in name[:-1] or name in to and "*" in name or not name), None)) is not None:
+                raise ConfigError(f"{url}: `{bad}`: a `*` can only end a name in `free`, `reads`, `only` or `clean`")
             if any(other.watch != watch for other in out.get(host, {}).values()):
                 raise ConfigError(f"{host}: `watch` for all its addresses, or for none")
-            out.setdefault(host, {})[target.rstrip("/")] = Tools(tuple(free), {tool: frozenset(map(_plain, names)) for tool, names in to.items()}, frozenset(map(str.lower, known)), watch)
+            out.setdefault(host, {})[target.rstrip("/")] = Tools(tuple(free), {tool: frozenset(map(_plain, names)) for tool, names in to.items()}, frozenset(map(str.lower, known)), watch,
+                                                                 (None if not only and not clean else {}) if reads is ... else {tool: frozenset(HOLDS[what] for what in holds) for tool, holds in reads.items()},
+                                                                 clean | {tool: frozenset(shape) | {"unknown"} if isinstance(shape, list) else _shape(shape) for tool, shape in only.items()} or None)
     except (ValueError, AttributeError) as exc:  # a ConfigError is a ValueError
         raise ConfigError(f"TOOLS: {exc}") from exc
     return out
+
+
+def split(url: str, zones: Zones, gate: GateParams, zone: Zone, doors: dict[str, dict[str, Tools]]) -> Zones:
+    """SPLIT, the address of the MCP server through which an agent asks its reader: one word for the lines that would otherwise stand in the address list and in TOOLS. Gives back the
+    address list with that server in `zone`, and names the tools of a reader in `doors`: only a number, a date or a yes comes back, and it may be private. Any other tool there counts as at
+    every server: its answer may hold anything. What TOOLS says of the same address goes first."""
+    if not url:
+        return zones
+    try:
+        host, port, target = parse_page(url)
+        if port != 443 or "?" in target:
+            raise ConfigError(f"{url}: a whole https address without a port or a query")
+    except ConfigError as exc:
+        raise ConfigError(f"SPLIT: {exc}") from exc
+    if (listed := zones.hosts.get(zone_name(host), zone)) != zone:
+        raise ConfigError(f"SPLIT: {host} is in `{listed}` in your address list. Take it out there: SPLIT puts it in `{zone}`")
+    if zones.nothing_sensitive(gate):  # the relay says it too, but not once the reader's server is on the list
+        log.warning(NOTHING_SENSITIVE)
+    paths = doors.setdefault(host, {})
+    said = paths.get(path := target.rstrip("/")) or Tools(to={}, watch=any(other.watch for other in paths.values()))
+    if bad := next((ask for ask in ASKS if isinstance(how := _said_of(said.own, ask), str) and how not in SHAPES), None):
+        raise ConfigError(f"SPLIT: `clean` for {url} covers {bad}, and then any text could come back from it. Name the tools that it is for")
+    paths[path] = replace(said, free=(*said.free, *ASKS), reads=said.reads or {},  # not a word on the three: then all counts that `zone` says, and of what the gateway writes only that it may be private
+                          own={ask: shape for ask, shape in ASKS.items() if _said_of(said.own, ask) is None} | dict(said.own or {}))
+    return zones.with_host(host, zone)
+
+
+def believes(doors: Mapping[str, Mapping[str, Tools]]) -> bool:
+    """Whether the owner has named a cleaner anywhere. It may overlook something, and then no flag says so: what gives something to a stranger waits in every session."""
+    return any(isinstance(how, str) and how not in SHAPES for tools in doors.values() for said in tools.values() for how in (said.own or {}).values())
 
 
 def for_all(doors: Mapping[str, Mapping[str, Tools]]) -> Tools | None:
@@ -173,16 +251,52 @@ def read(body: bytes, headers: Mapping[str, str], tools: Tools | Callable[[str, 
     else:
         name, said, fields = named, {k: v for k, v in params.items() if k != "name"}, (tools.to or {}).get(named)
         free = any(name == f or f.endswith("*") and name.startswith(f[:-1]) for f in tools.free)
-    who = []
+    got, who = set(_receivers(said, fields or ())), []
+    new = {w for w, _ in got if not _known(w, tools) and not _in_task(w, task)}
     if fields is not None:
-        got = set(_receivers(said, fields))
-        who = sorted({w for w, _ in got if not _known(w, tools) and not _in_task(w, task)} | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
+        who = sorted(new | {a for a in set(_addresses(said)) if len(a) > 253 or strange(a)})
         if not who and any(field for _, field in got):
             return written, Call(number, _place(name, sorted({w for w, _ in got})), passes=True)
         free = free and not who  # a call that names nobody may be for everybody: `type: anyone`, or a chat with a usual channel
     if free:
         return written, None
-    return written, Call(number, f"{_place(name, who)} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said))
+    return written, Call(number, f"{_place(name, who)} #{hashlib.sha256(json.dumps([name, said], sort_keys=True).encode()).hexdigest()[:DIGITS]}", _shown(name, said), strange=bool(who or new))
+
+
+def _said_of(names: Mapping[str, Any] | None, name: Any) -> Any:
+    """What the owner says of this tool: under its own name, or under the longest that ends with a `*`."""
+    fits = [tool for tool in names or () if tool == name or tool.endswith("*") and name.startswith(tool[:-1])]
+    return (names or {})[max(fits, key=lambda tool: (tool == name, len(tool)))] if fits else None
+
+
+def brings(message: bytes, tools: Tools) -> tuple[frozenset[str] | None, str, str | Between | frozenset[str] | None, Any]:
+    """Of the answer to a message, as read() has written it: the flags that it raises by the owner's word (None: all that the zone of the host says), the tool or the kind of message,
+    how the gateway writes the answer itself (Tools.own; None: it does not), and the number of the message.
+    A tool that the owner has not named may bring anything. So may one that writes: the answer to `delete_file` has the name of the file, and a stranger may have chosen it."""
+    said = json.loads(message)
+    method, name, number = said.get("method") or "", (said.get("params") or {}).get("name"), said.get("id")
+    if method != "tools/call":
+        return frozenset() if tools.reads is not None and QUIET.fullmatch(method) else None, method, None, number
+    holds, how = _said_of(tools.reads, name), _said_of(tools.own, name)
+    if holds is not None and how is not None:  # `reads` speaks of the answer that the gateway writes. One that passes as it came (`watch`, `shield`, no cleaner) may hold a stranger's words
+        holds |= {"untrusted"}  # Relay.brings() takes it out again where the gateway does write it
+    return holds, _place(name, []), how if type(number) in (int, str) else None, number
+
+
+def fits(text: str, shape: str | Between | frozenset[str]) -> bool:
+    """Whether an answer is exactly what the owner lets come back (`only`)."""
+    return SHAPES[shape].fullmatch(text) is not None if isinstance(shape, str) else text in shape
+
+
+def own_answer(number: Any, text: str, value: Any = None, failed: bool = False, last: bool = False) -> bytes:
+    """An answer to a call that the gateway writes: nothing else that the server has said is in it, no header either. `last`: the connection ends with it."""
+    result = {"resultType": "complete", "isError": failed, "content": [{"type": "text", "text": text}]} | ({} if value is None else {"structuredContent": {"result": value}})
+    return _http({"jsonrpc": "2.0", "id": number, "result": result}, last)
+
+
+def _http(message: dict[str, Any], last: bool) -> bytes:
+    body = json.dumps(message).encode()
+    return b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n%s\r\n%s" % (len(body), b"Connection: close\r\n" if last else b"", body)
 
 
 def tool_answer(call: Call, text: str) -> bytes:
@@ -192,9 +306,7 @@ def tool_answer(call: Call, text: str) -> bytes:
     if call.number is None:
         return page(text)
     # Clients of the protocol of July 2026 end the session over a result without `resultType`; older ones do not look at it (tried on 27 December 2026).
-    said = {"error": {"code": -32601, "message": text}} if call.why else {"result": {"resultType": "complete", "isError": True, "content": [{"type": "text", "text": text}]}}
-    body = json.dumps({"jsonrpc": "2.0", "id": call.number} | said).encode()
-    return b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body)
+    return _http({"jsonrpc": "2.0", "id": call.number, "error": {"code": -32601, "message": text}}, True) if call.why else own_answer(call.number, text, failed=True, last=True)
 
 
 def asked(body: bytes) -> Call | None:

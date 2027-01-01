@@ -103,6 +103,8 @@ class Origin:
                 reply = {"auth_sha": hashlib.sha256(hdr.get(b"authorization", b"")).hexdigest(), "n": len(body)}
                 if b"x-echo" in hdr:  # a debug-style origin that reflects the credential it received
                     reply["echo"] = hdr.get(b"authorization", b"").decode()
+                if head.startswith(b"POST /mcp "):  # a server of the protocol for tools answers in its form
+                    reply = {"jsonrpc": "2.0", "id": 1, "result": reply}
                 out = json.dumps(reply).encode()
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(out) + out)
                 await writer.drain()

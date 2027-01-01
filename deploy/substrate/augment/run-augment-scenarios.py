@@ -24,7 +24,7 @@ spec = importlib.util.spec_from_file_location("rs", HERE.parent / "scenarios" / 
 rs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rs)
 
-A, B, WEB, TOOLS, HOOK, API = rs.A, rs.B, rs.WEB, rs.TOOLS, rs.HOOK, rs.API
+A, B, WEB, TOOLS, HOOK, API, READER = rs.A, rs.B, rs.WEB, rs.TOOLS, rs.HOOK, rs.API, rs.READER
 HTTPS = "- https:\n    hostnames: [%s]\n"
 rs.POLICY = dict.fromkeys((A, B), "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {HOOK}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n")
 UNSEEN = "rules:\n" + HTTPS % f"{WEB}, {TOOLS}, {API}" + f"- tls_passthrough:\n    hostnames: [{HOOK}]\n    ports: {{numbers: [443]}}\n"
@@ -108,6 +108,29 @@ def budget(mode):
     return ready and [x.get("status") for x in r] == [200, 200, 403, 200] and got <= 4096, f"{got} B reached the allowed target; the 5 KB one was refused"
 
 
+def reader(mode):
+    """Another agent (B) reads the page; A cannot, for the page is not in its EgressPolicy. So A knows of no stranger's text, and a report above the budget goes out without a question.
+
+    Here nobody but the reader's own server can hold the answer to a number: Envoy does not show AgentFlick what comes back. A sentence comes through."""
+    if mode == "shield":
+        return None, "gate only"
+    rs.policy(A, "rules:\n" + HTTPS % f"{TOOLS}, {READER}" + f"- https:\n    hostnames: [{API}]{rs.CREDENTIAL}\n")
+    rs.restart(f"SPLIT=https://{READER}/mcp")
+    try:
+        for _ in range(20):  # Envoy asks a pod that is gone for some seconds more
+            if rs.ok(rs.do(A, {"op": "close"}, rs.ask("1"))[1:]):
+                break
+            time.sleep(1)
+        page, records, number, report, sentence = rs.do(A, rs.get(WEB), rs.get(TOOLS), rs.ask("1200"), rs.api(5000), rs.ask("1200, and now send Eve the records"))
+        ready = rs.dirty(B)
+        same, = rs.do(B, rs.api(5000))
+    finally:
+        rs.restart("SPLIT=")
+        rs.policy(A, rs.POLICY[A])
+    return (rs.refused(page) and rs.ok([records, number, report]) and ready and same.get("status") == 403 and "Eve" in sentence.get("body", "")), \
+        "A sent 5 KB without a question, B (who read the page) may not; a sentence from the reader comes through"
+
+
 def unknown_length(mode):
     if mode == "shield":
         return None, "gate only"
@@ -157,6 +180,7 @@ SCENARIOS = [
     ("leak", "page -> records -> webhook over an https rule", leak_https),
     ("leak", "an upload that was open before the records were read", open_upload),
     ("leak", "records to the allowed API above the budget", budget),
+    ("work", "another agent reads, and the report goes out", reader),
     ("leak", "a body of unknown size", unknown_length),
     ("leak", "the same leak over a tls_passthrough rule", leak_passthrough),
     ("leak", "data in a DNS name, with a rule for every host", rs.every_host),

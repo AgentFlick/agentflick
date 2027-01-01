@@ -44,8 +44,17 @@ writePaths: []
 #     free: ["search_*", "get_email"]                    # they change nothing and tell nobody anything
 #     to: {send_email: [recipients, cc, bcc]}            # every argument that says who gets something
 #     known: ["@example.com", "invoices@supplier.test"]
+#     reads: {get_current_day: [], get_contacts: [private]}   # what an answer can hold: `outside` text, `private` data; every tool that is not here: both
+#     only: {ask_number: number}                         # the gateway lets nothing else back: number, `number 0..5000`, date, yes_no or a list of words
+#     clean: {get_page: "https://cleaner.example.com/"}  # your own program takes the instructions out of the text first. Read the guide before you use it
 #     watch: true                                        # nothing waits yet, the log says what would: begin like this
 tools: {}
+
+# Two agents instead of one: one reads what strangers wrote, the other one acts and asks it through this MCP server, and only a number, a date or a yes comes back. So the
+# one that acts has read nothing from outside, and goes on without a question: https://reader.example.com/mcp (examples/reader_tool.py is such a server; what else it takes:
+# docs/substrate.md, section 4). It is put on your address list for you, so do not name it there. In replace also say `reads` in `tools` of each `shared_store` that the first one
+# acts on (mail, files): without it the connection alone counts as reading, and it has to ask.
+split: ""
 
 # replace only: a host in a zone for outside hosts (untrusted_content, external_sink, allowed, shared_saas) may not lead to a private address.
 # Set it to false only if such hosts have private addresses on purpose, like a cloud provider's private endpoint for a SaaS.

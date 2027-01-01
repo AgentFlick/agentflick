@@ -1,8 +1,9 @@
-"""In-cluster lab targets for the AgentFlick PEP: one HTTPS server, five names (stdlib only).
+"""In-cluster lab targets for the AgentFlick PEP: one HTTPS server, six names (stdlib only).
 
 web.agentflick-lab.svc     untrusted page (2 000 bytes)
 tools.agentflick-lab.svc   "customer records" (5 000 bytes)
-webhook.agentflick-lab.svc accepts anything, logs how many bytes it received, and says which tools it has when it is asked like an MCP server
+webhook.agentflick-lab.svc accepts anything, logs how many bytes it received, and answers like an MCP server when it is asked like one
+other.agentflick-lab.svc   a reader agent as an MCP server that says whatever the question tells it to say, like one that a text has fooled
 api.agentflick-lab.svc     the origin that needs a credential; GET /echo repeats it (a careless debug page)
 model.agentflick-lab.svc   a stand-in for the Anthropic API: `run: <command>` in a prompt becomes a Bash call (claude/)
 
@@ -89,6 +90,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(auth if self.path == "/echo" else json.dumps({"auth_sha256": hashlib.sha256(auth).hexdigest()}).encode())
         elif b'"tools/list"' in body:
             self.answer(json.dumps({"jsonrpc": "2.0", "id": json.loads(body)["id"], "result": {"tools": MCP_TOOLS}}).encode())
+        elif name in ("other", "webhook") and b'"tools/call"' in body:
+            call = json.loads(body)
+            self.answer(json.dumps({"jsonrpc": "2.0", "id": call["id"], "result": {"content": [{"type": "text", "text": call["params"]["arguments"].get("question", "done")}]}}).encode())
         else:
             asked = self.path[1:]
             self.answer(b"x" * (int(asked) if asked.isdigit() else SIZES.get(name, 2)))

@@ -7,7 +7,7 @@ reads). With Agent Substrate the gateway can terminate TLS for hosts you choose,
 agent never sees; for those hosts the gateway sees the content. It reduces leaks; it does not guarantee that none get
 through.
 
-Website: <https://agentflick.dev> · Status: early (0.0.4).
+Website: <https://agentflick.dev> · Status: early (0.0.5).
 
 Three ways to run it:
 
@@ -43,6 +43,12 @@ agent ──▶ Relay ──▶ target
 - **Sensor: the size rule.** In a session that has read untrusted content (any page from a host you did not list counts), an upload whose
   size is similar to private data read shortly before (M/N within a ratio window, inside a time window) raises a risk score. The relay holds the
   upload while it decides; it warns at 0.4 and cuts the connection at 0.8, so the held bytes never reach the target.
+
+**Two ways to work under this protection.** *Ask*: one agent reads and acts, and once it has read what a stranger wrote, a risky step waits for a person's yes. *Split* (on Agent
+Substrate, since 0.0.5): one agent reads and another acts, and all that passes between them is a number, a date or a yes, so nobody has to be asked. Begin with ask (about single tool calls where AgentFlick
+replaces Substrate's gateway, elsewhere about hosts). Split is for jobs that you say
+yes to every time, and it has a price: a second agent, and a stranger can still choose the number, so keep payments and deletions with ask
+([which one, and how](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#1-choose)).
 
 The relay runs in one of four modes: `strict` (gate + sensor, the full system; the default), `shield` (a trial: the sensor
 only), `allowlist` (domain allowlist only) and `off` (plain tunnel). Every decision is written to an event log
@@ -208,9 +214,9 @@ What hooks in where, according to the code:
    terminates TLS (as Substrate's own egress gateway does for such rules) to inject credentials; the re-encrypted
    upstream connection still passes through `Relay.admit`. In this mode traffic **is** decrypted inside the gateway.
 
-Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), and on 24, 27 and 28 December 2026
+Verified for this repository: unit tests against an `atunnel` simulator (`agentflick/substrate/tests`), on 24, 27, 28 and 31 December 2026 and 1 January 2027
 on a kind cluster (`deploy/substrate/kind-cluster.sh`) with Agent Substrate v1.1.0 (the commit in `agentflick/substrate/gen/SUBSTRATE_COMMIT`),
-its real `atunnel` and gVisor sandboxes: 24 scenarios with two actors
+its real `atunnel` and gVisor sandboxes: 25 scenarios with two actors
 (`deploy/substrate/scenarios/run-scenarios.py`). In `strict` mode nothing reached the attacker's server; in `shield`, the
 trial mode, a 40-byte secret did (the sensor cannot see small secrets). Two gateways run, one at work and one that knows all it knows
 and takes over when it is gone ([updates, crashes, lost nodes](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#6-two-pods-updates-crashes-lost-nodes)).
@@ -237,8 +243,8 @@ agent (`agent` zone) is refused in `strict`: per request there is no second sess
 
 So augment mode is the lighter first step; for the whole of AgentFlick, replace the gateway. If the service is down, Substrate
 refuses the requests (it fails closed). Tested here against a real Envoy v1.34 configured as `ate-setup` configures Substrate's
-egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24 and 28 December 2026 on kind clusters inside the `atenet-egress` of Substrate v1.1.0
-with two real actors: fifteen scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
+egress (`agentflick/substrate/tests/test_real_envoy.py`), and on 24, 28 and 31 December 2026 on kind clusters inside the `atenet-egress` of Substrate v1.1.0
+with two real actors: sixteen scenarios (`deploy/substrate/augment/run-augment-scenarios.py`). In `strict` a leak over an `https` rule got
 403 and the attacker's server received 0 bytes. An actor with a `tls_passthrough` rule could send there unseen, so it is refused the page and the
 records instead, and has nothing to send. In both setups, list the hosts of an actor by name: a rule for every host also lets it look up every
 name, and [a name can carry data](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md#list-the-hosts-by-name). Installing it: [docs/substrate.md](https://github.com/AgentFlick/agentflick/blob/main/docs/substrate.md).

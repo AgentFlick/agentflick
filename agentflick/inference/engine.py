@@ -463,7 +463,7 @@ class Engine:
         return zone == CLEAN_FETCH_ZONE and self._fetch_limit() > 0 and "untrusted" not in self.session(session).flags
 
     def admit(self, session: str, zone: str, force: bool = False, cost: int = 0, dest: str = "", t: float = 0.0, late: int = 0,
-              named: bool = False, paid: bool = False) -> bool:
+              named: bool = False, paid: bool = False, quiet: bool = False) -> bool:
         """Called BEFORE a connection is opened: refuses the connection that would raise the third flag.
 
         Flags come from the zone; there is no byte threshold, timeout or handshake exception.
@@ -475,6 +475,7 @@ class Engine:
         is without limit, whatever the request declares: HTTP/2 trailers can follow every body, and only that server would read them.
         `named`: a person named the only addresses at that host that may be written to, and the front end checked it: no gate.source_budget_bytes.
         `paid`: hold() has taken `cost` already.
+        `quiet`: the front end reads each message there and says itself what the answer holds, before the message leaves (Relay.brings). Decided is as if all of it came.
         """
         if self.gate is None:
             return True
@@ -485,7 +486,7 @@ class Engine:
         new = self._flags(zone)
         pays = not force and self._pays(s, zone)
         clean_fetch = not force and bool(self.gate.egress_budget_bytes) and self._clean_fetch(session, zone)
-        s.raise_flags(new, dest)
+        s.raise_flags(new & {"egress"} if quiet else new, dest)
         if self._source_limit(s.flags, new) and not force and not named:
             s.guard[2] += due  # a request from before the session was fooled does not count: its key is not the attacker's
         guarded = len(s.flags) == len(GATE_FLAGS)

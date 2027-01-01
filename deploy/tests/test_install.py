@@ -349,7 +349,7 @@ def test_every_augment_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS if f.__module__ == module.__name__} and len(module.SCENARIOS) == 15
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS if f.__module__ == module.__name__} and len(module.SCENARIOS) == 16
 
 
 def test_the_extproc_manifest_names_what_the_service_reads():
@@ -368,7 +368,7 @@ def test_every_cluster_scenario_is_in_the_table():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     written = {name for name, f in vars(module).items() if callable(f) and getattr(f, "__code__", None) and f.__code__.co_varnames[:1] == ("mode",)}
-    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 24
+    assert written == {f.__name__ for _, _, f in module.SCENARIOS} and len(module.SCENARIOS) == 25
 
 
 @pytest.mark.parametrize("name", ["pep.yaml", "augment/extproc.yaml"])
