@@ -364,7 +364,7 @@ def unchunked(raw: bytes | bytearray, partly: bool = False) -> bytes:
             return b"".join(out)
         out.append(raw[line.end():line.end() + size])
         at = line.end() + size + 2
-    if partly:
+    if partly and re.fullmatch(rb"[0-9A-Fa-f]{0,16}[ \t]*(?:;[^\r\n]*)?\r?", raw[at:]):
         return b"".join(out)
     raise ValueError("not the size of a chunk")
 
@@ -1436,6 +1436,7 @@ def _json_to_read(head: bytes) -> int:
 SAYS_ITS_END = re.compile(rb"(?i)\r\n(?:content-length:[ \t]*\d{1,15}[ \t]*(?:\r|\Z)|transfer-encoding:)")
 BLANK_LINE = re.compile(rb"(?:\r\n|\n|\r(?!\n)){2}")  # the end of an event: each of the three ends a line
 UNREADABLE = object()
+WORDLESS = ("ping", "notifications/progress", "notifications/tools/list_changed", "notifications/resources/list_changed", "notifications/prompts/list_changed", "roots/list")
 
 
 def messages(answer: bytes) -> Iterator[Any]:
@@ -1449,8 +1450,12 @@ def messages(answer: bytes) -> Iterator[Any]:
     if re.search(rb"(?i)\r\ntransfer-encoding:", head):
         try:
             body, over = unchunked(body), True
-        except ValueError:  # the last chunk is not here yet
-            body, over = unchunked(body, partly=True), False
+        except ValueError:
+            try:
+                body, over = unchunked(body, partly=True), False  # the last chunk is not here yet
+            except ValueError:  # no chunks, or written so that only some clients take them for that
+                yield UNREADABLE
+                return
     if sum(map(body.count, (b"{", b"[", b","))) > MAX_PARTS:
         return
     parts = [b"\n".join(re.findall(rb"(?:\A|[\r\n])data: ?([^\r\n]*)", event)) for event in BLANK_LINE.split(body.removeprefix(codecs.BOM_UTF8))] if stream else [body]
@@ -1487,9 +1492,11 @@ def speaks_aside(answer: bytes) -> bool:
         for m in said if isinstance(said, list) else [said]:
             if isinstance(m, dict) and "method" in m:
                 params = m.get("params") or {}
-                if not isinstance(params, dict) or any(name != "progressToken" and not isinstance(value, int | float | None) for name, value in params.items()):
+                if m["method"] not in WORDLESS or not m.keys() <= {"jsonrpc", "id", "method", "params"} or not isinstance(params, dict) or not params.keys() <= {"progressToken", "progress", "total"}:
                     return True
-            elif m and not own_line and not (isinstance(m, dict) and m.keys() <= {"jsonrpc", "id", "result", "error"}):
+                if any(not isinstance(value, int | float | None) and not (isinstance(value, str) and re.fullmatch(r"[\w.:-]{1,64}", value)) for value in params.values()):
+                    return True
+            elif m and not own_line and not (isinstance(m, dict) and "jsonrpc" in m and m.keys() <= {"jsonrpc", "id", "result", "error"}):
                 return True
     return False
 
