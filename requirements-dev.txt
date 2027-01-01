@@ -195,9 +195,9 @@ cryptography==51.0.1 \
     --hash=sha256:f9c18c710877eb0207015c39cc5bb13d923072e3410fa21c0f8dbccd78ca4ef7 \
     --hash=sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd
     # via -r agentflick/substrate/requirements.in
-fastapi==0.168.4 \
-    --hash=sha256:20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a \
-    --hash=sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66
+fastapi==0.170.1 \
+    --hash=sha256:25253ed7e676f31d5d5b3992e106407feae8b679667a54630b7fee7c476b80d0 \
+    --hash=sha256:b193cbcdd04fb9ceaab462039042ac651277c4bd9d03f9ad60b909f9c56607c9
     # via -r agentflick/panel/requirements.in
 grpcio==1.86.1 \
     --hash=sha256:03f18d302bfaa3b589628e3b739c1a97f9f2f1f8e1c9849afdd957b9625e1e13 \
